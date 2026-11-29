@@ -253,6 +253,7 @@ Read { optional<UserId> user; optional<GroupIdentifier> group; uint64 through_se
 | ↳ `With` 5 video | `Media media; uint32 duration_ms` | | ≤ 10 s, ≤ 9 MB, below `MAX_BLOB_LEN` |
 | ↳ `With` 6 group | `GroupTag` | | §3.4 |
 | ↳ `With` 7 `🔑 profile key` | `opaque key[32]; uint32 generation` | | §3.3 |
+| ↳ `With` 8 blob ack | `opaque token[16]` | | §4.3; this device's own, beside a photo or video |
 | 6 Receipt | empty | no | one per contact per sync |
 | 8 Group | `GroupTag` | no | change notice (§3.4) |
 | 10 ProfileKey | `opaque key[32]` | no | §3.3 |
@@ -435,7 +436,7 @@ Pinned clients MUST send `Yo-Nonce` and reject unverified answers (`Protocol`). 
 | `GET /backup/{user id or locator}` | `🔐 door key` | – | record, else `404` | §2.4 |
 | `PUT /blobs/{id}?fetches=n` | signed by body hash | ciphertext | `201` | §4.3 |
 | `GET /blobs/{id}` | none | – | ciphertext, consumes no fetch | §4.3 |
-| `DELETE /blobs/{id}` | none | – | `204`, consumes one fetch | §4.3 |
+| `DELETE /blobs/{id}` | none; `Yo-Blob-Ack` if the Yo had one | – | `204`, consumes one fetch; a token only once | §4.3 |
 | `GET /devices` | signed | – | `OwnDevices { OwnDevice { number, created_at, last_seen_at, app } devices<V> }` | §4.2 |
 | `DELETE /devices/{n}` | signed | – | `204`; own device `400`; unknown `404`; the removed device gets `410` | §4.2 |
 | `POST /link` | – | – | link id (text), 10 min | §2.5 |
@@ -566,6 +567,7 @@ sequenceDiagram
   R->>H: DELETE /blobs/{id} (one fetch)
   Note over H: last DELETE: row and file gone
 ```
+- **Ack tokens.** The sender SHOULD draw a random 16-byte token per recipient device, give each device its own in its envelope (`With` 8) and send `Yo-Blob-Acks` with the upload: base64url of the first 16 bytes of `SHA-256("yo blob ack" || token)` for each, one per fetch, bound by the signed request like `Yo-Blob-Length`. The receiver sends its token as `Yo-Blob-Ack` with the `DELETE`. The hub MUST keep only the hashes, MUST count each token at most once (a retry changes nothing) and MUST answer `204` for an unknown token without counting it. A `DELETE` without a token, or on a blob uploaded without tokens, consumes one fetch as before. The hub learns no more than the number of recipient devices, as from `fetches`.
 - The hub MUST check the signed base64url `Yo-Body-SHA256` and `Content-Length` before keeping an upload (§4.1).
 - Answers: 201 stored · 409 id taken (after that upload completes) · 503 same id in progress · 400 < 16 bytes · 411 no length · 408 > 5 min · 413 > 10 MiB · 429 quota · 507 no room; retry later on `429`/`503`/`507`.
 - The hub MUST persist the GET budget (§4.1), reserved at start and refunded on cut-off; exhausted → `404`. `DELETE` MUST still work and return `204`, also for unknown or expired ids.
