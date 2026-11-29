@@ -2,11 +2,12 @@
 //! accounted for.
 //!
 //!   yo-chaos [--seed n] [--accounts 2000] [--threads 16] [--seconds 120] [--faults 20] [--crashes 20]
-//!            [--restarts 3] [--url https://…] [--db path]
+//!            [--restarts 3] [--url https://…]… [--urls a,b,c] [--db path]
 //!
-//! Without `--url` the hub runs in-process on a SQLite file, so it can be restarted on the same database and audited
-//! at the end, including after a year of simulated age. With `--url` it runs against that hub as it is (its
-//! limits, its clock): no restarts, no audit, no time travel.
+//! Without URLs the hub runs in-process on a SQLite file, so it can be restarted on the same database and audited
+//! at the end, including after a year of simulated age. External hubs run with their own limits and clocks, without
+//! restarts, audit or time travel. Repeat `--url` or use `--urls a,b,c` to assign accounts to home hubs round robin. Each
+//! account registers and fetches its inbox at home. Each delivery goes through a hub chosen by the seeded RNG.
 //!
 //! Every account is owned by one worker thread, which runs random operations on it (seeded: `--seed` replays the
 //! choices; threads interleave as they will). Messages are texts that name themselves, so the ledger knows every
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 use yo_core::{media, Backup, Client, Content, Error, Event, Push, Response, Store, Transport};
 use yo_hub::config::{Config, Limits};
 use yo_tests::{Rng, TestHub};
+use yoip::net::api;
 
 // ---- arguments ----
 
@@ -34,7 +36,7 @@ struct Args {
     /// Crashes per thousand operations.
     crashes: u64,
     restarts: usize,
-    url: Option<String>,
+    urls: Vec<String>,
     db: Option<String>,
     limits: bool,
 }
@@ -48,7 +50,7 @@ fn args() -> Args {
         faults: 20,
         crashes: 20,
         restarts: 3,
-        url: None,
+        urls: Vec::new(),
         db: None,
         limits: false,
     };
@@ -68,7 +70,8 @@ fn args() -> Args {
             "--faults" => args.faults = number(),
             "--crashes" => args.crashes = number(),
             "--restarts" => args.restarts = number() as usize,
-            "--url" => args.url = Some(value),
+            "--url" => args.urls.push(value),
+            "--urls" => args.urls.extend(value.split(',').map(|url| url.trim().to_owned())),
             "--db" => args.db = Some(value),
             other => panic!("unknown flag {other}"),
         }
@@ -119,14 +122,24 @@ fn rss_mb() -> u64 {
 
 struct Net {
     http: reqwest::blocking::Client,
-    base: String,
+    bases: Vec<String>,
+    /// Delivery paths identify recipients even when a sync flushes an older send from the outbox.
+    homes: RwLock<HashMap<String, usize>>,
+    cross_hub: AtomicU64,
 }
 
 impl Net {
-    fn send(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
+    fn send(
+        &self,
+        hub: usize,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Response, String> {
         let mut request = self
             .http
-            .request(method.parse().map_err(|_| "method")?, format!("{}{path}", self.base))
+            .request(method.parse().map_err(|_| "method")?, format!("{}{path}", self.bases[hub]))
             .body(body.to_vec());
         for (name, value) in headers {
             request = request.header(name, value);
@@ -141,6 +154,7 @@ impl Net {
 /// the moment of the crash and fails every request after it; the worker then starts the process again from it.
 struct Proc {
     net: Arc<Net>,
+    home: usize,
     stats: Arc<Stats>,
     faults: u64,
     rng: Mutex<Rng>,
@@ -150,9 +164,10 @@ struct Proc {
 }
 
 impl Proc {
-    fn new(net: &Arc<Net>, stats: &Arc<Stats>, faults: u64, seed: u64) -> Arc<Self> {
+    fn new(net: &Arc<Net>, home: usize, stats: &Arc<Stats>, faults: u64, seed: u64) -> Arc<Self> {
         Arc::new(Proc {
             net: net.clone(),
+            home,
             stats: stats.clone(),
             faults,
             rng: Mutex::new(Rng(seed.max(1))),
@@ -176,18 +191,43 @@ impl Transport for Proc {
         if self.crashed.load(Relaxed) {
             return Err("process gone".into());
         }
+        // Route at the transport so retries and sends flushed by sync also exercise all hubs.
+        // Inbox fetches and acknowledgements always use the account's home.
+        let delivery = self.net.bases.len() > 1 && headers.iter().any(|(k, _)| k == api::HEADER_COPIES);
+        let hub = if delivery { self.roll(self.net.bases.len() as u64) as usize } else { self.home };
+        let mut counted = false;
+        let mut send = || {
+            let response = self.net.send(hub, method, path, headers, body)?;
+            // Count accepted message posts, including a lost answer, only once if the fault sends two copies.
+            if delivery
+                && !counted
+                && response.status == api::status::ACCEPTED
+                && headers.iter().any(|(k, v)| k == api::HEADER_URGENT && v == "true")
+                && self
+                    .net
+                    .homes
+                    .read()
+                    .unwrap()
+                    .get(path)
+                    .is_some_and(|&home| self.net.bases[home] != self.net.bases[hub])
+            {
+                self.net.cross_hub.fetch_add(1, Relaxed);
+                counted = true;
+            }
+            Ok(response)
+        };
         if self.crash_in.load(Relaxed) > 0 && self.crash_in.fetch_sub(1, Relaxed) == 1 {
             // The process dies with this request on its way: it may or may not have reached the hub.
             self.crashed.store(true, Relaxed);
             self.stats.count("fault: crash");
             if self.roll(2) == 0 {
-                let _ = self.net.send(method, path, headers, body);
+                let _ = send();
             }
             return Err("process gone".into());
         }
         // The long poll is left alone mostly: a fault there only costs time.
         if self.roll(1000) >= self.faults {
-            return self.net.send(method, path, headers, body);
+            return send();
         }
         let kind = self.roll(6);
         self.stats
@@ -195,18 +235,18 @@ impl Transport for Proc {
         match kind {
             0 => Err("dropped (injected)".into()),
             1 => {
-                let _ = self.net.send(method, path, headers, body);
+                let _ = send();
                 Err("answer lost (injected)".into())
             }
             2 => {
                 // The request arrives twice (a retransmission); the client sees one answer.
-                let first = self.net.send(method, path, headers, body);
-                let _ = self.net.send(method, path, headers, body);
+                let first = send();
+                let _ = send();
                 first
             }
             3 => {
                 std::thread::sleep(Duration::from_millis(self.roll(400)));
-                self.net.send(method, path, headers, body)
+                send()
             }
             4 => Ok(Response { status: 503, body: Vec::new() }),
             _ => Ok(Response { status: 429, body: Vec::new() }),
@@ -369,7 +409,7 @@ fn register(w: &World, name: &str, secret: Option<[u8; 32]>, proc_: &Arc<Proc>) 
         match Client::register_username(proc_.clone(), name, secret, None, Push::none()) {
             Err(Error::Refused(429)) if attempt < 200 && !w.stop.load(Relaxed) => {
                 w.stats.count("register: 429, waiting");
-                std::thread::sleep(Duration::from_secs(if w.args.url.is_some() { 60 } else { 1 }));
+                std::thread::sleep(Duration::from_secs(if w.args.urls.is_empty() { 1 } else { 60 }));
             }
             Err(Error::Network(_)) | Err(Error::Refused(503)) if attempt < 20 => {
                 std::thread::sleep(Duration::from_millis(200));
@@ -382,7 +422,8 @@ fn register(w: &World, name: &str, secret: Option<[u8; 32]>, proc_: &Arc<Proc>) 
 
 fn new_acct(w: &World, idx: usize, rng: &mut Rng) -> Option<Acct> {
     let name = name_for(&w.run, idx, rng.below(6));
-    let proc_ = Proc::new(&w.net, &w.stats, w.args.faults, rng.next_u64());
+    let home = idx % w.net.bases.len();
+    let proc_ = Proc::new(&w.net, home, &w.stats, w.args.faults, rng.next_u64());
     let mut client = match register(w, &name, None, &proc_) {
         Ok(client) => client,
         Err(error) => {
@@ -393,11 +434,14 @@ fn new_acct(w: &World, idx: usize, rng: &mut Rng) -> Option<Acct> {
     client.persist_to(proc_.clone(), STATE_KEY).unwrap();
     w.stats.count("registered");
     let user = client.user_id().to_owned();
+    if w.net.bases.len() > 1 {
+        w.net.homes.write().unwrap().insert(api::deliver_path(&yo_tests::user_id(&user)), home);
+    }
     // The same name in another look is taken (only now and then: each try spends the address's registrations).
     // Not on a shared hub: each try spends registrations other testers need (10 per address per hour).
-    if w.args.url.is_none() {
+    if w.args.urls.is_empty() {
         for other in lookalikes(&name) {
-            let probe = Proc::new(&w.net, &w.stats, 0, rng.next_u64());
+            let probe = Proc::new(&w.net, home, &w.stats, 0, rng.next_u64());
             match Client::register_username(probe, &other, None, None, Push::none()) {
                 Err(Error::Refused(409)) => w.stats.count("lookalike refused"),
                 Err(Error::Refused(429)) => {}
@@ -462,7 +506,7 @@ fn take_events(w: &World, a: &mut Acct, events: Vec<Event>, rng: &mut Rng) {
         }
         if let Some(m) = &photo {
             // A fetch without faults: the photo's arrival is what is checked here, not the network's.
-            let transport = Proc::new(&w.net, &w.stats, 0, 1);
+            let transport = Proc::new(&w.net, a.proc_.home, &w.stats, 0, 1);
             match definite(|| media::fetch_open(transport.as_ref(), m)) {
                 Ok(Some(plain)) => {
                     let want = w.ledger().media.get(&m.id).map(|(_, n)| *n);
@@ -697,9 +741,10 @@ fn whois(w: &World, a: &mut Acct, peer: &Entry) -> bool {
     match asked {
         Ok((user, ..)) if user == peer.user => true,
         Ok((user, ..)) => {
-            // Taken again meanwhile (the directory lags a moment behind a re-registration): not a finding.
+            // Taken again meanwhile (the directory lags a moment behind a re-registration): not a finding. A name
+            // picked while its account was already deleted may belong to its new owner before the directory knows.
             let now = idx_of(w, &user).is_some();
-            if !now {
+            if !now && peer.alive {
                 w.stats.violation(format!("whois {} answered {user}, not {}", peer.name, peer.user));
             }
             false
@@ -940,7 +985,7 @@ fn harvest_drops(w: &World, client: Option<&Client>) {
 fn restart(w: &World, a: &mut Acct, rng: &mut Rng) {
     harvest_drops(w, a.client.as_ref());
     let saved = a.proc_.saved();
-    let proc_ = Proc::new(&w.net, &w.stats, w.args.faults, rng.next_u64());
+    let proc_ = Proc::new(&w.net, a.proc_.home, &w.stats, w.args.faults, rng.next_u64());
     match yo_tests::restore_bytes(proc_.clone(), &saved) {
         Ok(mut client) => {
             client.persist_to(proc_.clone(), STATE_KEY).unwrap();
@@ -955,9 +1000,9 @@ fn restart(w: &World, a: &mut Acct, rng: &mut Rng) {
 
 /// A new phone with the same account key (restored from the backup): the old device answers 410 from then on.
 fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
-    let proc_ = Proc::new(&w.net, &w.stats, w.args.faults, rng.next_u64());
+    let proc_ = Proc::new(&w.net, a.proc_.home, &w.stats, w.args.faults, rng.next_u64());
     // On a hub with its limits, one try: the address's registrations are few, the phone waits for another day.
-    let tried = if w.args.url.is_some() {
+    let tried = if !w.args.urls.is_empty() {
         Client::register_username(proc_.clone(), &a.name, Some(a.secret), None, Push::none())
     } else {
         register(w, &a.name, Some(a.secret), &proc_)
@@ -1041,7 +1086,7 @@ fn op_delete(w: &World, a: &mut Acct, rng: &mut Rng) {
         return;
     }
     // The name is free: a new person takes it, with a new key.
-    let proc_ = Proc::new(&w.net, &w.stats, w.args.faults, rng.next_u64());
+    let proc_ = Proc::new(&w.net, a.proc_.home, &w.stats, w.args.faults, rng.next_u64());
     match register(w, &a.name, None, &proc_) {
         Ok(mut client) => {
             client.persist_to(proc_.clone(), STATE_KEY).unwrap();
@@ -1091,7 +1136,7 @@ fn step(w: &World, a: &mut Acct, rng: &mut Rng) {
         restart(w, a, rng);
     } else if roll < 940 {
         op_new_phone(w, a, rng);
-    } else if roll < 944 && w.args.url.is_none() {
+    } else if roll < 944 && w.args.urls.is_empty() {
         op_delete(w, a, rng);
     } else {
         op_uploads(w, a, rng);
@@ -1186,6 +1231,11 @@ fn quiesce(w: &World, all: &mut [Vec<Acct>]) {
                     // Renew that quota between drain passes without aging queued messages.
                     client.reset_recovery_limits_for_tests();
                 }
+                if round == 4 && client.waiting() > 0 {
+                    // An injected 429 on a lookup pauses all of this client's lookups for 60 s, longer than the
+                    // quiet rounds take in-process; pass that minute once so the outbox drains as it would live.
+                    client.pass_time_for_tests(61_000);
+                }
                 op_uploads(w, a, &mut rng);
                 sync(w, a, &mut rng, 0);
                 sync_blocks(w, a);
@@ -1203,7 +1253,7 @@ fn quiesce(w: &World, all: &mut [Vec<Acct>]) {
             return;
         }
         // A hub with its limits takes the backlog at its pace (deliveries per address per minute).
-        if (w.args.url.is_some() || w.args.limits) && waiting > 0 {
+        if (!w.args.urls.is_empty() || w.args.limits) && waiting > 0 {
             std::thread::sleep(Duration::from_secs(20));
         }
     }
@@ -1224,12 +1274,11 @@ fn main() {
         args.seconds,
         args.faults,
         args.crashes,
-        args.url.as_deref().unwrap_or("in-process hub")
+        if args.urls.is_empty() { "in-process hub".to_owned() } else { args.urls.join(", ") }
     );
     // Faults stay off the hub's own clients: these are the phones' networks.
-    let (hub, config, addr, base) = match &args.url {
-        Some(url) => (None, None, None, url.clone()),
-        None => {
+    let (hub, config, addr, bases) = match args.urls.as_slice() {
+        [] => {
             let db = args.db.clone().unwrap_or_else(|| {
                 std::env::temp_dir().join(format!("yo-chaos-{}.sqlite", args.seed)).display().to_string()
             });
@@ -1239,8 +1288,9 @@ fn main() {
             let config = hub_config(&args, &db);
             let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
             let addr = hub.addr.to_string();
-            (Some(hub), Some(config), Some(addr.clone()), format!("http://{addr}"))
+            (Some(hub), Some(config), Some(addr.clone()), vec![format!("http://{addr}")])
         }
+        urls => (None, None, None, urls.to_vec()),
     };
     let net = Arc::new(Net {
         http: reqwest::blocking::Client::builder()
@@ -1249,7 +1299,9 @@ fn main() {
             .user_agent("yo-chaos")
             .build()
             .unwrap(),
-        base,
+        bases,
+        homes: RwLock::default(),
+        cross_hub: AtomicU64::new(0),
     });
     let threads = args.threads;
     let w = Arc::new(World {
@@ -1268,9 +1320,9 @@ fn main() {
     });
 
     // Reserved names are taken in every spelling.
-    if w.args.url.is_none() {
+    if w.args.urls.is_empty() {
         for name in RESERVED.iter().flat_map(|n| [n.to_string(), n.to_lowercase(), n.replace('o', "0")]) {
-            let probe = Proc::new(&w.net, &w.stats, 0, 1);
+            let probe = Proc::new(&w.net, 0, &w.stats, 0, 1);
             match Client::register_username(probe, &name, None, None, Push::none()) {
                 Err(Error::Refused(409)) => w.stats.count("reserved refused"),
                 other => w.stats.violation(format!("reserved {name}: {:?}", other.map(|c| c.user_id().to_owned()))),
@@ -1338,7 +1390,7 @@ fn main() {
     let restarter = {
         let w = w.clone();
         std::thread::spawn(move || {
-            let restarts = if w.args.url.is_some() { 0 } else { w.args.restarts };
+            let restarts = if w.args.urls.is_empty() { w.args.restarts } else { 0 };
             for k in 0..restarts {
                 let at = w.args.seconds * (k as u64 + 1) / (restarts as u64 + 1);
                 while t1.elapsed() < Duration::from_secs(at) {
@@ -1390,7 +1442,7 @@ fn main() {
     check_ledger(&w, &all);
 
     // Phase 4 (in-process): pruning after a year leaves account names alone.
-    if w.args.url.is_none() {
+    if w.args.urls.is_empty() {
         check_names_retained(&w, &all);
         audit(&w);
     } else {
@@ -1456,6 +1508,12 @@ fn check_ledger(w: &World, all: &[Vec<Acct>]) {
     let may_got = ledger.msgs.values().filter(|m| !m.must && m.got > 0).count();
     drop(ledger);
     println!("ledger: {must} must arrive ({lost} lost), {may} may be lost ({may_got} arrived anyway)");
+    if w.net.bases.len() > 1 {
+        println!(
+            "cross-hub: {} messages sent through a hub other than the recipient's home",
+            w.net.cross_hub.load(Relaxed)
+        );
+    }
     if lost > 0 {
         w.stats.violations.fetch_add(lost, Relaxed);
     }
@@ -1466,7 +1524,7 @@ fn check_names_retained(w: &World, all: &[Vec<Acct>]) {
     let Some(hub) = hub.as_ref() else { return };
     let year = 366 * 24 * 3600 * 1000;
     hub.hub.prune(yo_hub::now_ms() + year).unwrap();
-    let probe = Proc::new(&w.net, &w.stats, 0, w.args.seed ^ 0x365);
+    let probe = Proc::new(&w.net, 0, &w.stats, 0, w.args.seed ^ 0x365);
     let mut kept = 0;
     for a in all.iter().flatten().filter(|a| a.client.is_some()) {
         match definite(|| Client::username_free(probe.as_ref(), &a.name)) {
