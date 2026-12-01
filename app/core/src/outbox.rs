@@ -251,6 +251,12 @@ impl Client {
                         encrypted = true;
                         self.envelopes_unsaved.set(true);
                     }
+                    Err(Error::Protocol("no devices")) => {
+                        self.state.outbox.remove(i);
+                        self.drop_one("encrypt: protocol: no devices".into());
+                        self.envelopes_unsaved.set(true);
+                        continue;
+                    }
                     Err(error) => {
                         self.note(format!("encrypt: {error}"));
                         waiting.insert(user);

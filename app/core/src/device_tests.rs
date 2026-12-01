@@ -425,3 +425,49 @@ fn a_contacts_pinned_name_is_sent_to_without_asking_the_hub() {
     }
     assert!(matches!(a.send_target(&Handle::parse("Stranger").unwrap()), Err(Error::Network(_))), "looked up");
 }
+
+#[test]
+fn photo_can_be_reencrypted_for_a_replacement_device() {
+    let mut sender = phone(35, 1);
+    let mut old = phone(46, 1);
+    let mut replacement = phone(46, 2);
+    let user = old.user_id().to_owned();
+    let key = old.my_account_key();
+    sender.take_devices(&user, key, &[rostered(&old)], None).unwrap();
+    sender.take_bundles(&user, key, &[bundle(&mut old)]).unwrap();
+    let (photo, _) = media::seal(b"photo", 1, 1).unwrap();
+    let _ = sender.upload(&photo, 1).unwrap();
+    let plain = plaintext(None, Content::Photo(photo.clone()));
+    let _ = sender.encrypt_for(&user, &plain, false, &[]).unwrap();
+
+    // Recipient replaces its phone before the delivery is accepted (409 Devices).
+    sender.take_devices(&user, key, &[rostered(&replacement)], None).unwrap();
+    sender.take_bundles(&user, key, &[bundle(&mut replacement)]).unwrap();
+    let (payloads, made_for) = sender.encrypt_for(&user, &plain, false, &[]).unwrap();
+    assert_eq!(made_for, vec![replacement.state.device_key]);
+    replacement.take_devices(sender.user_id(), sender.my_account_key(), &[rostered(&sender)], None).unwrap();
+    let slot = replacement.state.device_number;
+    receive(&mut replacement, for_device(&payloads, slot)).unwrap();
+    assert!(replacement
+        .state
+        .events
+        .iter()
+        .any(|event| matches!(event, Event::Message { content: Content::Photo(media), .. } if media == &photo)));
+}
+
+#[test]
+fn outbox_drops_a_photo_with_no_remaining_sibling() {
+    let mut sender = phone(36, 1);
+    let mut peer = phone(48, 1);
+    let user = peer.user_id().to_owned();
+    sender.take_devices(&user, peer.my_account_key(), &[rostered(&peer)], None).unwrap();
+    sender.take_bundles(&user, peer.my_account_key(), &[bundle(&mut peer)]).unwrap();
+
+    let (photo, _) = media::seal(b"photo", 1, 1).unwrap();
+    let own = sender.user_id().to_owned();
+    sender.enqueue(&own, plaintext(None, Content::Photo(photo)));
+    sender.enqueue(&user, plaintext(None, Content::Yo));
+    assert_eq!(sender.deliveries().unwrap().items.len(), 1);
+    assert_eq!(sender.state.outbox.len(), 1);
+    assert_eq!(sender.state.outbox[0].user, user);
+}
