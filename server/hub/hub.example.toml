@@ -1,0 +1,25 @@
+# Place beside murmur.toml, hub.key, server.cert and zk.params.
+listen = "127.0.0.1:8080"
+
+[limits]
+accounts_per_ip_per_day = 10
+new_contacts_per_day = 20
+storage_per_user = 1073741824  # bytes
+
+[mail]
+enabled = true
+
+[push]
+enabled = false
+
+[attestation]
+enabled = false
+
+[support]
+enabled = false
+
+[diag]
+enabled = false
+
+[killswitch]
+enabled = false

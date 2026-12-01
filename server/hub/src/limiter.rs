@@ -120,30 +120,25 @@ pub struct Reserved(Vec<(u8, Vec<u8>)>);
 
 const SCOPES: [&str; 3] = ["pair", "new", "recipient"];
 
-/// Holds both the local reservation and the exact shared slots to refund.
-pub(crate) struct SharedReservation {
+/// Refund a refused delivery to its local request bucket.
+pub(crate) struct RequestReservation {
     hub: std::sync::Weak<crate::Hub>,
     local: Reserved,
     stored: bool,
-    keys: Vec<String>,
-    at: u64,
 }
 
-impl SharedReservation {
+impl RequestReservation {
     pub(crate) fn stored(mut self) {
         self.stored = true;
     }
 }
 
-impl Drop for SharedReservation {
+impl Drop for RequestReservation {
     fn drop(&mut self) {
         if self.stored {
             return;
         }
         if let Some(hub) = self.hub.upgrade() {
-            for key in &self.keys {
-                hub.db.shared_give_back(key, 1.0, self.at);
-            }
             hub.requests.give_back(Reserved(std::mem::take(&mut self.local.0)), hub.clock_ms());
         }
     }
@@ -154,26 +149,13 @@ impl crate::Hub {
         self: &Arc<Self>,
         sender: &[u8],
         recipient: &[u8],
-    ) -> crate::error::Res<SharedReservation> {
+    ) -> crate::error::Res<RequestReservation> {
         let at = self.clock_ms();
         let local = self
             .requests
             .reserve(sender, recipient, at)
             .map_err(|(scope, ms)| crate::error::limited(scope, Some(ms)))?;
-        let mut reservation =
-            SharedReservation { hub: Arc::downgrade(self), stored: false, local, keys: Vec::new(), at };
-        if self.db.agent.is_some() {
-            for (kind, bytes) in &reservation.local.0 {
-                let (size, every) = self.requests.shape(*kind).unwrap();
-                let key = format!("req{kind}:{}", yoip::b64(bytes));
-                if let Err(ms) = self.db.shared_take(&key, 1.0, size, 1.0 / every, at) {
-                    let scope = SCOPES[*kind as usize];
-                    return Err(crate::error::limited(scope, Some(ms)));
-                }
-                reservation.keys.push(key);
-            }
-        }
-        Ok(reservation)
+        Ok(RequestReservation { hub: Arc::downgrade(self), stored: false, local })
     }
 }
 
@@ -187,7 +169,7 @@ impl Requests {
         let hour = self.hour_ms as f64;
         let (size, every) = match kind {
             0 => (self.pair, hour),
-            1 => (self.recipients, hour),
+            1 => (self.recipients, 24.0 * hour / self.recipients.max(1) as f64),
             _ => (self.per_recipient, 24.0 * hour / self.per_recipient.max(1) as f64),
         };
         (size != u64::MAX).then_some((size as f64, every))
@@ -352,7 +334,7 @@ mod tests {
         // b was the first new recipient, c the second; d is past them until one refills.
         r.take(a, c, 0);
         assert_eq!(r.check(a, c, 0), Ok(()), "c is no new recipient any more");
-        assert_eq!(r.check(a, d, 0), Err(("new", 3_600_000)));
+        assert_eq!(r.check(a, d, 0), Err(("new", 43_200_000)));
         assert_eq!(r.check(b, d, 0), Ok(()), "another sender is not held");
         r.forget_full(100 * 3_600_000);
         assert!(r.buckets.lock().unwrap().is_empty(), "full again: forgotten");

@@ -21,17 +21,18 @@ use std::time::Duration;
 use yoip::{net::limits, sha256, UserId};
 
 pub(crate) fn routes(hub: &Arc<Hub>) -> Router<Arc<Hub>> {
-    let mut routes = Router::new();
-    if hub.db.agent.is_some() && hub.edge.is_none() {
-        routes = routes.route("/v1/admin/stats", get(get_stats));
+    let mut routes = Router::new().route("/v1/admin/users/{user}", delete(delete_user));
+    if hub.config.support_enabled {
+        routes = routes
+            .route("/v1/admin/messages", get(get_threads))
+            .route("/v1/admin/messages/{install}", get(get_thread).post(post_reply))
+            .route("/v1/admin/messages/{install}/handled", post(post_handled))
+            .route("/v1/admin/messages/done/{id}", post(post_message_done));
+    }
+    if hub.config.diag_enabled {
+        routes = routes.route("/v1/admin/diagnostics", get(get_diagnostics).put(put_diagnostics));
     }
     routes
-        .route("/v1/admin/users/{user}", delete(delete_user))
-        .route("/v1/admin/messages", get(get_threads))
-        .route("/v1/admin/messages/{install}", get(get_thread).post(post_reply))
-        .route("/v1/admin/messages/{install}/handled", post(post_handled))
-        .route("/v1/admin/messages/done/{id}", post(post_message_done))
-        .route("/v1/admin/diagnostics", get(get_diagnostics).put(put_diagnostics))
         .route("/v1/admin/reserved", get(get_reserved).post(post_reserved))
         .route("/v1/admin/reserved/{name}", delete(delete_reserved))
         .route_layer(axum::middleware::from_fn_with_state(hub.clone(), admin_only))
@@ -79,14 +80,9 @@ fn json_body(body: &[u8]) -> Res<Value> {
     serde_json::from_slice(body).map_err(|_| bad())
 }
 
-async fn get_stats(State(hub): Hubs) -> Res<Json<Value>> {
-    let hubs = hub.blocking(|h| h.db.hub_history(h.clock_ms())).await??;
-    Ok(Json(json!({ "hubs": hubs })))
-}
-
 async fn delete_user(State(hub): Hubs, Path(user): Path<String>) -> Res<StatusCode> {
     let user = user_id(&user)?;
-    let blobs = hub.db.admin_delete_user(&user, now_ms())?.ok_or_else(|| refuse(StatusCode::NOT_FOUND))?;
+    let blobs = hub.db.admin_delete_user(&user, now_ms()).await?.ok_or_else(|| refuse(StatusCode::NOT_FOUND))?;
     hub.count(crate::Event::AccountGone, 1);
     for blob in &blobs {
         hub.blobs.remove(blob);
@@ -245,8 +241,8 @@ async fn post_reserved(State(hub): Hubs, body: Bytes) -> Res<Json<Value>> {
         }
         list.push(db::Reserved { spelling: name.trim().into(), note });
     }
-    hub.db.add_reserved(&plain, now_ms())?;
-    hub.db.set_reserved_notes(&noted, now_ms())?;
+    hub.db.add_reserved(&plain, now_ms()).await?;
+    hub.db.set_reserved_notes(&noted, now_ms()).await?;
     get_reserved(State(hub)).await
 }
 
@@ -254,6 +250,6 @@ async fn post_reserved(State(hub): Hubs, body: Bytes) -> Res<Json<Value>> {
 const RESERVED_NOTE_MAX: usize = 200;
 
 async fn delete_reserved(State(hub): Hubs, Path(name): Path<String>) -> Res<StatusCode> {
-    hub.db.remove_reserved(&name)?;
+    hub.db.remove_reserved(&name).await?;
     Ok(StatusCode::NO_CONTENT)
 }

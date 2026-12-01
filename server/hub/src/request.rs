@@ -76,6 +76,11 @@ pub(crate) async fn too_old(State(hub): Hubs, request: Request, next: Next) -> R
 /// Before a body is read (spec 4.1): too large is `413` at once, beyond `Limits::reading_per_ip` or `READING_AT_ONCE` `503`,
 /// too slow `408`.
 pub(crate) async fn admit(State(hub): Hubs, request: Request, next: Next) -> Response {
+    // A hub leaving the mesh answers from a copy that no longer follows (a device replaced meanwhile, a name taken
+    // again): "later", the app goes to another hub.
+    if hub.db.murm.as_ref().is_some_and(|store| store.handle.leaving()) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let said = header(request.headers(), CONTENT_LENGTH).and_then(|v| v.parse::<usize>().ok());
     // A delivery carries an envelope per device (spec 3.2); its own envelopes are checked there.
     let path = request.uri().path();
@@ -122,8 +127,11 @@ pub(crate) async fn admit(State(hub): Hubs, request: Request, next: Next) -> Res
     handled.unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response())
 }
 
-/// A synchronous route, run off the async workers (`Hub::blocking`); its body was read whole by `admit`.
+/// Only standalone SQLite handlers run entirely on a blocking worker.
 pub(crate) async fn off_workers(State(hub): Hubs, request: Request, next: Next) -> Response {
+    if hub.db.murm.is_some() {
+        return next.run(request).await;
+    }
     let runtime = tokio::runtime::Handle::current();
     let handled = hub.blocking(move |_| runtime.block_on(next.run(request))).await;
     handled.unwrap_or_else(IntoResponse::into_response)
@@ -198,13 +206,34 @@ impl Hub {
         let (time, signature) = signature_of(headers, now).ok_or_else(|| out_of_window(headers, now))?;
         let Some(device) = self.db.device(&device_id)? else {
             // A replaced device learns that it was replaced.
-            return Err(if self.db.is_gone(&device_id)? { refuse(StatusCode::GONE) } else { unauthorized() });
+            return Err(if self.db.is_gone(&device_id)? {
+                refuse(StatusCode::GONE)
+            } else if self.db.murm.as_ref().map(|store| store.replication_lagging()).transpose()?.unwrap_or(false) {
+                refuse(StatusCode::SERVICE_UNAVAILABLE)
+            } else if let Some(store) = self.db.murm.as_ref().filter(|s| {
+                s.handle.leader() != Some(s.handle.id())
+                    && tokio::runtime::Handle::try_current()
+                        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+            }) {
+                // A follower that has not heard of the device yet (registered a moment ago through another hub, the
+                // follower behind after an election): the leader decides, "later" if it knows the device.
+                let known = tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(store.known_device_at_leader(&device_id))
+                })?;
+                if known {
+                    refuse(StatusCode::SERVICE_UNAVAILABLE)
+                } else {
+                    unauthorized()
+                }
+            } else {
+                unauthorized()
+            });
         };
         let path = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
         yoip::net::request::verify_hash(&device.auth_key, method.as_str(), path, time, body_hash, &signature)
             .map_err(|_| unauthorized())?;
         // A replay is refused before it is counted: whoever repeats a device's request must not spend its budget.
-        if !self.first_time(&device_id, &signature, time, now, crate::mail::peer_forwarded(self, headers)) {
+        if !self.first_time(&device_id, &signature, time, now) {
             return Err(unauthorized());
         }
         // Counted only once the signature holds: a stranger who knows a device id must not spend its requests.
@@ -224,23 +253,9 @@ impl Hub {
     }
 
     /// Each signature once (the replay cache, per signer: a device, a backup's id), while its time is in the window.
-    pub(crate) fn first_time(
-        &self,
-        signer: &[u8; 16],
-        signature: &[u8; 64],
-        time: u64,
-        now: u64,
-        forwarded: bool,
-    ) -> bool {
+    pub(crate) fn first_time(&self, signer: &[u8; 16], signature: &[u8; 64], time: u64, now: u64) -> bool {
         let expires = time + limits::MAX_SKEW_MS + 1;
         self.replay.first_time(*signer, *signature, now, expires)
-            && self.db.unseen(*signer, *signature, expires, now, forwarded)
-    }
-
-    // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-    pub(crate) fn replayed(&self, headers: &HeaderMap, now: u64) -> bool {
-        let device = header(headers, HEADER_DEVICE).and_then(b64_array);
-        device.zip(signature_of(headers, now)).is_some_and(|(id, (_, sig))| self.replay.seen(&id, &sig, now))
     }
 
     /// An answer that hands out keys, signed with the hub's key when the request asks with a nonce (spec 4.1).
@@ -272,12 +287,7 @@ impl Hub {
             return Ok(());
         }
         let key = format!("{kind}:{}", b64(id));
-        match self.limit(key.clone(), per, window)
-            && self
-                .db
-                .shared_take(&key, 1.0, per.into(), f64::from(per) / window.as_millis() as f64, crate::now_ms())
-                .is_ok()
-        {
+        match self.limit(key, per, window) {
             true => Ok(()),
             false => Err(refuse(StatusCode::TOO_MANY_REQUESTS)),
         }
@@ -301,6 +311,14 @@ impl Hub {
         match self.limit_ip("ohttp", peer, headers, self.config.limits.ohttp_per_ip_minute, MINUTE) {
             true => Ok(()),
             false => Err(error::limited("ip", None)),
+        }
+    }
+
+    pub(crate) fn limit_account_creation(&self, peer: SocketAddr, headers: &HeaderMap) -> Res<()> {
+        if self.limit_ip("account", peer, headers, self.config.limits.accounts_per_ip_per_day, DAY) {
+            Ok(())
+        } else {
+            Err(refuse(StatusCode::TOO_MANY_REQUESTS))
         }
     }
 

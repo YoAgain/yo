@@ -157,7 +157,7 @@ impl Hub {
     }
 
     /// Makes a group (`409` if its id is taken).
-    pub(crate) fn create_group(&self, id: &[u8; api::GROUP_ID_LEN], request: &NewGroup) -> Res<GroupAnswer> {
+    pub(crate) async fn create_group(&self, id: &[u8; api::GROUP_ID_LEN], request: &NewGroup) -> Res<GroupAnswer> {
         let params: GroupPublicParams = zkgroup::deserialize(request.public_params.as_slice()).map_err(|_| bad())?;
         if params.get_group_identifier() != *id || request.title.as_slice().len() > MAX_TITLE {
             return Err(bad());
@@ -172,7 +172,7 @@ impl Hub {
             return Err(bad());
         }
         let state = GroupState { revision: 1, title: request.title.clone(), members };
-        if !self.db.create_group(id, request.public_params.as_slice(), &encode(&state), now_ms())? {
+        if !self.db.create_group(id, request.public_params.as_slice(), &encode(&state), now_ms()).await? {
             return Err(refuse(StatusCode::CONFLICT));
         }
         self.count(crate::Event::GroupCreate, 1);
@@ -180,7 +180,11 @@ impl Hub {
     }
 
     /// The group, or changed one revision on (`409` with the group as it is); the last member out ends it.
-    pub(crate) fn group_request(&self, id: &[u8; api::GROUP_ID_LEN], request: &api::GroupRequest) -> Res<GroupAnswer> {
+    pub(crate) async fn group_request(
+        &self,
+        id: &[u8; api::GROUP_ID_LEN],
+        request: &api::GroupRequest,
+    ) -> Res<GroupAnswer> {
         // No change needs more (every member out and others in, a title, a key): refused before any proof is checked.
         if request.actions.len() > 2 * MAX_GROUP + 2 {
             return Err(bad());
@@ -206,8 +210,8 @@ impl Hub {
         }
         state.revision = request.revision;
         let stored = match state.members.is_empty() {
-            true => self.db.end_group(id, before, now_ms())?,
-            false => self.db.update_group(id, before, &encode(&state), now_ms())?,
+            true => self.db.end_group(id, before, now_ms()).await?,
+            false => self.db.update_group(id, before, &encode(&state), now_ms()).await?,
         };
         if !stored {
             // Another change came in between: as if it had come first.
@@ -314,12 +318,12 @@ pub(crate) async fn post_group_credential(State(hub): Hubs, ask: GroupAsk) -> Re
 /// `PUT /v1/groups/{id}`: a new group, while the database's disk has room.
 pub(crate) async fn put_group(State(hub): Hubs, Path(id): Path<String>, ask: GroupAsk) -> Res<Vec<u8>> {
     hub.db_room()?;
-    Ok(encode(&hub.create_group(&path_id(&id)?, &decode(&ask.body)?)?))
+    Ok(encode(&hub.create_group(&path_id(&id)?, &decode(&ask.body)?).await?))
 }
 
 /// `POST /v1/groups/{id}`: a member's request (`GroupRequest`).
 pub(crate) async fn post_group(State(hub): Hubs, Path(id): Path<String>, ask: GroupAsk) -> Res<Vec<u8>> {
-    Ok(encode(&hub.group_request(&path_id(&id)?, &decode(&ask.body)?)?))
+    Ok(encode(&hub.group_request(&path_id(&id)?, &decode(&ask.body)?).await?))
 }
 
 fn duplicates(members: &[GroupMember]) -> bool {
@@ -330,6 +334,7 @@ fn duplicates(members: &[GroupMember]) -> bool {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::TestWait;
     use std::sync::Arc;
     use zkgroup::auth::AuthCredentialWithPni;
     use zkgroup::groups::{GroupMasterKey, GroupSecretParams};
@@ -390,11 +395,11 @@ mod tests {
             title: secret.encrypt_blob_with_padding(random(), b"T", 31).into(),
             members: vec![keyed(&hub, &ann, [9; 32], &secret), invited(&ben, &secret)],
         };
-        let made = hub.create_group(&id, &new).unwrap();
+        let made = hub.create_group(&id, &new).wait().unwrap();
         assert_eq!(made.state.revision, 1);
         assert!(!made.state.members[0].profile_key.as_slice().is_empty(), "with its key");
         assert!(made.state.members[1].profile_key.as_slice().is_empty(), "invited");
-        assert_eq!(hub.create_group(&id, &new).unwrap_err().0, StatusCode::CONFLICT, "taken");
+        assert_eq!(hub.create_group(&id, &new).wait().unwrap_err().0, StatusCode::CONFLICT, "taken");
         // Counted once, with nothing of which group; the group knows when it was made.
         hub.flush_events(120_000).unwrap();
         let counted: Vec<(String, i64, i64)> = hub
@@ -411,7 +416,7 @@ mod tests {
         assert!(made_at.is_some_and(|at| at > 0));
         // A stranger's presentation is no member's.
         let fetch = |who: &UserId| api::GroupRequest { auth: auth(&hub, who, &secret), revision: 0, actions: vec![] };
-        assert_eq!(hub.group_request(&id, &fetch(&cleo)).unwrap_err().0, StatusCode::FORBIDDEN);
+        assert_eq!(hub.group_request(&id, &fetch(&cleo)).wait().unwrap_err().0, StatusCode::FORBIDDEN);
         // Endorsements for Ann alone, who has her key in: Ben is only invited (spec 3.4), and none is for him.
         let response: GroupSendEndorsementsResponse = zkgroup::deserialize(made.endorsements.as_slice()).unwrap();
         let both = [aci(&ann).into(), aci(&ben).into()];
@@ -424,7 +429,7 @@ mod tests {
             .unwrap();
         assert_eq!(received.len(), 1);
         // Invited, Ben gets the group (to say yes or no) and no endorsement.
-        let invited_answer = hub.group_request(&id, &fetch(&ben)).unwrap();
+        let invited_answer = hub.group_request(&id, &fetch(&ben)).wait().unwrap();
         assert!(invited_answer.endorsements.as_slice().is_empty(), "nothing for one not keyed");
         // His yes (his key into his entry): from then on both are endorsed, and a token for Ben holds for Ben only.
         let yes = api::GroupRequest {
@@ -435,7 +440,7 @@ mod tests {
                 data: keyed(&hub, &ben, [8; 32], &secret).presentation,
             }],
         };
-        let joined = hub.group_request(&id, &yes).unwrap();
+        let joined = hub.group_request(&id, &yes).wait().unwrap();
         let response: GroupSendEndorsementsResponse = zkgroup::deserialize(joined.endorsements.as_slice()).unwrap();
         let expiration = response.expiration();
         let received =
@@ -450,13 +455,13 @@ mod tests {
             revision: 3,
             actions: vec![GroupAction { kind: api::ACTION_ADD, data: yoip::encode(&invited(who, &secret)).into() }],
         };
-        assert_eq!(hub.group_request(&id, &add(&cleo)).unwrap().state.members.len(), 3);
+        assert_eq!(hub.group_request(&id, &add(&cleo)).wait().unwrap().state.members.len(), 3);
         // More actions than any change needs: refused before a proof is checked (each costs the hub milliseconds).
         let mut many = add(&[5; 16]);
         many.revision = 4;
         many.actions = vec![many.actions[0].clone(); 2 * MAX_GROUP + 3];
-        assert_eq!(hub.group_request(&id, &many).unwrap_err().0, StatusCode::BAD_REQUEST);
-        let refused = hub.group_request(&id, &add(&[4; 16])).unwrap_err();
+        assert_eq!(hub.group_request(&id, &many).wait().unwrap_err().0, StatusCode::BAD_REQUEST);
+        let refused = hub.group_request(&id, &add(&[4; 16])).wait().unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
         assert_eq!(yoip::decode::<GroupAnswer>(&refused.1).unwrap().state.revision, 3);
         // Ben leaves: answered without endorsements; the others go too, and the group ends.
@@ -467,11 +472,11 @@ mod tests {
                 revision,
                 actions: vec![GroupAction { kind: api::ACTION_REMOVE, data: zkgroup::serialize(&me).into() }],
             };
-            assert!(hub.group_request(&id, &leave).unwrap().endorsements.as_slice().is_empty());
+            assert!(hub.group_request(&id, &leave).wait().unwrap().endorsements.as_slice().is_empty());
         }
-        assert_eq!(hub.group_request(&id, &fetch(&ann)).unwrap_err().0, StatusCode::NOT_FOUND, "ended");
+        assert_eq!(hub.group_request(&id, &fetch(&ann)).wait().unwrap_err().0, StatusCode::NOT_FOUND, "ended");
         // Audit I5: an ended group's id is gone for good; whoever has its old key makes it no more.
-        assert_eq!(hub.create_group(&id, &new).unwrap_err().0, StatusCode::CONFLICT, "its id gone");
+        assert_eq!(hub.create_group(&id, &new).wait().unwrap_err().0, StatusCode::CONFLICT, "its id gone");
         let other = GroupSecretParams::derive_from_master_key(GroupMasterKey::new([0x44; 32]));
         let again = NewGroup {
             public_params: zkgroup::serialize(&other.get_public_params()).into(),
@@ -479,7 +484,7 @@ mod tests {
             title: other.encrypt_blob_with_padding(random(), b"T", 31).into(),
             members: vec![keyed(&hub, &ann, [9; 32], &other)],
         };
-        assert!(hub.create_group(&other.get_group_identifier(), &again).is_ok(), "another id: made");
+        assert!(hub.create_group(&other.get_group_identifier(), &again).wait().is_ok(), "another id: made");
     }
 
     /// Audit G1: a stranger names any user as an invited member (no profile key, no consent): the hub endorses no one
@@ -496,7 +501,7 @@ mod tests {
             title: secret.encrypt_blob_with_padding(random(), b"X", 31).into(),
             members: vec![keyed(&hub, &mallory, [9; 32], &secret), invited(&victim, &secret)],
         };
-        let made = hub.create_group(&id, &new).unwrap();
+        let made = hub.create_group(&id, &new).wait().unwrap();
         let response: GroupSendEndorsementsResponse = zkgroup::deserialize(made.endorsements.as_slice()).unwrap();
         let with_victim = [aci(&mallory).into(), aci(&victim).into()];
         let now = hub.zk_now();
@@ -521,7 +526,7 @@ mod tests {
                 data: yoip::encode(&invited(&[0x57; 16], &secret)).into(),
             }],
         };
-        let changed = hub.group_request(&id, &more).unwrap();
+        let changed = hub.group_request(&id, &more).wait().unwrap();
         let response: GroupSendEndorsementsResponse = zkgroup::deserialize(changed.endorsements.as_slice()).unwrap();
         assert!(response
             .receive_with_service_ids_single_threaded([aci(&mallory).into()], now, &secret, test_public())
@@ -543,14 +548,14 @@ mod tests {
             title: secret.encrypt_blob_with_padding(random(), b"T", 31).into(),
             members: vec![keyed(&hub, &ann, [9; 32], &secret), invited(&ben, &secret)],
         };
-        hub.create_group(&id, &new).unwrap();
+        hub.create_group(&id, &new).wait().unwrap();
         let foreign = invited(&ben, &other).user;
         let add = api::GroupRequest {
             auth: auth(&hub, &ann, &secret),
             revision: 2,
             actions: vec![GroupAction { kind: api::ACTION_ADD, data: yoip::encode(&invited(&ben, &other)).into() }],
         };
-        let answer = hub.group_request(&id, &add).expect("the hub keeps it");
+        let answer = hub.group_request(&id, &add).wait().expect("the hub keeps it");
         let unreadable: UuidCiphertext = zkgroup::deserialize(answer.state.members[2].user.as_slice()).unwrap();
         assert!(secret.decrypt_service_id(unreadable).is_err(), "no member's client can open it");
         let remove = api::GroupRequest {
@@ -558,7 +563,7 @@ mod tests {
             revision: 3,
             actions: vec![GroupAction { kind: api::ACTION_REMOVE, data: foreign }],
         };
-        assert_eq!(hub.group_request(&id, &remove).unwrap().state.members.len(), 2, "gone again");
+        assert_eq!(hub.group_request(&id, &remove).wait().unwrap().state.members.len(), 2, "gone again");
     }
 
     #[test]
@@ -604,7 +609,7 @@ mod tests {
             version: None,
         };
         let prekeys = api::Prekeys { signed: None, last_resort: None, one_time: Vec::new(), kyber: Vec::new() };
-        hub.db.register(b"ANN", "ANN", &ann, &[1; 32], &device, &prekeys, 10, None, 0).unwrap();
+        hub.db.register(b"ANN", "ANN", &ann, &[1; 32], &device, &prekeys, 10, None, 0).wait().unwrap();
         let send = |method: &str, path: String, body: Vec<u8>, ip: [u8; 4], signed: bool| {
             let mut request = Request::builder().method(method).uri(&path);
             if signed {

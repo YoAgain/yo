@@ -11,24 +11,21 @@ pub mod blobs;
 pub mod certificate;
 mod colo;
 pub mod config;
-mod corrosion;
 pub mod db;
-mod edge;
+mod diag;
 pub mod error;
 pub mod groups;
-mod help;
-pub mod limiter;
-mod shared;
-mod upkeep;
-// TRANSITION(#15): remove with the delivery checker.
-mod lifecycle;
-// TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
 pub mod killswitch;
+pub mod limiter;
 mod link;
 mod mail;
+pub mod migration;
+mod murmur;
 pub mod ohttp;
+pub mod ops;
 pub mod push;
 mod request;
+mod support;
 
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, State};
 use axum::http::header::CONTENT_TYPE;
@@ -207,8 +204,6 @@ impl Event {
 }
 
 pub struct Hub {
-    peers: Option<yo_mesh::Client>,
-    edge: Option<edge::Edge>,
     config: Config,
     /// Oblivious HTTP (spec 4.1), with its keys configured.
     ohttp: Option<ohttp::Gateway>,
@@ -220,7 +215,7 @@ pub struct Hub {
     /// The zkgroup keys of its groups (spec 3.4).
     zk: groups::Zk,
     /// To the writer, which stores deliveries in group commits (`mail::writer`).
-    deliveries: std::sync::mpsc::SyncSender<Delivery>,
+    deliveries: Vec<std::sync::mpsc::SyncSender<Delivery>>,
     /// The bytes of the deliveries waiting for the writer (`mail::QUEUED_BYTES` at most).
     pub(crate) queued_bytes: Arc<std::sync::atomic::AtomicUsize>,
     /// Events since the last flush, a count per kind only (1): flushed to the minute buffer and hourly summaries.
@@ -275,29 +270,16 @@ pub fn now_ms() -> u64 {
 
 impl Hub {
     pub fn new(config: Config, push_transport: Arc<dyn push::Transport>) -> Result<Arc<Self>, String> {
-        let peers = config
-            .corrosion
-            .as_ref()
-            .filter(|c| c.peer_token.as_deref().is_some_and(|t| !t.is_empty()))
-            .and_then(|c| c.mesh_peers.as_ref().map(|path| (path, c.mesh_host.clone())))
-            .map(|(path, host)| yo_mesh::Client::load(path).map(|c| c.with_host(host)))
-            .transpose()
-            .map_err(|e| format!("mesh peers: {e}"))?
-            .filter(|c| c.peers().next().is_some());
-        let edge = config
-            .corrosion
-            .as_ref()
-            .and_then(|c| {
-                c.upstream
-                    .as_deref()
-                    .map(|origin| edge::Edge::new(origin, c.peer_token.as_deref(), c.mesh_host.as_deref()))
-            })
-            .transpose()?;
         let mut db = Db::configured(&config).map_err(|e| format!("database: {e}"))?;
         db.add_devices = config.add_devices;
         let db = Arc::new(db);
         if !config.reserved.is_empty() {
-            db.add_reserved(&config.reserved, now_ms()).map_err(|e| format!("database: {e}"))?;
+            let reserve = db.add_reserved(&config.reserved, now_ms());
+            match &db.murm {
+                Some(store) => store.wait(reserve),
+                None => futures_executor::block_on(reserve),
+            }
+            .map_err(|e| format!("database: {e}"))?;
         }
         let pusher = push::Pusher::new(push_transport, config.apns.as_ref(), config.fcm.as_ref())?;
         let blobs = blobs::Blobs::open(&config.blobs).map_err(|e| format!("{}: {e}", config.blobs.dir.display()))?;
@@ -308,7 +290,10 @@ impl Hub {
         let signer = certificate::Signer::from_bytes(&config.server_certificate)
             .map_err(|e| format!("server certificate: {e}"))?;
         let zk = groups::Zk::from_bytes(&config.zk_params).map_err(|e| format!("zk params: {e}"))?;
-        let (deliveries, queue) = std::sync::mpsc::sync_channel(mail::QUEUED);
+        // Each Murmur recipient stays on one FIFO writer, including its pending-limit checks.
+        let writers = if db.murm.is_some() { 4 } else { 1 };
+        let (deliveries, queues): (Vec<_>, Vec<_>) =
+            (0..writers).map(|_| std::sync::mpsc::sync_channel(mail::QUEUED / writers)).unzip();
         let limits = &config.limits;
         let requests = Requests::new(
             limits.requests_per_pair,
@@ -318,8 +303,6 @@ impl Hub {
         );
         let gateway = ohttp::Gateway::new(&config.ohttp_keys)?;
         let hub = Arc::new(Hub {
-            edge,
-            peers,
             ohttp: gateway,
             db,
             blobs: Arc::new(blobs),
@@ -349,20 +332,65 @@ impl Hub {
             shifted_ms: AtomicI64::new(0),
             config,
         });
+        if let Some(store) = &hub.db.murm {
+            store.watch_blob_acks().map_err(|e| format!("blob acknowledgements: {e}"))?;
+            let mut messages = store.handle.subscribe("message");
+            let weak = Arc::downgrade(&hub);
+            store.spawn(async move {
+                loop {
+                    let event = messages.recv().await;
+                    let Some(hub) = weak.upgrade() else { break };
+                    let waiting = hub.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                    match event {
+                        Ok(event) if event.kind == ::murmur::RowEventKind::Inserted => {
+                            for (name, value) in event.columns {
+                                if let ("device", ::murmur::Value::Text(d)) = (name.as_str(), value) {
+                                    if let Some(notify) = blobs::unhex(&d).and_then(|id| waiting.get(&id)) {
+                                        notify.notify_waiters();
+                                    }
+                                }
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            for notify in waiting.values() {
+                                notify.notify_waiters();
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        _ => {}
+                    }
+                }
+            });
+        }
         // The writer ends with the hub: when the last sender of its queue goes.
-        let (db, most, woken) = (hub.db.clone(), hub.config.limits.max_pending_per_device, Arc::downgrade(&hub));
-        let queued = hub.queued_bytes.clone();
-        std::thread::Builder::new()
-            .name("yo-hub-writer".into())
-            .spawn(move || mail::writer(db, queue, most, woken, queued))
-            .map_err(|e| format!("writer: {e}"))?;
+        for queue in queues.into_iter().filter(|_| hub.config.mail_enabled) {
+            let (db, most, woken) = (hub.db.clone(), hub.config.limits.max_pending_per_device, Arc::downgrade(&hub));
+            let queued = hub.queued_bytes.clone();
+            std::thread::Builder::new()
+                .name("yo-hub-writer".into())
+                .spawn(move || mail::writer(db, queue, most, woken, queued))
+                .map_err(|e| format!("writer: {e}"))?;
+        }
         Ok(hub)
     }
 
-    /// Every route (spec 4.1). Those that only work the database run off the async workers (`off_workers`); those
-    /// that wait (a long poll, the writer, a blob's bytes) run their database work through `Hub::blocking`.
+    /// Every route (spec 4.1). Standalone database routes use blocking workers. Cluster routes await mesh I/O.
     pub fn router(self: &Arc<Self>) -> Router {
-        let synchronous = Router::new()
+        let mut optional = Router::new();
+        if self.config.support_enabled {
+            optional = optional
+                .route(api::HELP_MESSAGES, get(support::get_messages).post(support::post_message))
+                .route(api::HELP_READ, post(support::post_read))
+                .route(api::HELP_REPORT, post(support::post_report));
+        }
+        if self.config.diag_enabled {
+            optional =
+                optional.route(api::HELP_CRASH, post(diag::post_crash)).route(api::HELP_ERROR, post(diag::post_error));
+        }
+        if self.config.mail_enabled {
+            optional = optional.route(api::INBOX_ACK, post(mail::post_ack));
+        }
+        let synchronous = optional
             .route(api::REGISTER, post(account::post_register))
             .route("/v1/username/{name}", get(account::get_username))
             .route(api::PREKEYS, put(account::put_prekeys))
@@ -379,15 +407,9 @@ impl Hub {
             .route(api::STORAGE, get(account::get_storage).put(account::put_storage))
             .route(api::BACKUP, put(account::put_backup))
             .route("/v1/backup/{id}", get(account::get_backup))
-            .route(api::INBOX_ACK, post(mail::post_ack))
             .route(api::GROUP_AUTH, get(groups::get_group_auth))
             .route(api::GROUP_CREDENTIAL, post(groups::post_group_credential))
             .route("/v1/groups/{id}", put(groups::put_group).post(groups::post_group))
-            .route(api::HELP_MESSAGES, get(help::get_messages).post(help::post_message))
-            .route(api::HELP_READ, post(help::post_read))
-            .route(api::HELP_REPORT, post(help::post_report))
-            .route(api::HELP_CRASH, post(help::post_crash))
-            .route(api::HELP_ERROR, post(help::post_error))
             .route(hubsig::KEY_PATH, get(hub_key))
             .route(api::TRUST_ROOT_PATH, get(trust_root))
             .route(api::ZK_PARAMS_PATH, get(zk_params))
@@ -401,13 +423,14 @@ impl Hub {
             .layer(DefaultBodyLimit::max(limits::MAX_DELIVERY_BODY));
         let mut router = Router::new()
             .route("/", get(|| async { axum::response::Html(include_str!("index.html")) }))
-            .route(api::INBOX, get(mail::get_inbox))
             .route(api::LINK, post(link::post_link))
             .route("/v1/link/{id}", get(link::get_link).put(link::put_link))
             .route("/v1/blobs/{id}", put(blobs::put_blob).get(blobs::get_blob).delete(blobs::delete_blob))
-            .merge(delivering)
             .merge(synchronous)
             .merge(admin::live_route(self));
+        if self.config.mail_enabled {
+            router = router.merge(delivering).route(api::INBOX, get(mail::get_inbox));
+        }
         if !self.config.apple_app_ids.is_empty() {
             // Which apps may make passkeys for this domain (spec 2.4).
             let file = serde_json::json!({ "webcredentials": { "apps": self.config.apple_app_ids } }).to_string();
@@ -450,23 +473,10 @@ impl Hub {
                 &format!("{}/{{ticket}}", api::TICKETS),
                 put(transfer.clone()).get(transfer).layer(DefaultBodyLimit::disable()),
             );
-        if self.config.corrosion.is_some() {
-            // TRANSITION(#15): remove with the delivery checker.
-            router = router.route("/v1/peer/check", post(lifecycle::check).with_state(self.clone()));
-            // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-            if self.edge.is_none() {
-                router = router.route(
-                    "/v1/peer/upkeep",
-                    post(upkeep::receive).layer(DefaultBodyLimit::max(upkeep::BODY_LIMIT)).with_state(self.clone()),
-                );
-            }
-            router = router.route("/v1/peer/inbox/{device}", get(mail::peer_inbox).with_state(self.clone()));
+        if self.config.killswitch_enabled {
+            router = router.layer(axum::middleware::from_fn(killswitch::admit));
         }
-        if self.edge.is_some() {
-            Router::new().fallback_service(router).layer(from_fn_with_state(self.clone(), edge::route))
-        } else {
-            router
-        }
+        router
     }
 
     /// Serves until `shutdown` resolves; cleans up meanwhile.
@@ -475,36 +485,7 @@ impl Hub {
         listener: tokio::net::TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
-        let publisher = self.db.agent.as_ref().map(|_| tokio::spawn(shared::run(self.clone())));
-        // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-        let upkeep = self.edge.as_ref().map(|_| tokio::spawn(upkeep::run(self.clone())));
         let pruner = tokio::spawn(self.clone().every_minute());
-        let updates =
-            self.config.corrosion.as_ref().map(|cfg| tokio::spawn(corrosion::watch(self.clone(), cfg.api.clone())));
-        // TRANSITION(#15): remove with the delivery checker.
-        let checks = self.config.corrosion.as_ref().map(|_| tokio::spawn(lifecycle::run(self.clone())));
-        // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-        let switch = self.edge.as_ref().map(|_| tokio::spawn(killswitch::run(self.clone())));
-        // TRANSITION(#15): remove once account reads are authoritative on every hub.
-        let mirror = self.config.corrosion.as_ref().filter(|c| c.upstream.is_none()).map(|_| {
-            let db = self.db.clone();
-            tokio::spawn(async move {
-                // Logged once per outage: Corrosion away, every round fails alike.
-                let mut failing = false;
-                loop {
-                    let db = db.clone();
-                    match tokio::task::spawn_blocking(move || db.mirror()).await {
-                        Ok(Ok(())) => failing = false,
-                        result if !failing => {
-                            eprintln!("yo-hub: mirror: {result:?}");
-                            failing = true;
-                        }
-                        _ => {}
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-            })
-        });
         let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
         let hub = self.clone();
         let shutdown = async move {
@@ -524,9 +505,6 @@ impl Hub {
                 Ok(())
             }
         };
-        for task in [updates, mirror, checks, switch, publisher, upkeep].into_iter().flatten() {
-            task.abort();
-        }
         pruner.abort();
         served
     }
@@ -542,13 +520,6 @@ impl Hub {
             if let Some(gateway) = &self.ohttp {
                 gateway.forget_expired(self.clock_ms());
             }
-            if let Some(agent) = &self.db.agent {
-                agent.touches.lock().unwrap().clear();
-                if let Ok(Err(error)) = self.blocking(|h| h.db.agent.as_ref().unwrap().prune_shared(now_ms())).await {
-                    eprintln!("yo-hub: prune shared admission: {error}");
-                }
-                agent.recent_acks.lock().unwrap().expire();
-            }
             self.forget_pushes(std::time::Instant::now());
             // The minute's events, a count per kind (nothing of who or what): the operator's page.
             if let Ok(Err(error)) = self.blocking(|hub| hub.flush_events(now_ms())).await {
@@ -556,7 +527,7 @@ impl Hub {
             }
             // The levels, once an hour at its first minute: counts only, the operator's page.
             let hour = now_ms() / 3_600_000;
-            if self.edge.is_none() && sampled != Some(hour) {
+            if sampled != Some(hour) {
                 match self.blocking(|hub| hub.db.sample_levels(now_ms(), false)).await {
                     Ok(Ok(())) => sampled = Some(hour),
                     Ok(Err(error)) => eprintln!("yo-hub: levels: {error}"),
@@ -636,9 +607,6 @@ impl Hub {
             .map(|(kind, n)| (kind, n.swap(0, Ordering::Relaxed)))
             .filter(|(_, n)| *n > 0)
             .collect();
-        if self.edge.is_some() {
-            return self.db.flush_hub_counts(now, &counts);
-        }
         // Deliveries per hour count every Yo, a bot's too.
         let delivered: u64 = counts
             .iter()
@@ -649,10 +617,6 @@ impl Hub {
             self.db.count_deliveries(now, delivered)?;
         }
         self.db.count_events(now, &counts)?;
-        if let Some(agent) = &self.db.agent {
-            self.db.flush_hub_counts(now, &[])?;
-            self.db.fold(&agent.config.hub, now)?;
-        }
         Ok(())
     }
 
@@ -660,9 +624,6 @@ impl Hub {
     pub fn prune(&self, now: u64) -> rusqlite::Result<()> {
         let limits = &self.config.limits;
         self.db.prune(now, limits.envelope_ttl_days * DAY_MS)?;
-        if self.edge.is_some() {
-            return Ok(());
-        }
         for blob in self.db.prune_blobs(now, limits.blob_ttl_days * DAY_MS)? {
             self.blobs.remove(&blob);
         }
@@ -677,11 +638,18 @@ impl Hub {
     /// What should never be (`Db::audit`), and blobs whose file is missing: for tests and the operator; reads only.
     pub fn audit(&self) -> rusqlite::Result<Vec<(&'static str, i64)>> {
         let mut failed = self.db.audit()?;
-        let missing = self.db.blob_ids()?.into_iter().filter(|blob| !self.blobs.has(blob)).count() as i64;
-        if missing > 0 {
-            failed.push(("blobs without their file", missing));
+        if self.db.murm.is_none() {
+            let missing = self.db.blob_ids()?.into_iter().filter(|blob| !self.blobs.has(blob)).count() as i64;
+            if missing > 0 {
+                failed.push(("blobs without their file", missing));
+            }
         }
         Ok(failed)
+    }
+
+    /// Murmur node handle when running in Murmur storage mode (for status, invites and tests).
+    pub fn murmur(&self) -> Option<&::murmur::Node> {
+        self.db.murm.as_ref().map(|s| &s.handle)
     }
 
     /// Devices with a long poll waiting, and with inbox requests under way: for tests and the operator.
@@ -745,8 +713,42 @@ async fn zk_params(State(hub): Hubs) -> Vec<u8> {
 }
 
 #[cfg(test)]
+trait TestWait: std::future::Future + Sized {
+    fn wait(self) -> Self::Output {
+        futures_executor::block_on(self)
+    }
+}
+#[cfg(test)]
+impl<F: std::future::Future> TestWait for F {}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TestWait;
+
+    #[tokio::test]
+    async fn core_routes_work_with_all_modules_disabled() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+        let config = Config {
+            mail_enabled: false,
+            push_enabled: false,
+            attest: false,
+            support_enabled: false,
+            diag_enabled: false,
+            killswitch_enabled: false,
+            ..Config::for_tests()
+        };
+        let hub = Hub::new(config, Arc::new(push::Recorder::default())).unwrap();
+        for (path, status) in [
+            (hubsig::KEY_PATH, StatusCode::OK),
+            (api::INBOX, StatusCode::NOT_FOUND),
+            (api::HELP_MESSAGES, StatusCode::NOT_FOUND),
+        ] {
+            let response = hub.router().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), status, "{path}");
+        }
+    }
 
     #[tokio::test]
     async fn asset_links_are_served_only_when_configured() {
@@ -798,7 +800,10 @@ mod tests {
         };
         let prekeys = api::Prekeys { signed: None, last_resort: None, one_time: Vec::new(), kyber: Vec::new() };
         assert!(matches!(
-            hub.db.register(b"deletable", "Deletable", &user, &[7; 32], &device, &prekeys, 100, None, 1).unwrap(),
+            hub.db
+                .register(b"deletable", "Deletable", &user, &[7; 32], &device, &prekeys, 100, None, 1)
+                .wait()
+                .unwrap(),
             Write::Done(_)
         ));
         let path = format!("/v1/admin/users/{}", "07".repeat(16));
@@ -825,7 +830,7 @@ mod tests {
             .query_row("SELECT sum(n) FROM stat_minute WHERE kind = 'account-gone'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(gone, 1, "counted once, not for the refused ones");
-        assert!(matches!(hub.db.delete_account(&device.device_id, 2).unwrap(), Write::Refused(_)));
+        assert!(matches!(hub.db.delete_account(&device.device_id, 2).wait().unwrap(), Write::Refused(_)));
         let mut config = Config::for_tests();
         config.admin_token = None;
         let disabled = Hub::new(config, Arc::new(push::Recorder::default())).unwrap();
@@ -1261,7 +1266,7 @@ mod tests {
             version: None,
         };
         let prekeys = api::Prekeys { signed: None, last_resort: None, one_time: Vec::new(), kyber: Vec::new() };
-        hub.db.register(b"LEO", "LEO", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).unwrap();
+        hub.db.register(b"LEO", "LEO", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).wait().unwrap();
         let (quota, blob) = (config.limits.blob_quota(), ([7; 16], 5));
         assert_eq!(hub.db.put_blob(&[1; 16], &blob.0, 16, 1, blob.1, &quota).unwrap(), db::BlobPut::Stored);
         let (file, incoming) = hub.blobs.incoming().unwrap();
@@ -1271,7 +1276,7 @@ mod tests {
         assert!(hub.db.take_blob_get(&blob.0, 5, u64::MAX).unwrap().is_none(), "not handed out before it is ready");
         drop(hub);
         let hub = Hub::new(config.clone(), Arc::new(push::Recorder::default())).unwrap();
-        assert!(!hub.db.blob_exists(&blob.0).unwrap() && !hub.blobs.has(&blob));
+        assert!(!hub.db.blob_exists(&blob.0).wait().unwrap() && !hub.blobs.has(&blob));
         assert_eq!(hub.audit().unwrap(), []);
         assert_eq!(hub.db.put_blob(&[1; 16], &blob.0, 16, 1, 6, &quota).unwrap(), db::BlobPut::Stored);
         drop(hub);
@@ -1302,7 +1307,7 @@ mod tests {
             version: None,
         };
         let prekeys = api::Prekeys { signed: None, last_resort: None, one_time: Vec::new(), kyber: Vec::new() };
-        hub.db.register(b"LEO", "LEO", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).unwrap();
+        hub.db.register(b"LEO", "LEO", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).wait().unwrap();
         let waiter = hub.waiter([1; 16]);
         let notified = waiter.notify.notified();
         tokio::pin!(notified);
@@ -1314,7 +1319,7 @@ mod tests {
         let envelope = Bytes::from(sealed);
         let devices_hash = yoip::net::devices::hash(&[1; 32], &[[1; 32]]);
         let runtime = tokio::runtime::Handle::current();
-        hub.deliveries
+        hub.delivery_queue(&[1; 16])
             .send(Delivery {
                 user: [1; 16],
                 devices_hash,
@@ -1330,7 +1335,7 @@ mod tests {
             })
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), notified).await.expect("its long poll answers");
-        assert_eq!(hub.db.fetch(&[1; 16], 10).unwrap().len(), 1);
+        assert_eq!(hub.db.fetch(&[1; 16], 10).wait().unwrap().len(), 1);
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while recorder.sent.lock().unwrap().is_empty() {
             assert!(std::time::Instant::now() < until, "pushed");
@@ -1343,7 +1348,7 @@ mod tests {
         let mut sealed = vec![1; 1024];
         sealed[0] = yoip::protocol::envelope::SEALED;
         let (envelope, runtime) = (Bytes::from(sealed), tokio::runtime::Handle::current());
-        hub.deliveries
+        hub.delivery_queue(&[1; 16])
             .send(Delivery {
                 user: [1; 16],
                 devices_hash,
@@ -1420,7 +1425,7 @@ mod tests {
             version: None,
         };
         let prekeys = api::Prekeys { signed: None, last_resort: None, one_time: Vec::new(), kyber: Vec::new() };
-        hub.db.register(b"LEO", "LEO", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).unwrap();
+        hub.db.register(b"LEO", "LEO", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).wait().unwrap();
         yoip::net::devices::hash(&[1; 32], &[[1; 32]])
     }
 
@@ -1523,7 +1528,7 @@ mod tests {
             copies: db::Copies::Legacy(&[7; 40]),
         };
         for waiting in 1..=3u32 {
-            let out = hub.db.deliver(&[item(&hash)], 10, 5000).unwrap();
+            let out = hub.db.deliver(&[item(&hash)], 10, 5000).wait().unwrap();
             let db::Delivered::Stored(devices) = &out[0] else { panic!("stored") };
             assert_eq!(devices[0].waiting, waiting);
         }
@@ -1572,7 +1577,7 @@ mod tests {
             // 60 KiB an hour: 1 KiB back in a minute; a small one after a moment's refill only if a token is back.
             tokio::time::sleep(Duration::from_millis(1100)).await;
             assert_eq!(deliver(10, 1024).await.unwrap().status(), 429, "a second gives 17 bytes back");
-            assert_eq!(hub.db.fetch(&[1; 16], 100).unwrap().len(), 3, "all taken are kept, fetching is free");
+            assert_eq!(hub.db.fetch(&[1; 16], 100).wait().unwrap().len(), 3, "all taken are kept, fetching is free");
         }
     }
 

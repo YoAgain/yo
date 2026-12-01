@@ -1,0 +1,3 @@
+# The operator's own config: hosts, logins, tailnet names. Never in the repo.
+yo-node.toml
+.venv/

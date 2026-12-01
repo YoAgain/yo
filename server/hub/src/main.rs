@@ -3,17 +3,7 @@
 //!   YO_LISTEN             address, default 127.0.0.1:8080 (behind a Cloudflare Tunnel); a socket from systemd
 //!                         (LISTEN_FDS, `yo-hub.socket`) goes first. Relay default 127.0.0.1:8090, comma-separated
 //!                         for several
-//!   YO_MESH_CONFIG        optional mesh.toml for the live hub (certs or CREDENTIALS_DIRECTORY)
-//!   YO_MESH_PEERS         optional mesh.toml for Corrosion inbox reads from other hubs
-//!   YO_PEER_TOKEN         shared peer inbox credential, required for those reads
-//!   YO_MESH_HOST          the host its mesh requests name (hub.justyo.app): the nodes forward by host
-//!   YO_RELAY_STATUS       relay status address, default 127.0.0.1:8091
 //!   YO_DB                 SQLite file, default yo-hub.sqlite
-//!   YO_CORROSION_API      local Corrosion HTTP origin; unset for a standalone hub
-//!   YO_CORROSION_DB       Corrosion SQLite file, required with YO_CORROSION_API
-//!   YO_HUB_NAME           unique hub name for counts, required with YO_CORROSION_API
-//!   YO_HUB_INDEX          unique hub number (0..15), required with YO_CORROSION_API
-//!   YO_EDGE_UPSTREAM      relay HTTP origin; unset on the central hub
 //!   YO_TRUST_CLOUDFLARE   1: take the client address from CF-Connecting-IP
 //!   YO_ROBOT_RANGES       ADDRESS/BITS, comma-separated: test robots, whose support messages, reports and
 //!                         diagnostics are answered 204 and dropped; default Firebase Test Lab's (config::ROBOT_RANGES)
@@ -39,12 +29,6 @@
 //!   YO_ZK_PARAMS_FILE     required: the zkgroup ServerSecretParams of its groups (spec 3.4); their public half is
 //!                         pinned in the apps
 //!
-//! On the central hub, `yo-hub edges off|on|status` controls all edges. On one edge, the presence of
-//! YO_EDGE_OFF_FILE (default /run/yo-edge/off) forces relay mode until the file is removed.
-//!
-//! Rollback: stop the central hub and run `yo-hub corrosion-back` with its environment to copy pending mail
-//! into YO_DB before restarting in standalone mode.
-//!
 //! Sender-certificate keys (Signal's: a trust root kept offline, a server certificate on the hub):
 //!   yo-hub trust-root new ROOT_FILE                     a new trust root (its private key, 32 bytes, 0600); prints
 //!                                                       its public key, base64url, for the apps
@@ -66,8 +50,6 @@
 //!                                                       YO_OHTTP_SPARE_FILE; prints its key config, base64url, to pin
 //!   yo-hub ohttp public FILE KEY_ID                     prints it again
 
-mod mesh;
-
 use std::sync::Arc;
 use yo_hub::config::{
     parse_min_app, parse_ranges, read_hub_key, ApnsConfig, BlobConfig, Config, FcmConfig, Limits, ROBOT_RANGES,
@@ -79,17 +61,8 @@ fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-fn required(name: &str) -> Result<String, String> {
-    var(name).ok_or(format!("{name} is not set"))
-}
-
 fn file(name: &str) -> Result<Option<String>, String> {
     var(name).map(|path| std::fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))).transpose()
-}
-
-fn bytes(name: &str) -> Result<Vec<u8>, String> {
-    let path = required(name)?;
-    std::fs::read(&path).map_err(|e| format!("{name}: {path}: {e}"))
 }
 
 /// A variable's value as `T`, if `valid`; `default` when unset.
@@ -102,38 +75,60 @@ fn megabytes(name: &str, default: u64) -> Result<u64, String> {
     var(name).map_or(Ok(default), |mb| bytes(mb).ok_or(format!("{name}: a number of MiB")))
 }
 
-fn corrosion_config() -> Result<Option<yo_hub::config::CorrosionConfig>, String> {
-    Ok(if let Some(api) = var("YO_CORROSION_API") {
-        Some(yo_hub::config::CorrosionConfig {
-            api,
-            db: required("YO_CORROSION_DB")?,
-            hub: required("YO_HUB_NAME")?,
-            index: required("YO_HUB_INDEX")?
-                .parse::<u8>()
-                .ok()
-                .filter(|i| *i < 16)
-                .ok_or("YO_HUB_INDEX must be 0..15")?,
-            upstream: var("YO_EDGE_UPSTREAM"),
-            mesh_peers: var("YO_MESH_PEERS").map(Into::into),
-            peer_token: var("YO_PEER_TOKEN").filter(|t| !t.is_empty()),
-            mesh_host: var("YO_MESH_HOST"),
-        })
-    } else {
-        None
-    })
+fn hub_config_path(arg: Option<&str>) -> Option<std::path::PathBuf> {
+    arg.map(str::to_owned)
+        .or_else(|| var("YO_CONFIG"))
+        .map(std::path::PathBuf::from)
+        .map(|p| if p.is_dir() { p.join("hub.toml") } else { p })
+        .or_else(|| std::path::Path::new("hub.toml").is_file().then(|| "hub.toml".into()))
 }
 
-fn config() -> Result<(Config, String), String> {
-    let apns = match file("YO_APNS_KEY_FILE")? {
+fn node_config_path(hub: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    hub.map(|p| p.with_file_name("murmur.toml")).or_else(|| var("MURMUR_CONFIG").map(Into::into))
+}
+
+fn config(config_arg: Option<&str>) -> Result<(Config, String), String> {
+    let path = hub_config_path(config_arg);
+    let file_config = path
+        .as_ref()
+        .map(|path| {
+            let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            toml::from_str::<yo_hub::config::HubConfigFile>(&raw).map_err(|e| format!("{}: {e}", path.display()))
+        })
+        .transpose()?;
+    let base = path.as_deref().and_then(|p| p.parent()).unwrap_or(std::path::Path::new("."));
+    let node_config = node_config_path(path.as_deref()).map(|config| yo_hub::config::MurmurConfig {
+        config,
+        join: var("YO_MURMUR_JOIN"),
+        new_mesh: var("YO_MURMUR_NEW_MESH").as_deref() == Some("1"),
+    });
+    let credential = |env: &str, name: &str| var(env).map(std::path::PathBuf::from).unwrap_or_else(|| base.join(name));
+    let push = file_config.as_ref().map(|c| c.push.clone()).unwrap_or_default();
+    let push_enabled = file_config.is_none() || push.enabled;
+    let read_setting = |path: &std::path::Path| {
+        std::fs::read_to_string(base.join(path)).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let push_file = |path: Option<&std::path::Path>, env: &str| {
+        if !push_enabled {
+            return Ok(None);
+        }
+        match path {
+            Some(path) => read_setting(path).map(Some),
+            None => file(env),
+        }
+    };
+    let setting = |value: Option<String>, env: &str| value.or_else(|| var(env)).ok_or_else(|| format!("missing {env}"));
+    let apns = match push_file(push.apns_key_file.as_deref(), "YO_APNS_KEY_FILE")? {
         Some(key_pem) => Some(ApnsConfig {
             key_pem,
-            key_id: required("YO_APNS_KEY_ID")?,
-            team_id: required("YO_APNS_TEAM_ID")?,
-            topic: required("YO_APNS_TOPIC")?,
+            key_id: setting(push.apns_key_id, "YO_APNS_KEY_ID")?,
+            team_id: setting(push.apns_team_id, "YO_APNS_TEAM_ID")?,
+            topic: setting(push.apns_topic, "YO_APNS_TOPIC")?,
         }),
         None => None,
     };
-    let fcm = file("YO_FCM_SERVICE_ACCOUNT_FILE")?.map(|service_account_json| FcmConfig { service_account_json });
+    let fcm = push_file(push.fcm_service_account_file.as_deref(), "YO_FCM_SERVICE_ACCOUNT_FILE")?
+        .map(|service_account_json| FcmConfig { service_account_json });
     let db_path = var("YO_DB").unwrap_or_else(|| "yo-hub.sqlite".into());
     let blobs = BlobConfig {
         dir: var("YO_BLOB_DIR").map(Into::into).unwrap_or_else(|| {
@@ -146,13 +141,22 @@ fn config() -> Result<(Config, String), String> {
     if var("YO_RESERVED_FILE").is_some() {
         eprintln!("yo-hub: YO_RESERVED_FILE is deprecated and ignored; manage reserved names through admin");
     }
-    for old in ["YO_REGISTER_PER_IP_HOUR", "YO_BACKUP_PER_IP_HOUR"] {
-        if var(old).is_some() {
-            eprintln!("yo-hub: {old} is gone and ignored; YO_EXPENSIVE_PER_IP_HOUR limits both (spec 4.1)");
+    let attest =
+        file_config.as_ref().map_or_else(|| var("YO_ATTEST").as_deref() == Some("1"), |c| c.attestation.enabled);
+    let attestation = file_config.as_ref().map(|c| c.attestation.clone()).unwrap_or_default();
+    let play_key = |path, env| {
+        if !attest {
+            return Ok(None);
         }
-    }
-    let attest = var("YO_ATTEST").as_deref() == Some("1");
-    let play_keys = match (var("YO_PLAY_INTEGRITY_DECRYPT_KEY"), var("YO_PLAY_INTEGRITY_VERIFY_KEY")) {
+        match path {
+            Some(path) => read_setting(path).map(|text| Some(text.trim().to_owned())),
+            None => Ok(var(env)),
+        }
+    };
+    let play_keys = match (
+        play_key(attestation.play_decrypt_key_file.as_deref(), "YO_PLAY_INTEGRITY_DECRYPT_KEY")?,
+        play_key(attestation.play_verify_key_file.as_deref(), "YO_PLAY_INTEGRITY_VERIFY_KEY")?,
+    ) {
         (Some(decrypt), Some(verify)) if attest => {
             use base64::{engine::general_purpose::STANDARD, Engine};
             let decrypt = STANDARD
@@ -174,70 +178,64 @@ fn config() -> Result<(Config, String), String> {
     if attest && play_keys.is_none() {
         eprintln!("yo-hub: Play Integrity keys not configured; Android attestation unjudged");
     }
-    let defaults = Limits::default();
+    let mut defaults =
+        if var("YO_LIMITS").as_deref() == Some("unlimited") { Limits::unlimited() } else { Limits::default() };
+    if let Some(c) = &file_config {
+        if let Some(n) = c.limits.accounts_per_ip_per_day {
+            defaults.accounts_per_ip_per_day = n;
+        }
+        if let Some(n) = c.limits.new_contacts_per_day {
+            defaults.request_recipients_per_sender = n.into();
+        }
+        if let Some(n) = c.limits.storage_per_user {
+            defaults.blob_bytes_stored_per_user = n;
+        }
+    }
     let config = Config {
+        mail_enabled: file_config.as_ref().is_none_or(|c| c.mail.enabled),
+        diag_enabled: file_config.as_ref().is_none_or(|c| c.diag.enabled),
+        support_enabled: file_config.as_ref().is_none_or(|c| c.support.enabled),
+        push_enabled,
+        killswitch_enabled: file_config.as_ref().is_some_and(|c| c.killswitch.enabled),
         add_devices: var("YO_ADD_DEVICES").as_deref() == Some("1"),
         admin_token: var("YO_ADMIN_TOKEN"),
         db_path,
-        corrosion: corrosion_config()?,
+        murmur: node_config,
         reserved: Vec::new(), // the names live in the database, added through the admin page
         trust_cloudflare: var("YO_TRUST_CLOUDFLARE").as_deref() == Some("1"),
         robot_ranges: parse_ranges(&var("YO_ROBOT_RANGES").unwrap_or_else(|| ROBOT_RANGES.to_owned()))?,
         attest,
         play_keys,
-        play_package: var("YO_PLAY_PACKAGE").unwrap_or_else(|| "app.justyo.android".into()),
+        play_package: attestation
+            .play_package
+            .or_else(|| var("YO_PLAY_PACKAGE"))
+            .unwrap_or_else(|| "app.justyo.android".into()),
         apple_app_ids: var("YO_APPLE_APP_IDS")
             .map(|ids| ids.split(',').map(|id| id.trim().to_string()).filter(|id| !id.is_empty()).collect())
             .unwrap_or_default(),
         asset_links: file("YO_ASSET_LINKS_FILE")?
             .map(|file| serde_json::from_str(&file).map_err(|error| format!("YO_ASSET_LINKS_FILE: {error}")))
             .transpose()?,
-        limits: Limits {
-            // A test hub takes more sign-ups from one address (scripts making accounts); the default is production's.
-            expensive_per_ip_hour: parsed(
-                "YO_EXPENSIVE_PER_IP_HOUR",
-                defaults.expensive_per_ip_hour,
-                |_| true,
-                "a number",
-            )?,
-            // Limits on a flood (spec 4.1, 4.2): the operator may set them without a new build.
-            recipient_bytes_burst: megabytes("YO_RECIPIENT_BYTES_BURST_MB", defaults.recipient_bytes_burst)?,
-            recipient_bytes_per_hour: megabytes("YO_RECIPIENT_BYTES_PER_HOUR_MB", defaults.recipient_bytes_per_hour)?,
-            push_window_contact_ms: parsed(
-                "YO_PUSH_WINDOW_CONTACT_MS",
-                defaults.push_window_contact_ms,
-                |_| true,
-                "a number of ms",
-            )?,
-            push_window_request_ms: parsed(
-                "YO_PUSH_WINDOW_REQUEST_MS",
-                defaults.push_window_request_ms,
-                |_| true,
-                "a number of ms",
-            )?,
-            push_backlog: parsed("YO_PUSH_BACKLOG", defaults.push_backlog, |_| true, "a number")?,
-            push_backlog_interval_s: parsed(
-                "YO_PUSH_BACKLOG_INTERVAL_S",
-                defaults.push_backlog_interval_s,
-                |_| true,
-                "a number of seconds",
-            )?,
-            ..defaults
-        },
+        limits: defaults,
         apns,
         fcm,
         blobs,
         min_app: var("YO_MIN_APP").map(|text| parse_min_app(&text)).transpose()?.unwrap_or_default(),
         name_attest: var("YO_NAME_ATTEST").as_deref() == Some("on"),
         name_min: parsed("YO_NAME_MIN", yo_hub::config::NAME_MIN, |n| (1..=16).contains(n), "1 to 16")?,
-        hub_key: read_hub_key(&required("YO_HUB_KEY_FILE")?)?,
-        server_certificate: bytes("YO_SERVER_CERT_FILE")?,
-        zk_params: bytes("YO_ZK_PARAMS_FILE")?,
+        hub_key: read_hub_key(credential("YO_HUB_KEY_FILE", "hub.key").to_str().ok_or("invalid key path")?)?,
+        server_certificate: std::fs::read(credential("YO_SERVER_CERT_FILE", "server.cert"))
+            .map_err(|e| format!("server certificate: {e}"))?,
+        zk_params: std::fs::read(credential("YO_ZK_PARAMS_FILE", "zk.params"))
+            .map_err(|e| format!("zk params: {e}"))?,
         ohttp_keys: ohttp_keys()?,
         direct_gone: var("YO_DIRECT_GONE").is_some_and(|v| v.trim() == "1"),
         bots: var("YO_BOT_ACCOUNTS").map(|text| yo_hub::config::parse_bots(&text)).transpose()?.unwrap_or_default(),
     };
-    Ok((config, var("YO_LISTEN").unwrap_or_else(|| "127.0.0.1:8080".into())))
+    Ok((
+        config,
+        file_config.and_then(|c| c.listen).or_else(|| var("YO_LISTEN")).unwrap_or_else(|| "127.0.0.1:8080".into()),
+    ))
 }
 
 /// The OHTTP keys (`Config::ohttp_keys`): current, then spare; each optional.
@@ -317,6 +315,22 @@ fn tool(args: &[String]) -> Result<(), String> {
             println!("{}", b64(&yo_hub::ohttp::key_config(id, &read_hub_key(file)?)?));
             Ok(())
         }
+        ["test-keys", dir] => {
+            let dir = std::path::Path::new(dir);
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            for (name, data) in [
+                ("hub.key", yo_hub::config::TEST_HUB_KEY.as_slice()),
+                ("server.cert", &yo_hub::certificate::test_file()),
+                ("zk.params", &yo_hub::groups::test_params()),
+                ("ohttp.key", yo_hub::config::TEST_OHTTP_KEY.as_slice()),
+            ] {
+                let p = dir.join(name);
+                if !p.exists() {
+                    write_new(p.to_str().ok_or("non-utf8 path")?, data, None)?;
+                }
+            }
+            Ok(())
+        }
         ["ohttp", ..] => Err("usage: yo-hub ohttp new FILE KEY_ID | yo-hub ohttp public FILE KEY_ID".into()),
         ["trust-root", ..] => {
             Err("usage: yo-hub trust-root new ROOT_FILE | yo-hub trust-root server ROOT_FILE KEY_ID OUT_FILE".into())
@@ -368,30 +382,62 @@ async fn shutdown_signal() {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|s| matches!(s.as_str(), "--relay" | "relay-status")) {
-        match mesh::command(&args).await {
-            Ok(true) => return,
-            Ok(false) => std::process::exit(1),
-            Err(e) => {
-                eprintln!("yo-hub: {e}");
-                std::process::exit(1);
-            }
+    if args.first().is_some_and(|s| s == "migrate") {
+        let [_, flag, path] = args.as_slice() else {
+            return or_exit(Err("usage: yo-hub migrate --from old.db".into()));
+        };
+        if flag != "--from" {
+            return or_exit(Err("usage: yo-hub migrate --from old.db".into()));
         }
+        let source = std::path::Path::new(path);
+        let node = var("MURMUR_CONFIG").unwrap_or_else(|| "murmur.toml".into());
+        let blobs = var("YO_BLOB_DIR").map(Into::into).unwrap_or_else(|| source.with_file_name("blobs"));
+        return or_exit(yo_hub::migration::migrate(source, node.as_ref(), &blobs).map_err(|e| e.to_string()));
     }
-    if args.first().is_some_and(|command| ["hub-key", "zk", "trust-root", "ohttp"].contains(&command.as_str())) {
+    if args
+        .first()
+        .is_some_and(|command| ["hub-key", "zk", "trust-root", "ohttp", "test-keys"].contains(&command.as_str()))
+    {
         return or_exit(tool(&args));
     }
-    // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-    if args.first().is_some_and(|s| s == "edges") {
-        return or_exit(yo_hub::killswitch::command(or_exit(corrosion_config()).as_ref(), &args[1..]).await);
+    if let Some((command, args)) =
+        args.split_first().filter(|(cmd, _)| matches!(cmd.as_str(), "invite" | "leave" | "status"))
+    {
+        let args = match (command.as_str(), args) {
+            ("status", [flag, rest @ ..]) if flag == "--json" => Some(rest),
+            ("status", _) => None,
+            _ => Some(args),
+        };
+        let config_arg = match args {
+            Some([]) => None,
+            Some([flag, path]) if flag == "--config" => Some(path.as_str()),
+            _ => return or_exit(Err("usage: yo-hub {invite|leave|status --json} [--config DIR]".into())),
+        };
+        let path = or_exit(
+            node_config_path(hub_config_path(config_arg).as_deref())
+                .ok_or_else(|| "missing Murmur config".to_owned()),
+        );
+        let reply = or_exit(yo_hub::ops::request(command, &path).await.map_err(|e| e.to_string()));
+        println!("{reply}");
+        return;
     }
-    let (config, listen) = or_exit(config());
-    // TRANSITION(#15): remove the rollback command once the read-table mirror retires.
-    if args.as_slice() == ["corrosion-back"] {
-        return or_exit(yo_hub::db::Db::corrosion_back(&config).map_err(|e| e.to_string()));
-    }
+    let config_arg = match args.as_slice() {
+        [flag, path] if flag == "--config" => Some(path.as_str()),
+        [] => None,
+        _ => return or_exit(Err("usage: yo-hub [--config hub.toml]".into())),
+    };
+    let (config, listen) = or_exit(config(config_arg));
+    let admin = match &config.murmur {
+        Some(cfg) => Some(or_exit(yo_hub::ops::Admin::bind(&cfg.config).await.map_err(|e| e.to_string()))),
+        None => None,
+    };
     let trust_cloudflare = config.trust_cloudflare;
     let hub = or_exit(Hub::new(config, Arc::new(push::Https::default())));
+    if let Some(path) = var("YO_MURMUR_INVITE_FILE") {
+        let node = or_exit(hub.murmur().ok_or_else(|| "invite requires MURMUR_CONFIG".to_owned()));
+        let token = or_exit(node.invite().await.map_err(|err| err.to_string()));
+        or_exit(write_new(&path, token.as_bytes(), None));
+    }
     let listener = match or_exit(from_systemd()) {
         Some(listener) => {
             eprintln!("yo-hub: listening on the socket from systemd");
@@ -409,16 +455,21 @@ async fn main() {
         // and passes every per-address limit.
         eprintln!("yo-hub: YO_TRUST_CLOUDFLARE with {listen}, not a loopback address: only cloudflared may reach it");
     }
-    let (stop, stopped) = tokio::sync::oneshot::channel();
-    let mesh = var("YO_MESH_CONFIG").map(|path| tokio::spawn(mesh::serve(path, stopped)));
-    let shutdown = async {
-        shutdown_signal().await;
-        let _ = stop.send(());
-    };
-    let result = hub.serve(listener, shutdown).await;
-    if let Some(task) = mesh {
-        let _ = task.await;
-    }
+    let running = hub.clone();
+    let result = hub
+        .serve(listener, async move {
+            if let Some(admin) = admin {
+                tokio::select! {
+                    _ = shutdown_signal() => {}
+                    result = admin.serve(&running) => {
+                        if let Err(e) = result { eprintln!("yo-hub: admin socket: {e}"); }
+                    }
+                }
+            } else {
+                shutdown_signal().await;
+            }
+        })
+        .await;
     if let Err(error) = result {
         eprintln!("yo-hub: {error}");
         std::process::exit(1);

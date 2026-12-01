@@ -1,0 +1,72 @@
+# yo-node
+
+The one ops tool for Yo servers: `add` provisions a bare Ubuntu server end to end and joins it to the
+Murmur mesh, `update` rolls a new hub binary over the nodes, `status` shows them all. A Textual TUI on a
+terminal; `--plain` for scripts; `--dry-run` prints every command and runs nothing.
+
+```sh
+cd server/yo-node && uv tool install .          # or: pip install .
+cp yo-node.example.toml yo-node.toml            # your servers; the file is ignored by git
+yo-node status
+yo-node add --from hub-1 --ssh root@NEW-ADDRESS --id hub-4 --zone us --binary ../../target/release/yo-hub
+yo-node update --all --dry-run                 # blocked without --dry-run
+```
+
+## Config
+
+`--config`, else `$YO_NODE_CONFIG`, `./yo-node.toml`, `~/.config/yo-node/config.toml`. It holds the nodes
+(id, zone, SSH login, mesh address), the hub's `[limits]` and module switches; see
+[yo-node.example.toml](yo-node.example.toml). Hostnames, addresses and tailnet names live there only, never in
+the repo. Secrets live nowhere: the Tailscale auth key comes from `YO_NODE_TS_AUTHKEY` / `TS_AUTHKEY` or is typed
+into the TUI and goes to the server over SSH stdin; the hub's keys go from the existing node to the new one
+through memory.
+
+SSH logins are key-based (`ssh` with `BatchMode`, one shared connection per host). A login other than root runs
+every step with `sudo -n`.
+
+## add
+
+| Phase | On | What |
+|---|---|---|
+| base | new | packages, user `yo`, SSH by key only, ufw (all in on `tailscale0`, SSH public unless `public_ssh = false`), unattended-upgrades for every origin with a reboot time per node (staggered 20 min, so two nodes never reboot together) |
+| tailscale | new | install, `tailscale up --auth-key=file:…` (a file in `/run`, removed at once), hostname = node id |
+| node | new | `/opt/yo/yo-hub`, `/etc/yo/hub.toml` (Yo: listen, `[limits]`, modules), `/etc/yo/murmur.toml` (`[node]`, `[cluster]` voters and the other nodes as seeds, the tables of [`server/hub/murmur.toml`](../hub/murmur.toml)), the keys (`hub.key`, `server.cert`, `zk.params`, `ohttp.key`, copied from the existing node), `yo-hub.service` |
+| join | existing, new | `yo-hub invite` on the existing node; the token into `/run/yo-node/join.env` (`YO_MURMUR_JOIN`) on the new one, start |
+| online | new | wait until the hub answers and has a Raft role; drop the used token |
+| sync | new | wait for the main sync |
+| media | new | the countdown until media distribution starts (always after the main sync), then its progress |
+
+Every step is an idempotent shell snippet: after a failure, fix the cause and run the same command again.
+Once done, yo-node prints the `[[node]]` entry to add to your config.
+
+## update
+
+**Blocked:** only `--dry-run` works. `leave` is final, so `--all` could take every hub out of the mesh.
+
+Per node, one after the other: upload the binary beside the old one, swap it in, `yo-hub leave` (hands over
+leadership and stray copies), restart, wait until healthy and caught up. `--skip-leave` for a node that is down.
+
+## status
+
+Per node: ping from here, reachable over SSH, hub healthy (HTTP), Raft role, lag, sync progress. Exit status 1
+if any node is unreachable or down. `--json` for scripts, `--watch` for the TUI.
+
+## What the hub must provide
+
+yo-node talks to the running hub as user `yo` with `YO_CONFIG` and `MURMUR_CONFIG` set:
+
+- `yo-hub invite`: prints a join token (Murmur's admin socket in `data_dir`)
+- `yo-hub leave`: hands over, then the hub stops
+- `yo-hub status --json`: one line, e.g.
+  `{"role":"leader","lag":0,"sync":{"done":120,"total":120},"media":{"starts_in":0,"done":7,"total":9}}`;
+  a missing field is shown as `?` and a wait without it falls back to `lag` (sync) or is skipped (media)
+- `YO_MURMUR_JOIN=<token>` at start (exists today)
+
+## Try it locally
+
+```sh
+dev/murmur-local.sh start /tmp/yo-murm 3     # three loopback hubs
+```
+then a config with `ssh = "local"` nodes (`listen = "127.0.0.1:1800N"`, `etc = "/tmp/yo-murm/hub-N"`,
+`bin = "…/target/debug/yo-hub"`, `run_as = ""`) and `yo-node status`. Tests: `uv run --with pytest --with textual
+python -m pytest`.

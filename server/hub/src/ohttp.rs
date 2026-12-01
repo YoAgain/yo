@@ -185,15 +185,7 @@ pub(crate) async fn post(hub: Arc<Hub>, inner: Router, peer: SocketAddr, headers
     if let Err(refusal) = hub.limit_ohttp(peer, &headers) {
         return refusal.into_response();
     }
-    // TRANSITION(#15): remove when wrapped requests no longer fall back to the relay.
-    let fallback = |status| {
-        let mut response = outer(status);
-        if hub.edge.is_some() {
-            response.extensions_mut().insert(crate::edge::Forward);
-        }
-        response
-    };
-    let Some(gateway) = hub.ohttp.as_ref() else { return fallback(StatusCode::NOT_FOUND) };
+    let Some(gateway) = hub.ohttp.as_ref() else { return outer(StatusCode::NOT_FOUND) };
     if headers.get(CONTENT_TYPE).is_none_or(|t| t.as_bytes() != api::OHTTP_REQUEST_TYPE.as_bytes()) {
         return outer(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
@@ -202,12 +194,12 @@ pub(crate) async fn post(hub: Arc<Hub>, inner: Router, peer: SocketAddr, headers
     }
     // An unknown key id: `422`, which a client may try with its other pinned key (nothing was processed).
     let Some((_, server)) = gateway.servers.iter().find(|(id, _)| *id == body[0]) else {
-        return fallback(StatusCode::UNPROCESSABLE_ENTITY);
+        return outer(StatusCode::UNPROCESSABLE_ENTITY);
     };
     let Ok((plain, wrap)) = server.decapsulate(&body) else { return outer(StatusCode::BAD_REQUEST) };
     let now = hub.clock_ms();
     let answer = match unwrapped(&hub, gateway, inner, peer, &headers, &body, &plain, now).await {
-        Ok(None) => return fallback(StatusCode::NOT_FOUND),
+        Ok(None) => return outer(StatusCode::NOT_FOUND),
         Ok(Some(answer)) => answer,
         Err(status) => (status, Vec::new(), Vec::new()),
     };
@@ -275,10 +267,6 @@ async fn unwrapped(
     if path.starts_with("/v1/peer/") {
         return Err(StatusCode::NOT_FOUND);
     }
-    // TRANSITION(#15): remove when wrapped requests no longer fall back to the relay.
-    if hub.edge.is_some() && !crate::edge::local(&method, path.split('?').next().unwrap_or(path)) {
-        return Ok(None);
-    }
     // Replay (spec 4.1): its `Date` within 5 minutes, its `enc` once in that window.
     let date = message.header().get(b"date").and_then(|d| std::str::from_utf8(d).ok());
     let date = date.and_then(|d| httpdate::parse_http_date(d).ok()).ok_or(StatusCode::BAD_REQUEST)?;
@@ -300,9 +288,6 @@ async fn unwrapped(
             continue;
         }
         headers.append(name, HeaderValue::from_bytes(field.value()).map_err(|_| StatusCode::BAD_REQUEST)?);
-    }
-    if let Some(token) = outer_headers.get("yo-peer-token") {
-        headers.insert("yo-peer-token", token.clone());
     }
     // The client's address as the outer request had it, so per-address limits count as before.
     if let Some(ip) = outer_headers.get("cf-connecting-ip") {
@@ -345,7 +330,6 @@ async fn unwrapped(
     headers.insert(CONTENT_LENGTH, HeaderValue::from(content.len()));
     let mut request =
         Request::builder().method(method).uri(path).body(Body::from(content)).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let retry_headers = hub.edge.as_ref().map(|_| headers.clone());
     *request.headers_mut() = headers;
     request.extensions_mut().insert(ConnectInfo(peer));
     request.extensions_mut().insert(Inside);
@@ -360,10 +344,6 @@ async fn unwrapped(
     let body = to_bytes(response.into_body(), limits::MAX_OHTTP_RESPONSE)
         .await
         .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
-    // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-    if retry_headers.is_some_and(|h| crate::edge::retry(hub, status, &h)) {
-        return Ok(None);
-    }
     Ok(Some((status, headers, body.to_vec())))
 }
 
@@ -411,6 +391,7 @@ pub(crate) async fn transfer(hub: Arc<Hub>, inner: Router, ticket: String, reque
 mod tests {
     use super::*;
     use crate::config::{Config, TEST_OHTTP_KEY, TEST_OHTTP_KEY_ID};
+    use crate::TestWait;
 
     fn hub(config: Config) -> Arc<Hub> {
         Hub::new(config, Arc::new(crate::push::Recorder::default())).unwrap()
@@ -495,7 +476,7 @@ mod tests {
             version: None,
         };
         let prekeys = api::Prekeys { signed: None, last_resort: None, one_time: Vec::new(), kyber: Vec::new() };
-        hub.db.register(b"ANN", "ANN", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).unwrap();
+        hub.db.register(b"ANN", "ANN", &[1; 16], &[1; 32], &device, &prekeys, 10, None, 0).wait().unwrap();
         let signed = || {
             let time = crate::now_ms();
             let message = yoip::net::request::to_be_signed("GET", api::DEVICES, time, b"");

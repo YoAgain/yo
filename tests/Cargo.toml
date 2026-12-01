@@ -30,6 +30,10 @@ name = "yo-chaos"
 path = "src/chaos.rs"
 
 [[bin]]
+name = "yo-bench"
+path = "src/bench.rs"
+
+[[bin]]
 name = "yo-scale"
 path = "src/scale.rs"
 

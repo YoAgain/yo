@@ -10,6 +10,7 @@ pub struct Limits {
     /// Expensive requests by address: registrations (first come, first served, spec 4.2) and failed backup fetches
     /// (unknown records or invalid door signatures, spec 2.4), together, an hour.
     pub expensive_per_ip_hour: u32,
+    pub accounts_per_ip_per_day: u32,
     /// Every unsigned request by address, a minute: username checks, sealed deliveries, help, blob fetches,
     /// anonymous group requests.
     pub anonymous_per_ip_minute: u32,
@@ -76,10 +77,11 @@ impl Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            expensive_per_ip_hour: 10,
+            expensive_per_ip_hour: 1200,
+            accounts_per_ip_per_day: 10,
             anonymous_per_ip_minute: 1000,
             signed_per_device_minute: 1200,
-            lookup_per_device_day: 50,
+            lookup_per_device_day: 5000,
             max_pending_per_device: 5000,
             recipient_bytes_burst: 50 * MIB,
             recipient_bytes_per_hour: 50 * MIB,
@@ -108,6 +110,7 @@ impl Limits {
     pub fn unlimited() -> Self {
         Limits {
             expensive_per_ip_hour: u32::MAX,
+            accounts_per_ip_per_day: u32::MAX,
             anonymous_per_ip_minute: u32::MAX,
             signed_per_device_minute: u32::MAX,
             lookup_per_device_day: u32::MAX,
@@ -192,29 +195,77 @@ pub const NAME_MIN_ATTESTED: usize = 4;
 /// The fewest without one, when `YO_NAME_ATTEST` is on.
 pub const NAME_MIN_UNATTESTED: usize = 12;
 
-#[derive(Debug, Clone)]
-pub struct CorrosionConfig {
-    pub api: String,
-    pub db: String,
-    pub hub: String,
-    pub index: u8,
-    pub upstream: Option<String>,
-    pub mesh_peers: Option<std::path::PathBuf>,
-    pub peer_token: Option<String>,
-    /// The host this hub's mesh requests name (`YO_MESH_HOST`, its public one): the mesh nodes forward by it, so live
-    /// and dev share one mesh. None: the peer's node name, which goes to a node's default forward.
-    pub mesh_host: Option<String>,
+/// Configuration of the embedded Murmur node.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct MurmurConfig {
+    pub config: PathBuf,
+    pub join: Option<String>,
+    #[serde(default)]
+    pub new_mesh: bool,
+}
+
+/// Operator settings read from hub.toml.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HubConfigFile {
+    pub listen: Option<String>,
+    pub limits: OperatorLimits,
+    pub attestation: AttestationSection,
+    pub mail: Switch,
+    pub push: PushSection,
+    pub support: Switch,
+    pub diag: Switch,
+    pub killswitch: Switch,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PushSection {
+    pub enabled: bool,
+    pub apns_key_file: Option<PathBuf>,
+    pub apns_key_id: Option<String>,
+    pub apns_team_id: Option<String>,
+    pub apns_topic: Option<String>,
+    pub fcm_service_account_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AttestationSection {
+    pub enabled: bool,
+    pub play_decrypt_key_file: Option<PathBuf>,
+    pub play_verify_key_file: Option<PathBuf>,
+    pub play_package: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Switch {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OperatorLimits {
+    pub accounts_per_ip_per_day: Option<u32>,
+    pub new_contacts_per_day: Option<u32>,
+    pub storage_per_user: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub mail_enabled: bool,
+    pub support_enabled: bool,
+    pub diag_enabled: bool,
+    pub push_enabled: bool,
+    pub killswitch_enabled: bool,
     /// Test hub registration adds devices up to the roster limit.
     pub add_devices: bool,
     /// Shared admin credential; absent disables the admin route.
     pub admin_token: Option<String>,
     /// The SQLite file; ":memory:" for tests.
     pub db_path: String,
-    pub corrosion: Option<CorrosionConfig>,
+    pub murmur: Option<MurmurConfig>,
     /// Names to reserve at start, for tests and tools: the operator's live in the database.
     pub reserved: Vec<Reserved>,
     /// Take the client's address from `CF-Connecting-IP`: only behind Cloudflare.
@@ -382,9 +433,14 @@ impl Config {
     /// A hub for tests: in memory, no rate limits, no push services.
     pub fn for_tests() -> Self {
         Config {
+            mail_enabled: true,
+            support_enabled: true,
+            diag_enabled: true,
+            push_enabled: true,
+            killswitch_enabled: false,
             add_devices: false,
             db_path: ":memory:".into(),
-            corrosion: None,
+            murmur: None,
             reserved: Vec::new(),
             admin_token: None,
             trust_cloudflare: false,

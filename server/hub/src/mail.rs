@@ -1,4 +1,4 @@
-//! Mail (spec 3.2, 4.1, 4.2): sealed deliveries stored by one writer in group commits, long polls, pushes.
+//! Mail (spec 3.2, 4.1, 4.2): sealed deliveries stored in batches, long polls, pushes.
 
 use crate::db::{self, Copies, Db, Delivered, Incoming};
 use crate::error::{self, refuse, Refusal, Res};
@@ -21,7 +21,7 @@ use yoip::{decode, encode, DeviceId, UserId};
 /// Inbox requests of one device at once (app, extension, share): more is `429`, not the hub's memory and connections.
 pub const INBOX_AT_ONCE: u32 = 4;
 
-/// The most envelopes one transaction stores.
+/// The most deliveries a writer takes at once.
 const BATCH: usize = 512;
 
 /// The most deliveries waiting for the writer (each up to 64 KiB): beyond, `503` rather than the memory growing.
@@ -45,7 +45,7 @@ pub(crate) struct Delivery {
     /// From the operator's bots (the server's own services, or a bot account's request): `bot-yo`, not `yo-in`.
     pub from_bot: bool,
     /// A request (signed, 3.3): its pushes are paced by the requests' window, a contact's by the contacts'.
-    pub request: Option<limiter::SharedReservation>,
+    pub request: Option<limiter::RequestReservation>,
     pub stored: tokio::sync::oneshot::Sender<Result<Delivered, ()>>,
     /// Where its pushes are sent from.
     pub runtime: tokio::runtime::Handle,
@@ -60,7 +60,7 @@ pub(crate) struct Pushed {
 
 pub(crate) type Pushes = HashMap<DeviceId, Pushed>;
 
-/// Group commit: what has queued up, in one transaction; then wakes the devices and answers each.
+/// Store queued deliveries in FIFO batches, then wake the devices and answer each.
 pub(crate) fn writer(
     db: Arc<Db>,
     queue: std::sync::mpsc::Receiver<Delivery>,
@@ -87,7 +87,7 @@ pub(crate) fn writer(
             .collect();
         let hub = hub.upgrade();
         let now = hub.as_ref().map_or_else(now_ms, |hub| hub.clock_ms());
-        let delivered = db.deliver(&items, now, most);
+        let delivered = batch[0].runtime.block_on(db.deliver(&items, now, most));
         drop(items);
         queued.fetch_sub(bytes, std::sync::atomic::Ordering::Relaxed);
         match delivered {
@@ -111,7 +111,6 @@ pub(crate) fn writer(
                             },
                             1,
                         );
-                        hub.db.count_mesh_events(now, &[("accepted", 1)]);
                         hub.woken(std::mem::take(devices), delivery.urgent, request, &delivery.runtime);
                     }
                     let _ = delivery.stored.send(Ok(outcome));
@@ -146,6 +145,10 @@ impl Drop for Waiter<'_> {
 }
 
 impl Hub {
+    pub(crate) fn delivery_queue(&self, user: &UserId) -> &std::sync::mpsc::SyncSender<Delivery> {
+        &self.deliveries[usize::from(user[0]) % self.deliveries.len()]
+    }
+
     /// A place for one more inbox request of a device, if it has fewer than `INBOX_AT_ONCE` under way.
     pub(crate) fn fetching(&self, device: DeviceId) -> Option<Place> {
         limiter::take_place(&self.fetching, device, INBOX_AT_ONCE, None)
@@ -266,42 +269,18 @@ impl Hub {
     }
 
     pub(crate) async fn push(self: Arc<Self>, wake: db::Wake, urgent: bool) {
-        // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-        if self.db.edge_off() {
+        if !self.config.push_enabled {
             return;
         }
         let outcome = self.pusher.wake(wake.push_platform, &wake.push_token, urgent).await;
-        let mesh_kind = match (&outcome, wake.push_platform) {
-            (push::Outcome::Sent, api::PUSH_APNS | api::PUSH_APNS_SANDBOX) => Some("push-ok-apns"),
-            (push::Outcome::Sent, api::PUSH_FCM) => Some("push-ok-fcm"),
-            (push::Outcome::Failed(_) | push::Outcome::TokenRejected(_), api::PUSH_APNS | api::PUSH_APNS_SANDBOX) => {
-                Some("push-fail-apns")
-            }
-            (push::Outcome::Failed(_) | push::Outcome::TokenRejected(_), api::PUSH_FCM) => Some("push-fail-fcm"),
-            _ => None,
-        };
-        if let Some(kind) = mesh_kind {
-            self.db.count_mesh_events(self.clock_ms(), &[(kind, 1)]);
-        }
-        if self.db.agent.is_some() {
-            if let push::Outcome::Failed(f) | push::Outcome::TokenRejected(f) = &outcome {
-                let service = f.service.to_ascii_lowercase();
-                let kind = format!("push-fail-{service}-{}", f.category);
-                self.db.count_mesh_events(self.clock_ms(), &[(&kind, 1)]);
-                eprintln!("yo-hub: PUSH-ERROR {service} {} status={}", f.category, f.status);
-            }
-        }
         match outcome {
             push::Outcome::TokenInvalid | push::Outcome::TokenRejected(_) => {
-                let cleared = self.blocking(move |hub| hub.db.clear_push(&wake.device_id, &wake.push_token));
-                if let Ok(Err(error)) = cleared.await {
+                if let Err(error) = self.db.clear_push(&wake.device_id, &wake.push_token).await {
                     eprintln!("yo-hub: clear push: {error}");
                 }
             }
             push::Outcome::Failed(failure) => {
-                if self.db.agent.is_none() {
-                    eprintln!("yo-hub: push: {}", failure.detail);
-                }
+                eprintln!("yo-hub: push: {}", failure.detail);
                 self.count(crate::Event::PushFail, 1);
                 // An error as the apps report theirs (domain "push", the reason as its code, the service as its
                 // place, app "hub"): grouped by those, nothing of the device; the operator's Errors.
@@ -310,6 +289,9 @@ impl Hub {
                     "details": failure.detail,
                 });
                 let now = self.clock_ms();
+                if !self.config.diag_enabled {
+                    return;
+                }
                 let noted = self.blocking(move |hub| hub.db.diagnostic("error", &payload, None, now));
                 if let Ok(Err(error)) = noted.await {
                     eprintln!("yo-hub: push diagnostic: {error}");
@@ -321,178 +303,45 @@ impl Hub {
     }
 }
 
-const ACK_WINDOW: Duration = Duration::from_secs(120);
-#[derive(Default)]
-pub(crate) struct RecentAcks(HashMap<DeviceId, HashMap<u64, Instant>>);
-
-impl RecentAcks {
-    pub fn expire(&mut self) {
-        self.0.retain(|_, ids| {
-            ids.retain(|_, at| at.elapsed() < ACK_WINDOW);
-            !ids.is_empty()
-        });
-    }
-
-    pub fn remember(&mut self, device: DeviceId, ids: &[u64]) {
-        if !ids.is_empty() {
-            let now = Instant::now();
-            self.0.entry(device).or_default().extend(ids.iter().map(|id| (*id, now)));
-        }
-    }
-
-    pub fn age(&self, device: &DeviceId, id: u64) -> Option<Duration> {
-        self.0.get(device)?.get(&id).map(Instant::elapsed).filter(|age| *age < ACK_WINDOW)
-    }
-}
-
-fn merge_items(mut items: Vec<api::InboxItem>, device: &DeviceId, recent: &RecentAcks) -> Vec<api::InboxItem> {
-    items.sort_by_key(|item| item.id);
-    items.dedup_by_key(|item| item.id);
-    // An id acked here moments ago (its ack crossed this fetch, or a peer has not seen the delete yet) is never handed
-    // out again; not a duplicate. TRANSITION(#15): remove with the delivery checker.
-    items.retain(|item| recent.age(device, item.id).is_none());
-    items.truncate(MAX_INBOX_FETCH);
-    items
-}
-
 fn inbox_items(rows: Vec<(u64, Vec<u8>, u64)>) -> Vec<api::InboxItem> {
     rows.into_iter()
         .map(|(id, envelope, received_ms)| api::InboxItem { id, received_ms, envelope: envelope.into() })
         .collect()
 }
 
-pub(crate) fn peer_forwarded(hub: &Hub, headers: &HeaderMap) -> bool {
-    use subtle::ConstantTimeEq;
-    let token = hub.config.corrosion.as_ref().and_then(|c| c.peer_token.as_deref()).filter(|t| !t.is_empty());
-    token.zip(headers.get("yo-peer-token")).is_some_and(|(t, h)| bool::from(t.as_bytes().ct_eq(h.as_bytes())))
-}
-
-pub(crate) fn authorize_peer(hub: &Hub, headers: &HeaderMap) -> Res<()> {
-    peer_forwarded(hub, headers).then_some(()).ok_or_else(|| refuse(StatusCode::NOT_FOUND))
-}
-
-pub(crate) async fn peer_inbox(State(hub): Hubs, headers: HeaderMap, Path(device): Path<String>) -> Res<Vec<u8>> {
-    authorize_peer(&hub, &headers)?;
-    let id = path_id(&device)?;
-    let rows = hub.blocking(move |h| h.db.fetch(&id, MAX_INBOX_FETCH)).await??;
-    Ok(encode(&api::Inbox { prekeys_left: 0, items: inbox_items(rows) }))
-}
-
-/// How long a short fetch waits for another hub. It returns once every asked hub answered (an empty one at once), so
-/// this bites only on a hub that hangs; one the mesh heartbeat reports down is not asked.
-const PEER_WAIT: Duration = Duration::from_secs(5);
-
-async fn ask_peers(hub: &Hub, client: &yo_mesh::Client, device: &DeviceId) -> Vec<api::InboxItem> {
-    let path = format!("/v1/peer/inbox/{}", yoip::b64(device));
-    let token = hub.config.corrosion.as_ref().unwrap().peer_token.as_ref().unwrap();
-    let down = client.down();
-    let (items, missed) = gather(client.peers(), &down, |name| {
-        let req = axum::http::Request::get(&path).header("yo-peer-token", token).body(Bytes::new());
-        async move {
-            let reply = client.send(name, req.ok()?, PEER_WAIT).await.ok()?;
-            if reply.status() != StatusCode::OK {
-                return None;
-            }
-            decode::<api::Inbox>(reply.body()).ok()
-        }
-    })
-    .await;
-    if missed {
-        hub.db.count_mesh_events(hub.clock_ms(), &[("peer-miss", 1)]);
-    }
-    items
-}
-
-/// Every answer of the peers not down, as they come; and whether one is missing (down, failed or timed out).
-async fn gather<'a, F: std::future::Future<Output = Option<api::Inbox>>>(
-    peers: impl Iterator<Item = &'a str>,
-    down: &[String],
-    ask: impl Fn(&'a str) -> F,
-) -> (Vec<api::InboxItem>, bool) {
-    use futures_util::{stream::FuturesUnordered, StreamExt};
-    let mut missed = false;
-    let mut requests = peers
-        .filter(|peer| {
-            let skip = down.iter().any(|d| d == peer);
-            missed |= skip;
-            !skip
-        })
-        .map(ask)
-        .collect::<FuturesUnordered<_>>();
-    let mut items = Vec::new();
-    while let Some(reply) = requests.next().await {
-        match reply {
-            Some(inbox) => items.extend(inbox.items),
-            None => missed = true,
-        }
-    }
-    (items, missed)
-}
-
 /// `GET /v1/inbox?wait=s`: the device's envelopes, oldest first, waiting up to `wait` seconds for one.
 pub(crate) async fn get_inbox(State(hub): Hubs, method: Method, uri: Uri, headers: HeaderMap) -> Res<Response> {
     let wait_s = query::<u64>(&uri, "wait").unwrap_or(0).min(limits::MAX_WAIT_S);
-    let split = query::<u8>(&uri, "split");
     let device = hub.blocking(move |hub| hub.authenticate(&method, &uri, &headers, &[])).await??;
     let fetching = hub.fetching(device.device_id).ok_or_else(|| refuse(StatusCode::TOO_MANY_REQUESTS))?;
     let id = device.device_id;
-    let peers = hub.peers.as_ref().filter(|_| wait_s == 0);
-    let only_missing = hub.db.agent.is_some() && wait_s == 0 && split == Some(2);
-    let read = move |hub: &Hub| {
-        let rows = if only_missing { Vec::new() } else { hub.db.fetch(&id, MAX_INBOX_FETCH)? };
-        Ok::<_, rusqlite::Error>((rows, hub.db.prekeys_left(&id)?))
-    };
-    let mut status = StatusCode::OK;
-    let mut remote = Vec::new();
-    let (mut items, mut prekeys_left) = match peers {
-        Some(_) if split == Some(1) => {
-            status = StatusCode::PARTIAL_CONTENT;
-            hub.blocking(read).await??
+    let read = async || {
+        if hub.db.murm.is_some() {
+            Ok(hub.db.fetch(&id, MAX_INBOX_FETCH).await?)
+        } else {
+            hub.blocking(move |hub| hub.db.fetch_local(&id, MAX_INBOX_FETCH)).await?.map_err(Refusal::from)
         }
-        // TRANSITION(#15): remove the merged peer answer when every client supports split fetches.
-        Some(client) => {
-            let (local, answers) = tokio::join!(hub.blocking(read), ask_peers(&hub, client, &id));
-            let local = local??;
-            if !answers.is_empty() {
-                remote = hub.blocking(move |h| h.db.peer_items(&id, answers, only_missing, h.clock_ms())).await??;
-            }
-            local
-        }
-        None => hub.blocking(read).await??,
     };
+    let mut items = read().await?;
     if items.is_empty() && wait_s > 0 {
         let waiter = hub.waiter(id);
         let notified = waiter.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
         // Mail that came between the first fetch and `enable` is found here.
-        (items, prekeys_left) = hub.blocking(read).await??;
-        // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-        if items.is_empty() && !hub.db.edge_off() {
+        items = read().await?;
+        if items.is_empty() {
             // A stopping hub answers at once: the client asks again and reaches the next process.
             let mut closing = hub.closing.subscribe();
             tokio::select! {
                 _ = tokio::time::timeout(Duration::from_secs(wait_s), notified) => {}
                 _ = closing.wait_for(|closing| *closing) => {}
             }
-            (items, prekeys_left) = hub.blocking(read).await??;
+            items = read().await?;
         }
     }
-    let mut items = inbox_items(items);
-    if let Some(agent) = &hub.db.agent {
-        let local: std::collections::HashSet<_> = items.iter().map(|item| item.id).collect();
-        items.append(&mut remote);
-        // TRANSITION(#15): remove with the delivery checker.
-        items = merge_items(items, &id, &agent.recent_acks.lock().unwrap());
-        let peer_items = items.iter().filter(|item| !local.contains(&item.id)).count();
-        if peer_items > 0 {
-            let now = hub.clock_ms();
-            hub.db.count_mesh_events(now, &[("peer-hit", 1), ("peer-items", peer_items as u64)]);
-        }
-    }
-    let mut response = held(encode(&api::Inbox { prekeys_left, items }), fetching);
-    *response.status_mut() = status;
-    Ok(response)
+    let prekeys_left = hub.blocking(move |hub| hub.db.prekeys_left(&id)).await??;
+    Ok(held(encode(&api::Inbox { prekeys_left, items: inbox_items(items) }), fetching))
 }
 
 /// `POST /v1/inbox/ack`: the envelopes the device has stored.
@@ -505,13 +354,8 @@ pub(crate) async fn post_ack(State(hub): Hubs, Auth(device, body): Auth) -> Res<
     if request.ids.iter().any(|&id| i64::try_from(id).is_err()) {
         return Err(refuse(StatusCode::BAD_REQUEST));
     }
-    let (acked, remote, bot) = hub.db.ack_inbox(&device.device_id, &request.ids)?;
-    let now = hub.clock_ms();
-    hub.db.count_mesh_events(now, &[("delivered", (acked.len() + remote) as u64)]);
-    hub.count_acked(&acked, now, bot);
-    if remote > 0 {
-        hub.count(if bot { crate::Event::YoOutBot } else { crate::Event::YoOut }, remote as u64);
-    }
+    let (acked, bot) = hub.db.ack(&device.device_id, &request.ids).await?;
+    hub.count_acked(&acked, hub.clock_ms(), bot);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -568,6 +412,7 @@ pub(crate) async fn post_envelope(
     };
     let sender = signer.as_ref().map(|s| s.user_id);
     // To its own user (Signal's sync): never a request, never back to the sending device.
+    let sending_device = signer.as_ref().map(|s| s.device_id);
     let from = signer.filter(|s| s.user_id == user).map(|s| s.device_id);
     if from.is_some() {
         let sealed = |bytes: &[u8]| bytes.first() == Some(&yoip::protocol::envelope::SEALED);
@@ -599,21 +444,18 @@ pub(crate) async fn post_envelope(
         let (size, per) = (limits.recipient_bytes_burst, limits.recipient_bytes_per_hour);
         let cost = body.len() as u64;
         let limited = |ms: u64| error::limited("recipient", Some(ms.div_ceil(60_000).clamp(1, 60) * 60_000));
-        hub.limiter.take_shaped(key.clone(), cost, size, per, crate::request::HOUR).map_err(limited)?;
-        if size != u64::MAX && hub.db.agent.is_some() {
-            hub.blocking(move |h| {
-                h.db.shared_take(&key, cost as f64, size as f64, per.max(1) as f64 / 3_600_000., crate::now_ms())
-            })
-            .await?
-            .map_err(limited)?;
+        hub.limiter.take_shaped(key, cost, size, per, crate::request::HOUR).map_err(limited)?;
+    }
+    // The devices hash is checked against this hub's copy of the roster: while that copy is behind the leader, a
+    // device replaced moments ago may still be in it and the envelope would be stored for a device that is gone.
+    // It waits a moment for the copy to catch up; else "later": the sender tries again and learns of the new device.
+    if let Some(store) = &hub.db.murm {
+        if !store.caught_up(std::time::Duration::from_secs(1)).await? {
+            return Err(refuse(StatusCode::SERVICE_UNAVAILABLE));
         }
     }
     // Taken now, before the writer stores it (requests sent together must not pass one token), given back unless stored.
     let reserved = match request {
-        Some(sender) if hub.db.agent.is_some() => {
-            let owner = hub.clone();
-            Some(hub.blocking(move |_| owner.reserve_request(&sender, &user)).await??)
-        }
         Some(sender) => Some(hub.reserve_request(&sender, &user)?),
         None => None,
     };
@@ -629,11 +471,11 @@ pub(crate) async fn post_envelope(
     let (stored, outcome) = tokio::sync::oneshot::channel();
     let runtime = tokio::runtime::Handle::current();
     let envelope = if copies.is_some() { Bytes::new() } else { body.clone() };
-    hub.deliveries
+    hub.delivery_queue(&user)
         .try_send(Delivery {
             user,
             devices_hash,
-            from,
+            from: if hub.db.murm.is_some() { sending_device } else { from },
             copies,
             size,
             envelope,
@@ -649,6 +491,7 @@ pub(crate) async fn post_envelope(
         })?;
     let outcome = outcome.await.ok().and_then(Result::ok).ok_or_else(|| refuse(StatusCode::INTERNAL_SERVER_ERROR))?;
     match outcome {
+        Delivered::Failed(error) => Err(error.into()),
         Delivered::Stored(_) => {
             if let Some(sender) = request {
                 let now = hub.clock_ms();
@@ -665,58 +508,5 @@ pub(crate) async fn post_envelope(
         // This recipient has no room now: `507` holds back its deliveries only (a `429` stops the sender's round).
         Delivered::Full => Err(refuse(StatusCode::INSUFFICIENT_STORAGE)),
         Delivered::Unknown => Err(refuse(StatusCode::NOT_FOUND)),
-    }
-}
-
-#[cfg(test)]
-mod peer_tests {
-    use super::*;
-
-    #[test]
-    fn merge_filters_device_acks_before_sorting_deduplicating_and_limiting() {
-        let device = [1; 16];
-        let other = [2; 16];
-        let mut recent = RecentAcks::default();
-        recent.remember(device, &[1, 2]);
-        recent.remember(other, &[3]);
-        recent.0.get_mut(&device).unwrap().insert(2, Instant::now() - ACK_WINDOW);
-        let item = |id| api::InboxItem { id, received_ms: 0, envelope: vec![0].into() };
-        let mut rows = vec![api::InboxItem { received_ms: 10, ..item(3) }];
-        rows.extend((1..=MAX_INBOX_FETCH as u64 + 4).rev().map(item));
-        let rows = merge_items(rows, &device, &recent);
-        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), (2..2 + MAX_INBOX_FETCH as u64).collect::<Vec<_>>());
-        assert_eq!(rows[1].received_ms, 10);
-        recent.expire();
-        assert!(!recent.0[&device].contains_key(&2));
-    }
-
-    #[tokio::test]
-    async fn peers_answer_until_the_last_one_but_never_one_that_is_down() {
-        let inbox = |id| api::Inbox {
-            prekeys_left: 0,
-            items: vec![api::InboxItem { id, received_ms: 0, envelope: vec![0].into() }],
-        };
-        let asked = std::sync::Mutex::new(Vec::new());
-        let ask = |peer: &'static str| {
-            asked.lock().unwrap().push(peer);
-            async move {
-                match peer {
-                    "slow" => tokio::time::sleep(Duration::from_secs(1)).await,
-                    "dead" => std::future::pending().await,
-                    _ => {}
-                }
-                Some(inbox(if peer == "slow" { 2 } else { 1 }))
-            }
-        };
-        let start = Instant::now();
-        let (items, missed) = gather(["fast", "slow", "dead"].into_iter(), &["dead".into()], ask).await;
-        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2], "the slow peer is merged");
-        assert!(missed, "the dead peer is missing");
-        assert_eq!(*asked.lock().unwrap(), ["fast", "slow"], "the dead peer is not asked");
-        assert!(start.elapsed() < Duration::from_millis(1500));
-        let start = Instant::now();
-        let (items, missed) = gather(["fast", "other"].into_iter(), &[], ask).await;
-        assert_eq!((items.len(), missed), (2, false));
-        assert!(start.elapsed() < Duration::from_millis(100), "all answered: no wait");
     }
 }

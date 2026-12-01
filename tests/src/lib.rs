@@ -359,18 +359,41 @@ pub fn devices_hash(url: &str, user: &str) -> Option<[u8; 32]> {
 
 /// `devices_hash` showing a profile key (`Yo-Access`, as sent).
 pub fn devices_hash_with(url: &str, user: &str, access: Option<&str>) -> Option<[u8; 32]> {
-    let mut probe = reqwest::blocking::Client::new()
+    match devices_hash_with_status(&reqwest::blocking::Client::new(), url, user, access) {
+        Ok(hash) => Some(hash),
+        Err(DeviceProbeError::Http { .. }) => None,
+        Err(e) => panic!("device check at {url}: {e:?}"),
+    }
+}
+
+#[derive(Debug)]
+pub enum DeviceProbeError {
+    Http { status: u16, retry_after: Option<String> },
+    Transport(reqwest::Error),
+    InvalidDevices(yoip::Error),
+}
+
+/// Like `devices_hash_with`, but retain the observed HTTP status or transport/decoding error.
+pub fn devices_hash_with_status(
+    http: &reqwest::blocking::Client,
+    url: &str,
+    user: &str,
+    access: Option<&str>,
+) -> Result<[u8; 32], DeviceProbeError> {
+    let mut probe = http
         .post(format!("{url}{}", yoip::net::api::deliver_path(&user_id(user))))
         .header(yoip::net::api::HEADER_DEVICES, yoip::b64(&[0; 32]));
     if let Some(access) = access {
         probe = probe.header(yoip::net::api::HEADER_ACCESS, access);
     }
-    let probe = probe.body(junk(0)).send().unwrap();
+    let probe = probe.body(junk(0)).send().map_err(DeviceProbeError::Transport)?;
     if probe.status().as_u16() != 409 {
-        return None;
+        let retry = probe.headers().get("Retry-After").and_then(|v| v.to_str().ok());
+        return Err(DeviceProbeError::Http { status: probe.status().as_u16(), retry_after: retry.map(str::to_owned) });
     }
-    let devices: yoip::net::api::Devices = yoip::decode(&probe.bytes().unwrap()).unwrap();
-    Some(yoip::net::devices::hash(&devices.account_key, &devices.keys()))
+    let body = probe.bytes().map_err(DeviceProbeError::Transport)?;
+    let devices: yoip::net::api::Devices = yoip::decode(&body).map_err(DeviceProbeError::InvalidDevices)?;
+    Ok(yoip::net::devices::hash(&devices.account_key, &devices.keys()))
 }
 
 /// Delivers raw bytes to a user as any stranger could (sealed sender), with the device check learned from the hub.

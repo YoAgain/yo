@@ -149,13 +149,14 @@ pub(crate) async fn submit(State(hub): Hubs, Auth(device, body): Auth) -> Res<Ve
         let app = hub.db.device(&device.device_id)?.and_then(|d| d.app);
         report(&hub, &checked, app.as_deref(), now)?;
     }
-    hub.db.record_attestation(&device.device_id, checked.platform, checked.result.err(), checked.level, now)?;
+    hub.db.record_attestation(&device.device_id, checked.platform, checked.result.err(), checked.level, now).await?;
     Ok(answer(if checked.result.is_ok() { api::ATTEST_ATTESTED } else { api::ATTEST_FAILED }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TestWait;
     use crate::{config::Config, push, request::Signed, Hub};
     use bytes::Bytes;
     use std::sync::Arc;
@@ -223,6 +224,7 @@ mod tests {
         let prekeys = api::Prekeys { signed: None, last_resort: None, one_time: vec![], kyber: vec![] };
         hub.db
             .register(b"test", "test", &rand::random(), &rand::random(), &device, &prekeys, 10, None, 0)
+            .wait()
             .unwrap()
             .done()
             .unwrap();

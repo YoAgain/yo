@@ -22,6 +22,9 @@ pub fn limited(scope: &str, wait_ms: Option<u64>) -> Refusal {
 
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
+        if self.0 == StatusCode::SERVICE_UNAVAILABLE {
+            return (self.0, [(axum::http::header::RETRY_AFTER, "1")], self.1).into_response();
+        }
         let body = String::from_utf8_lossy(&self.1).into_owned();
         if let Some(seconds) =
             body.split_once(' ').map(|(_, s)| s.to_owned()).filter(|_| self.0 == StatusCode::TOO_MANY_REQUESTS)
@@ -35,6 +38,16 @@ impl IntoResponse for Refusal {
 impl From<rusqlite::Error> for Refusal {
     fn from(error: rusqlite::Error) -> Self {
         eprintln!("yo-hub: database: {error}");
+        if let rusqlite::Error::ToSqlConversionFailure(cause) = &error {
+            use std::io::ErrorKind::*;
+            match cause.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
+                Some(NotConnected | TimedOut | ConnectionReset | BrokenPipe) => {
+                    return refuse(StatusCode::SERVICE_UNAVAILABLE)
+                }
+                Some(NotFound) => return refuse(StatusCode::NOT_FOUND),
+                _ => {}
+            }
+        }
         refuse(StatusCode::INTERNAL_SERVER_ERROR)
     }
 }
@@ -55,5 +68,31 @@ impl From<crate::db::Conflict> for Refusal {
 impl From<yoip::Error> for Refusal {
     fn from(_: yoip::Error) -> Self {
         refuse(StatusCode::BAD_REQUEST)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind::*;
+
+    #[test]
+    fn mesh_errors_keep_their_http_semantics() {
+        for (kind, status) in [
+            (NotConnected, 503),
+            (TimedOut, 503),
+            (ConnectionReset, 503),
+            (BrokenPipe, 503),
+            (NotFound, 404),
+            (Other, 500),
+        ] {
+            let error = crate::murmur::sql_err(std::io::Error::from(kind));
+            let response = Refusal::from(error).into_response();
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                response.headers().get("retry-after").and_then(|h| h.to_str().ok()),
+                (status == 503).then_some("1")
+            );
+        }
     }
 }

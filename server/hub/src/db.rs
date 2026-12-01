@@ -1,6 +1,9 @@
 //! The hub's store (spec 1): SQLite, one connection, one transaction per method; no content key, sender or contacts.
 
+mod inbox;
+mod leader;
 mod schema;
+use crate::murmur::{field, statement};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 // The in-file tests use these through `super::*`.
@@ -9,6 +12,7 @@ use schema::{
     as_schema_10, migrate_diagnostics, with_feedback_type, with_support, with_support_done, with_todos,
     LEGACY_FEEDBACK, SCHEMA_10,
 };
+
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use yoip::net::api;
 use yoip::net::handle::{KIND_ACCOUNT_KEY, KIND_USER, KIND_USERNAME};
@@ -37,7 +41,7 @@ pub type Install = [u8; 16];
 pub type Sealed = (u64, Vec<u8>);
 
 pub struct Db {
-    pub(crate) agent: Option<crate::corrosion::Agent>,
+    pub(crate) murm: Option<crate::murmur::Store>,
     pub(crate) add_devices: bool,
     conn: Mutex<Connection>,
 }
@@ -139,6 +143,7 @@ pub struct Incoming<'a> {
 }
 
 pub enum Delivered {
+    Failed(rusqlite::Error),
     Stored(Vec<Wake>),
     /// The sender's view of the user's devices is not the hub's: nothing stored.
     Mismatch(Roster),
@@ -235,16 +240,102 @@ fn array<const N: usize>(bytes: Vec<u8>) -> rusqlite::Result<[u8; N]> {
     bytes.try_into().map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
-fn roster(tx: &Transaction<'_>, user: &UserId) -> rusqlite::Result<Option<Roster>> {
+enum Targets {
+    Devices(Vec<(u8, Wake)>),
+    Skip(Delivered),
+}
+
+fn delivery_targets(tx: &Connection, item: &Incoming<'_>) -> rusqlite::Result<Targets> {
+    let Incoming { user, devices_hash, from, copies } = item;
+    let Some(current) = roster(tx, user)? else {
+        return Ok(Targets::Skip(Delivered::Unknown));
+    };
+    if current.devices.is_empty() {
+        return Ok(Targets::Skip(Delivered::Unknown));
+    }
+    let mut devices: Vec<(u8, Wake)> = tx
+        .prepare_cached("SELECT id, number, push_platform, push_token, app FROM account_device WHERE user_id = ?1")?
+        .query_map([user], |row| {
+            Ok((
+                row.get(1)?,
+                Wake {
+                    device_id: array(row.get(0)?)?,
+                    push_platform: row.get(2)?,
+                    push_token: row.get(3)?,
+                    bot: is_bot_app(row.get::<_, Option<String>>(4)?.as_deref()),
+                    waiting: 0,
+                },
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    let sender = from.and_then(|from| devices.iter().find(|(_, d)| d.device_id == from).map(|(n, _)| *n));
+    devices.retain(|(number, _)| Some(*number) != sender);
+    let addressed: Vec<_> = current.devices.iter().filter(|d| Some(d.id) != sender).map(|d| d.key).collect();
+    // The sender knows the roster as it is (the hash); it may write to some of its devices only (a
+    // decryption error's answer, a message sent again to one device, a sync to devices it trusts).
+    let listed: Vec<u8> = match copies {
+        Copies::Each(each) => each.iter().map(|(n, _)| *n).collect(),
+        Copies::Legacy(_) => devices.iter().map(|(n, _)| *n).collect(),
+    };
+    if addressed.is_empty()
+        || yoip::net::devices::hash(&current.account_key, &addressed) != *devices_hash
+        || listed.is_empty()
+        || !listed.iter().all(|n| devices.iter().any(|(d, _)| d == n))
+    {
+        return Ok(Targets::Skip(Delivered::Mismatch(current)));
+    }
+    devices.retain(|(number, _)| listed.contains(number));
+    Ok(Targets::Devices(devices))
+}
+
+fn deliver_local(tx: &Connection, item: &Incoming<'_>, now: u64, most: u32) -> rusqlite::Result<Delivered> {
+    let mut devices = match delivery_targets(tx, item)? {
+        Targets::Skip(outcome) => return Ok(outcome),
+        Targets::Devices(devices) => devices,
+    };
+    let copies = &item.copies;
+    // Only the last allowed slot matters: an index probe, no count.
+    let mut slot = tx.prepare_cached("SELECT 1 FROM inbox_message WHERE device_id = ?1 LIMIT 1 OFFSET ?2")?;
+    let mut full = most == 0;
+    for (_, device) in &devices {
+        if full {
+            break;
+        }
+        full = slot.exists(params![device.device_id, most - 1])?;
+    }
+    if full {
+        return Ok(Delivered::Full);
+    }
+    let mut waiting = tx.prepare_cached("SELECT COUNT(*) FROM inbox_message WHERE device_id = ?1")?;
+    // Each device only its own copy (Signal's per-device message): nothing stored N times.
+    for (number, device) in &mut devices {
+        let envelope = match copies {
+            Copies::Each(each) => each.iter().find(|(n, _)| n == number).map_or(&[][..], |(_, e)| *e),
+            Copies::Legacy(envelope) => *envelope,
+        };
+        tx.prepare_cached("INSERT INTO message(device_id,envelope,received_at) VALUES(?,?,?)")?.execute(params![
+            device.device_id,
+            envelope,
+            now
+        ])?;
+        device.waiting = waiting.query_row([device.device_id], |row| row.get::<_, u32>(0))?;
+    }
+    let devices = devices.into_iter().map(|(_, wake)| wake).collect();
+    Ok(Delivered::Stored(devices))
+}
+
+fn roster(tx: &Connection, user: &UserId) -> rusqlite::Result<Option<Roster>> {
     let Some(account_key) = row(tx, "SELECT account_key FROM account WHERE id = ?1", [user], |row| array(row.get(0)?))?
     else {
         return Ok(None);
     };
-    let devices = tx
-        .prepare_cached("SELECT device_key, number FROM account_device WHERE user_id = ?1 ORDER BY device_key")?
+    Ok(Some(Roster { account_key, devices: roster_devices(tx, user)? }))
+}
+
+fn roster_devices(tx: &Connection, user: &UserId) -> rusqlite::Result<Vec<api::Device>> {
+    tx.prepare_cached("SELECT device_key, number FROM account_device WHERE user_id = ?1 ORDER BY device_key")?
         .query_map([user], |row| Ok(api::Device { key: array(row.get(0)?)?, id: row.get(1)? }))?
-        .collect::<Result<_, _>>()?;
-    Ok(Some(Roster { account_key, devices }))
+        .collect()
 }
 
 /// Stores an upload of prekeys, up to `most` one-time ones of each kind, none with an id used before: never twice.
@@ -387,7 +478,7 @@ fn remove_user(tx: &Transaction<'_>, user: &UserId, now: u64) -> rusqlite::Resul
 }
 
 /// A user's username as it writes it (a name from before spellings: its skeleton), in a transaction.
-fn username_of(tx: &Transaction<'_>, user: &UserId) -> rusqlite::Result<Option<String>> {
+fn username_of(tx: &Connection, user: &UserId) -> rusqlite::Result<Option<String>> {
     row(
         tx,
         "SELECT coalesce(spelling, CAST(value AS TEXT)) FROM account_name WHERE user_id = ?1 AND kind = ?2",
@@ -546,6 +637,64 @@ fn blob_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(BlobId, u64)> {
 /// 1-7 days, older.
 const QUEUE_AGES: [&str; 5] = ["queue-age-1h", "queue-age-6h", "queue-age-24h", "queue-age-7d", "queue-age-older"];
 
+// Startup can race a sustained stream of incoming Murmur copies. Retry the
+// entire transaction after SQLITE_BUSY, including an expired busy timeout.
+fn startup_write(
+    conn: &mut Connection,
+    mut f: impl FnMut(&Transaction<'_>) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
+    loop {
+        match immediate(conn, &mut f) {
+            Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+}
+
+pub(crate) fn initialize(store: &crate::murmur::Store) -> rusqlite::Result<()> {
+    let node = &store.handle;
+    store
+        .wait(async {
+            use std::time::Duration;
+            const SYNCED: &str = include_str!("db/synced.sql");
+            const LOCAL: &str = include_str!("db/local.sql");
+            // A newly bootstrapped or joined node may still be learning who the leader is.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            loop {
+                if node.leader().is_some() {
+                    match node.execute_synced(SYNCED, &[]).await {
+                        Ok(_) => break,
+                        Err(e) if tokio::time::Instant::now() >= deadline => return Err(e),
+                        Err(_) => (),
+                    }
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(std::io::Error::other("no Murmur leader"));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let mut db = node.connection()?;
+            startup_write(&mut db, |tx| tx.execute_batch(LOCAL)).map_err(std::io::Error::other)?;
+            while !db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM synchronized.sqlite_schema WHERE name='account_prekey')",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(std::io::Error::other)?
+            {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(std::io::Error::other("waiting for synced schema"));
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Ok(())
+        })
+        .map_err(crate::murmur::sql_err)
+}
+
 impl Db {
     /// WAL, `synchronous = NORMAL`: a power loss may roll back recent commits (SECURITY.md, Hub).
     pub fn open(path: &str) -> rusqlite::Result<Self> {
@@ -565,42 +714,39 @@ impl Db {
             "UPDATE diag SET done = 1 WHERE done = 0 AND json_extract(payload, '$.severity') = 'expected'",
             [],
         )?;
-        Ok(Db { agent: None, conn: Mutex::new(conn), add_devices: false })
+        Ok(Db { murm: None, conn: Mutex::new(conn), add_devices: false })
     }
 
     pub(crate) fn configured(config: &crate::config::Config) -> rusqlite::Result<Self> {
-        let mut db = Self::open(&config.db_path)?;
-        if let Some(config) = &config.corrosion {
-            let agent = crate::corrosion::Agent::open(&mut db.conn(), config)?;
-            db.agent = Some(agent);
-        } else {
-            // TRANSITION(#15): remove once account reads are authoritative on every hub.
-            crate::corrosion::detach_mirror(&mut db.conn())?;
+        if let Some(murm_cfg) = &config.murmur {
+            let store = crate::murmur::Store::open(murm_cfg)?;
+            initialize(&store)?;
+            let mut conn = store.read()?;
+            let quota = config.limits.blob_quota();
+            startup_write(&mut conn, |tx| {
+                tx.execute(
+                    "INSERT OR REPLACE INTO stray.blob_limits VALUES(1,?,?,?,?)",
+                    params![
+                        store.node_id(),
+                        quota.stored.min(i64::MAX as u64),
+                        quota.bytes_per_day.min(i64::MAX as u64),
+                        quota.per_day
+                    ],
+                )?;
+                tx.execute("DELETE FROM stray.blob_exempt", [])?;
+                for (_, user) in &config.bots {
+                    tx.execute("INSERT OR IGNORE INTO stray.blob_exempt VALUES(?)", [crate::blobs::hex(user)])?;
+                }
+                Ok(())
+            })?;
+            conn.execute_batch("CREATE TEMP VIEW account_device AS SELECT d.id,d.user_id,d.home_node,d.device_key,
+                d.auth_key,d.push_platform,d.push_token,d.created_at,coalesce(a.last_seen_at,d.last_seen_at) AS last_seen_at,
+                coalesce(a.app,d.app) AS app,d.registration_id,d.number,d.prekey_max,
+                CASE WHEN a.app IS NULL THEN d.version ELSE a.version END AS version,
+                coalesce(a.ohttp_at,d.ohttp_at) AS ohttp_at FROM synchronized.account_device d LEFT JOIN local.device_activity a ON a.id=d.id")?;
+            return Ok(Db { murm: Some(store), conn: Mutex::new(conn), add_devices: false });
         }
-        Ok(db)
-    }
-
-    /// Restores the replicated inboxes before restarting in standalone mode.
-    // TRANSITION(#15): remove the rollback command once the read-table mirror retires.
-    pub fn corrosion_back(config: &crate::config::Config) -> rusqlite::Result<()> {
-        let cfg = config
-            .corrosion
-            .as_ref()
-            .filter(|c| c.upstream.is_none())
-            .ok_or(rusqlite::Error::InvalidParameterName("central Corrosion configuration required".into()))?;
-        let db = Self::open(&config.db_path)?;
-        let conn = db.conn();
-        crate::corrosion::attach(&conn, &cfg.db)?;
-        conn.execute(
-            "INSERT OR IGNORE INTO main.message(id,device_id,envelope,received_at)
-            SELECT id,device_id,envelope,received_at FROM corro.message",
-            [],
-        )?;
-        Ok(())
-    }
-
-    fn edge(&self) -> bool {
-        self.agent.as_ref().is_some_and(|a| a.config.upstream.is_some())
+        Self::open(&config.db_path)
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -617,15 +763,26 @@ impl Db {
         Ok(())
     }
 
-    fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    fn local_write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+        if self.murm.is_none() {
+            return immediate(&mut self.conn(), f);
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let result = f(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    fn write<T: Send>(&self, f: impl FnMut(&Transaction<'_>) -> rusqlite::Result<T> + Send) -> rusqlite::Result<T> {
         immediate(&mut self.conn(), f)
     }
 
     /// `write` for a device's user, checked in the same transaction: a device replaced since it authenticated is gone.
-    fn as_device<T>(
+    fn as_device<T: Send>(
         &self,
         device: &DeviceId,
-        f: impl FnOnce(&Transaction<'_>, UserId) -> rusqlite::Result<Write<T>>,
+        mut f: impl FnMut(&Transaction<'_>, UserId) -> rusqlite::Result<Write<T>> + Send,
     ) -> rusqlite::Result<Write<T>> {
         self.write(|tx| match user_of_device(tx, device)? {
             Some(user) => f(tx, user),
@@ -648,22 +805,54 @@ impl Db {
         Ok(serde_json::json!({"names": names, "notes": notes}))
     }
 
-    pub fn remove_reserved(&self, name: &str) -> rusqlite::Result<()> {
-        self.run("DELETE FROM name_reserved WHERE skeleton=?1", [yoip::net::handle::skeleton(name)])
+    pub async fn remove_reserved(&self, name: &str) -> rusqlite::Result<()> {
+        let skeleton = yoip::net::handle::skeleton(name);
+        if let Some(m) = &self.murm {
+            let stmt = statement("DELETE FROM name_reserved WHERE skeleton=?", params![skeleton])?;
+            m.execute(stmt).await?;
+            return Ok(());
+        }
+        self.run("DELETE FROM name_reserved WHERE skeleton=?1", [skeleton])
     }
 
     /// Add names by skeleton, preserving existing spellings and notes. Returns how many were new.
-    pub fn add_reserved(&self, names: &[Reserved], now: u64) -> rusqlite::Result<usize> {
-        self.reserve(names, false, now)
+    pub async fn add_reserved(&self, names: &[Reserved], now: u64) -> rusqlite::Result<usize> {
+        self.reserve(names, false, now).await
     }
 
     /// Add names by skeleton or, for names already reserved, replace their note (`None` clears it); existing
     /// spellings stay. Returns how many were new.
-    pub fn set_reserved_notes(&self, names: &[Reserved], now: u64) -> rusqlite::Result<usize> {
-        self.reserve(names, true, now)
+    pub async fn set_reserved_notes(&self, names: &[Reserved], now: u64) -> rusqlite::Result<usize> {
+        self.reserve(names, true, now).await
     }
 
-    fn reserve(&self, names: &[Reserved], notes: bool, now: u64) -> rusqlite::Result<usize> {
+    async fn reserve(&self, names: &[Reserved], notes: bool, now: u64) -> rusqlite::Result<usize> {
+        if let Some(m) = &self.murm {
+            let mut batch = Vec::new();
+            for name in names {
+                let skeleton = yoip::net::handle::skeleton(&name.spelling);
+                batch.push(statement(
+                    "INSERT OR IGNORE INTO name_reserved(skeleton,spelling,note,created_at) VALUES(?,?,?,?)",
+                    params![skeleton, name.spelling, name.note, now],
+                )?);
+                if notes {
+                    batch.push(statement(
+                        "UPDATE name_reserved SET note=? WHERE skeleton=?",
+                        params![name.note, skeleton],
+                    )?);
+                }
+            }
+            if batch.is_empty() {
+                return Ok(0);
+            }
+            return Ok(m
+                .batch(batch)
+                .await?
+                .iter()
+                .step_by(if notes { 2 } else { 1 })
+                .map(|r| r.changes as usize)
+                .sum());
+        }
         self.write(|tx| {
             let mut insert = tx.prepare_cached(
                 "INSERT OR IGNORE INTO name_reserved (skeleton, spelling, note, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -700,7 +889,10 @@ impl Db {
 
     /// The signing device's account's devices, by number (`GET /v1/devices`).
     pub fn own_devices(&self, device: &DeviceId) -> rusqlite::Result<Write<Vec<api::OwnDevice>>> {
-        self.as_device(device, |tx, user| Ok(Write::Done(devices_of(tx, &user)?)))
+        self.local_write(|tx| match user_of_device(tx, device)? {
+            Some(user) => Ok(Write::Done(devices_of(tx, &user)?)),
+            None => Ok(Write::Refused(Conflict::DeviceGone)),
+        })
     }
 
     /// A user's devices as `own_devices` lists them (none for no user): for `409 device_limit`.
@@ -710,7 +902,33 @@ impl Db {
 
     /// Removes another device of the signing device's account (`DELETE /v1/devices/{n}`): `None` none of that
     /// number, `Some(false)` the signing device itself.
-    pub fn remove_own_device(&self, device: &DeviceId, number: u8, now: u64) -> rusqlite::Result<Write<Option<bool>>> {
+    pub async fn remove_own_device(
+        &self,
+        device: &DeviceId,
+        number: u8,
+        now: u64,
+    ) -> rusqlite::Result<Write<Option<bool>>> {
+        if let Some(murm) = &self.murm {
+            let target="FROM account_device WHERE user_id=(SELECT user_id FROM account_device WHERE id=?1) AND number=?2 AND id!=?1";
+            let batch = vec![
+                statement("SELECT number FROM account_device WHERE id=?", params![device])?,
+                statement(
+                    &format!("INSERT INTO account_device_gone SELECT id,?3 {target}"),
+                    params![device, number, now],
+                )?,
+                statement(&format!("DELETE {target} RETURNING id"), params![device, number])?,
+            ];
+            let r = murm.batch(batch).await?;
+            let Some(own) = r[0].rows.first() else { return Ok(Write::Refused(Conflict::DeviceGone)) };
+            if field::<u8>(own, 0)? == number {
+                return Ok(Write::Done(Some(false)));
+            }
+            if let Some(row) = r[2].rows.first() {
+                murm.clear_device_rows(&[field(row, 0)?]).await?;
+                return Ok(Write::Done(Some(true)));
+            }
+            return Ok(Write::Done(None));
+        }
         self.as_device(device, |tx, user| {
             let own: u8 = tx.query_row("SELECT number FROM account_device WHERE id = ?1", [device], |r| r.get(0))?;
             if own == number {
@@ -733,31 +951,20 @@ impl Db {
         app: Option<(&str, Option<&str>)>,
         inside: bool,
     ) -> rusqlite::Result<()> {
-        if self.edge() {
-            return self.queue_touch(device, now, app, inside);
-        }
         let (app, version) = (app.map(|(a, _)| a), app.and_then(|(_, v)| v));
+        if self.murm.is_some() {
+            let hour = to_the_hour(now);
+            return self.run("INSERT INTO local.device_activity(id,last_seen_at,app,version,ohttp_at) VALUES(?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at,
+                app=coalesce(excluded.app,app),version=CASE WHEN excluded.app IS NULL THEN version ELSE excluded.version END,
+                ohttp_at=coalesce(excluded.ohttp_at,ohttp_at)",
+                params![device,hour,app,version,inside.then_some(hour)]);
+        }
         self.run(
             "UPDATE account_device SET last_seen_at = ?2, app = coalesce(?3, app),
                  version = CASE WHEN ?3 IS NULL THEN version ELSE ?4 END,
                  ohttp_at = CASE WHEN ?5 THEN ?2 ELSE ohttp_at END WHERE id = ?1",
             params![device, to_the_hour(now), app, version, inside],
-        )
-    }
-
-    pub(crate) fn touch_from_peer(
-        &self,
-        device: &DeviceId,
-        at: u64,
-        app: Option<&str>,
-        version: Option<&str>,
-        inside: bool,
-    ) -> rusqlite::Result<()> {
-        self.run(
-            "UPDATE account_device SET last_seen_at=max(last_seen_at,?2),app=coalesce(?3,app),
-            version=CASE WHEN ?3 IS NULL THEN version ELSE ?4 END,
-            ohttp_at=CASE WHEN ?5 THEN max(coalesce(ohttp_at,0),?2) ELSE ohttp_at END WHERE id=?1",
-            params![device, at, app, version, inside],
         )
     }
 
@@ -782,7 +989,7 @@ impl Db {
 
     /// Registers a device (spec 4.2): the current account key's user again, else a new user by a free name.
     #[allow(clippy::too_many_arguments)]
-    pub fn register(
+    pub async fn register(
         &self,
         skeleton: &[u8],
         spelling: &str,
@@ -794,6 +1001,11 @@ impl Db {
         replace: Option<u8>,
         now: u64,
     ) -> rusqlite::Result<Write<(UserId, Option<String>, u8)>> {
+        if let Some(murm) = &self.murm {
+            return murm
+                .register(skeleton, spelling, fresh, account_key, device, prekeys, most, self.add_devices, replace, now)
+                .await;
+        }
         self.write(|tx| {
             let taken = tx
                 .prepare_cached(
@@ -877,7 +1089,15 @@ impl Db {
 
     /// Marks the account a bot (spec 2.1), one-way: false only if it is none; false for a bot gives `false` (`409`).
     /// Written as `device`, which must still be there (a replaced one is `410`).
-    pub fn set_bot(&self, device: &DeviceId, bot: bool) -> rusqlite::Result<Write<bool>> {
+    pub async fn set_bot(&self, device: &DeviceId, bot: bool) -> rusqlite::Result<Write<bool>> {
+        if let Some(m) = &self.murm {
+            let stmt = statement("UPDATE account SET bot=max(bot,?2) WHERE id=(SELECT user_id FROM account_device WHERE id=?1) RETURNING bot",params![device,bot])?;
+            let result = m.execute(stmt).await?;
+            return Ok(match result.rows.first() {
+                Some(r) => Write::Done(field::<bool>(r, 0)? == bot),
+                None => Write::Refused(Conflict::DeviceGone),
+            });
+        }
         self.as_device(device, |tx, user| {
             if bot {
                 tx.execute("UPDATE account SET bot = 1 WHERE id = ?1", params![user])?;
@@ -888,13 +1108,27 @@ impl Db {
         })
     }
 
-    pub fn set_access_key(
+    pub async fn set_access_key(
         &self,
         device: &DeviceId,
         check: &[u8; 32],
         requests_open: bool,
         commitment: &[u8],
     ) -> rusqlite::Result<Write<()>> {
+        if let Some(m) = &self.murm {
+            let batch = vec![
+                statement(
+                    "INSERT OR REPLACE INTO account_contact_key SELECT user_id,?2,?3 FROM account_device WHERE id=?1",
+                    params![device, check, requests_open],
+                )?,
+                statement(
+                    "INSERT OR REPLACE INTO account_profile SELECT user_id,?2 FROM account_device WHERE id=?1",
+                    params![device, commitment],
+                )?,
+            ];
+            let r = m.batch(batch).await?;
+            return Ok(if r[0].changes > 0 { Write::Done(()) } else { Write::Refused(Conflict::DeviceGone) });
+        }
         self.as_device(device, |tx, user| {
             tx.prepare_cached(
                 "INSERT INTO account_contact_key (user_id, current, requests_open) VALUES (?1, ?2, ?3)
@@ -913,12 +1147,14 @@ impl Db {
     /// For tests: a commitment without an account.
     #[cfg(test)]
     pub fn set_commitment_for_tests(&self, user: &UserId, commitment: &[u8]) {
-        self.conn()
-            .execute(
+        self.write(|tx| {
+            tx.execute(
                 "INSERT OR REPLACE INTO account_profile (user_id, commitment) VALUES (?1, ?2)",
                 params![user, commitment],
-            )
-            .unwrap();
+            )?;
+            Ok(())
+        })
+        .unwrap();
     }
 
     /// A user's profile key commitment (spec 3.4), if it told one.
@@ -959,7 +1195,57 @@ impl Db {
     }
 
     /// A user by a handle as stored: id, account key, devices and, if `take`, a bundle per device (spec 3.1).
-    pub fn lookup(&self, kind: u8, value: &[u8], take: bool, except: &[Key]) -> rusqlite::Result<Option<Found>> {
+    pub async fn lookup(&self, kind: u8, value: &[u8], take: bool, except: &[Key]) -> rusqlite::Result<Option<Found>> {
+        if let Some(murm) = &self.murm {
+            // Account metadata is local. Bundle requests read the roster with their claims at the leader.
+            let found = {
+                let conn = self.conn();
+                let id = |row: &rusqlite::Row<'_>| array(row.get(0)?);
+                let user: Option<UserId> = match kind {
+                    KIND_USER => row(&conn, "SELECT id FROM account WHERE id = ?1", [value], id)?,
+                    KIND_ACCOUNT_KEY => row(&conn, "SELECT id FROM account WHERE account_key = ?1", [value], id)?,
+                    _ => row(
+                        &conn,
+                        "SELECT user_id FROM account_name WHERE kind = ?1 AND value = ?2",
+                        params![kind, value],
+                        id,
+                    )?,
+                };
+                let found = match user {
+                    Some(user) => row(&conn, "SELECT account_key,bot FROM account WHERE id=?", [&user],
+                        |r| Ok((array(r.get(0)?)?, r.get(1)?)))?.map(|found| (user, found)),
+                    None => None,
+                };
+                match found {
+                    Some((user, (account_key, bot))) => {
+                        let devices = if take { Vec::new() } else { roster_devices(&conn, &user)? };
+                        let username = username_of(&conn, &user)?;
+                        Some((user, account_key, devices, username, bot))
+                    }
+                    None => None,
+                }
+            };
+            // Not in this copy of the directory: on a follower that may only be its lag behind a registration a
+            // moment ago (a name taken again, a new account). The leader's answer decides: there, "later" (503)
+            // instead of a false "not on Yo".
+            let Some((user, account_key, roster_devices, username, bot)) = found else {
+                if murm.handle.leader() != Some(murm.handle.id()) && murm.known_at_leader(kind, value).await? {
+                    return Err(crate::murmur::sql_err(std::io::Error::from(std::io::ErrorKind::NotConnected)));
+                }
+                return Ok(None);
+            };
+            let (roster_devices, bundles) = if take {
+                let Some(found) = murm.lookup_bundles(&user, except).await? else {
+                    return Ok(None);
+                };
+                found
+            } else if roster_devices.is_empty() {
+                return Ok(None);
+            } else {
+                (roster_devices, Vec::new())
+            };
+            return Ok(Some(Found { user_id: user, account_key, devices: roster_devices, bundles, username, bot }));
+        }
         self.write(|tx| {
             let id = |row: &rusqlite::Row<'_>| array(row.get(0)?);
             let user: Option<UserId> = match kind {
@@ -1006,7 +1292,16 @@ impl Db {
     }
 
     /// Deletes a device's account (spec 4.2) with everything about it (`remove_user`).
-    pub fn delete_account(&self, device: &DeviceId, now: u64) -> rusqlite::Result<Write<()>> {
+    pub async fn delete_account(&self, device: &DeviceId, now: u64) -> rusqlite::Result<Write<()>> {
+        if let Some(murm) = &self.murm {
+            return Ok(
+                match self.remove_account(murm, "(SELECT user_id FROM account_device WHERE id=?1)", device, now).await?
+                {
+                    Some(_) => Write::Done(()),
+                    None => Write::Refused(Conflict::DeviceGone),
+                },
+            );
+        }
         self.as_device(device, |tx, user| {
             remove_user(tx, &user, now)?;
             Ok(Write::Done(()))
@@ -1014,7 +1309,10 @@ impl Db {
     }
 
     /// Operator deletion, using the same cleanup as account deletion; unknown users change nothing.
-    pub fn admin_delete_user(&self, user: &UserId, now: u64) -> rusqlite::Result<Option<Vec<(BlobId, u64)>>> {
+    pub async fn admin_delete_user(&self, user: &UserId, now: u64) -> rusqlite::Result<Option<Vec<(BlobId, u64)>>> {
+        if let Some(murm) = &self.murm {
+            return self.remove_account(murm, "?1", user, now).await;
+        }
         self.write(|tx| {
             if !tx.prepare_cached("SELECT 1 FROM account WHERE id = ?1")?.exists([user])? {
                 return Ok(None);
@@ -1028,15 +1326,44 @@ impl Db {
         })
     }
 
+    async fn remove_account(
+        &self,
+        m: &crate::murmur::Store,
+        target: &str,
+        id: &[u8; 16],
+        now: u64,
+    ) -> rusqlite::Result<Option<Vec<(BlobId, u64)>>> {
+        let batch = vec![
+            statement(&format!("INSERT INTO account_device_gone SELECT id,?2 FROM account_device WHERE user_id={target} RETURNING id"),params![id,now])?,
+            statement(&format!("DELETE FROM account WHERE id={target} RETURNING id"),params![id])?,
+        ];
+        let r = m.batch(batch).await?;
+        let Some(row) = r[1].rows.first() else { return Ok(None) };
+        let user: UserId = field(row, 0)?;
+        let retired = r[0].rows.iter().map(|r| field(r, 0)).collect::<rusqlite::Result<Vec<_>>>()?;
+        m.clear_user_blobs(&user).await?;
+        let blobs = Vec::new();
+        m.clear_device_rows(&retired).await?;
+        m.clear_reports(&user).await?;
+        self.local_write(|tx| {
+            tx.execute("DELETE FROM stat_request WHERE user_id=?", [user])?;
+            tx.execute("DELETE FROM stray.blob_day WHERE user_id=?", [crate::blobs::hex(&user)])?;
+            Ok(())
+        })?;
+        Ok(Some(blobs))
+    }
+
     // ---- groups (spec 3.4) ----
 
     /// A new group at revision 1; false if its id is taken, or was a group that ended.
-    pub fn create_group(&self, id: &[u8], params: &[u8], state: &[u8], now: u64) -> rusqlite::Result<bool> {
-        self.one_changed(
-            "INSERT OR IGNORE INTO grp (id, params, revision, state, updated_at, created_at)
-             SELECT ?1, ?2, 1, ?3, ?4, ?4 WHERE NOT EXISTS (SELECT 1 FROM grp_gone WHERE id = ?1)",
-            params![id, params, state, now as i64],
-        )
+    pub async fn create_group(&self, id: &[u8], params: &[u8], state: &[u8], now: u64) -> rusqlite::Result<bool> {
+        const SQL: &str = "INSERT OR IGNORE INTO grp (id, params, revision, state, updated_at, created_at)
+             SELECT ?1, ?2, 1, ?3, ?4, ?4 WHERE NOT EXISTS (SELECT 1 FROM grp_gone WHERE id = ?1)";
+        if let Some(m) = &self.murm {
+            let stmt = statement(SQL, params![id, params, state, now as i64])?;
+            return Ok(m.execute(stmt).await?.changes == 1);
+        }
+        self.one_changed(SQL, params![id, params, state, now as i64])
     }
 
     /// A group's params and state.
@@ -1045,15 +1372,28 @@ impl Db {
     }
 
     /// A group's next revision, only if it is still at `revision` (compare and swap).
-    pub fn update_group(&self, id: &[u8], revision: u32, state: &[u8], now: u64) -> rusqlite::Result<bool> {
-        self.one_changed(
-            "UPDATE grp SET revision = revision + 1, state = ?3, updated_at = ?4 WHERE id = ?1 AND revision = ?2",
-            params![id, revision, state, now as i64],
-        )
+    pub async fn update_group(&self, id: &[u8], revision: u32, state: &[u8], now: u64) -> rusqlite::Result<bool> {
+        const SQL: &str =
+            "UPDATE grp SET revision = revision + 1, state = ?3, updated_at = ?4 WHERE id = ?1 AND revision = ?2";
+        if let Some(m) = &self.murm {
+            let stmt = statement(SQL, params![id, revision, state, now as i64])?;
+            return Ok(m.execute(stmt).await?.changes == 1);
+        }
+        self.one_changed(SQL, params![id, revision, state, now as i64])
     }
 
     /// The group ends (its last member left), if it is still at `revision`; its id is gone for good.
-    pub fn end_group(&self, id: &[u8], revision: u32, now: u64) -> rusqlite::Result<bool> {
+    pub async fn end_group(&self, id: &[u8], revision: u32, now: u64) -> rusqlite::Result<bool> {
+        if let Some(m) = &self.murm {
+            let batch = vec![
+                statement(
+                    "INSERT OR IGNORE INTO grp_gone SELECT id,?3 FROM grp WHERE id=?1 AND revision=?2",
+                    params![id, revision, now],
+                )?,
+                statement("DELETE FROM grp WHERE id=? AND revision=?", params![id, revision])?,
+            ];
+            return Ok(m.batch(batch).await?[1].changes == 1);
+        }
         self.write(|tx| {
             let ended = tx.execute("DELETE FROM grp WHERE id = ?1 AND revision = ?2", params![id, revision])? == 1;
             if ended {
@@ -1066,16 +1406,19 @@ impl Db {
     // ---- reports, support and diagnostics ----
 
     /// Stores the report of `reported` by an install, the pair's latest; false when there is no such user.
-    pub fn report(&self, install: &Install, reported: &UserId, reason: u8, now: u64) -> rusqlite::Result<bool> {
-        let stored = self
-            .conn()
-            .prepare_cached(
-                "INSERT INTO support_report (reporter, reported_id, reason, created_at)
+    pub async fn report(&self, install: &Install, reported: &UserId, reason: u8, now: u64) -> rusqlite::Result<bool> {
+        const SQL: &str = "INSERT INTO support_report (reporter, reported_id, reason, created_at)
                  SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM account WHERE id = ?2)
                  ON CONFLICT (reporter, reported_id) DO UPDATE SET
-                     reason = excluded.reason, created_at = excluded.created_at",
-            )?
-            .execute(params![install, reported, reason, now])?;
+                     reason = excluded.reason, created_at = excluded.created_at";
+        if let Some(murm) = &self.murm {
+            if self.account_key(reported)?.is_none() {
+                return Ok(false);
+            }
+            murm.store_report(install, reported, reason, now).await?;
+            return Ok(true);
+        }
+        let stored = self.conn().prepare_cached(SQL)?.execute(params![install, reported, reason, now])?;
         Ok(stored == 1)
     }
 
@@ -1087,7 +1430,7 @@ impl Db {
         app_version: &str,
         now: u64,
     ) -> rusqlite::Result<Write<()>> {
-        self.write(|tx| {
+        self.local_write(|tx| {
             // A full thread is retained, never silently trimmed.
             let count: i64 =
                 tx.query_row("SELECT count(*) FROM support WHERE install = ?1", [install], |r| r.get(0))?;
@@ -1122,23 +1465,20 @@ impl Db {
 
     /// The team's answers read by the install (`from_team`), or the install's messages handled by the operator.
     pub fn support_read(&self, install: &Install, from_team: bool, through: u64, now: u64) -> rusqlite::Result<()> {
-        self.conn().execute(
-            "UPDATE support SET read_at=CASE WHEN ?3 THEN coalesce(read_at,?1) ELSE read_at END, done_at=CASE WHEN ?3 THEN done_at ELSE ?1 END WHERE install=?2 AND from_team=?3 AND id<=?4
-            ",
-            params![now, install, from_team, through],
-        )?;
+        const SQL: &str = "UPDATE support SET read_at=CASE WHEN ?3 THEN coalesce(read_at,?1) ELSE read_at END, done_at=CASE WHEN ?3 THEN done_at ELSE ?1 END WHERE install=?2 AND from_team=?3 AND id<=?4";
+
+        self.conn().execute(SQL, params![now, install, from_team, through])?;
         Ok(())
     }
 
     /// The operator's answer, to a thread the install began; false for none, or a full one.
     pub fn support_reply(&self, install: &Install, text: &str, now: u64) -> rusqlite::Result<bool> {
-        let conn = self.conn();
-        Ok(conn.execute(
-            "INSERT INTO support(install,from_team,text,created_at)
+        const SQL: &str = "INSERT INTO support(install,from_team,text,created_at)
             SELECT ?1,1,?2,?3 WHERE EXISTS (SELECT 1 FROM support WHERE install=?1)
-            AND (SELECT count(*) FROM support WHERE install=?1)<1000",
-            params![install, text, now],
-        )? == 1)
+            AND (SELECT count(*) FROM support WHERE install=?1)<1000";
+
+        let conn = self.conn();
+        Ok(conn.execute(SQL, params![install, text, now])? == 1)
     }
 
     /// Every thread, by install id (lowercase hex), open ones first.
@@ -1164,20 +1504,17 @@ impl Db {
 
     /// Deliveries taken in the hour of `now` (`n` more).
     pub fn count_deliveries(&self, now: u64, n: u64) -> rusqlite::Result<()> {
-        self.run(
-            "INSERT INTO stat(metric, hour, value) VALUES ('deliveries', ?1, ?2)
-             ON CONFLICT(metric, key, hour) DO UPDATE SET value = value + excluded.value",
-            params![now / HOUR_MS, n],
-        )
+        const SQL: &str = "INSERT INTO stat(metric, hour, value) VALUES ('deliveries', ?1, ?2)
+             ON CONFLICT(metric, key, hour) DO UPDATE SET value = value + excluded.value";
+
+        self.run(SQL, params![now / HOUR_MS, n])
     }
 
     /// One signed request (3.3) a sender sent, counted in its hour; kept 25 hours, for the operator's Users page
     /// ("Requests 24h"). Only requests: a contact's delivery is sealed and never counted by sender.
     pub fn count_request(&self, sender: &UserId, now: u64) -> rusqlite::Result<()> {
-        if self.edge() {
-            return Ok(());
-        }
         let hour = (now / 3_600_000) as i64;
+
         let conn = self.conn();
         conn.prepare_cached(
             "INSERT INTO stat_request (user_id, hour, n) VALUES (?1, ?2, 1)
@@ -1191,7 +1528,7 @@ impl Db {
     /// Events counted in the minute of `now`, `(kind, n)`: counts only, nothing of who or what (1).
     pub fn count_events(&self, now: u64, counts: &[(&str, u64)]) -> rusqlite::Result<()> {
         let minute = (now / 60_000) as i64;
-        self.write(|tx| {
+        self.local_write(|tx| {
             let mut add = tx.prepare_cached(
                 "INSERT INTO stat_minute (kind, minute, n) VALUES (?1, ?2, ?3)
                  ON CONFLICT(kind, minute) DO UPDATE SET n = n + excluded.n",
@@ -1232,9 +1569,23 @@ impl Db {
                 "SELECT count(DISTINCT user_id) FROM account_device WHERE last_seen_at > ?1 - 30 * 86400000",
             ),
         ];
-        let others: &[_] = if problems_only { &[] } else { &OTHERS };
+        const OTHERS_MURM: [(&str, &str); 5] = [
+            ("queue-envelopes", "SELECT count(*) FROM stray.message"),
+            ("queue-media-bytes", "SELECT bytes FROM stray.blob_disk WHERE id=1"),
+            OTHERS[2],
+            OTHERS[3],
+            OTHERS[4],
+        ];
+        let is_murm = self.murm.is_some();
+        let others: &[_] = if problems_only {
+            &[]
+        } else if is_murm {
+            &OTHERS_MURM
+        } else {
+            &OTHERS
+        };
         let hour = (now / 3_600_000) as i64;
-        self.write(|tx| {
+        self.local_write(|tx| {
             let mut put = tx.prepare_cached(if problems_only {
                 "INSERT OR REPLACE INTO stat (metric, hour, value) VALUES (?1, ?2, ?3)"
             } else {
@@ -1281,21 +1632,31 @@ impl Db {
                 for (kind, value) in rows {
                     put.execute(params![kind, hour, value])?;
                 }
-                // The envelopes waiting, by how long they have waited (`received_at`): counts per band, no ids. With
-                // Corrosion they are its `message` (`inbox_message`), plus any still in the local table on their way.
-                let sources: &[&str] = if self.agent.is_some() { &["inbox_message", "main.message"] } else { &["inbox_message"] };
+                // Count this holder's waiting envelopes by age.
                 let mut ages = [0i64; QUEUE_AGES.len()];
-                for source in sources {
-                    let sql = format!(
-                        "SELECT coalesce(sum(age < 3600000), 0), coalesce(sum(age >= 3600000 AND age < 21600000), 0),
+                if is_murm {
+                    let sql = "SELECT coalesce(sum(age < 3600000), 0), coalesce(sum(age >= 3600000 AND age < 21600000), 0),
                          coalesce(sum(age >= 21600000 AND age < 86400000), 0),
                          coalesce(sum(age >= 86400000 AND age < 604800000), 0), coalesce(sum(age >= 604800000), 0)
-                         FROM (SELECT ?1 - received_at AS age FROM {source})"
-                    );
-                    let row = tx.prepare_cached(&sql)?.query_row([now as i64], |r| {
+                         FROM (SELECT ?1 - received_at AS age FROM stray.message)";
+                    let row = tx.prepare_cached(sql)?.query_row([now as i64], |r| {
                         Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)?])
                     })?;
                     ages.iter_mut().zip(row).for_each(|(n, add)| *n += add);
+                } else {
+                    let sources=&["inbox_message"];
+                    for source in sources {
+                        let sql = format!(
+                            "SELECT coalesce(sum(age < 3600000), 0), coalesce(sum(age >= 3600000 AND age < 21600000), 0),
+                             coalesce(sum(age >= 21600000 AND age < 86400000), 0),
+                             coalesce(sum(age >= 86400000 AND age < 604800000), 0), coalesce(sum(age >= 604800000), 0)
+                             FROM (SELECT ?1 - received_at AS age FROM {source})"
+                        );
+                        let row = tx.prepare_cached(&sql)?.query_row([now as i64], |r| {
+                            Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)?])
+                        })?;
+                        ages.iter_mut().zip(row).for_each(|(n, add)| *n += add);
+                    }
                 }
                 for (kind, value) in QUEUE_AGES.iter().zip(ages) {
                     put.execute(params![kind, hour, value])?;
@@ -1313,10 +1674,7 @@ impl Db {
         install: Option<&Install>,
         now: u64,
     ) -> rusqlite::Result<()> {
-        if self.edge() {
-            return Ok(());
-        }
-        self.write(|tx| {
+        self.local_write(|tx| {
             let uuid = payload["uuid"].as_str().map(str::to_ascii_lowercase);
             if let Some(uuid) = &uuid {
                 if tx.prepare("SELECT 1 FROM diag_seen WHERE uuid=?1")?.exists([uuid])? {
@@ -1363,7 +1721,7 @@ impl Db {
 
     /// Marked done (with the newest build per platform it came in so far, and when) or open again.
     pub fn diagnostic_done(&self, id: i64, done: bool, now: u64) -> rusqlite::Result<()> {
-        self.write(|tx| {
+        self.local_write(|tx| {
             let apps: Vec<String> = tx
                 .prepare("SELECT app FROM diag_build WHERE diagnostic_id = ?1")?
                 .query_map([id], |r| r.get(0))?
@@ -1392,13 +1750,28 @@ impl Db {
     }
 
     /// Replaces a user's storage if it is at version `replaces` (0: none); else `Err` with the current one.
-    pub fn put_storage(
+    pub async fn put_storage(
         &self,
         device: &DeviceId,
         replaces: u64,
         data: &[u8],
         now: u64,
     ) -> rusqlite::Result<Write<Result<(), Sealed>>> {
+        if let Some(m) = &self.murm {
+            let batch = vec![
+                statement("INSERT INTO account_storage SELECT d.user_id,?2+1,?3,?4 FROM account_device d WHERE d.id=?1
+                    AND coalesce((SELECT version FROM account_storage WHERE user_id=d.user_id),0)=?2
+                    ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,data=excluded.data,updated_at=excluded.updated_at",
+                    params![device,replaces,data,now])?,
+                statement("SELECT coalesce(s.version,0),coalesce(s.data,x'') FROM account_device d LEFT JOIN account_storage s ON s.user_id=d.user_id WHERE d.id=?",params![device])?,
+            ];
+            let r = m.batch(batch).await?;
+            return Ok(match r[1].rows.first() {
+                None => Write::Refused(Conflict::DeviceGone),
+                Some(_) if r[0].changes > 0 => Write::Done(Ok(())),
+                Some(row) => Write::Done(Err((field(row, 0)?, field(row, 1)?))),
+            });
+        }
         self.as_device(device, |tx, user| {
             let current: Sealed =
                 row(tx, "SELECT version, data FROM account_storage WHERE user_id = ?1", [&user], |row| {
@@ -1421,7 +1794,7 @@ impl Db {
     // ---- backups (spec 2.4) ----
 
     /// Stores a user's backup record; a locator that is another user's, or any user's id, is refused.
-    pub fn put_backup(
+    pub async fn put_backup(
         &self,
         device: &DeviceId,
         locator: Option<&[u8]>,
@@ -1429,6 +1802,24 @@ impl Db {
         auth: &BackupAuth,
         now: u64,
     ) -> rusqlite::Result<Write<()>> {
+        if let Some(m) = &self.murm {
+            let batch = vec![
+                statement("SELECT id FROM account_device WHERE id=?",params![device])?,
+                statement("INSERT INTO account_backup SELECT user_id,?2,?3,?4,?5,?6 FROM account_device d WHERE id=?1
+                    AND NOT EXISTS(SELECT 1 FROM account WHERE id=?2)
+                    AND NOT EXISTS(SELECT 1 FROM account_backup WHERE locator=?2 AND user_id!=d.user_id)
+                    ON CONFLICT(user_id) DO UPDATE SET locator=excluded.locator,record=excluded.record,updated_at=excluded.updated_at,auth_passkey=excluded.auth_passkey,auth_code=excluded.auth_code",
+                    params![device,locator,record,now,auth.passkey,auth.code])?,
+            ];
+            let r = m.batch(batch).await?;
+            return Ok(if r[0].rows.is_empty() {
+                Write::Refused(Conflict::DeviceGone)
+            } else if r[1].changes == 0 {
+                Write::Refused(Conflict::LocatorTaken)
+            } else {
+                Write::Done(())
+            });
+        }
         self.as_device(device, |tx, user| {
             if let Some(locator) = locator {
                 let taken = tx
@@ -1471,22 +1862,46 @@ impl Db {
 
     /// Whether a user's quota has room for `size` bytes now; `put_blob` asks again as it stores.
     pub fn blob_quota_left(&self, user: &UserId, size: u64, now: u64, quota: &BlobQuota) -> rusqlite::Result<bool> {
+        if self.murm.is_some() {
+            let user = crate::blobs::hex(user);
+            let conn = self.conn();
+            let (count, bytes): (u32, u64) = row(
+                &conn,
+                "SELECT count,bytes FROM stray.blob_day WHERE user_id=? AND day=?",
+                params![user, now / DAY_MS],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .unwrap_or_default();
+            let stored =
+                row(&conn, "SELECT bytes FROM stray.blob_usage WHERE user_id=?", [user], |r| r.get::<_, u64>(0))?
+                    .unwrap_or_default();
+            return Ok(count < quota.per_day && bytes + size <= quota.bytes_per_day && stored + size <= quota.stored);
+        }
         blob_quota_left(&self.conn(), user, size, now, quota)
     }
 
     /// The bytes of all blobs stored.
     pub fn blobs_stored(&self) -> rusqlite::Result<u64> {
+        if self.murm.is_some() {
+            return self.conn().query_row("SELECT bytes FROM stray.blob_disk WHERE id=1", [], |r| r.get(0));
+        }
         self.conn()
             .prepare_cached("SELECT coalesce(sum(size), 0) FROM message_blob")?
             .query_row([], |row| row.get::<_, i64>(0).map(|n| n as u64))
     }
 
-    pub fn blob_exists(&self, id: &BlobId) -> rusqlite::Result<bool> {
+    pub async fn blob_exists(&self, id: &BlobId) -> rusqlite::Result<bool> {
+        if self.murm.is_some() {
+            return Ok(self.blob_ready_state(id).await?.is_some());
+        }
         self.conn().prepare_cached("SELECT 1 FROM message_blob WHERE id = ?1")?.exists([id])
     }
 
     /// A blob there and ready (`Some(true)`), there with its file on its way (`Some(false)`), or none.
-    pub fn blob_ready_state(&self, id: &BlobId) -> rusqlite::Result<Option<bool>> {
+    pub async fn blob_ready_state(&self, id: &BlobId) -> rusqlite::Result<Option<bool>> {
+        if let Some(m) = &self.murm {
+            return Ok(m.find_blob(id).await?.map(|_| true));
+        }
         row(&self.conn(), "SELECT ready FROM message_blob WHERE id = ?1", [id], |row| row.get(0))
     }
 
@@ -1570,6 +1985,11 @@ impl Db {
 
     /// Deletes blobs past their time, or not ready for an hour, and returns them (their files go too).
     pub fn prune_blobs(&self, now: u64, ttl_ms: u64) -> rusqlite::Result<Vec<(BlobId, u64)>> {
+        if let Some(m) = &self.murm {
+            m.prune_files(now.saturating_sub(ttl_ms))?;
+            self.run("DELETE FROM stray.blob_day WHERE day < ?", [(now / DAY_MS) as i64 - 1])?;
+            return Ok(Vec::new());
+        }
         self.write(|tx| {
             let ids = tx
                 .prepare_cached(
@@ -1587,6 +2007,9 @@ impl Db {
 
     /// At a start: fetches under way given back, blobs not ready (a crash mid-upload) deleted and returned.
     pub fn recover_blobs(&self) -> rusqlite::Result<Vec<(BlobId, u64)>> {
+        if self.murm.is_some() {
+            return Ok(Vec::new());
+        }
         self.write(|tx| {
             tx.execute(
                 "UPDATE message_blob SET fetches_left = fetches_left + fetching, fetching = 0 WHERE fetching > 0",
@@ -1602,11 +2025,17 @@ impl Db {
 
     /// Every blob, by id and when it was stored: what the sweep keeps.
     pub fn blob_ids(&self) -> rusqlite::Result<Vec<(BlobId, u64)>> {
+        if self.murm.is_some() {
+            return Ok(Vec::new());
+        }
         self.conn().prepare_cached("SELECT id, created_at FROM message_blob")?.query_map([], blob_row)?.collect()
     }
 
     /// The blobs a device's user uploaded: whose files go when the account is deleted.
     pub fn blobs_of(&self, device: &DeviceId) -> rusqlite::Result<Vec<(BlobId, u64)>> {
+        if self.murm.is_some() {
+            return Ok(Vec::new());
+        }
         self.conn()
             .prepare_cached(
                 "SELECT b.id, b.created_at FROM message_blob b JOIN account_device d ON d.user_id = b.user_id WHERE d.id = ?1",
@@ -1618,7 +2047,15 @@ impl Db {
     // ---- prekeys and push ----
 
     /// Stores a device's upload of prekeys (`insert_prekeys`).
-    pub fn add_prekeys(&self, device: &DeviceId, prekeys: &api::Prekeys, most: u32) -> rusqlite::Result<Write<()>> {
+    pub async fn add_prekeys(
+        &self,
+        device: &DeviceId,
+        prekeys: &api::Prekeys,
+        most: u32,
+    ) -> rusqlite::Result<Write<()>> {
+        if let Some(murm) = &self.murm {
+            return murm.upload_prekeys(device, prekeys, most).await;
+        }
         self.as_device(device, |tx, _| {
             insert_prekeys(tx, device, prekeys, most)?;
             Ok(Write::Done(()))
@@ -1627,15 +2064,6 @@ impl Db {
 
     /// The one-time prekeys a device has left here: of the scarcer kind.
     pub fn prekeys_left(&self, device: &DeviceId) -> rusqlite::Result<u32> {
-        if self.edge() {
-            return Ok(row(
-                &self.conn(),
-                "SELECT n FROM corro.account_prekey_left WHERE device_id=?",
-                [device],
-                |r| r.get(0),
-            )?
-            .unwrap_or(0));
-        }
         self.conn()
             .prepare_cached(
                 "SELECT min(
@@ -1646,7 +2074,7 @@ impl Db {
     }
 
     /// A success sticks until the account is deleted. Only a current device can record a verdict.
-    pub(crate) fn record_attestation(
+    pub(crate) async fn record_attestation(
         &self,
         device: &DeviceId,
         platform: &str,
@@ -1654,21 +2082,33 @@ impl Db {
         level: Option<&str>,
         now: u64,
     ) -> rusqlite::Result<()> {
-        self.conn().execute(
-            "INSERT INTO account_attestation(user_id,state,platform,reason,level,at_ms)
+        const SQL: &str = "INSERT INTO account_attestation(user_id,state,platform,reason,level,at_ms)
              SELECT user_id,?2,?3,?4,?5,?6 FROM account_device WHERE id=?1
              ON CONFLICT(user_id) DO UPDATE SET state=excluded.state, platform=excluded.platform,
                reason=excluded.reason, level=excluded.level, at_ms=excluded.at_ms
              WHERE (excluded.state='attested' AND account_attestation.state='failed')
-                OR (excluded.state=account_attestation.state AND excluded.at_ms>=account_attestation.at_ms)",
-            params![device, if reason.is_some() { "failed" } else { "attested" }, platform, reason, level, now],
-        )?;
+                OR (excluded.state=account_attestation.state AND excluded.at_ms>=account_attestation.at_ms)";
+        let state = if reason.is_some() { "failed" } else { "attested" };
+        if let Some(murm) = &self.murm {
+            let stmt = statement(SQL, params![device, state, platform, reason, level, now])?;
+            murm.execute(stmt).await?;
+            return Ok(());
+        }
+        self.conn().execute(SQL, params![device, state, platform, reason, level, now])?;
         Ok(())
     }
 
     /// Sets a device's push token, taken from any other device that held it; refused for a device replaced since it
     /// authenticated.
-    pub fn set_push(&self, device: &DeviceId, platform: u8, token: &[u8]) -> rusqlite::Result<Write<()>> {
+    pub async fn set_push(&self, device: &DeviceId, platform: u8, token: &[u8]) -> rusqlite::Result<Write<()>> {
+        if let Some(m) = &self.murm {
+            let batch = vec![
+                statement("UPDATE account_device SET push_platform=?2,push_token=?3 WHERE id=?1",params![device,platform,token])?,
+                statement("UPDATE account_device SET push_platform=0,push_token=x'' WHERE push_platform=?2 AND push_token=?3 AND length(?3)>0 AND id!=?1 AND EXISTS(SELECT 1 FROM account_device WHERE id=?1)",params![device,platform,token])?,
+            ];
+            let r = m.batch(batch).await?;
+            return Ok(if r[0].changes == 0 { Write::Refused(Conflict::DeviceGone) } else { Write::Done(()) });
+        }
         self.write(|tx| {
             let changed = tx
                 .prepare_cached("UPDATE account_device SET push_platform = ?2, push_token = ?3 WHERE id = ?1")?
@@ -1683,121 +2123,122 @@ impl Db {
     }
 
     /// Clears a push token the push service refused, unless the device set another meanwhile.
-    pub fn clear_push(&self, device: &DeviceId, token: &[u8]) -> rusqlite::Result<()> {
-        if self.edge() {
-            return self
-                .run("INSERT OR IGNORE INTO peer_upkeep(kind,device_id,token) VALUES(0,?,?)", params![device, token]);
+    pub async fn clear_push(&self, device: &DeviceId, token: &[u8]) -> rusqlite::Result<()> {
+        const SQL: &str =
+            "UPDATE account_device SET push_platform = 0, push_token = x'' WHERE id = ?1 AND push_token = ?2";
+        if let Some(murm) = &self.murm {
+            let stmt = statement(SQL, params![device, token])?;
+            murm.execute(stmt).await?;
+            return Ok(());
         }
-        self.run(
-            "UPDATE account_device SET push_platform = 0, push_token = x'' WHERE id = ?1 AND push_token = ?2",
-            params![device, token],
-        )
+        self.run(SQL, params![device, token])
     }
 
     // ---- delivery ----
 
-    /// Delivers envelopes in one transaction (group commit): each to every device of its user, or to none (spec 3.2).
-    /// Immediate, as every write here: a deferred one that read first and then wrote failed at once ("database is
-    /// locked", a 500) when another connection (litestream's) committed meanwhile, busy timeout or not.
-    pub fn deliver(&self, items: &[Incoming<'_>], now: u64, most: u32) -> rusqlite::Result<Vec<Delivered>> {
-        let mut conn = self.conn();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut batch = Vec::new();
-        // TRANSITION(#15): remove when edges are equal hubs and the relay is gone.
-        if self.edge_off() {
-            return Ok(items.iter().map(|_| Delivered::Unknown).collect());
-        }
-        let mut pending = std::collections::HashMap::<DeviceId, u32>::new();
-        let mut outcomes = Vec::with_capacity(items.len());
-        for Incoming { user, devices_hash, from, copies } in items {
-            let Some(current) = roster(&tx, user)? else {
-                outcomes.push(Delivered::Unknown);
-                continue;
-            };
-            if current.devices.is_empty() {
-                outcomes.push(Delivered::Unknown);
-                continue;
-            }
-            let mut devices: Vec<(u8, Wake)> = tx
-                .prepare_cached(
-                    "SELECT id, number, push_platform, push_token, app FROM account_device WHERE user_id = ?1",
-                )?
-                .query_map([user], |row| {
-                    Ok((
-                        row.get(1)?,
-                        Wake {
-                            device_id: array(row.get(0)?)?,
-                            push_platform: row.get(2)?,
-                            push_token: row.get(3)?,
-                            bot: is_bot_app(row.get::<_, Option<String>>(4)?.as_deref()),
-                            waiting: 0,
-                        },
-                    ))
-                })?
-                .collect::<Result<_, _>>()?;
-            let sender = from.and_then(|from| devices.iter().find(|(_, d)| d.device_id == from).map(|(n, _)| *n));
-            devices.retain(|(number, _)| Some(*number) != sender);
-            let addressed: Vec<_> = current.devices.iter().filter(|d| Some(d.id) != sender).map(|d| d.key).collect();
-            // The sender knows the roster as it is (the hash); it may write to some of its devices only (a
-            // decryption error's answer, a message sent again to one device, a sync to devices it trusts).
-            let listed: Vec<u8> = match copies {
-                Copies::Each(each) => each.iter().map(|(n, _)| *n).collect(),
-                Copies::Legacy(_) => devices.iter().map(|(n, _)| *n).collect(),
-            };
-            if addressed.is_empty()
-                || yoip::net::devices::hash(&current.account_key, &addressed) != *devices_hash
-                || listed.is_empty()
-                || !listed.iter().all(|n| devices.iter().any(|(d, _)| d == n))
+    /// Returns one outcome per delivery, in input order. Standalone SQLite group-commits the batch.
+    pub async fn deliver(&self, items: &[Incoming<'_>], now: u64, most: u32) -> rusqlite::Result<Vec<Delivered>> {
+        if let Some(murm) = &self.murm {
+            // Read each recipient's roster locally, then put each envelope through the mesh.
+            let mut to_put = Vec::new();
+            let mut outcomes = Vec::with_capacity(items.len());
             {
-                outcomes.push(Delivered::Mismatch(current));
-                continue;
-            }
-            devices.retain(|(number, _)| listed.contains(number));
-            // Only the last allowed slot matters: an index probe, no count.
-            let mut slot = tx.prepare_cached("SELECT 1 FROM inbox_message WHERE device_id = ?1 LIMIT 1 OFFSET ?2")?;
-            let mut full = most == 0;
-            for (_, device) in &devices {
-                if full {
-                    break;
+                let conn = self.conn();
+                let mut counts = std::collections::HashMap::<DeviceId, u32>::new();
+                for (index, item) in items.iter().enumerate() {
+                    let mut prepare = || -> rusqlite::Result<Delivered> {
+                        let mut devices = match delivery_targets(&conn, item)? {
+                            Targets::Skip(outcome) => return Ok(outcome),
+                            Targets::Devices(devices) => devices,
+                        };
+                        let Incoming { from, copies, .. } = item;
+                        let mut full = most == 0;
+                        for (_, device) in &mut devices {
+                            if full {
+                                break;
+                            }
+                            let waiting = match counts.get(&device.device_id) {
+                                Some(count) => *count,
+                                None => murm.message_count(&device.device_id, most, &conn)?,
+                            };
+                            device.waiting = waiting.saturating_add(1);
+                            full = waiting >= most;
+                        }
+                        if full {
+                            return Ok(Delivered::Full);
+                        }
+                        let from_node = from
+                            .map(|d| murm.home(&d, &conn))
+                            .transpose()?
+                            .unwrap_or_else(|| murm.node_id().to_owned());
+                        let mut pending = Vec::new();
+                        for (number, device) in &mut devices {
+                            let envelope = match copies {
+                                Copies::Each(each) => {
+                                    each.iter().find(|(n, _)| n == number).map_or(&[][..], |(_, e)| *e)
+                                }
+                                Copies::Legacy(envelope) => *envelope,
+                            };
+                            let row = (
+                                index,
+                                device.device_id,
+                                murm.next_id(&conn)?,
+                                from_node.clone(),
+                                murm.home(&device.device_id, &conn)?,
+                                envelope,
+                            );
+                            pending.push(row);
+                        }
+                        to_put.extend(pending);
+                        for (_, device) in &devices {
+                            counts.insert(device.device_id, device.waiting);
+                        }
+                        Ok(Delivered::Stored(devices.into_iter().map(|(_, w)| w).collect()))
+                    };
+                    outcomes.push(prepare().unwrap_or_else(Delivered::Failed));
                 }
-                let extra = pending.get(&device.device_id).copied().unwrap_or(0);
-                full = extra >= most || slot.exists(params![device.device_id, most - extra - 1])?;
             }
-            if full {
-                outcomes.push(Delivered::Full);
-                continue;
+            let writes = to_put.into_iter().map(|(index, device, id, from, to, envelope)| async move {
+                (index, murm.store_envelope(id, &device, &from, &to, now, envelope).await)
+            });
+            for (index, result) in futures_util::future::join_all(writes).await {
+                if let Err(error) = result {
+                    outcomes[index] = Delivered::Failed(error);
+                }
             }
-            let mut waiting = tx.prepare_cached("SELECT COUNT(*) FROM inbox_message WHERE device_id = ?1")?;
-            // Each device only its own copy (Signal's per-device message): nothing stored N times.
-            for (number, device) in &mut devices {
-                let envelope = match copies {
-                    Copies::Each(each) => each.iter().find(|(n, _)| n == number).map_or(&[][..], |(_, e)| *e),
-                    Copies::Legacy(envelope) => *envelope,
-                };
-                let extra = if let Some(agent) = &self.agent {
-                    batch.push(agent.message(&device.device_id, envelope, now));
-                    let n = pending.entry(device.device_id).or_default();
-                    *n += 1;
-                    *n
-                } else {
-                    tx.prepare_cached("INSERT INTO message (device_id,envelope,received_at) VALUES (?,?,?)")?
-                        .execute(params![device.device_id, envelope, now])?;
-                    0
-                };
-                device.waiting = waiting.query_row([device.device_id], |row| row.get::<_, u32>(0))? + extra;
-            }
-            let devices = devices.into_iter().map(|(_, wake)| wake).collect();
-            outcomes.push(Delivered::Stored(devices));
+            return Ok(outcomes);
         }
-        if let Some(agent) = &self.agent {
-            agent.write(batch)?;
+        let mut conn = self.conn();
+        let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut outcomes = Vec::with_capacity(items.len());
+        for item in items {
+            let savepoint = tx.savepoint()?;
+            let outcome = match deliver_local(&savepoint, item, now, most) {
+                Ok(outcome) => {
+                    savepoint.commit()?;
+                    outcome
+                }
+                Err(error) => {
+                    savepoint.finish()?;
+                    Delivered::Failed(error)
+                }
+            };
+            outcomes.push(outcome);
         }
         tx.commit()?;
         Ok(outcomes)
     }
 
     /// A device's envelopes, oldest first: id, envelope, when it came (ms).
-    pub fn fetch(&self, device: &DeviceId, most: usize) -> rusqlite::Result<Vec<(u64, Vec<u8>, u64)>> {
+    pub async fn fetch(&self, device: &DeviceId, most: usize) -> rusqlite::Result<Vec<(u64, Vec<u8>, u64)>> {
+        if let Some(murm) = &self.murm {
+            let home = murm.home(device, &self.conn())?;
+            return murm.fetch_messages(device, most, home).await;
+        }
+        self.fetch_local(device, most)
+    }
+
+    pub(crate) fn fetch_local(&self, device: &DeviceId, most: usize) -> rusqlite::Result<Vec<(u64, Vec<u8>, u64)>> {
         self.conn()
             .prepare_cached(
                 "SELECT id, envelope, received_at FROM inbox_message WHERE device_id = ?1 ORDER BY id LIMIT ?2",
@@ -1806,41 +2247,6 @@ impl Db {
                 Ok((row.get::<_, i64>(0)? as u64, row.get(1)?, row.get::<_, i64>(2)? as u64))
             })?
             .collect()
-    }
-
-    /// Remember which remote ids this device can acknowledge before replication arrives.
-    pub(crate) fn peer_items(
-        &self,
-        device: &DeviceId,
-        items: Vec<api::InboxItem>,
-        only_missing: bool,
-        now: u64,
-    ) -> rusqlite::Result<Vec<api::InboxItem>> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let mut found = Vec::new();
-        {
-            let mut local = tx.prepare_cached("SELECT 1 FROM corro.message WHERE id=? AND device_id=?")?;
-            let mut receipt = tx.prepare_cached("INSERT OR REPLACE INTO peer_inbox_receipt VALUES(?,?,?)")?;
-            let recent = self.agent.as_ref().unwrap().recent_acks.lock().unwrap();
-            for item in items {
-                // An id acked here that a peer still holds: its delete has not reached the peer yet (counted as
-                // mesh-ack-lost there if it stays), never handed out again; not a duplicate.
-                if recent.age(device, item.id).is_some() {
-                    continue;
-                }
-                if local.exists(params![item.id, device])? {
-                    if only_missing {
-                        continue;
-                    }
-                } else {
-                    receipt.execute(params![device, item.id, now])?;
-                }
-                found.push(item);
-            }
-        }
-        tx.commit()?;
-        Ok(found)
     }
 
     /// A device's number among its user's devices (spec 3).
@@ -1852,50 +2258,23 @@ impl Db {
     /// Returns how many there were.
     /// Deletes the device's envelopes of `ids`; when each one deleted was accepted (ms), for the latency counts.
     /// Deletes the acknowledged envelopes; returns when each was accepted, and whether the device is a bot's.
-    pub fn ack(&self, device: &DeviceId, ids: &[u64]) -> rusqlite::Result<(Vec<u64>, bool)> {
-        let (times, _, bot) = self.ack_inbox(device, ids)?;
-        Ok((times, bot))
-    }
-
-    pub(crate) fn ack_inbox(&self, device: &DeviceId, ids: &[u64]) -> rusqlite::Result<(Vec<u64>, usize, bool)> {
-        let mut remote = 0;
-        let mut acknowledged = Vec::new();
+    pub async fn ack(&self, device: &DeviceId, ids: &[u64]) -> rusqlite::Result<(Vec<u64>, bool)> {
+        if let Some(murm) = &self.murm {
+            let (acked, app) = {
+                let acked = self.consume_messages(murm, device, ids).await?;
+                let conn = self.conn();
+                let app: Option<String> = conn
+                    .query_row("SELECT app FROM account_device WHERE id = ?1", [device], |r| r.get(0))
+                    .optional()?
+                    .flatten();
+                (acked, app)
+            };
+            return Ok((acked, is_bot_app(app.as_deref())));
+        }
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut acked = Vec::new();
-        if let Some(agent) = &self.agent {
-            if !ids.is_empty() {
-                let slots = std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(",");
-                let filter = format!("device_id=unhex(?) AND id IN ({slots})");
-                let mut args = vec![rusqlite::types::Value::Text(crate::blobs::hex(device))];
-                args.extend(ids.iter().map(|&id| rusqlite::types::Value::Integer(id as i64)));
-                let mut received: std::collections::HashMap<u64, u64> = tx
-                    .prepare(&format!("SELECT id, received_at FROM corro.message WHERE {filter}"))?
-                    .query_map(rusqlite::params_from_iter(&args), |r| Ok((r.get(0)?, r.get(1)?)))?
-                    .collect::<rusqlite::Result<_>>()?;
-                let mut batch = Vec::new();
-                let device_hex = crate::blobs::hex(device);
-                for &id in ids {
-                    let offered =
-                        tx.execute("DELETE FROM peer_inbox_receipt WHERE device_id=? AND id=?", params![device, id])?;
-                    if let Some(time) = received.remove(&id) {
-                        acked.push(time);
-                        acknowledged.push(id);
-                    } else if offered != 0 {
-                        batch.push(serde_json::json!([
-                            "INSERT OR IGNORE INTO message(id, device_id) VALUES (?, unhex(?))",
-                            [id, device_hex]
-                        ]));
-                        remote += 1;
-                        acknowledged.push(id);
-                    }
-                }
-                let mut args = vec![serde_json::json!(crate::blobs::hex(device))];
-                args.extend(ids.iter().map(|&id| serde_json::json!(id as i64)));
-                batch.push(serde_json::json!([format!("DELETE FROM message WHERE {filter}"), args]));
-                agent.write(batch)?;
-            }
-        } else {
+        {
             let mut delete =
                 tx.prepare_cached("DELETE FROM message WHERE device_id = ?1 AND id = ?2 RETURNING received_at")?;
             for id in ids {
@@ -1907,12 +2286,7 @@ impl Db {
         let app: Option<String> =
             tx.query_row("SELECT app FROM account_device WHERE id = ?1", [device], |r| r.get(0)).optional()?.flatten();
         tx.commit()?;
-        if let Some(agent) = &self.agent {
-            agent.recent_acks.lock().unwrap().remember(*device, &acknowledged);
-            // TRANSITION(#15): remove with the delivery checker.
-            agent.checks.lock().unwrap().record(self, device, ids, &acknowledged);
-        }
-        Ok((acked, remote, is_bot_app(app.as_deref())))
+        Ok((acked, is_bot_app(app.as_deref())))
     }
 
     // ---- upkeep and audit ----
@@ -1920,23 +2294,25 @@ impl Db {
     /// Deletes envelopes older than the TTL. Replaced devices stay in `gone` for good (about 40 bytes each): a
     /// registration carries no time, so its body played back after any while must still find its device id taken.
     pub fn prune(&self, now: u64, ttl_ms: u64) -> rusqlite::Result<usize> {
-        let conn = self.conn();
         let before = now.saturating_sub(ttl_ms) as i64;
-        if self.agent.is_some() {
-            conn.execute("DELETE FROM peer_inbox_receipt WHERE seen_at < ?", [before])?;
+        if let Some(murm) = &self.murm {
+            let messages = murm.wait(murm.prune_local_messages(before.max(0) as u64))?;
+            let kept = now.saturating_sub(DIAGNOSTICS_KEPT_DAYS * DAY_MS);
+            self.local_write(|tx| {
+                tx.execute("DELETE FROM local.device_activity WHERE id IN (SELECT id FROM account_device_gone)", [])?;
+                tx.execute("DELETE FROM diag WHERE last_seen < ?1", [kept as i64])?;
+                tx.execute("DELETE FROM diag_build WHERE diagnostic_id NOT IN (SELECT id FROM diag)", [])?;
+                tx.execute("DELETE FROM diag_seen WHERE diagnostic_id NOT IN (SELECT id FROM diag)", [])?;
+                tx.execute(
+                    "DELETE FROM diag_install WHERE day < ?1 OR diagnostic_id NOT IN (SELECT id FROM diag)",
+                    [(kept / DAY_MS) as i64],
+                )?;
+                Ok(())
+            })?;
+            return Ok(messages);
         }
-        if self.edge() {
-            return Ok(0);
-        }
-        let messages = if let Some(agent) = &self.agent {
-            // TRANSITION(#15): remove the pre-prune observation with the delivery checker.
-            if let Err(error) = crate::lifecycle::expired(self, &conn, now, before as u64) {
-                eprintln!("yo-hub: lifecycle expiry: {error}");
-            }
-            agent.write(vec![serde_json::json!(["DELETE FROM message WHERE received_at < ?", [before]])])?
-        } else {
-            conn.execute("DELETE FROM message WHERE received_at < ?1", [before])?
-        };
+        let conn = self.conn();
+        let messages = conn.execute("DELETE FROM message WHERE received_at<?", [before])?;
         // Crash and error groups not seen for 90 days go, with their uuids and installs (spec 4).
         let kept = now.saturating_sub(DIAGNOSTICS_KEPT_DAYS * DAY_MS);
         conn.execute("DELETE FROM diag WHERE last_seen < ?1", [kept as i64])?;
@@ -1974,7 +2350,9 @@ impl Db {
         let conn = self.conn();
         let mut failed = Vec::new();
         for (what, sql) in CHECKS {
-            if self.edge() && (sql.contains("account_key") || sql.contains("account_prekey")) {
+            if self.murm.is_some()
+                && (sql.contains("message_blob ") || sql.contains("support_report") || sql.contains("inbox_message"))
+            {
                 continue;
             }
             let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {sql}"), [], |row| row.get(0))?;
@@ -1989,8 +2367,29 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TestWait;
 
     const DAY: u64 = 24 * 3600 * 1000;
+
+    #[test]
+    fn startup_waits_past_busy_timeout_for_stray_writer() {
+        use std::time::Duration;
+        let path = std::env::temp_dir().join(format!("yo-startup-busy-{}.db", std::process::id()));
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE blob_limits(n); BEGIN IMMEDIATE").unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ? AS stray", [path.to_str().unwrap()]).unwrap();
+        conn.busy_timeout(Duration::from_millis(5)).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            other.execute_batch("COMMIT").unwrap();
+        });
+        startup_write(&mut conn, |tx| tx.execute_batch("INSERT INTO stray.blob_limits VALUES(1)")).unwrap();
+        assert_eq!(conn.query_row("SELECT sum(n) FROM stray.blob_limits", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        release.join().unwrap();
+        drop(conn);
+        std::fs::remove_file(path).unwrap();
+    }
 
     fn device(n: u8) -> NewDevice {
         NewDevice {
@@ -2024,6 +2423,7 @@ mod tests {
         let spelling = std::str::from_utf8(name).unwrap();
         let skeleton = yoip::net::handle::skeleton(spelling);
         db.register(skeleton.as_bytes(), spelling, &[n; 16], &[key; 32], &device(n), &prekeys(0), 100, None, now)
+            .wait()
             .unwrap()
     }
 
@@ -2042,13 +2442,13 @@ mod tests {
                 ))
             })
         };
-        db.record_attestation(&id, "ios", Some("nonce"), None, 10).unwrap();
-        db.record_attestation(&id, "ios", Some("chain"), None, 11).unwrap();
+        db.record_attestation(&id, "ios", Some("nonce"), None, 10).wait().unwrap();
+        db.record_attestation(&id, "ios", Some("chain"), None, 11).wait().unwrap();
         assert_eq!(row().unwrap().1.as_deref(), Some("chain"));
-        db.record_attestation(&id, "android", None, Some("device"), 12).unwrap();
-        db.record_attestation(&id, "ios", Some("format"), None, 13).unwrap();
+        db.record_attestation(&id, "android", None, Some("device"), 12).wait().unwrap();
+        db.record_attestation(&id, "ios", Some("format"), None, 13).wait().unwrap();
         assert_eq!(row().unwrap(), ("android".into(), None, Some("device".into()), 12));
-        db.delete_account(&id, 14).unwrap().done().unwrap();
+        db.delete_account(&id, 14).wait().unwrap().done().unwrap();
         assert!(matches!(row(), Err(rusqlite::Error::QueryReturnedNoRows)));
     }
 
@@ -2578,36 +2978,36 @@ mod tests {
         let mut more = prekeys(2);
         more.signed = None;
         more.last_resort = None;
-        assert!(matches!(db.add_prekeys(&[1; 16], &more, 3).unwrap(), Write::Done(())));
-        assert!(matches!(db.add_prekeys(&[1; 16], &more, 3).unwrap(), Write::Done(())));
+        assert!(matches!(db.add_prekeys(&[1; 16], &more, 3).wait().unwrap(), Write::Done(())));
+        assert!(matches!(db.add_prekeys(&[1; 16], &more, 3).wait().unwrap(), Write::Done(())));
         assert_eq!(db.prekeys_left(&[1; 16]).unwrap(), 2);
-        let bundle = |db: &Db| db.lookup(KIND_USER, &leo, true, &[]).unwrap().unwrap().bundles.remove(0);
+        let bundle = |db: &Db| db.lookup(KIND_USER, &leo, true, &[]).wait().unwrap().unwrap().bundles.remove(0);
         let first = bundle(&db);
         assert_eq!((first.registration_id, first.signed.id, first.kyber.id), (1, 1, 100));
         assert_eq!(first.one_time.map(|p| p.id), Some(10));
         let second = bundle(&db);
         assert_eq!((second.kyber.id, second.one_time.map(|p| p.id)), (101, Some(11)));
         assert_eq!(db.prekeys_left(&[1; 16]).unwrap(), 0);
-        assert!(matches!(db.add_prekeys(&[1; 16], &more, 3).unwrap(), Write::Done(())));
+        assert!(matches!(db.add_prekeys(&[1; 16], &more, 3).wait().unwrap(), Write::Done(())));
         assert_eq!(db.prekeys_left(&[1; 16]).unwrap(), 0, "handed out once: a repeated upload brings none back");
         let last = bundle(&db);
         assert_eq!((last.kyber.id, last.one_time), (2, None), "the last resort, no one-time key left");
         // Of a device asked not to hand out, nothing; and nothing taken by a lookup without prekeys.
-        assert!(db.lookup(KIND_USER, &leo, true, &[[1; 32]]).unwrap().unwrap().bundles.is_empty());
+        assert!(db.lookup(KIND_USER, &leo, true, &[[1; 32]]).wait().unwrap().unwrap().bundles.is_empty());
         db.conn().execute("DELETE FROM account_prekey", []).unwrap();
-        let found = db.lookup(KIND_USER, &leo, true, &[]).unwrap().unwrap();
+        let found = db.lookup(KIND_USER, &leo, true, &[]).wait().unwrap().unwrap();
         assert_eq!((found.devices.len(), found.bundles.len()), (1, 0), "a device without prekeys: no bundle");
     }
 
     fn reserve(db: &Db, names: &[&str]) -> usize {
         let names: Vec<Reserved> = names.iter().map(|n| Reserved { spelling: n.to_string(), note: None }).collect();
-        db.add_reserved(&names, 0).unwrap()
+        db.add_reserved(&names, 0).wait().unwrap()
     }
 
     /// The spelling a lookup by any spelling of the name answers.
     fn spelling(db: &Db, name: &str) -> Option<String> {
         let skeleton = yoip::net::handle::skeleton(name);
-        db.lookup(KIND_USERNAME, skeleton.as_bytes(), false, &[]).unwrap().and_then(|found| found.username)
+        db.lookup(KIND_USERNAME, skeleton.as_bytes(), false, &[]).wait().unwrap().and_then(|found| found.username)
     }
 
     #[test]
@@ -2619,7 +3019,7 @@ mod tests {
             assert_eq!(spelling(&db, other).as_deref(), Some("YoGPT"), "{other}");
             assert!(db.username_taken(yoip::net::handle::skeleton(other).as_bytes()).unwrap());
         }
-        assert_eq!(db.lookup(KIND_USER, &gpt, false, &[]).unwrap().unwrap().username.as_deref(), Some("YoGPT"));
+        assert_eq!(db.lookup(KIND_USER, &gpt, false, &[]).wait().unwrap().unwrap().username.as_deref(), Some("YoGPT"));
         // A new phone registering the name in another spelling keeps the spelling the user has.
         assert_eq!(user(register(&db, b"yogpt", 1, 3, 0)), gpt);
         assert_eq!(spelling(&db, "YoGPT").as_deref(), Some("YoGPT"));
@@ -2631,7 +3031,7 @@ mod tests {
         reserve(&db, &["Admin", "Support"]);
         assert!(db.username_taken(b"ADMIN").unwrap());
         assert!(matches!(register(&db, b"Admin", 2, 2, 0), Write::Refused(Conflict::UsernameTaken)));
-        db.remove_reserved("Adm1n").unwrap();
+        db.remove_reserved("Adm1n").wait().unwrap();
         assert!(!db.username_taken(b"ADMIN").unwrap());
         assert_eq!(db.reserved_state().unwrap()["names"], serde_json::json!(["Support"]));
     }
@@ -2897,7 +3297,7 @@ mod tests {
                 .unwrap();
         }
         let db = Db::open(path).unwrap();
-        assert!(db.create_group(&[2], &[], &[], 7).unwrap());
+        assert!(db.create_group(&[2], &[], &[], 7).wait().unwrap());
         let made: Vec<Option<i64>> = db
             .conn()
             .prepare("SELECT created_at FROM grp ORDER BY id")
@@ -2916,10 +3316,13 @@ mod tests {
         let db = Db::open(":memory:").unwrap();
         let noted = |name: &str, note: Option<&str>| Reserved { spelling: name.into(), note: note.map(str::to_owned) };
         reserve(&db, &["Admin"]);
-        assert_eq!(db.set_reserved_notes(&[noted("ADM1N", Some("role")), noted("Open", Some("app"))], 0).unwrap(), 1);
+        assert_eq!(
+            db.set_reserved_notes(&[noted("ADM1N", Some("role")), noted("Open", Some("app"))], 0).wait().unwrap(),
+            1
+        );
         assert_eq!(db.reserved_state().unwrap()["notes"], serde_json::json!({"Admin": "role", "Open": "app"}));
-        assert_eq!(db.add_reserved(&[noted("admin", Some("ignored"))], 0).unwrap(), 0, "plain adds keep notes");
-        db.set_reserved_notes(&[noted("open", None)], 0).unwrap();
+        assert_eq!(db.add_reserved(&[noted("admin", Some("ignored"))], 0).wait().unwrap(), 0, "plain adds keep notes");
+        db.set_reserved_notes(&[noted("open", None)], 0).wait().unwrap();
         assert_eq!(db.reserved_state().unwrap()["names"], serde_json::json!(["Admin", "Open"]));
         assert_eq!(db.reserved_state().unwrap()["notes"], serde_json::json!({"Admin": "role"}));
         assert!(db.username_taken(yoip::net::handle::skeleton("open").as_bytes()).unwrap());
@@ -3002,10 +3405,10 @@ mod tests {
         assert!(db.backup(&[1; 16]).unwrap().is_none(), "the words' backups are gone");
         assert_eq!(db.account_key(&[1; 16]).unwrap(), Some(curve), "its Curve25519 form");
         assert_eq!(spelling(&db, "Christopher").as_deref(), Some("CHRISTOPHER"));
-        let found = db.lookup(KIND_USER, &[1; 16], true, &[]).unwrap().unwrap();
+        let found = db.lookup(KIND_USER, &[1; 16], true, &[]).wait().unwrap().unwrap();
         assert_eq!(found.devices, vec![api::Device { key: [1; 32], id: 1 }], "the device, number 1");
         assert!(found.bundles.is_empty(), "without prekeys");
-        assert!(db.fetch(&[1; 16], 10).unwrap().is_empty(), "the envelopes of then are gone");
+        assert!(db.fetch(&[1; 16], 10).wait().unwrap().is_empty(), "the envelopes of then are gone");
         let tables: i64 = db
             .conn()
             .query_row(
@@ -3020,10 +3423,11 @@ mod tests {
         // Opened again: schema 3 now. The user's own key registers it again (an app updated, a new phone).
         let db = Db::open(&path).unwrap();
         let skeleton = yoip::net::handle::skeleton("Christopher");
-        let again =
-            db.register(skeleton.as_bytes(), "Christopher", &[9; 16], &curve, &device(9), &prekeys(0), 100, None, 0);
+        let again = db
+            .register(skeleton.as_bytes(), "Christopher", &[9; 16], &curve, &device(9), &prekeys(0), 100, None, 0)
+            .wait();
         assert_eq!(user(again.unwrap()), [1; 16]);
-        assert_eq!(db.lookup(KIND_USER, &[1; 16], true, &[]).unwrap().unwrap().bundles.len(), 1);
+        assert_eq!(db.lookup(KIND_USER, &[1; 16], true, &[]).wait().unwrap().unwrap().bundles.len(), 1);
         assert_eq!(db.audit().unwrap(), []);
         drop(db);
         for suffix in ["", "-wal", "-shm"] {
@@ -3042,24 +3446,26 @@ mod tests {
     fn add_devices_adds_up_to_sixteen_and_never_retires_one_by_itself() {
         let mut db = Db::open(":memory:").unwrap();
         db.add_devices = true;
-        let add =
-            |n, now| db.register(b"test", "Test", &[1; 16], &[2; 32], &device(n), &prekeys(0), 100, None, now).unwrap();
+        let add = |n, now| {
+            db.register(b"test", "Test", &[1; 16], &[2; 32], &device(n), &prekeys(0), 100, None, now).wait().unwrap()
+        };
         for n in 1..=16 {
             assert!(matches!(add(n, 0), Write::Done((_, _, slot)) if slot == n));
         }
         let keys = (1..=16).map(|n| device(n).device_key).collect::<Vec<_>>();
         let devices_hash = yoip::net::devices::hash(&[2; 32], &keys);
         db.deliver(&[Incoming { user: [1; 16], devices_hash, from: None, copies: Copies::Legacy(b"queued") }], 0, 100)
+            .wait()
             .unwrap();
         // The 17th: refused, nothing retired, every device keeps its mail.
         assert!(matches!(add(17, 7_200_000), Write::Refused(Conflict::DeviceLimit)));
         assert!(matches!(add(2, 7_200_001), Write::Refused(Conflict::DeviceTaken)));
-        let found = db.lookup(KIND_USER, &[1; 16], true, &[]).unwrap().unwrap();
+        let found = db.lookup(KIND_USER, &[1; 16], true, &[]).wait().unwrap().unwrap();
         assert_eq!(found.devices.len(), 16);
         assert_eq!(found.bundles.len(), 16);
         for n in 1..=16 {
             assert!(!db.is_gone(&device(n).device_id).unwrap());
-            assert_eq!(db.fetch(&device(n).device_id, 10).unwrap().len(), 1);
+            assert_eq!(db.fetch(&device(n).device_id, 10).wait().unwrap().len(), 1);
         }
         assert!(db.device(&device(17).device_id).unwrap().is_none());
         assert_eq!(db.devices_of_user(&[1; 16]).unwrap().len(), 16);
@@ -3067,17 +3473,47 @@ mod tests {
         // The owner's choice: the 17th in place of number 5, which is gone (410) with its mail.
         let replacing = db
             .register(b"test", "Test", &[1; 16], &[2; 32], &device(17), &prekeys(0), 100, Some(5), 7_200_002)
+            .wait()
             .unwrap();
         assert!(matches!(replacing, Write::Done((_, _, 5))));
         assert!(db.is_gone(&device(5).device_id).unwrap());
-        assert!(db.fetch(&device(5).device_id, 10).unwrap().is_empty());
+        assert!(db.fetch(&device(5).device_id, 10).wait().unwrap().is_empty());
         assert_eq!(db.devices_of_user(&[1; 16]).unwrap().len(), 16);
 
         db.add_devices = false;
-        let replaced =
-            db.register(b"test", "Test", &[1; 16], &[2; 32], &device(18), &prekeys(0), 100, None, 8_000_000).unwrap();
+        let replaced = db
+            .register(b"test", "Test", &[1; 16], &[2; 32], &device(18), &prekeys(0), 100, None, 8_000_000)
+            .wait()
+            .unwrap();
         assert!(matches!(replaced, Write::Done((_, _, 1))));
-        assert_eq!(db.lookup(KIND_USER, &[1; 16], false, &[]).unwrap().unwrap().devices.len(), 1);
+        assert_eq!(db.lookup(KIND_USER, &[1; 16], false, &[]).wait().unwrap().unwrap().devices.len(), 1);
+    }
+
+    #[test]
+    fn one_failed_delivery_does_not_undo_other_items() {
+        let db = Db::open(":memory:").unwrap();
+        db.register(b"test", "Test", &[1; 16], &[2; 32], &device(1), &prekeys(0), 100, None, 0).wait().unwrap();
+        db.conn()
+            .execute_batch(
+                "CREATE TRIGGER refuse_envelope BEFORE INSERT ON message
+            WHEN NEW.envelope=x'02' BEGIN SELECT RAISE(ABORT,'failed envelope'); END;",
+            )
+            .unwrap();
+        let hash = yoip::net::devices::hash(&[2; 32], &[device(1).device_key]);
+        let batch = [[1], [2], [3]];
+        let items = batch
+            .iter()
+            .map(|envelope| Incoming {
+                user: [1; 16],
+                devices_hash: hash,
+                from: None,
+                copies: Copies::Legacy(envelope),
+            })
+            .collect::<Vec<_>>();
+        let outcomes = db.deliver(&items, 0, 100).wait().unwrap();
+        assert!(matches!(&outcomes[..], [Delivered::Stored(_), Delivered::Failed(_), Delivered::Stored(_)]));
+        let rows = db.fetch_local(&device(1).device_id, 100).unwrap();
+        assert_eq!(rows.into_iter().map(|(_, e, _)| e).collect::<Vec<_>>(), [[1], [3]]);
     }
 
     /// Each device stores only its own envelope (spec 3.2, Signal's per-device messages); to its own user the
@@ -3087,28 +3523,31 @@ mod tests {
         let mut db = Db::open(":memory:").unwrap();
         db.add_devices = true;
         for n in 1..=3 {
-            db.register(b"test", "Test", &[1; 16], &[2; 32], &device(n), &prekeys(0), 100, None, 0).unwrap();
+            db.register(b"test", "Test", &[1; 16], &[2; 32], &device(n), &prekeys(0), 100, None, 0).wait().unwrap();
         }
         let keys = |ns: &[u8]| ns.iter().map(|n| device(*n).device_key).collect::<Vec<_>>();
         let hash = |ns: &[u8]| yoip::net::devices::hash(&[2; 32], &keys(ns));
         let each = |ns: &[u8]| Copies::Each(ns.iter().map(|n| (*n, &b"for each"[..*n as usize])).collect());
         let deliver = |hash, from, copies| {
-            db.deliver(&[Incoming { user: [1; 16], devices_hash: hash, from, copies }], 0, 100).unwrap().remove(0)
+            db.deliver(&[Incoming { user: [1; 16], devices_hash: hash, from, copies }], 0, 100)
+                .wait()
+                .unwrap()
+                .remove(0)
         };
         assert!(matches!(deliver(hash(&[1, 2, 3]), None, each(&[1, 2, 3])), Delivered::Stored(d) if d.len() == 3));
         for n in 1..=3u8 {
-            assert_eq!(db.fetch(&device(n).device_id, 10).unwrap()[0].1, &b"for each"[..n as usize]);
+            assert_eq!(db.fetch(&device(n).device_id, 10).wait().unwrap()[0].1, &b"for each"[..n as usize]);
         }
         // Device 2 to its others: checked and stored without it.
         let from = Some(device(2).device_id);
         assert!(matches!(deliver(hash(&[1, 2, 3]), from, each(&[1, 3])), Delivered::Mismatch(_)));
         assert!(matches!(deliver(hash(&[1, 3]), from, each(&[1, 2, 3])), Delivered::Mismatch(_)));
         assert!(matches!(deliver(hash(&[1, 3]), from, each(&[1, 3])), Delivered::Stored(d) if d.len() == 2));
-        assert_eq!(db.fetch(&device(2).device_id, 10).unwrap().len(), 1);
-        assert_eq!(db.fetch(&device(3).device_id, 10).unwrap().len(), 2);
+        assert_eq!(db.fetch(&device(2).device_id, 10).wait().unwrap().len(), 1);
+        assert_eq!(db.fetch(&device(3).device_id, 10).wait().unwrap().len(), 2);
         // Some devices only (an answer to one device's decryption error): the roster known, stored for those.
         assert!(matches!(deliver(hash(&[1, 2, 3]), None, each(&[2])), Delivered::Stored(d) if d.len() == 1));
-        assert_eq!(db.fetch(&device(2).device_id, 10).unwrap().len(), 2);
+        assert_eq!(db.fetch(&device(2).device_id, 10).wait().unwrap().len(), 2);
         assert!(matches!(deliver(hash(&[1, 2, 3]), None, each(&[4])), Delivered::Mismatch(_)));
         assert!(matches!(deliver(hash(&[1, 2]), None, each(&[1, 2])), Delivered::Mismatch(_)));
     }
@@ -3129,7 +3568,7 @@ mod tests {
             assert!(db.is_gone(&[1; 16]).unwrap(), "the old one still answers 410");
         }
         // A deleted account's devices too: its old registration cannot come back as a new account.
-        assert!(db.delete_account(&[3; 16], years).is_ok());
+        assert!(db.delete_account(&[3; 16], years).wait().is_ok());
         db.prune(years + 2 * 365 * DAY_MS, 30 * DAY_MS).unwrap();
         for n in [1, 3] {
             assert!(matches!(
@@ -3231,28 +3670,28 @@ mod tests {
         let refused = |w: Write<()>, want: Conflict| matches!(w, Write::Refused(c) if c == want);
         assert!(found(&a).is_none());
         assert!(matches!(
-            db.put_backup(ana, Some(&[9; 16]), b"one", &BackupAuth::default(), 0).unwrap(),
+            db.put_backup(ana, Some(&[9; 16]), b"one", &BackupAuth::default(), 0).wait().unwrap(),
             Write::Done(())
         ));
         assert_eq!(found(&a).map(|f| f.0).as_deref(), Some(&b"one"[..]));
         assert_eq!(found(&[9; 16]).map(|f| f.0).as_deref(), Some(&b"one"[..]));
         // Another user cannot take the locator.
         assert!(refused(
-            db.put_backup(ben, Some(&[9; 16]), b"two", &BackupAuth::default(), 0).unwrap(),
+            db.put_backup(ben, Some(&[9; 16]), b"two", &BackupAuth::default(), 0).wait().unwrap(),
             Conflict::LocatorTaken
         ));
         // A new record with a new locator: the old one finds nothing.
-        db.put_backup(ana, Some(&[8; 16]), b"three", &BackupAuth::default(), 0).unwrap();
+        db.put_backup(ana, Some(&[8; 16]), b"three", &BackupAuth::default(), 0).wait().unwrap();
         assert!(found(&[9; 16]).is_none());
         assert_eq!(found(&[8; 16]).map(|f| f.0).as_deref(), Some(&b"three"[..]));
         // No locator may be a user's id.
         assert!(refused(
-            db.put_backup(ben, Some(&a), b"four", &BackupAuth::default(), 0).unwrap(),
+            db.put_backup(ben, Some(&a), b"four", &BackupAuth::default(), 0).wait().unwrap(),
             Conflict::LocatorTaken
         ));
         // Without a locator: by the user id only. With its auth keys.
         let auth = BackupAuth { passkey: None, code: Some([5; 32]) };
-        db.put_backup(ana, None, b"five", &auth, 0).unwrap();
+        db.put_backup(ana, None, b"five", &auth, 0).wait().unwrap();
         assert!(found(&[8; 16]).is_none());
         assert_eq!(found(&a), Some((b"five".to_vec(), auth)));
     }
@@ -3262,7 +3701,7 @@ mod tests {
         let db = Db::open(":memory:").unwrap();
         user(register(&db, b"BEN", 2, 2, 0));
         // BEN's locator is [7; 16]; then a user comes to have that id. Asked by its id, the hub has no record for it.
-        db.put_backup(&[2; 16], Some(&[7; 16]), b"ben", &BackupAuth::default(), 0).unwrap();
+        db.put_backup(&[2; 16], Some(&[7; 16]), b"ben", &BackupAuth::default(), 0).wait().unwrap();
         assert_eq!(user(register(&db, b"SEVEN", 7, 7, 0)), [7; 16]);
         assert!(db.backup(&[7; 16]).unwrap().is_none());
     }
@@ -3273,9 +3712,9 @@ mod tests {
         let first = user(register(&db, b"LEO", 1, 1, 0));
         // A new phone restores the account and stores its record; the old phone's late request must not replace it.
         user(register(&db, b"LEO", 1, 3, 0));
-        db.put_backup(&[3; 16], None, b"new", &BackupAuth::default(), 0).unwrap();
+        db.put_backup(&[3; 16], None, b"new", &BackupAuth::default(), 0).wait().unwrap();
         assert!(matches!(
-            db.put_backup(&[1; 16], None, b"old", &BackupAuth::default(), 0).unwrap(),
+            db.put_backup(&[1; 16], None, b"old", &BackupAuth::default(), 0).wait().unwrap(),
             Write::Refused(Conflict::DeviceGone)
         ));
         assert_eq!(db.backup(&first).unwrap().map(|f| f.0).as_deref(), Some(&b"new"[..]));
@@ -3297,10 +3736,10 @@ mod tests {
         user(register(&db, b"ANA", 1, 1, 0));
         user(register(&db, b"BEN", 2, 2, 0));
         user(register(&db, b"CAT", 3, 3, 0));
-        assert!(matches!(db.set_push(&[1; 16], 1, b"phone").unwrap(), Write::Done(())));
-        assert!(matches!(db.set_push(&[3; 16], 2, b"phone").unwrap(), Write::Done(())));
+        assert!(matches!(db.set_push(&[1; 16], 1, b"phone").wait().unwrap(), Write::Done(())));
+        assert!(matches!(db.set_push(&[3; 16], 2, b"phone").wait().unwrap(), Write::Done(())));
         // Ben on the same phone: Ana's device no longer holds its token; Cat's (another platform) keeps hers.
-        assert!(matches!(db.set_push(&[2; 16], 1, b"phone").unwrap(), Write::Done(())));
+        assert!(matches!(db.set_push(&[2; 16], 1, b"phone").wait().unwrap(), Write::Done(())));
         assert_eq!(token(1), (0, Vec::new()));
         assert_eq!(token(2), (1, b"phone".to_vec()));
         assert_eq!(token(3), (2, b"phone".to_vec()));
@@ -3308,11 +3747,11 @@ mod tests {
         let mut dan = device(4);
         (dan.push_platform, dan.push_token) = (1, b"phone".to_vec());
         let skeleton = yoip::net::handle::skeleton("DAN");
-        db.register(skeleton.as_bytes(), "DAN", &[4; 16], &[4; 32], &dan, &prekeys(0), 100, None, 0).unwrap();
+        db.register(skeleton.as_bytes(), "DAN", &[4; 16], &[4; 32], &dan, &prekeys(0), 100, None, 0).wait().unwrap();
         assert_eq!(token(2), (0, Vec::new()));
         assert_eq!(token(4), (1, b"phone".to_vec()));
         // Signing out sets no token: nobody else's is cleared.
-        assert!(matches!(db.set_push(&[2; 16], 0, b"").unwrap(), Write::Done(())));
+        assert!(matches!(db.set_push(&[2; 16], 0, b"").wait().unwrap(), Write::Done(())));
         assert_eq!(token(4), (1, b"phone".to_vec()));
     }
 
@@ -3325,12 +3764,12 @@ mod tests {
         user(register(&db, b"LEO", 1, 2, 0));
         let gone = |w: Write<()>| matches!(w, Write::Refused(Conflict::DeviceGone));
         assert_eq!(spelling(&db, "LEO").as_deref(), Some("LEO"), "the name stays the new phone's");
-        assert!(gone(db.add_prekeys(&[1; 16], &prekeys(1), 100).unwrap()));
-        assert!(gone(db.set_push(&[1; 16], 1, b"ab").unwrap()));
+        assert!(gone(db.add_prekeys(&[1; 16], &prekeys(1), 100).wait().unwrap()));
+        assert!(gone(db.set_push(&[1; 16], 1, b"ab").wait().unwrap()));
         // Deleted: nothing is written for a user that is no more.
-        assert!(matches!(db.delete_account(&[2; 16], 1).unwrap(), Write::Done(())));
-        assert!(gone(db.add_prekeys(&[2; 16], &prekeys(1), 100).unwrap()));
-        assert!(db.lookup(KIND_USER, &leo, false, &[]).unwrap().is_none());
+        assert!(matches!(db.delete_account(&[2; 16], 1).wait().unwrap(), Write::Done(())));
+        assert!(gone(db.add_prekeys(&[2; 16], &prekeys(1), 100).wait().unwrap()));
+        assert!(db.lookup(KIND_USER, &leo, false, &[]).wait().unwrap().is_none());
         assert!(!db.username_taken(b"LEO").unwrap());
         assert_eq!(db.audit().unwrap(), []);
     }
@@ -3389,7 +3828,7 @@ mod tests {
         assert_eq!(db.ack_blob(&id, 106, 100).unwrap(), None, "expired ack never consumes");
         assert_eq!(db.take_blob_get(&id, 106, 100).unwrap(), None);
         assert_eq!(db.ack_blob(&id, 5, 100).unwrap(), Some(5), "last ack deletes immediately");
-        assert!(!db.blob_exists(&id).unwrap());
+        assert!(!db.blob_exists(&id).wait().unwrap());
         assert_eq!(db.ack_blob(&id, 5, 100).unwrap(), None);
     }
 
@@ -3402,7 +3841,7 @@ mod tests {
         assert_eq!(db.put_blob(&[1; 16], &id, 100, 2, 5, &quota).unwrap(), BlobPut::Stored);
         assert_eq!(db.take_blob_get(&id, 5, ttl).unwrap(), None, "not ready: its file is not in place");
         assert_eq!(db.put_blob(&[1; 16], &id, 100, 2, 5, &quota).unwrap(), BlobPut::Unfinished, "another try: later");
-        assert_eq!(db.blob_ready_state(&id).unwrap(), Some(false));
+        assert_eq!(db.blob_ready_state(&id).wait().unwrap(), Some(false));
         assert!(db.blob_ready(&id, 5).unwrap());
         assert_eq!(db.put_blob(&[1; 16], &id, 100, 2, 5, &quota).unwrap(), BlobPut::Taken, "done: it is there");
         for _ in 0..5 {
@@ -3414,7 +3853,7 @@ mod tests {
         assert!(db.recover_blobs().unwrap().is_empty());
         assert_eq!(db.ack_blob(&id, 5, ttl).unwrap(), None);
         assert_eq!(db.ack_blob(&id, 5, ttl).unwrap(), Some(5));
-        assert!(!db.blob_exists(&id).unwrap());
+        assert!(!db.blob_exists(&id).wait().unwrap());
         // Stored, never ready (a crash before its file was in place): gone at the next start, its id free again.
         assert_eq!(db.put_blob(&[1; 16], &id, 100, 1, 6, &quota).unwrap(), BlobPut::Stored);
         assert_eq!(db.recover_blobs().unwrap(), [(id, 6)]);
@@ -3431,13 +3870,14 @@ mod tests {
         let leo = user(register(&db, b"LEO", 1, 1, 0));
         let devices_hash = yoip::net::devices::hash(&[1; 32], &[[1; 32]]);
         db.deliver(&[Incoming { user: leo, devices_hash, from: None, copies: Copies::Legacy(b"envelope") }], 0, 10)
+            .wait()
             .unwrap();
         let synchronous = || -> i64 { db.conn().query_row("PRAGMA synchronous", [], |row| row.get(0)).unwrap() };
         assert_eq!(synchronous(), 1);
         assert_eq!(db.conn().query_row("PRAGMA wal_autocheckpoint", [], |row| row.get::<_, i64>(0)).unwrap(), 16384);
-        let (id, _, _) = db.fetch(&[1; 16], 10).unwrap().remove(0);
-        assert_eq!(db.ack(&[1; 16], &[id]).unwrap(), (vec![0], false), "when it was accepted");
-        assert!(db.fetch(&[1; 16], 10).unwrap().is_empty());
+        let (id, _, _) = db.fetch(&[1; 16], 10).wait().unwrap().remove(0);
+        assert_eq!(db.ack(&[1; 16], &[id]).wait().unwrap(), (vec![0], false), "when it was accepted");
+        assert!(db.fetch(&[1; 16], 10).wait().unwrap().is_empty());
         assert_eq!(synchronous(), 1);
     }
 
@@ -3463,11 +3903,12 @@ mod tests {
         let committer = commit_later(other);
         let delivered = db
             .deliver(&[Incoming { user: leo, devices_hash, from: None, copies: Copies::Legacy(b"envelope") }], 0, 10)
+            .wait()
             .unwrap();
         assert!(matches!(&delivered[..], [Delivered::Stored(_)]));
-        let ids: Vec<u64> = db.fetch(&[1; 16], 10).unwrap().into_iter().map(|(id, _, _)| id).collect();
+        let ids: Vec<u64> = db.fetch(&[1; 16], 10).wait().unwrap().into_iter().map(|(id, _, _)| id).collect();
         let committer = commit_later(committer.join().unwrap());
-        assert_eq!(db.ack(&[1; 16], &ids).unwrap().0.len(), 1);
+        assert_eq!(db.ack(&[1; 16], &ids).wait().unwrap().0.len(), 1);
         drop(committer.join().unwrap());
         drop(db);
         for suffix in ["", "-wal", "-shm"] {
@@ -3485,6 +3926,7 @@ mod tests {
         let devices_hash = yoip::net::devices::hash(&[1; 32], &[[1; 32]]);
         let delivered = db
             .deliver(&[Incoming { user: bot, devices_hash, from: None, copies: Copies::Legacy(b"envelope") }], 0, 10)
+            .wait()
             .unwrap();
         assert!(matches!(&delivered[..], [Delivered::Stored(devices)] if devices.iter().all(|w| w.bot)));
     }
@@ -3493,10 +3935,10 @@ mod tests {
     fn the_bot_mark_is_one_way() {
         let db = Db::open(":memory:").unwrap();
         register(&db, b"BOT", 1, 1, 0);
-        assert!(db.set_bot(&[1; 16], false).unwrap().done().unwrap(), "0 on a non-bot is fine");
-        assert!(db.set_bot(&[1; 16], true).unwrap().done().unwrap());
-        assert!(!db.set_bot(&[1; 16], false).unwrap().done().unwrap(), "0 on a bot is refused");
-        assert!(db.set_bot(&[1; 16], true).unwrap().done().unwrap(), "1 again stays fine");
+        assert!(db.set_bot(&[1; 16], false).wait().unwrap().done().unwrap(), "0 on a non-bot is fine");
+        assert!(db.set_bot(&[1; 16], true).wait().unwrap().done().unwrap());
+        assert!(!db.set_bot(&[1; 16], false).wait().unwrap().done().unwrap(), "0 on a bot is refused");
+        assert!(db.set_bot(&[1; 16], true).wait().unwrap().done().unwrap(), "1 again stays fine");
     }
 
     #[test]
@@ -3525,6 +3967,7 @@ mod tests {
                 0,
                 10,
             )
+            .wait()
             .unwrap();
             std::process::exit(0);
         }
@@ -3537,7 +3980,7 @@ mod tests {
         assert!(status.success());
         assert!(std::fs::metadata(format!("{}-wal", path.display())).unwrap().len() > 0);
         let db = Db::open(path.to_str().unwrap()).unwrap();
-        let messages = db.fetch(&[1; 16], 10).unwrap();
+        let messages = db.fetch(&[1; 16], 10).wait().unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].1, b"committed");
         drop(db);
@@ -3559,22 +4002,22 @@ mod tests {
             let db = Db::open(&path).unwrap();
             let leo = user(register(&db, b"LEO", 1, 1, 0));
             user(register(&db, b"MIA", 2, 2, 0));
-            db.put_backup(&leo, Some(&[9; 16]), b"record", &BackupAuth::default(), 0).unwrap();
+            db.put_backup(&leo, Some(&[9; 16]), b"record", &BackupAuth::default(), 0).wait().unwrap();
             let incoming = Incoming {
                 user: leo,
                 devices_hash: yoip::net::devices::hash(&[1; 32], &[[1; 32]]),
                 from: None,
                 copies: Copies::Legacy(b"envelope"),
             };
-            db.deliver(&[incoming], 0, 10).unwrap();
-            db.report(&[5; 16], &leo, 1, 0).unwrap();
+            db.deliver(&[incoming], 0, 10).wait().unwrap();
+            db.report(&[5; 16], &leo, 1, 0).wait().unwrap();
             db.support_message(&[5; 16], "hi", "1", 0).unwrap();
             db.diagnostic("crash", &legacy_crash("trace", "1"), Some(&[5; 16]), 7).unwrap();
             reserve(&db, &["Admin"]);
             db.count_events(crate::now_ms(), &[("yo-in", 1)]).unwrap();
             let quota = BlobQuota { per_day: 10, bytes_per_day: 1 << 20, stored: 1 << 20 };
             db.put_blob(&leo, &[9; 16], 100, 2, 5, &quota).unwrap();
-            assert!(db.create_group(&[2], &[], &[], 7).unwrap());
+            assert!(db.create_group(&[2], &[], &[], 7).wait().unwrap());
             let conn = db.conn();
             conn.execute_batch(
                 "INSERT INTO account_device_gone VALUES (X'02', 1);
@@ -3665,27 +4108,27 @@ mod tests {
             let db = Db::open(":memory:").unwrap();
             let leo = user(register(&db, b"LEO", 1, 1, 0));
             let mia = user(register(&db, b"MIA", 2, 2, 0));
-            db.put_backup(&[1; 16], Some(&[9; 16]), b"record", &BackupAuth::default(), 0).unwrap();
+            db.put_backup(&[1; 16], Some(&[9; 16]), b"record", &BackupAuth::default(), 0).wait().unwrap();
             let incoming = Incoming {
                 user: leo,
                 devices_hash: yoip::net::devices::hash(&[1; 32], &[[1; 32]]),
                 from: None,
                 copies: Copies::Legacy(b"envelope"),
             };
-            db.deliver(&[incoming], 0, 10).unwrap();
-            let reported = |install: &Install, whom: &UserId| db.report(install, whom, 1, 0).unwrap();
+            db.deliver(&[incoming], 0, 10).wait().unwrap();
+            let reported = |install: &Install, whom: &UserId| db.report(install, whom, 1, 0).wait().unwrap();
             assert_eq!((reported(&[5; 16], &mia), reported(&[6; 16], &leo)), (true, true));
             assert!(matches!(db.support_message(&[5; 16], "more colors", "1.0 (1)", 0).unwrap(), Write::Done(())));
             if admin {
-                assert_eq!(db.admin_delete_user(&leo, 1).unwrap(), Some(Vec::new()));
-                assert_eq!(db.admin_delete_user(&leo, 1).unwrap(), None);
+                assert_eq!(db.admin_delete_user(&leo, 1).wait().unwrap(), Some(Vec::new()));
+                assert_eq!(db.admin_delete_user(&leo, 1).wait().unwrap(), None);
             } else {
-                assert!(matches!(db.delete_account(&[1; 16], 1).unwrap(), Write::Done(())));
+                assert!(matches!(db.delete_account(&[1; 16], 1).wait().unwrap(), Write::Done(())));
             }
             assert!(db.is_gone(&[1; 16]).unwrap(), "its device learns that the account is gone");
-            assert!(db.lookup(KIND_USER, &leo, false, &[]).unwrap().is_none());
+            assert!(db.lookup(KIND_USER, &leo, false, &[]).wait().unwrap().is_none());
             assert!(db.backup(&leo).unwrap().is_none() && db.backup(&[9; 16]).unwrap().is_none());
-            assert!(db.fetch(&[1; 16], 10).unwrap().is_empty());
+            assert!(db.fetch(&[1; 16], 10).wait().unwrap().is_empty());
             let left = |table: &str| -> i64 {
                 db.conn().query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap()
             };
@@ -3696,7 +4139,7 @@ mod tests {
             );
             assert_eq!(left("support"), 1, "help by install id names no account and stays");
             assert_eq!(db.audit().unwrap(), [], "nothing of LEO's is left behind");
-            assert!(matches!(db.delete_account(&[1; 16], 1).unwrap(), Write::Refused(Conflict::DeviceGone)));
+            assert!(matches!(db.delete_account(&[1; 16], 1).wait().unwrap(), Write::Refused(Conflict::DeviceGone)));
             // The name and the key are free again.
             user(register(&db, b"LEO", 1, 3, 2));
             assert!(!reported(&[6; 16], &leo), "no such user any more");
@@ -3831,10 +4274,10 @@ mod tests {
         let db = Db::open(":memory:").unwrap();
         let users: Vec<UserId> = (1..=2u8).map(|i| user(register(&db, &[b'A' + i; 3], i, i, 0))).collect();
         let (spam, leo) = (&users[0], &users[1]);
-        db.set_access_key(&[2; 16], &[9; 32], true, &[1]).unwrap().done().unwrap();
+        db.set_access_key(&[2; 16], &[9; 32], true, &[1]).wait().unwrap().done().unwrap();
         assert_eq!(db.admit(leo, None, Some(spam)).unwrap(), Admission::Request);
         assert_eq!(db.admit(leo, None, None).unwrap(), Admission::Closed, "unsigned");
-        db.set_access_key(&[2; 16], &[9; 32], false, &[1]).unwrap().done().unwrap();
+        db.set_access_key(&[2; 16], &[9; 32], false, &[1]).wait().unwrap().done().unwrap();
         assert_eq!(db.admit(leo, None, Some(spam)).unwrap(), Admission::Request, "the switch is the device's");
     }
 
@@ -3846,7 +4289,7 @@ mod tests {
         assert_eq!(db.admit(&leo, None, None).unwrap(), Admission::Contact, "no key set: a contact's");
         assert_eq!(db.admit(&[0xEE; 16], None, None).unwrap(), Admission::Unknown);
         assert!(matches!(
-            db.set_access_key(&[0xEE; 16], &[9; 32], true, &[1]).unwrap(),
+            db.set_access_key(&[0xEE; 16], &[9; 32], true, &[1]).wait().unwrap(),
             Write::Refused(Conflict::DeviceGone)
         ));
     }

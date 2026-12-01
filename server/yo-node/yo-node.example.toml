@@ -1,0 +1,29 @@
+# Copy to yo-node.toml (ignored) or ~/.config/yo-node/config.toml and fill in your own servers.
+# Addresses below are documentation placeholders (RFC 5737); no secret ever goes in here.
+
+mesh_port = 7400                 # Murmur sync service, reachable over the tailnet only
+voters = 3                       # [cluster] voters
+binary = "target/release/yo-hub" # what add and update install
+timezone = "UTC"
+tailscale_tags = ""              # e.g. "tag:yo-node"
+public_ssh = true                # false: SSH only over the tailnet once it is up
+
+# [limits] and module switches for every hub.toml (defaults: hub.example.toml)
+[limits]
+accounts_per_ip_per_day = 10
+
+[modules]
+mail = true
+push = false
+
+[[node]]
+id = "hub-1"
+zone = "eu"
+ssh = "root@192.0.2.10"
+# mesh = "hub-1:7400"            # what the others dial; default <id>:<mesh_port> (MagicDNS)
+# reboot = "03:00"               # unattended-upgrades reboot time; default staggered 20 min per node
+
+[[node]]
+id = "hub-2"
+zone = "us"
+ssh = "admin@192.0.2.20"         # not root: steps run with sudo -n

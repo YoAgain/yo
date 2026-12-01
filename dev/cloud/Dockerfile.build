@@ -1,0 +1,8 @@
+# Build image for the cloud benchmark: Ubuntu 24.04 (glibc 2.39, the Lightsail blueprint) with the pinned Rust.
+FROM ubuntu:24.04
+ARG RUST=1.100.0
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl build-essential \
+      pkg-config protobuf-compiler libclang-dev && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
+RUN curl -sSf https://sh.rustup.rs | CARGO_HOME=/usr/local/cargo sh -s -- -y -q --profile minimal \
+      --default-toolchain "$RUST" --no-modify-path

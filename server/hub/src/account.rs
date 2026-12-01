@@ -110,6 +110,7 @@ pub(crate) async fn post_register(
     };
     let attested = checked.as_ref().is_some_and(|c| c.result.is_ok());
     if hub.db.user_of_account_key(&account_key)?.is_none() {
+        hub.limit_account_creation(peer, &headers)?;
         Hub::long_enough(request.username.as_slice(), hub.name_min(attested))?;
     }
     Hub::check_prekeys(&device.prekeys, true)?;
@@ -130,7 +131,7 @@ pub(crate) async fn post_register(
     let skeleton = hub.stored_handle(&handle);
     let most = PREKEY_TARGET * 2;
     let registered =
-        hub.db.register(&skeleton, spelling, &fresh, &account_key, &new, &device.prekeys, most, replace, now)?;
+        hub.db.register(&skeleton, spelling, &fresh, &account_key, &new, &device.prekeys, most, replace, now).await?;
     // Past the account's devices (a hub that adds them): `409 device_limit` with the devices, for the owner to
     // choose the one that goes (`RegisterReplacing`). Only the account key's holder gets here (its proof above).
     if let db::Write::Refused(db::Conflict::DeviceLimit) = registered {
@@ -143,7 +144,7 @@ pub(crate) async fn post_register(
     // Recorded as the account's attestation, as `POST /attest` would.
     if let Some(checked) = checked {
         crate::attest::report(&hub, &checked, new.app.as_deref(), now)?;
-        hub.db.record_attestation(&new.device_id, checked.platform, checked.result.err(), checked.level, now)?;
+        hub.db.record_attestation(&new.device_id, checked.platform, checked.result.err(), checked.level, now).await?;
     }
     Ok(encode(&api::Registered { user_id, username: username.map(|name| name.into_bytes().into()), device_id }))
 }
@@ -182,7 +183,7 @@ pub(crate) async fn get_username(
 pub(crate) async fn put_prekeys(State(hub): Hubs, Auth(device, body): Auth) -> Res<StatusCode> {
     let request: api::Prekeys = decode(&body)?;
     Hub::check_prekeys(&request, false)?;
-    hub.db.add_prekeys(&device.device_id, &request, PREKEY_TARGET * 2)?.done()?;
+    hub.db.add_prekeys(&device.device_id, &request, PREKEY_TARGET * 2).await?.done()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -205,7 +206,8 @@ pub(crate) async fn post_lookup(
     }
     let found = hub
         .db
-        .lookup(request.handle.kind, &hub.stored_handle(&request.handle), take, &request.except)?
+        .lookup(request.handle.kind, &hub.stored_handle(&request.handle), take, &request.except)
+        .await?
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND))?;
     let result = api::LookupResult {
         user_id: found.user_id,
@@ -242,7 +244,7 @@ pub(crate) async fn put_push(State(hub): Hubs, Auth(device, body): Auth) -> Res<
     if request.token.as_slice().len() > limits::MAX_PUSH_TOKEN_LEN {
         return Err(bad());
     }
-    hub.db.set_push(&device.device_id, request.platform, request.token.as_slice())?.done()?;
+    hub.db.set_push(&device.device_id, request.platform, request.token.as_slice()).await?.done()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -259,7 +261,7 @@ pub(crate) async fn delete_device(
     axum::extract::Path(number): axum::extract::Path<u8>,
     Auth(device, _): Auth,
 ) -> Res<StatusCode> {
-    match hub.db.remove_own_device(&device.device_id, number, now_ms())?.done()? {
+    match hub.db.remove_own_device(&device.device_id, number, now_ms()).await?.done()? {
         Some(true) => Ok(StatusCode::NO_CONTENT),
         Some(false) => Err(bad()),
         None => Err(refuse(StatusCode::NOT_FOUND)),
@@ -273,7 +275,7 @@ pub(crate) async fn put_bot(State(hub): Hubs, Auth(device, body): Auth) -> Res<S
         [1] => true,
         _ => return Err(bad()),
     };
-    if !hub.db.set_bot(&device.device_id, bot)?.done()? {
+    if !hub.db.set_bot(&device.device_id, bot).await?.done()? {
         return Err(refuse(StatusCode::CONFLICT));
     }
     Ok(StatusCode::NO_CONTENT)
@@ -288,14 +290,14 @@ pub(crate) async fn put_access_key(State(hub): Hubs, Auth(device, body): Auth) -
         return Err(bad());
     }
     // `requests_open` is kept as told; the device drops strangers' requests itself.
-    hub.db.set_access_key(&device.device_id, &request.check, request.requests_open == 1, commitment)?.done()?;
+    hub.db.set_access_key(&device.device_id, &request.check, request.requests_open == 1, commitment).await?.done()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /v1/account` (spec 4.2): everything the hub holds about the account; its other devices answer `410`.
 pub(crate) async fn delete_account(State(hub): Hubs, Auth(device, _): Auth) -> Res<StatusCode> {
     let blobs = hub.db.blobs_of(&device.device_id)?;
-    hub.db.delete_account(&device.device_id, now_ms())?.done()?;
+    hub.db.delete_account(&device.device_id, now_ms()).await?.done()?;
     hub.count(crate::Event::AccountGone, 1);
     // Its photos and videos with it; one uploaded meanwhile goes with the sweep.
     for blob in &blobs {
@@ -321,7 +323,8 @@ pub(crate) async fn put_storage(State(hub): Hubs, Auth(device, body): Auth) -> R
     if request.data.as_slice().is_empty() {
         return Err(bad());
     }
-    let stored = hub.db.put_storage(&device.device_id, request.version, request.data.as_slice(), now_ms())?.done()?;
+    let stored =
+        hub.db.put_storage(&device.device_id, request.version, request.data.as_slice(), now_ms()).await?.done()?;
     if let Err((version, data)) = stored {
         return Err(Refusal(StatusCode::CONFLICT, encode(&api::Storage { version, data: data.into() })));
     }
@@ -341,7 +344,7 @@ pub(crate) async fn put_backup(State(hub): Hubs, Auth(device, body): Auth) -> Re
     }
     let locator = backup.locator();
     let auth = db::BackupAuth { passkey, code };
-    hub.db.put_backup(&device.device_id, locator.as_ref().map(|l| &l[..]), &body, &auth, now_ms())?.done()?;
+    hub.db.put_backup(&device.device_id, locator.as_ref().map(|l| &l[..]), &body, &auth, now_ms()).await?.done()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -383,10 +386,7 @@ pub(crate) async fn get_backup(
     let by_code = signed_by(auth.code);
     match found {
         // Signed with the hub's key when asked with a nonce (spec 4.1): nobody between hands back an older record.
-        Some((record, _))
-            if (by_passkey || by_code)
-                && hub.first_time(&id, &signature, time, now, crate::mail::peer_forwarded(&hub, &headers)) =>
-        {
+        Some((record, _)) if (by_passkey || by_code) && hub.first_time(&id, &signature, time, now) => {
             Ok(hub.signed_answer(&headers, uri.path(), &[], record))
         }
         _ => Err(not_found()),

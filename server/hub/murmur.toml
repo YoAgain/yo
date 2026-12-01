@@ -1,0 +1,154 @@
+[node]
+id       = "hub-1"                 # unique hub-0 through hub-1023
+zone     = "local"                 # failure zone
+listen   = "127.0.0.1:7400"        # peer listener
+data_dir = "murmur-data"      # SQLite files and Raft log
+key      = "node.key"              # generated on first start
+
+[cluster]
+voters = 3                         # nodes that elect the leader
+seeds  = []                        # bootstrap the first node
+
+# Synced — ordered by the leader.
+[tables.account_prekey]
+type = "synced"
+
+[tables.account]
+type = "synced"
+
+[tables.account_key]
+type = "synced"
+
+[tables.account_name]
+type = "synced"
+
+[tables.name_reserved]
+type = "synced"
+
+[tables.account_device]
+type = "synced"
+
+[tables.account_device_gone]
+type = "synced"
+
+[tables.account_backup]
+type = "synced"
+
+[tables.account_storage]
+type = "synced"
+
+[tables.grp]
+type = "synced"
+
+[tables.grp_gone]
+type = "synced"
+
+[tables.account_attestation]
+type = "synced"
+
+[tables.account_profile]
+type = "synced"
+
+[tables.account_contact_key]
+type = "synced"
+
+# Stray — two holders in distinct zones.
+[tables.support_report]
+type = "stray"
+schema = """
+CREATE TABLE IF NOT EXISTS support_report(id TEXT PRIMARY KEY, reporter TEXT, reported_id TEXT, reason INTEGER, created_at INTEGER);
+CREATE INDEX IF NOT EXISTS support_report_idx0 ON support_report(reported_id,id);
+"""
+parity.nodes = 2
+parity.zones = 2
+
+[tables.message]
+type = "stray"
+schema = """
+CREATE TABLE IF NOT EXISTS message(id TEXT PRIMARY KEY, from_node TEXT, to_node TEXT, device TEXT, received_at INTEGER, envelope TEXT);
+CREATE INDEX IF NOT EXISTS message_idx0 ON message(to_node,device,CAST(id AS INTEGER));
+CREATE INDEX IF NOT EXISTS message_idx1 ON message(device,id);
+CREATE INDEX IF NOT EXISTS message_idx2 ON message(received_at);
+"""
+parity.nodes = 2
+parity.zones = 2
+
+[tables.message_blob]
+type = "stray"
+schema = """
+CREATE TABLE IF NOT EXISTS message_blob(id TEXT PRIMARY KEY, from_node TEXT, hash_node TEXT, user_id TEXT, recipients INTEGER, size INTEGER, created_at INTEGER);
+CREATE INDEX IF NOT EXISTS message_blob_idx0 ON message_blob(user_id,id);
+CREATE INDEX IF NOT EXISTS message_blob_idx1 ON message_blob(created_at);
+-- Each holder updates these private counters in the same transaction as its file row.
+CREATE TABLE IF NOT EXISTS blob_disk(id INTEGER PRIMARY KEY, bytes INTEGER NOT NULL);
+INSERT OR IGNORE INTO blob_disk VALUES(1,0);
+CREATE TABLE IF NOT EXISTS blob_usage(user_id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS blob_day(user_id TEXT, day INTEGER, count INTEGER, bytes INTEGER, PRIMARY KEY(user_id,day));
+CREATE INDEX IF NOT EXISTS blob_day_expiry ON blob_day(day);
+CREATE TABLE IF NOT EXISTS blob_limits(id INTEGER PRIMARY KEY, home TEXT, stored INTEGER, daily INTEGER, uploads INTEGER);
+CREATE TABLE IF NOT EXISTS blob_exempt(user_id TEXT PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS blob_admit BEFORE INSERT ON message_blob
+WHEN EXISTS(SELECT 1 FROM blob_limits WHERE home=NEW.from_node)
+ AND NOT EXISTS(SELECT 1 FROM blob_exempt WHERE user_id=NEW.user_id)
+BEGIN
+ SELECT RAISE(ABORT,'upload quota exceeded') FROM blob_limits
+ LEFT JOIN blob_usage u ON u.user_id=NEW.user_id
+ LEFT JOIN blob_day d ON d.user_id=NEW.user_id AND d.day=NEW.created_at/86400000
+ WHERE coalesce(u.bytes,0)+NEW.size>stored OR coalesce(d.bytes,0)+NEW.size>daily OR coalesce(d.count,0)>=uploads;
+END;
+CREATE TRIGGER IF NOT EXISTS blob_account AFTER INSERT ON message_blob BEGIN
+ UPDATE blob_disk SET bytes=bytes+NEW.size WHERE id=1;
+ INSERT INTO blob_usage VALUES(NEW.user_id,NEW.size) ON CONFLICT(user_id) DO UPDATE SET bytes=bytes+NEW.size;
+ INSERT INTO blob_day SELECT NEW.user_id,NEW.created_at/86400000,1,NEW.size
+ WHERE EXISTS(SELECT 1 FROM blob_limits WHERE home=NEW.from_node)
+ ON CONFLICT(user_id,day) DO UPDATE SET count=count+1,bytes=bytes+NEW.size;
+END;
+CREATE TRIGGER IF NOT EXISTS blob_release AFTER DELETE ON message_blob BEGIN
+ UPDATE blob_disk SET bytes=bytes-OLD.size WHERE id=1;
+ UPDATE blob_usage SET bytes=bytes-OLD.size WHERE user_id=OLD.user_id;
+ DELETE FROM blob_usage WHERE user_id=OLD.user_id AND bytes=0;
+END;
+"""
+parity.nodes = 2
+parity.zones = 2
+
+[tables.blob_done]
+type = "stray"
+schema = """
+CREATE TABLE IF NOT EXISTS blob_done(id TEXT PRIMARY KEY, from_node TEXT, hash_node TEXT, blob_id TEXT, created_at INTEGER);
+CREATE INDEX IF NOT EXISTS blob_done_by_blob ON blob_done(blob_id);
+CREATE INDEX IF NOT EXISTS blob_done_idx1 ON blob_done(created_at);
+"""
+parity.nodes = 2
+parity.zones = 2
+
+# Local — private to this hub.
+[tables.message_clock]
+type = "local"
+
+[tables.message_blob_quota]
+type = "local"
+
+[tables.stat_request]
+type = "local"
+
+[tables.stat]
+type = "local"
+
+[tables.stat_minute]
+type = "local"
+
+[tables.support]
+type = "local"
+
+[tables.diag]
+type = "local"
+
+[tables.diag_build]
+type = "local"
+
+[tables.diag_seen]
+type = "local"
+
+[tables.diag_install]
+type = "local"

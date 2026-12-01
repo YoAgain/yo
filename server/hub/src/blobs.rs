@@ -330,23 +330,20 @@ pub(crate) async fn put_blob(
             let device = hub.authenticate_hash(&method, &uri, &headers, &body_hash)?;
             // Held before the body comes, so a second upload of the same id is "later" at once (spec 4.3).
             let claim = hub.blobs.claim(id).ok_or_else(|| refuse(StatusCode::SERVICE_UNAVAILABLE))?;
-            match hub.db.blob_ready_state(&id)? {
-                Some(true) => return Err(refuse(StatusCode::CONFLICT)),
-                // Another upload of it is not done: "later", not "there" (spec 4.3).
-                Some(false) => return Err(refuse(StatusCode::SERVICE_UNAVAILABLE)),
-                None => {}
-            }
             // The operator's bot accounts upload without a quota of their own (only the disk's room holds them).
             let quota = match hub.bot(&device.user_id) {
                 Some(_) => crate::config::Limits::unlimited().blob_quota(),
                 None => hub.config.limits.blob_quota(),
             };
-            if !hub.db.blob_quota_left(&device.user_id, size, now_ms(), &quota)? {
-                return Err(refuse(StatusCode::TOO_MANY_REQUESTS));
-            }
-            Ok((device, claim, quota))
+            Ok::<_, Refusal>((device, claim, quota))
         })
         .await??;
+    match hub.db.blob_ready_state(&id).await? {
+        Some(true) => return Err(refuse(StatusCode::CONFLICT)),
+        // Another upload of it is not done: "later", not "there" (spec 4.3).
+        Some(false) => return Err(refuse(StatusCode::SERVICE_UNAVAILABLE)),
+        None => {}
+    }
     // A few uploads of one user at once, no more: none can hold the room of everyone's.
     let _slot = hub.blobs.uploading(device.user_id).ok_or_else(|| refuse(StatusCode::TOO_MANY_REQUESTS))?;
     let failed = |error: std::io::Error| {
@@ -355,6 +352,9 @@ pub(crate) async fn put_blob(
     };
     let (room, mut file, incoming) = hub
         .blocking(move |hub| {
+            if !hub.db.blob_quota_left(&device.user_id, size, now_ms(), &quota)? {
+                return Err(refuse(StatusCode::TOO_MANY_REQUESTS));
+            }
             let room = hub.blobs.reserve(size, || hub.db.blobs_stored())?;
             let room = room.ok_or_else(|| refuse(StatusCode::INSUFFICIENT_STORAGE))?;
             let (file, incoming) = hub.blobs.incoming().map_err(failed)?;
@@ -383,10 +383,41 @@ pub(crate) async fn put_blob(
     };
     tokio::time::timeout(UPLOAD_TIME, taken).await.map_err(|_| refuse(StatusCode::REQUEST_TIMEOUT))??;
     drop(file);
+
+    // The room is held until the blob's row counts it.
+    let stored_at = now_ms();
+    if let Some(store) = &hub.db.murm {
+        let from_node = hub.db.conn().query_row(
+            "SELECT home_node FROM account_device WHERE id=? AND user_id=?",
+            rusqlite::params![device.device_id, device.user_id],
+            |r| r.get(0),
+        )?;
+        let meta = BlobMeta {
+            from_node,
+            hash_node: store.hash_node(&id)?,
+            size,
+            recipients: fetches,
+            created_at: stored_at,
+            user_id: hex(&device.user_id),
+        };
+        if let Err(error) = store.put_file_blob(&id, &meta, incoming.path.clone()).await {
+            if error.to_string().contains("upload quota exceeded") {
+                // A non-home first holder can have accepted this upload before the home veto.
+                if store.find_blob(&id).await?.as_ref() == Some(&meta) {
+                    store.handle.delete_stray("message_blob", &hex(&id)).await.map_err(crate::murmur::sql_err)?;
+                }
+                return Err(refuse(StatusCode::TOO_MANY_REQUESTS));
+            }
+            if error.to_string().contains("immutable row ID conflict") {
+                return Err(refuse(StatusCode::CONFLICT));
+            }
+            return Err(error.into());
+        }
+        hub.count_upload(&device.user_id, size);
+        return Ok(StatusCode::CREATED);
+    }
     hub.blocking(move |hub| {
-        // The room is held until the blob's row counts it.
         let _room = room;
-        let stored_at = now_ms();
         let put = hub.db.put_blob(&device.device_id, &id, size, fetches, stored_at, &quota)?;
         if let Some(status) = refused(&put) {
             return Err(refuse(status));
@@ -426,6 +457,36 @@ pub(crate) async fn get_blob(
     hub.limit_anonymous(peer, &headers)?;
     let id: BlobId = path_id(&id)?;
     let ttl = hub.config.limits.blob_ttl_days * DAY_MS;
+    if let Some(store) = &hub.db.murm {
+        let key = hex(&id);
+        let meta = store
+            .find_blob(&id)
+            .await?
+            .filter(|meta| meta.created_at >= now_ms().saturating_sub(ttl))
+            .ok_or_else(|| refuse(StatusCode::NOT_FOUND))?;
+        // Fetched by all it was for (view once): gone, even while a copy waits for its tombstone or release.
+        if store.blob_taken(&key, &meta).await? {
+            return Err(refuse(StatusCode::NOT_FOUND));
+        }
+        let preferred = store.handle.members().into_iter().find(|m| m.name == meta.hash_node).map(|m| m.id);
+        let file = store
+            .handle
+            .open_stray_file_from("message_blob", &key, preferred)
+            .await
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => refuse(StatusCode::NOT_FOUND),
+                io::ErrorKind::ConnectionRefused => refuse(StatusCode::SERVICE_UNAVAILABLE),
+                _ => Refusal::from(crate::murmur::sql_err(error)),
+            })?;
+        let counter = hub.clone();
+        let taken = Taken::new(move |complete| {
+            if complete {
+                counter.count(crate::Event::MediaOut, 1);
+            }
+        });
+        let stream = tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024);
+        return Ok(octets(meta.size, axum::body::Body::from_stream(Counted::new(stream, meta.size, taken))));
+    }
     let taking = hub.blocking(move |hub| hub.db.take_blob_get(&id, now_ms(), ttl)).await??;
     let (size, created_at) = taking.ok_or_else(|| refuse(StatusCode::NOT_FOUND))?;
     let counter = hub.clone();
@@ -442,12 +503,23 @@ pub(crate) async fn get_blob(
 pub(crate) async fn delete_blob(
     State(hub): Hubs,
     ConnectInfo(peer): Peer,
+    uri: Uri,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Res<StatusCode> {
     hub.limit_anonymous(peer, &headers)?;
     let id: BlobId = path_id(&id)?;
     let ttl = hub.config.limits.blob_ttl_days * DAY_MS;
+
+    if let Some(store) = &hub.db.murm {
+        if headers.contains_key(yoip::net::request::HEADER_DEVICE) {
+            hub.authenticate(&Method::DELETE, &uri, &headers, &[])?;
+        }
+        if let Some(meta) = store.find_blob(&id).await? {
+            store.mark_done(&hex(&id), &meta).await?;
+        }
+        return Ok(StatusCode::NO_CONTENT);
+    }
     hub.blocking(move |hub| -> Res<()> {
         if let Some(created_at) = hub.db.ack_blob(&id, now_ms(), ttl)? {
             hub.blobs.remove(&(id, created_at));
@@ -456,6 +528,197 @@ pub(crate) async fn delete_blob(
     })
     .await??;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct BlobMeta {
+    pub from_node: String,
+    pub hash_node: String,
+    pub recipients: u32,
+    pub user_id: String,
+    pub created_at: u64,
+    pub size: u64,
+}
+
+impl crate::murmur::Store {
+    pub(crate) async fn put_file_blob(&self, id: &BlobId, meta: &BlobMeta, path: PathBuf) -> rusqlite::Result<()> {
+        let row = murmur::Row {
+            id: hex(id),
+            value: serde_json::to_string(meta).map_err(crate::murmur::sql_err)?,
+            blob: None,
+        };
+        self.handle
+            .put_stray_reader(
+                "message_blob",
+                row,
+                tokio::fs::File::open(path).await.map_err(crate::murmur::sql_err)?,
+                &[&meta.from_node, &meta.hash_node],
+            )
+            .await
+            .map_err(crate::murmur::sql_err)
+    }
+
+    pub(crate) async fn find_blob(&self, id: &BlobId) -> rusqlite::Result<Option<BlobMeta>> {
+        let key = hex(id);
+        let preferred = self.hash_node(id)?;
+        let row =
+            self.handle.get_stray_from("message_blob", &key, &[&preferred]).await.map_err(crate::murmur::sql_err)?;
+        row.map(|row| serde_json::from_str(&row.value).map_err(crate::murmur::sql_err)).transpose()
+    }
+
+    /// Whether every fetch the blob was uploaded for has been acknowledged (its `blob_done` markers): asked at the
+    /// markers' holders and here, where an ACK just taken may still wait for its parity copies.
+    pub(crate) async fn blob_taken(&self, key: &str, meta: &BlobMeta) -> rusqlite::Result<bool> {
+        let args = [murmur::Value::Text(key.to_owned())];
+        let most = meta.recipients.max(1) as usize;
+        let hints = [meta.from_node.as_str(), meta.hash_node.as_str(), self.node_id()];
+        let ask = async |hints: &[&str]| {
+            self.handle.query_stray("blob_done", "blob_id=?", &args, "id", most, hints).await.map_err(crate::murmur::sql_err)
+        };
+        let mut page = ask(&hints).await?;
+        if !page.complete {
+            page = ask(&[]).await?;
+        }
+        Ok(page.rows.len() >= most)
+    }
+
+    async fn mark_done(&self, key: &str, meta: &BlobMeta) -> rusqlite::Result<()> {
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(crate::murmur::sql_err)?;
+        let value = serde_json::json!({"from_node":meta.from_node,"hash_node":meta.hash_node,
+            "blob_id":key,"created_at":meta.created_at});
+        self.handle
+            .put_stray(
+                "blob_done",
+                murmur::Row { id: format!("{key}/{}", hex(&nonce)), value: value.to_string(), blob: None },
+                &[&meta.from_node, &meta.hash_node],
+            )
+            .await
+            .map_err(crate::murmur::sql_err)?;
+        let complete = if meta.recipients <= 1 {
+            true
+        } else {
+            self.handle
+                .query_stray("blob_done", "blob_id=?", &[key.to_owned().into()], "id", meta.recipients as usize, &[])
+                .await
+                .map_err(crate::murmur::sql_err)?
+                .rows
+                .len()
+                >= meta.recipients as usize
+        };
+        if complete {
+            let holders = self.holder_ids(&[&meta.from_node, &meta.hash_node]);
+            match self.handle.delete_stray_on("message_blob", key, &holders).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(crate::murmur::sql_err(error)),
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn watch_blob_acks(&self) -> rusqlite::Result<()> {
+        let mut acks = self.handle.subscribe("blob_done");
+        let mut files = self.handle.subscribe("message_blob");
+        let mut db = self.read()?;
+        let node = self.handle.clone();
+        self.spawn(async move {
+            let mut rescan = true;
+            loop {
+                if rescan {
+                    if let Err(e) = reconcile_acks(&mut db, &node) {
+                        eprintln!("yo-hub: reconciling blob acknowledgements: {e}");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                    rescan = false;
+                }
+                let event = tokio::select! {
+                    result = acks.recv() => result,
+                    result = files.recv() => result,
+                };
+                match event {
+                    Ok(e) if e.kind == murmur::RowEventKind::Inserted => {
+                        let key = e.id.split('/').next().unwrap_or(&e.id);
+                        if let Err(error) = finish_blob(&mut db, &node, key) {
+                            eprintln!("yo-hub: finishing blob: {error}");
+                            rescan = true;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => rescan = true,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    _ => {}
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub(crate) async fn clear_user_blobs(&self, user: &UserId) -> rusqlite::Result<()> {
+        loop {
+            let rows = self
+                .handle
+                .query_stray("message_blob", "user_id=?", &[hex(user).into()], "id", 128, &[])
+                .await
+                .map_err(crate::murmur::sql_err)?
+                .rows;
+            if rows.is_empty() {
+                return Ok(());
+            }
+            for row in rows {
+                self.delete_found("message_blob", &row.id).await?;
+            }
+        }
+    }
+
+    pub(crate) fn prune_files(&self, cutoff: u64) -> rusqlite::Result<()> {
+        let db = self.read()?;
+        for table in ["message_blob", "blob_done"] {
+            let mut expired = db.prepare(&format!("SELECT id FROM stray.{table} WHERE created_at<? LIMIT 1024"))?;
+            loop {
+                let ids =
+                    expired.query_map([cutoff], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                if ids.is_empty() {
+                    break;
+                }
+                for id in ids {
+                    self.handle.forget_local(table, &id).map_err(crate::murmur::sql_err)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+fn reconcile_acks(db: &mut rusqlite::Connection, node: &murmur::Node) -> rusqlite::Result<()> {
+    let mut cursor = String::new();
+    loop {
+        let keys = db
+            .prepare("SELECT id FROM stray.message_blob WHERE id>? AND EXISTS (SELECT 1 FROM stray.blob_done WHERE blob_id=message_blob.id) ORDER BY id LIMIT 128")?
+            .query_map([&cursor], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if keys.is_empty() {
+            return Ok(());
+        }
+        for key in keys {
+            finish_blob(db, node, &key)?;
+            cursor = key;
+        }
+    }
+}
+
+fn finish_blob(db: &mut rusqlite::Connection, node: &murmur::Node, key: &str) -> rusqlite::Result<()> {
+    let complete = db
+        .prepare_cached(
+            "SELECT 1 FROM stray.message_blob WHERE id=?1 AND recipients <=
+        (SELECT count(*) FROM stray.blob_done WHERE blob_id=?1)",
+        )?
+        .exists([key])?;
+    if complete {
+        node.forget_local("message_blob", key).map_err(crate::murmur::sql_err)?;
+    }
+    // A first-copy ACK can still be queued for parity here. Keep markers until retention
+    // so a slower holder can receive them even after this node released its file.
+    Ok(())
 }
 
 #[cfg(test)]

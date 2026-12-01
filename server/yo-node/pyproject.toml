@@ -1,0 +1,23 @@
+[project]
+name = "yo-node"
+version = "0.1.0"
+description = "Provision, update and watch Yo servers (Murmur nodes) over SSH"
+requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+dependencies = ["textual"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+yo-node = "yo_node.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["yo_node"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

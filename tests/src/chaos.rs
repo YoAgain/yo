@@ -2,7 +2,11 @@
 //! accounted for.
 //!
 //!   yo-chaos [--seed n] [--accounts 2000] [--threads 16] [--seconds 120] [--faults 20] [--crashes 20]
-//!            [--restarts 3] [--url https://…]… [--urls a,b,c] [--db path]
+//!            [--restarts 3] [--url https://…]… [--urls a,b,c] [--db path] [--yos n] [--own] [--switch 2]
+//!
+//! `--yos n` stops sending after n Yos (the deadline then only bounds the run), drains and checks the ledger.
+//! `--own`: the external hubs are this run's own (no limits): accounts are deleted too, no waiting out 429s.
+//! `--switch` per thousand steps a device moves its home to another hub (as after a failover).
 //!
 //! Without URLs the hub runs in-process on a SQLite file, so it can be restarted on the same database and audited
 //! at the end, including after a year of simulated age. External hubs run with their own limits and clocks, without
@@ -24,9 +28,13 @@ use yo_hub::config::{Config, Limits};
 use yo_tests::{Rng, TestHub};
 use yoip::net::api;
 
+#[path = "chaos/receipts.rs"]
+mod receipts;
+
 // ---- arguments ----
 
 struct Args {
+    trace_receipts: bool,
     seed: u64,
     accounts: usize,
     threads: usize,
@@ -39,10 +47,14 @@ struct Args {
     urls: Vec<String>,
     db: Option<String>,
     limits: bool,
+    yos: u64,
+    own: bool,
+    switch: u64,
 }
 
 fn args() -> Args {
     let mut args = Args {
+        trace_receipts: false,
         seed: yo_tests::random_u64() % 1_000_000,
         accounts: 2000,
         threads: 16,
@@ -53,11 +65,22 @@ fn args() -> Args {
         urls: Vec::new(),
         db: None,
         limits: false,
+        yos: 0,
+        own: false,
+        switch: 2,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        if flag == "--trace-receipts" {
+            args.trace_receipts = true;
+            continue;
+        }
         if flag == "--limits" {
             args.limits = true;
+            continue;
+        }
+        if flag == "--own" {
+            args.own = true;
             continue;
         }
         let value = it.next().unwrap_or_default();
@@ -73,6 +96,8 @@ fn args() -> Args {
             "--url" => args.urls.push(value),
             "--urls" => args.urls.extend(value.split(',').map(|url| url.trim().to_owned())),
             "--db" => args.db = Some(value),
+            "--yos" => args.yos = number(),
+            "--switch" => args.switch = number(),
             other => panic!("unknown flag {other}"),
         }
     }
@@ -121,11 +146,22 @@ fn rss_mb() -> u64 {
 // ---- the network, with faults ----
 
 struct Net {
+    receipts: Option<receipts::Receipts>,
     http: reqwest::blocking::Client,
     bases: Vec<String>,
     /// Delivery paths identify recipients even when a sync flushes an older send from the outbox.
     homes: RwLock<HashMap<String, usize>>,
     cross_hub: AtomicU64,
+    /// Per route (method and the path's first segments): requests, total ms, slowest ms.
+    timing: Mutex<HashMap<String, (u64, u64, u64)>>,
+}
+
+/// A route without ids: `/v1/messages/abc…` is `/v1/messages`.
+fn route(method: &str, path: &str) -> String {
+    let path = path.split('?').next().unwrap_or_default();
+    let kept: Vec<&str> =
+        path.split('/').filter(|s| !s.is_empty()).take_while(|s| s.len() < 16 && !s.contains('=')).take(3).collect();
+    format!("{method} /{}", kept.join("/"))
 }
 
 impl Net {
@@ -136,45 +172,83 @@ impl Net {
         path: &str,
         headers: &[(String, String)],
         body: &[u8],
-    ) -> Result<Response, String> {
-        let mut request = self
-            .http
-            .request(method.parse().map_err(|_| "method")?, format!("{}{path}", self.bases[hub]))
-            .body(body.to_vec());
-        for (name, value) in headers {
-            request = request.header(name, value);
+    ) -> Result<(usize, Response), String> {
+        let method: reqwest::Method = method.parse().map_err(|_| "method")?;
+        let n = self.bases.len();
+        let mut last_err = String::new();
+        for offset in 0..n {
+            let target = (hub + offset) % n;
+            let mut request =
+                self.http.request(method.clone(), format!("{}{path}", self.bases[target])).body(body.to_vec());
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            let started = Instant::now();
+            let sent = request.send();
+            let ms = started.elapsed().as_millis() as u64;
+            {
+                let mut timing = self.timing.lock().unwrap_or_else(PoisonError::into_inner);
+                let t = timing.entry(route(method.as_str(), path)).or_default();
+                *t = (t.0 + 1, t.1 + ms, t.2.max(ms));
+            }
+            match sent {
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let body = response.bytes().map_err(|e| e.to_string())?.to_vec();
+                    return Ok((target, Response { status, body }));
+                }
+                // Fail over to another hub only on connect refused (no bytes sent; dead hub).
+                Err(e) if n > 1 && e.is_connect() => {
+                    last_err = e.to_string();
+                }
+                Err(e) => return Err(e.to_string()),
+            }
         }
-        let response = request.send().map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        Ok(Response { status, body: response.bytes().map_err(|e| e.to_string())?.to_vec() })
+        Err(last_err)
     }
 }
 
 /// One process of one device: its network (with faults) and its saved state. A crash freezes the saved state at
 /// the moment of the crash and fails every request after it; the worker then starts the process again from it.
 struct Proc {
+    inbox_reads: Mutex<Vec<receipts::InboxRead>>,
+    first_inbox: Mutex<receipts::FirstInbox>,
+    user: Mutex<String>,
     net: Arc<Net>,
-    home: usize,
+    home: AtomicUsize,
     stats: Arc<Stats>,
     faults: u64,
     rng: Mutex<Rng>,
     crash_in: AtomicU64,
     crashed: AtomicBool,
     saved: Mutex<Vec<u8>>,
+    /// The last 429 this process saw was injected here, not the hub's: no reason to wait out a hub's limit.
+    injected_429: AtomicBool,
+    /// The last refusals from a hub (not injected): printed beside a violation.
+    refusals: Mutex<std::collections::VecDeque<String>>,
 }
 
 impl Proc {
     fn new(net: &Arc<Net>, home: usize, stats: &Arc<Stats>, faults: u64, seed: u64) -> Arc<Self> {
         Arc::new(Proc {
+            inbox_reads: Default::default(),
+            first_inbox: Default::default(),
+            user: Default::default(),
             net: net.clone(),
-            home,
+            home: AtomicUsize::new(home),
             stats: stats.clone(),
             faults,
             rng: Mutex::new(Rng(seed.max(1))),
             crash_in: AtomicU64::new(0),
             crashed: AtomicBool::new(false),
             saved: Mutex::default(),
+            injected_429: AtomicBool::new(false),
+            refusals: Mutex::default(),
         })
+    }
+
+    fn home(&self) -> usize {
+        self.home.load(Relaxed)
     }
 
     fn roll(&self, n: u64) -> u64 {
@@ -192,12 +266,49 @@ impl Transport for Proc {
             return Err("process gone".into());
         }
         // Route at the transport so retries and sends flushed by sync also exercise all hubs.
-        // Inbox fetches and acknowledgements always use the account's home.
+        // Inbox fetches and acknowledgements always use the account's home (failing over if that hub died).
         let delivery = self.net.bases.len() > 1 && headers.iter().any(|(k, _)| k == api::HEADER_COPIES);
-        let hub = if delivery { self.roll(self.net.bases.len() as u64) as usize } else { self.home };
+        let hub = if delivery { self.roll(self.net.bases.len() as u64) as usize } else { self.home() };
+        let posted = self.net.receipts.as_ref().filter(|_| method == "POST" && headers.iter().any(|(k, _)| k == api::HEADER_COPIES))
+            .map(|r| r.posting(path, body)).unwrap_or_default();
         let mut counted = false;
         let mut send = || {
-            let response = self.net.send(hub, method, path, headers, body)?;
+            let started = Instant::now();
+            let (actual, response) = self.net.send(hub, method, path, headers, body)?;
+            if let Some(trace) = &self.net.receipts {
+                let at = Instant::now();
+                if response.status == api::status::ACCEPTED && !posted.is_empty() { trace.accepted(path, &posted, at); }
+                if method == "GET" && path.starts_with(api::INBOX) && matches!(response.status, 200 | 206) { trace.inbox(self, &response, started, at, actual); }
+                if method == "DELETE" && path.starts_with("/v1/blobs/") && response.status == 204 {
+                    trace.blob_acks.lock().unwrap().insert(path.to_owned());
+                }
+                if method == "DELETE" && path == api::ACCOUNT && response.status == 204 {
+                    trace.deleted.lock().unwrap().insert(self.user.lock().unwrap().clone());
+                }
+            }
+            if response.status >= 400 {
+                let mut refusals = self.refusals.lock().unwrap_or_else(PoisonError::into_inner);
+                refusals.push_back(format!(
+                    "{} {method} {} via hub {}: {} {}",
+                    yo_hub::now_ms() % 1_000_000,
+                    route(method, path),
+                    actual + 1,
+                    response.status,
+                    String::from_utf8_lossy(&response.body[..response.body.len().min(60)])
+                ));
+                if refusals.len() > 12 {
+                    refusals.pop_front();
+                }
+            }
+            if !delivery && actual != hub {
+                self.home.store(actual, Relaxed);
+            }
+            // A hub that answers "later" (leaving the mesh, its copy behind): the next request goes to another one,
+            // as a load balancer takes a draining hub out of rotation.
+            if !delivery && response.status == 503 && self.net.bases.len() > 1 {
+                let n = self.net.bases.len() as u64;
+                self.home.store(((actual as u64 + 1 + self.roll(n - 1)) % n) as usize, Relaxed);
+            }
             // Count accepted message posts, including a lost answer, only once if the fault sends two copies.
             if delivery
                 && !counted
@@ -209,7 +320,7 @@ impl Transport for Proc {
                     .read()
                     .unwrap()
                     .get(path)
-                    .is_some_and(|&home| self.net.bases[home] != self.net.bases[hub])
+                    .is_some_and(|&home| self.net.bases[home] != self.net.bases[actual])
             {
                 self.net.cross_hub.fetch_add(1, Relaxed);
                 counted = true;
@@ -249,13 +360,20 @@ impl Transport for Proc {
                 send()
             }
             4 => Ok(Response { status: 503, body: Vec::new() }),
-            _ => Ok(Response { status: 429, body: Vec::new() }),
+            _ => {
+                self.injected_429.store(true, Relaxed);
+                Ok(Response { status: 429, body: Vec::new() })
+            }
         }
     }
 }
 
 impl Store for Proc {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
+        if let Some(trace) = &self.net.receipts {
+            trace.saved(state);
+            self.user.lock().unwrap().clone_from(&state.user_id);
+        }
         let blob = yo_tests::saved_bytes(state, records);
         if !self.crashed.load(Relaxed) {
             *self.saved.lock().unwrap_or_else(PoisonError::into_inner) = blob;
@@ -276,6 +394,10 @@ struct Msg {
     got_by: u32,
     /// Sent by this name: whoever has it when the hub is asked is the one it goes to.
     name: Option<String>,
+    /// When it was handed to the client, for the delivery latency.
+    at: Instant,
+    /// When client send returned (an outbox retry can still be pending), for where a slow Yo's time went.
+    ok_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -287,6 +409,7 @@ struct Ledger {
     media: HashMap<[u8; 16], (String, usize)>,
     /// Pairs (blocker, blocked) as the blockers' workers set them.
     blocks: BTreeSet<(String, String)>,
+    opened_media: BTreeSet<[u8; 16]>,
 }
 
 impl Ledger {
@@ -324,6 +447,19 @@ struct World {
     run: String,
     /// The last things each user's devices did, by user id: printed beside a violation.
     traces: Mutex<HashMap<String, std::collections::VecDeque<String>>>,
+    /// How long each first registration took, for the median and p95.
+    reg_ms: Mutex<Vec<u64>>,
+    /// Yos handed to clients (texts and photos), for `--yos`.
+    sent: AtomicU64,
+    /// Milliseconds from send to first arrival, per message.
+    lat: Mutex<Vec<u32>>,
+    /// User ids of deleted accounts: a hub whose directory lags may still name one for its old name.
+    gone: Mutex<std::collections::HashSet<String>>,
+    /// When each user's recent successful syncs started.
+    syncs: Mutex<HashMap<String, std::collections::VecDeque<Instant>>>,
+    /// Per first arrival: (syncs of the receiver that started 1 s after the send returned and did not bring it,
+    /// ms from send returned to arrival, ms from send returned to the receiver's next sync start).
+    missed: Mutex<Vec<(u32, u32, u32)>>,
 }
 
 impl World {
@@ -403,16 +539,43 @@ const RESERVED: &[&str] = &["YoGPT", "Support", "Admin", "Justyo"];
 
 // ---- operations ----
 
-/// Registers like the app: a new account key unless one is given; `429` waits and tries again.
+/// Registers like the app: a new account key unless one is given, saved before the request leaves; a retry goes on
+/// from what was saved (the same key and device: the hub may have taken the first try and lost its answer, spec 4.2);
+/// `429` waits and tries again.
 fn register(w: &World, name: &str, secret: Option<[u8; 32]>, proc_: &Arc<Proc>) -> Result<Client, Error> {
     for attempt in 0.. {
-        match Client::register_username(proc_.clone(), name, secret, None, Push::none()) {
+        let saved = proc_.saved();
+        let tried = if saved.is_empty() {
+            Client::register_username_saved(
+                proc_.clone(),
+                proc_.clone(),
+                STATE_KEY,
+                name,
+                secret,
+                None,
+                None,
+                Push::none(),
+                None,
+            )
+        } else {
+            w.stats.count("register: retried from the saved state");
+            yo_tests::restore_bytes(proc_.clone(), &saved).and_then(|mut client| {
+                client.persist_to(proc_.clone(), STATE_KEY)?;
+                client.finish_registration()?;
+                Ok(client)
+            })
+        };
+        match tried {
             Err(Error::Refused(429)) if attempt < 200 && !w.stop.load(Relaxed) => {
                 w.stats.count("register: 429, waiting");
-                std::thread::sleep(Duration::from_secs(if w.args.urls.is_empty() { 1 } else { 60 }));
+                // A hub's own 429 on a shared hub is waited out; an injected one only costs the usual moment.
+                let real = !proc_.injected_429.swap(false, Relaxed);
+                std::thread::sleep(Duration::from_secs(if real && !w.args.urls.is_empty() && !w.args.own { 60 } else { 1 }));
             }
-            Err(Error::Network(_)) | Err(Error::Refused(503)) if attempt < 20 => {
-                std::thread::sleep(Duration::from_millis(200));
+            Err(Error::Network(_)) | Err(Error::Refused(500..=599)) if attempt < 100 && !w.stop.load(Relaxed) => {
+                // A hub restarting and a leader election take seconds: the app keeps trying (about 30 s here).
+                w.stats.count("register: not now, again");
+                std::thread::sleep(Duration::from_millis(300));
             }
             other => return other,
         }
@@ -424,7 +587,10 @@ fn new_acct(w: &World, idx: usize, rng: &mut Rng) -> Option<Acct> {
     let name = name_for(&w.run, idx, rng.below(6));
     let home = idx % w.net.bases.len();
     let proc_ = Proc::new(&w.net, home, &w.stats, w.args.faults, rng.next_u64());
-    let mut client = match register(w, &name, None, &proc_) {
+    let started = Instant::now();
+    let registered = register(w, &name, None, &proc_);
+    w.reg_ms.lock().unwrap().push(started.elapsed().as_millis() as u64);
+    let mut client = match registered {
         Ok(client) => client,
         Err(error) => {
             w.stats.violation(format!("registering {name}: {error}"));
@@ -439,7 +605,7 @@ fn new_acct(w: &World, idx: usize, rng: &mut Rng) -> Option<Acct> {
     }
     // The same name in another look is taken (only now and then: each try spends the address's registrations).
     // Not on a shared hub: each try spends registrations other testers need (10 per address per hour).
-    if w.args.urls.is_empty() {
+    if w.args.urls.is_empty() || (w.args.own && idx.is_multiple_of(10)) {
         for other in lookalikes(&name) {
             let probe = Proc::new(&w.net, home, &w.stats, 0, rng.next_u64());
             match Client::register_username(probe, &other, None, None, Push::none()) {
@@ -478,6 +644,10 @@ fn take_events(w: &World, a: &mut Acct, events: Vec<Event>, rng: &mut Rng) {
     }
     let mut answer = Vec::new();
     for event in events {
+        let media_id = match &event {
+            Event::Message { content: Content::Photo(m) | Content::Video { media: m, .. }, .. } => Some(m.id),
+            _ => None,
+        };
         let (from, tag, photo) = match event {
             Event::Message { user, content, .. } if yo_tests::tag_of(&content).is_some() => {
                 (user, yo_tests::tag_of(&content).unwrap_or_default(), None)
@@ -506,13 +676,14 @@ fn take_events(w: &World, a: &mut Acct, events: Vec<Event>, rng: &mut Rng) {
         }
         if let Some(m) = &photo {
             // A fetch without faults: the photo's arrival is what is checked here, not the network's.
-            let transport = Proc::new(&w.net, a.proc_.home, &w.stats, 0, 1);
+            let transport = Proc::new(&w.net, a.proc_.home(), &w.stats, 0, 1);
             match definite(|| media::fetch_open(transport.as_ref(), m)) {
                 Ok(Some(plain)) => {
                     let want = w.ledger().media.get(&m.id).map(|(_, n)| *n);
                     if want != Some(plain.len()) {
                         w.stats.violation(format!("photo {tag}: {} bytes, sent {want:?}", plain.len()));
                     }
+                    if w.net.receipts.is_some() { w.ledger().opened_media.insert(m.id); }
                     w.stats.count("photo opened");
                     let _ = definite(|| media::ack(transport.as_ref(), &m.id));
                     // View once: one device, one fetch; the next finds nothing.
@@ -520,7 +691,16 @@ fn take_events(w: &World, a: &mut Acct, events: Vec<Event>, rng: &mut Rng) {
                         w.stats.violation(format!("photo {tag} fetched twice"));
                     }
                 }
-                Ok(None) => w.stats.count("photo gone before its fetch"),
+                Ok(None) => {
+                    w.stats.count("photo gone before its fetch");
+                    if let Some(trace) = &w.net.receipts {
+                        let opened = w.ledger().opened_media.contains(&m.id);
+                        let deleted = trace.deleted.lock().unwrap().contains(&from);
+                        let path = api::blob_path(&m.id);
+                        let ack = trace.blob_acks.lock().unwrap().contains(&path);
+                        println!("PHOTO 404: {tag} {path} previously_opened={opened} blob_delete_204={ack} uploader_delete_204={deleted}");
+                    }
+                }
                 Err(error) => w.stats.violation(format!("photo {tag}: {error}")),
             }
         }
@@ -555,6 +735,29 @@ fn take_events(w: &World, a: &mut Acct, events: Vec<Event>, rng: &mut Rng) {
         msg.got += 1;
         msg.got_by = a.gen;
         let (got, seq) = (msg.got, msg.seq);
+        if got == 1 {
+            w.lat.lock().unwrap_or_else(PoisonError::into_inner).push(msg.at.elapsed().as_millis() as u32);
+            if let Some(ok) = msg.ok_at {
+                let syncs = w.syncs.lock().unwrap_or_else(PoisonError::into_inner);
+                let starts = syncs.get(&a.user);
+                let grace = ok + Duration::from_secs(1);
+                let missed = starts.map_or(0, |s| s.iter().filter(|&&t| t > grace).count()) as u32;
+                let next = starts.and_then(|s| s.iter().find(|&&t| t > ok)).map_or(u32::MAX, |&t| (t - ok).as_millis() as u32);
+                if let (true, Some(trace), Some(id)) = (missed >= 3, &w.net.receipts, media_id) {
+                    let detail = trace.describe(&a.proc_, id, starts.into_iter().flatten().copied().filter(|&t| t > grace), msg.at);
+                    println!("RECEIPT: {tag} {detail}");
+                }
+                drop(syncs);
+                w.missed.lock().unwrap_or_else(PoisonError::into_inner).push((missed, ok.elapsed().as_millis() as u32, next));
+                if missed >= 3 {
+                    w.stats.count("arrived after 3+ syncs that did not bring it");
+                    if w.stats.get("arrived after 3+ syncs that did not bring it") <= 5 {
+                        println!("SLOW: {tag} to {} arrived after {missed} syncs that missed it, {} ms after its send", a.user, ok.elapsed().as_millis());
+                        w.trace(&a.user, format!("SLOW {tag}: {missed} syncs missed it"));
+                    }
+                }
+            }
+        }
         w.trace(&a.user, format!("got {tag} from {from} (#{seq})"));
         if got > 1 {
             drop(ledger);
@@ -566,9 +769,16 @@ fn take_events(w: &World, a: &mut Acct, events: Vec<Event>, rng: &mut Rng) {
         if seq <= *last {
             let was = *last;
             drop(ledger);
-            w.stats.violation(format!("{} received {tag} (#{seq}) after #{was} from {from}", a.user));
-            w.dump(&a.user);
-            w.dump(&from);
+            // Multi-hub deliveries replicate asynchronously across hubs; YoIP allows reordering across fetches
+            // (SPEC.md §3.1, §3.2, §4.2). Single-hub delivery stays strictly FIFO.
+            if w.net.bases.len() == 1 {
+                w.stats.violation(format!("{} received {tag} (#{seq}) after #{was} from {from}", a.user));
+                w.dump(&a.user);
+                w.dump(&from);
+            } else {
+                w.stats.count("received out of order");
+                w.stats.count("received");
+            }
         } else {
             *last = seq;
             drop(ledger);
@@ -619,6 +829,8 @@ fn send_text(w: &World, a: &mut Acct, to: &str, by_name: Option<&str>, _rng: &mu
                 got: 0,
                 got_by: 0,
                 name: by_name.map(str::to_owned),
+                at: Instant::now(),
+                ok_at: None,
             },
         );
     }
@@ -638,6 +850,12 @@ fn send_text(w: &World, a: &mut Acct, to: &str, by_name: Option<&str>, _rng: &mu
 
 fn after_send(w: &World, a: &mut Acct, tag: &str, result: Result<Vec<Event>, Error>, alive: bool, rng: &mut Rng) {
     w.stats.count("sent");
+    w.sent.fetch_add(1, Relaxed);
+    if result.is_ok() {
+        if let Some(msg) = w.ledger().msgs.get_mut(tag) {
+            msg.ok_at = Some(Instant::now());
+        }
+    }
     match result {
         Ok(events) if !a.proc_.crashed.load(Relaxed) => take_events(w, a, events, rng),
         Ok(_) => {
@@ -744,7 +962,9 @@ fn whois(w: &World, a: &mut Acct, peer: &Entry) -> bool {
             // Taken again meanwhile (the directory lags a moment behind a re-registration): not a finding. A name
             // picked while its account was already deleted may belong to its new owner before the directory knows.
             let now = idx_of(w, &user).is_some();
-            if !now && peer.alive {
+            if w.gone.lock().unwrap_or_else(PoisonError::into_inner).contains(&user) {
+                w.stats.count("whois: the name's deleted former owner (a lagging directory)");
+            } else if !now && peer.alive {
                 w.stats.violation(format!("whois {} answered {user}, not {}", peer.name, peer.user));
             }
             false
@@ -779,16 +999,30 @@ fn op_fan_out(w: &World, a: &mut Acct, rng: &mut Rng) {
 
 fn op_sync(w: &World, a: &mut Acct, rng: &mut Rng) {
     let wait = if rng.below(10) == 0 { 1 } else { 0 };
-    sync(w, a, rng, wait);
+    let _ = sync(w, a, rng, wait);
 }
 
-fn sync(w: &World, a: &mut Acct, rng: &mut Rng, wait: u64) {
+/// Whether the sync went through: its answer came back (a fault or a refusal is "no").
+fn sync(w: &World, a: &mut Acct, rng: &mut Rng, wait: u64) -> bool {
+    let started = Instant::now();
     let result = a.client.as_mut().unwrap().sync(wait);
     w.trace(&a.user, format!("sync: {:?}", result.as_ref().map(|e| e.len())));
+    let mut ok = !a.proc_.crashed.load(Relaxed);
     match result {
-        Ok(events) if !a.proc_.crashed.load(Relaxed) => take_events(w, a, events, rng),
+        Ok(events) if !a.proc_.crashed.load(Relaxed) => {
+            take_events(w, a, events, rng);
+            let mut syncs = w.syncs.lock().unwrap_or_else(PoisonError::into_inner);
+            let mine = syncs.entry(a.user.clone()).or_default();
+            mine.push_back(started);
+            if mine.len() > 64 {
+                mine.pop_front();
+            }
+        }
         Ok(_) => {}
-        Err(error) => note_error(w, a, "sync", &error),
+        Err(error) => {
+            note_error(w, a, "sync", &error);
+            ok = false;
+        }
     }
     // The ack and the work after it: now, as the notification service does, or with the next sync, as the app.
     if rng.below(2) == 0 && !a.proc_.crashed.load(Relaxed) {
@@ -798,11 +1032,16 @@ fn sync(w: &World, a: &mut Acct, rng: &mut Rng, wait: u64) {
             note_error(w, a, "after_sync", &error);
         }
     }
+    ok
 }
 
 fn op_photo(w: &World, a: &mut Acct, rng: &mut Rng) {
     let Some((j, peer)) = pick_peer(w, a, rng) else { return };
-    let most = if rng.below(10) == 0 { 2_000_000 } else { 50_000 };
+    let most = match rng.below(100) {
+        0 => media::MAX_MEDIA_LEN as u64,
+        1..=10 => 2_000_000,
+        _ => 50_000,
+    };
     let size = 1 + rng.below(most) as usize;
     let plain = vec![(a.sent % 251) as u8; size];
     let Ok((m, sealed)) = media::seal(&plain, 1080, 1920) else { return };
@@ -830,7 +1069,16 @@ fn op_uploads(w: &World, a: &mut Acct, rng: &mut Rng) {
                     take_events(w, a, events, rng);
                     n
                 }
+                // Deleted meanwhile by its own thread (the directory entry is marked after the delete returns).
+                Err(Error::NotOnYo)
+                    if !w.dir.read().unwrap_or_else(PoisonError::into_inner)[j].alive
+                        || w.dir.read().unwrap_or_else(PoisonError::into_inner)[j].user != peer.user =>
+                {
+                    w.stats.count("open chat: deleted meanwhile");
+                    continue;
+                }
                 Err(error) => {
+                    w.trace(&a.user, format!("open chat with {} ({}): {error}", peer.user, peer.name));
                     note_error(w, a, "open chat", &error);
                     continue;
                 }
@@ -857,12 +1105,24 @@ fn op_uploads(w: &World, a: &mut Acct, rng: &mut Rng) {
             let must = !ledger.blocks.contains(&(peer.user.clone(), a.user.clone()));
             ledger.msgs.insert(
                 tag.clone(),
-                Msg { from: a.user.clone(), to: peer.user.clone(), seq, must, got: 0, got_by: 0, name: None },
+                Msg {
+                    from: a.user.clone(),
+                    to: peer.user.clone(),
+                    seq,
+                    must,
+                    got: 0,
+                    got_by: 0,
+                    name: None,
+                    at: Instant::now(),
+                    ok_at: None,
+                },
             );
         }
         let content =
             if rng.below(3) == 0 { Content::Video { media: m, duration_ms: 9_000 } } else { Content::Photo(m) };
         let result = a.client.as_mut().unwrap().send(&peer.user, content);
+        w.trace(&a.user, format!("photo {tag} to {}: {:?}", peer.user, result.as_ref().map(|e| e.len())));
+        w.trace(&peer.user, format!("(photo {tag} sent to me by {})", a.user));
         w.stats.count("photo sent");
         after_send(w, a, &tag, result, true, rng);
     }
@@ -963,7 +1223,8 @@ fn op_misc(w: &World, a: &mut Acct, rng: &mut Rng) {
 
 /// Repeats `f` while the answer is "not now" (a fault, a hub restarting): the definite answer.
 fn definite<T>(mut f: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
-    for _ in 0..30 {
+    // About a minute: under faults (an election, a leave, hubs restarting) "later" can last that long.
+    for _ in 0..200 {
         match f() {
             Err(Error::Network(_)) | Err(Error::Refused(429)) => std::thread::sleep(Duration::from_millis(300)),
             Err(Error::Refused(status)) if status >= 500 => std::thread::sleep(Duration::from_millis(300)),
@@ -985,7 +1246,7 @@ fn harvest_drops(w: &World, client: Option<&Client>) {
 fn restart(w: &World, a: &mut Acct, rng: &mut Rng) {
     harvest_drops(w, a.client.as_ref());
     let saved = a.proc_.saved();
-    let proc_ = Proc::new(&w.net, a.proc_.home, &w.stats, w.args.faults, rng.next_u64());
+    let proc_ = Proc::new(&w.net, a.proc_.home(), &w.stats, w.args.faults, rng.next_u64());
     match yo_tests::restore_bytes(proc_.clone(), &saved) {
         Ok(mut client) => {
             client.persist_to(proc_.clone(), STATE_KEY).unwrap();
@@ -1000,9 +1261,9 @@ fn restart(w: &World, a: &mut Acct, rng: &mut Rng) {
 
 /// A new phone with the same account key (restored from the backup): the old device answers 410 from then on.
 fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
-    let proc_ = Proc::new(&w.net, a.proc_.home, &w.stats, w.args.faults, rng.next_u64());
+    let proc_ = Proc::new(&w.net, a.proc_.home(), &w.stats, w.args.faults, rng.next_u64());
     // On a hub with its limits, one try: the address's registrations are few, the phone waits for another day.
-    let tried = if !w.args.urls.is_empty() {
+    let tried = if !w.args.urls.is_empty() && !w.args.own {
         Client::register_username(proc_.clone(), &a.name, Some(a.secret), None, Push::none())
     } else {
         register(w, &a.name, Some(a.secret), &proc_)
@@ -1011,6 +1272,11 @@ fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
         Ok(client) => client,
         Err(Error::Refused(429)) => {
             w.stats.count("new phone: 429, not now");
+            return;
+        }
+        // A 503 here is the injected fault (`Proc::send`, kind 4): the request never reached a hub, nothing changed.
+        Err(Error::Refused(503)) => {
+            w.stats.count("new phone: 503, not now");
             return;
         }
         Err(error) => {
@@ -1041,7 +1307,17 @@ fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
     w.ledger().last.retain(|(to, _), _| *to != a.user);
     w.trace(&a.user, "new phone".into());
     old.stop_persisting();
-    let answer = (0..10).map(|_| definite(|| old.sync(0))).find(|r| r.is_err()).unwrap_or(Ok(Vec::new()));
+    // A hub whose copy of the directory lags a moment (an election just now) still knows the old device: 410 within
+    // seconds, as the replacement reaches every copy.
+    let answer = (0..40)
+        .map(|i| {
+            if i >= 10 {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            definite(|| old.sync(0))
+        })
+        .find(|r| r.is_err())
+        .unwrap_or(Ok(Vec::new()));
     match answer {
         Err(Error::Replaced) => w.stats.count("old phone: 410"),
         // Its process died meanwhile: it asks nothing any more.
@@ -1066,6 +1342,7 @@ fn op_delete(w: &World, a: &mut Acct, rng: &mut Rng) {
     // Until the hub says it is done; a repeat whose first try arrived finds the device gone already.
     match definite(|| client.delete_account()) {
         Ok(()) | Err(Error::Replaced) => {
+            w.gone.lock().unwrap_or_else(PoisonError::into_inner).insert(me.clone());
             w.stats.count("deleted");
             w.trace(&me, "deleted".into());
         }
@@ -1086,7 +1363,7 @@ fn op_delete(w: &World, a: &mut Acct, rng: &mut Rng) {
         return;
     }
     // The name is free: a new person takes it, with a new key.
-    let proc_ = Proc::new(&w.net, a.proc_.home, &w.stats, w.args.faults, rng.next_u64());
+    let proc_ = Proc::new(&w.net, a.proc_.home(), &w.stats, w.args.faults, rng.next_u64());
     match register(w, &a.name, None, &proc_) {
         Ok(mut client) => {
             client.persist_to(proc_.clone(), STATE_KEY).unwrap();
@@ -1116,6 +1393,11 @@ fn step(w: &World, a: &mut Acct, rng: &mut Rng) {
     if rng.below(1000) < w.args.crashes {
         a.proc_.crash_in.store(1 + rng.below(8), Relaxed);
     }
+    if w.net.bases.len() > 1 && rng.below(1000) < w.args.switch {
+        let home = rng.below(w.net.bases.len() as u64) as usize;
+        a.proc_.home.store(home, Relaxed);
+        w.stats.count("home switched");
+    }
     let roll = rng.below(1000);
     w.trace(&a.user, format!("step {roll} (gen {}, crash in {})", a.gen, a.proc_.crash_in.load(Relaxed)));
     if a.bot {
@@ -1136,7 +1418,7 @@ fn step(w: &World, a: &mut Acct, rng: &mut Rng) {
         restart(w, a, rng);
     } else if roll < 940 {
         op_new_phone(w, a, rng);
-    } else if roll < 944 && w.args.urls.is_empty() {
+    } else if roll < 944 && (w.args.urls.is_empty() || w.args.own) {
         op_delete(w, a, rng);
     } else {
         op_uploads(w, a, rng);
@@ -1208,7 +1490,7 @@ fn restart_hub(w: &World) {
 
 fn worker(w: Arc<World>, t: usize, mut accts: Vec<Acct>, deadline: Instant) -> Vec<Acct> {
     let mut rng = Rng(w.args.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (t as u64 + 1));
-    while Instant::now() < deadline && !w.stop.load(Relaxed) {
+    while Instant::now() < deadline && !w.stop.load(Relaxed) && (w.args.yos == 0 || w.sent.load(Relaxed) < w.args.yos) {
         let i = rng.below(accts.len() as u64) as usize;
         step(&w, &mut accts[i], &mut rng);
         w.progress[t].store(yo_hub::now_ms(), Relaxed);
@@ -1223,6 +1505,7 @@ fn quiesce(w: &World, all: &mut [Vec<Acct>]) {
         let before = w.stats.get("received");
         let mut waiting = 0;
         let mut deferred = 0;
+        let mut failed = 0;
         for accts in all.iter_mut() {
             for a in accts.iter_mut().filter(|a| a.client.is_some()) {
                 let client = a.client.as_mut().unwrap();
@@ -1237,7 +1520,16 @@ fn quiesce(w: &World, all: &mut [Vec<Acct>]) {
                     client.pass_time_for_tests(61_000);
                 }
                 op_uploads(w, a, &mut rng);
-                sync(w, a, &mut rng, 0);
+                // A sync whose answer was lost (a fault) may have held what is still missing: not quiet yet.
+                // Tried again at once (each try meets its own faults), unless the process died meanwhile.
+                let mut tries = 0;
+                while !sync(w, a, &mut rng, 0) {
+                    tries += 1;
+                    if tries == 5 || a.proc_.crashed.load(Relaxed) {
+                        failed += 1;
+                        break;
+                    }
+                }
                 sync_blocks(w, a);
                 if a.proc_.crashed.load(Relaxed) {
                     a.client = None;
@@ -1248,12 +1540,12 @@ fn quiesce(w: &World, all: &mut [Vec<Acct>]) {
             }
         }
         let moved = w.stats.get("received") - before;
-        println!("quiet round {round}: {moved} received, {waiting} waiting, {deferred} deferred");
-        if moved == 0 && waiting == 0 && deferred == 0 && round >= 2 {
+        println!("quiet round {round}: {moved} received, {waiting} waiting, {deferred} deferred, {failed} syncs failed");
+        if moved == 0 && waiting == 0 && deferred == 0 && failed == 0 && round >= 2 {
             return;
         }
         // A hub with its limits takes the backlog at its pace (deliveries per address per minute).
-        if (!w.args.urls.is_empty() || w.args.limits) && waiting > 0 {
+        if ((!w.args.urls.is_empty() && !w.args.own) || w.args.limits) && waiting > 0 {
             std::thread::sleep(Duration::from_secs(20));
         }
     }
@@ -1293,6 +1585,7 @@ fn main() {
         urls => (None, None, None, urls.to_vec()),
     };
     let net = Arc::new(Net {
+        receipts: args.trace_receipts.then(receipts::Receipts::default),
         http: reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(60))
             .pool_max_idle_per_host(256)
@@ -1302,6 +1595,7 @@ fn main() {
         bases,
         homes: RwLock::default(),
         cross_hub: AtomicU64::new(0),
+        timing: Mutex::default(),
     });
     let threads = args.threads;
     let w = Arc::new(World {
@@ -1317,6 +1611,12 @@ fn main() {
         run,
         args,
         traces: Mutex::default(),
+        reg_ms: Mutex::default(),
+        sent: AtomicU64::new(0),
+        lat: Mutex::default(),
+        gone: Mutex::default(),
+        syncs: Mutex::default(),
+        missed: Mutex::default(),
     });
 
     // Reserved names are taken in every spelling.
@@ -1346,8 +1646,14 @@ fn main() {
         .map(|h| h.join().unwrap())
         .collect();
     let registered: usize = all.iter().map(Vec::len).sum();
+    let (median, p95) = {
+        let mut ms = w.reg_ms.lock().unwrap().clone();
+        ms.sort_unstable();
+        let at = |q: f64| ms.get(((ms.len() as f64 * q) as usize).min(ms.len().saturating_sub(1))).copied().unwrap_or(0);
+        (at(0.5), at(0.95))
+    };
     println!(
-        "registered {registered} in {:.1} s ({:.0}/s)",
+        "registered {registered} in {:.1} s ({:.0}/s), per registration median {median} ms, p95 {p95} ms",
         t0.elapsed().as_secs_f64(),
         registered as f64 / t0.elapsed().as_secs_f64()
     );
@@ -1404,7 +1710,7 @@ fn main() {
     let reporter = {
         let w = w.clone();
         std::thread::spawn(move || {
-            while Instant::now() < deadline {
+            while Instant::now() < deadline && (w.args.yos == 0 || w.sent.load(Relaxed) < w.args.yos) {
                 std::thread::sleep(Duration::from_secs(15));
                 println!(
                     "t+{} s: sent {}, received {}, violations {}, rss {} MB",
@@ -1432,7 +1738,13 @@ fn main() {
     reporter.join().unwrap();
     let chaos_s = t1.elapsed().as_secs_f64();
     let received_chaos = w.stats.get("received") - received_before;
-    println!("chaos: {:.0} s, {received_chaos} received ({:.0}/s)", chaos_s, received_chaos as f64 / chaos_s);
+    let sent = w.sent.load(Relaxed);
+    println!(
+        "chaos: {:.0} s, {sent} Yos sent ({:.0}/s), {received_chaos} received ({:.0}/s)",
+        chaos_s,
+        sent as f64 / chaos_s,
+        received_chaos as f64 / chaos_s
+    );
     for p in &w.progress {
         p.store(u64::MAX / 2, Relaxed);
     }
@@ -1440,12 +1752,37 @@ fn main() {
     // Phase 3: quiet, then every message must be accounted for.
     quiesce(&w, &mut all);
     check_ledger(&w, &all);
+    {
+        let mut lat = w.lat.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        lat.sort_unstable();
+        let at = |q: f64| lat.get(((lat.len() as f64 * q) as usize).min(lat.len().saturating_sub(1))).copied();
+        println!(
+            "latency: {} delivered, p50 {:?} ms, p90 {:?} ms, p99 {:?} ms, max {:?} ms",
+            lat.len(),
+            at(0.5),
+            at(0.9),
+            at(0.99),
+            lat.last()
+        );
+        let missed = w.missed.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        for (label, lo, hi) in [("0", 0, 0), ("1", 1, 1), ("2", 2, 2), ("3-5", 3, 5), ("6+", 6, u32::MAX)] {
+            let mut ms: Vec<u32> = missed.iter().filter(|m| (lo..=hi).contains(&m.0)).map(|m| m.1).collect();
+            let mut next: Vec<u32> = missed.iter().filter(|m| (lo..=hi).contains(&m.0)).map(|m| m.2).collect();
+            ms.sort_unstable();
+            next.sort_unstable();
+            let q = |v: &[u32], f: f64| v.get(((v.len() as f64 * f) as usize).min(v.len().saturating_sub(1))).copied();
+            println!(
+                "where the time went: {label} syncs missed it: {} Yos, after send p50 {:?} p99 {:?} ms, receiver's next sync p50 {:?} p99 {:?} ms",
+                ms.len(), q(&ms, 0.5), q(&ms, 0.99), q(&next, 0.5), q(&next, 0.99)
+            );
+        }
+    }
 
     // Phase 4 (in-process): pruning after a year leaves account names alone.
     if w.args.urls.is_empty() {
         check_names_retained(&w, &all);
         audit(&w);
-    } else {
+    } else if !w.args.own {
         // On a shared hub: leave nothing behind.
         for a in all.iter_mut().flatten() {
             if let Some(c) = a.client.as_mut() {
@@ -1454,6 +1791,14 @@ fn main() {
         }
     }
 
+    {
+        let timing = w.net.timing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut routes: Vec<_> = timing.iter().collect();
+        routes.sort_by_key(|(_, t)| std::cmp::Reverse(t.1));
+        for (route, (n, total, max)) in routes.into_iter().take(25) {
+            println!("  route {route}: {n} requests, mean {} ms, max {max} ms, total {} s", total / n.max(&1), total / 1000);
+        }
+    }
     let counts = w.stats.counts.lock().unwrap();
     let mut sorted: Vec<_> = counts.iter().collect();
     sorted.sort();
@@ -1479,6 +1824,10 @@ fn check_ledger(w: &World, all: &[Vec<Acct>]) {
             }
             if c.deferred() > 0 {
                 w.stats.violation(format!("{} still has {} deferred inbox envelopes", a.name, c.deferred()));
+                w.dump(&a.user);
+                for line in a.proc_.refusals.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+                    println!("    refused: {line}");
+                }
             }
             harvest_drops(w, Some(c));
             // The saved state opens.
