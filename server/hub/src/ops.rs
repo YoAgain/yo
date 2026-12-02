@@ -85,7 +85,15 @@ impl Admin {
         let store = hub.db.murm.as_ref().ok_or_else(|| io::Error::other("missing Murmur node"))?;
         let uid = fs::metadata(&self.path)?.uid();
         loop {
-            let (mut socket, _) = self.listener.accept().await?;
+            // A failed accept (out of file descriptors, say) must not end the hub: this returning ends it.
+            let mut socket = match self.listener.accept().await {
+                Ok((socket, _)) => socket,
+                Err(error) => {
+                    eprintln!("yo-hub: admin socket: {error}");
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    continue;
+                }
+            };
             if !socket.peer_cred().is_ok_and(|cred| cred.uid() == uid) {
                 continue;
             }
@@ -130,7 +138,11 @@ impl Admin {
             members.iter().find(|m| m.id == node.id()).ok_or_else(|| io::Error::other("node missing from roster"))?;
         let dir = self.dir();
         let read_db = |name| {
-            Connection::open_with_flags(dir.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(io::Error::other)
+            let db = Connection::open_with_flags(dir.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(io::Error::other)?;
+            // Murmur writes these meanwhile: wait for it a little instead of failing with "database is locked".
+            db.busy_timeout(std::time::Duration::from_secs(2)).map_err(io::Error::other)?;
+            Ok::<_, io::Error>(db)
         };
         // Raft IDs are unsigned 64-bit values. Decode the persisted voter sets without SQLite's numeric coercion.
         let role = if node.leader() == Some(node.id()) {

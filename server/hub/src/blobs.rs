@@ -387,11 +387,13 @@ pub(crate) async fn put_blob(
     // The room is held until the blob's row counts it.
     let stored_at = now_ms();
     if let Some(store) = &hub.db.murm {
-        let from_node = hub.db.conn().query_row(
+        // Retired (or its account deleted) while the body came: gone, as on the SQLite path, not a 500.
+        let from_node: String = rusqlite::OptionalExtension::optional(hub.db.conn().query_row(
             "SELECT home_node FROM account_device WHERE id=? AND user_id=?",
             rusqlite::params![device.device_id, device.user_id],
             |r| r.get(0),
-        )?;
+        ))?
+        .ok_or_else(|| refuse(StatusCode::GONE))?;
         let meta = BlobMeta {
             from_node,
             hash_node: store.hash_node(&id)?,
@@ -402,9 +404,16 @@ pub(crate) async fn put_blob(
         };
         if let Err(error) = store.put_file_blob(&id, &meta, incoming.path.clone()).await {
             if error.to_string().contains("upload quota exceeded") {
-                // A non-home first holder can have accepted this upload before the home veto.
-                if store.find_blob(&id).await?.as_ref() == Some(&meta) {
-                    store.handle.delete_stray("message_blob", &hex(&id)).await.map_err(crate::murmur::sql_err)?;
+                // A non-home first holder can have accepted this upload before the home veto. Taking it back
+                // can fail (a holder out of reach): the answer stays 429, the copy goes with its time.
+                let taken_back = async {
+                    if store.find_blob(&id).await?.as_ref() == Some(&meta) {
+                        store.delete_found("message_blob", &hex(&id)).await?;
+                    }
+                    Ok::<_, rusqlite::Error>(())
+                };
+                if let Err(error) = taken_back.await {
+                    eprintln!("yo-hub: taking back an upload over quota: {error}");
                 }
                 return Err(refuse(StatusCode::TOO_MANY_REQUESTS));
             }
