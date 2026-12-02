@@ -124,10 +124,16 @@ struct Message {
 struct AckRow {
     to_node: String,
     from_node: String,
+    device: String,
     received_at: u64,
 }
 
 impl super::Db {
+    /// Deletes the device's envelopes of `ids`; when each one deleted came (ms). An id counts as done only when
+    /// Murmur can tell: found and deleted, or answered absent (a tombstone, or every member asked). An id that may
+    /// still sit with a member out of reach (down, suspected, or newer than this hub's member list) gives
+    /// `NotConnected` (503) after everything found is deleted, so the client sends the ACK again instead of getting
+    /// the Yo a second time later. A repeated ACK of deleted envelopes finds their tombstones and is done.
     pub(super) async fn consume_messages(
         &self,
         store: &Store,
@@ -135,59 +141,83 @@ impl super::Db {
         ids: &[u64],
     ) -> rusqlite::Result<Vec<u64>> {
         let home = store.home(device, &self.conn())?;
+        let device_hex = hex(device);
         let members = store.handle.members();
-        let home_live = members.iter().any(|m| m.name == home && m.live);
         let mut times = Vec::with_capacity(ids.len());
+        let mut failure: Option<rusqlite::Error> = None;
         // Remote query results include envelopes. Bound their memory even on a maximum-size ACK.
         for page in ids.chunks(32) {
-            let markers = vec!["?"; page.len()].join(",");
-            let predicate = format!("to_node=? AND device=? AND id IN ({markers})");
-            let mut args = vec![home.clone().into(), hex(device).into()];
-            args.extend(page.iter().map(|id| murmur::Value::Text(id.to_string())));
-            let rows: Vec<(String, AckRow)> = if home == store.node_id() || !home_live {
-                // The usual ACK is at home. Read only the routing columns, including when a
-                // failover hub already holds the rows and can delete them without a search.
-                let rows = {
-                    let conn = self.conn();
-                    let sql = format!("SELECT id,to_node,from_node,received_at FROM stray.message WHERE {predicate}");
-                    let mut stmt = conn.prepare_cached(&sql)?;
-                    let rows = stmt
-                        .query_map(rusqlite::params_from_iter(&args), |r| {
-                            Ok((r.get(0)?, AckRow { to_node: r.get(1)?, from_node: r.get(2)?, received_at: r.get(3)? }))
-                        })?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    rows
-                };
-                let wanted = page.iter().collect::<std::collections::HashSet<_>>().len();
-                if !home_live && rows.len() < wanted {
-                    return Err(sql_err(std::io::Error::from(std::io::ErrorKind::NotConnected)));
-                }
-                if rows.len() < wanted {
-                    // Not all here: the home's name was taken again by a new node, and what was addressed to it
-                    // before lives with the old node's heir (found by the same hint the fetch used).
-                    store
-                        .handle
-                        .query_stray("message", &predicate, &args, "id", page.len(), &[&home])
-                        .await
-                        .map_err(sql_err)?
-                        .rows
-                        .into_iter()
-                        .map(|row| Ok((row.id, serde_json::from_str(&row.value).map_err(sql_err)?)))
-                        .collect::<rusqlite::Result<_>>()?
-                } else {
-                    rows
-                }
-            } else {
-                store
-                    .handle
-                    .query_stray("message", &predicate, &args, "id", page.len(), &[])
-                    .await
-                    .map_err(sql_err)?
-                    .rows
-                    .into_iter()
-                    .map(|row| Ok((row.id, serde_json::from_str(&row.value).map_err(sql_err)?)))
-                    .collect::<rusqlite::Result<_>>()?
+            let mut missing: std::collections::BTreeSet<u64> = page.iter().copied().collect();
+            let filter = |ids: &[u64]| {
+                let markers = vec!["?"; ids.len()].join(",");
+                let mut args = vec![home.clone().into(), device_hex.clone().into()];
+                args.extend(ids.iter().map(|id| murmur::Value::Text(id.to_string())));
+                (format!("to_node=? AND device=? AND id IN ({markers})"), args)
             };
+            // The usual ACK is at home, or at a hub that holds the rows: read only the routing columns there.
+            let mut rows: Vec<(String, AckRow)> = {
+                let (predicate, args) = filter(page);
+                let conn = self.conn();
+                let sql = format!("SELECT id,to_node,from_node,device,received_at FROM stray.message WHERE {predicate}");
+                let mut stmt = conn.prepare_cached(&sql)?;
+                let rows = stmt
+                    .query_map(rusqlite::params_from_iter(&args), |r| {
+                        Ok((
+                            r.get(0)?,
+                            AckRow { to_node: r.get(1)?, from_node: r.get(2)?, device: r.get(3)?, received_at: r.get(4)? },
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            };
+            for (id, _) in &rows {
+                missing.remove(&id.parse().map_err(sql_err)?);
+            }
+            if !missing.is_empty() {
+                let wanted: Vec<u64> = missing.iter().copied().collect();
+                let (predicate, args) = filter(&wanted);
+                let mut unsure = true;
+                match store.handle.query_stray("message", &predicate, &args, "id", wanted.len(), &[]).await {
+                    Ok(found) => {
+                        for row in found.rows {
+                            if missing.remove(&row.id.parse().map_err(sql_err)?) {
+                                rows.push((row.id, serde_json::from_str(&row.value).map_err(sql_err)?));
+                            }
+                        }
+                        unsure = !found.complete;
+                    }
+                    Err(error) => {
+                        failure.get_or_insert(sql_err(error));
+                    }
+                }
+                if unsure && !missing.is_empty() {
+                    // A query that left out a member cannot tell absent from out of reach. A point read can: it
+                    // finds the row or its tombstone wherever one is held, and says so when it cannot.
+                    let home = home.as_str();
+                    let reads = missing.iter().map(|id| async move {
+                        (id, store.handle.get_stray_from("message", &id.to_string(), &[home]).await)
+                    });
+                    for (id, read) in futures_util::future::join_all(reads).await {
+                        match read {
+                            Ok(Some(row)) => {
+                                let meta: AckRow = serde_json::from_str(&row.value).map_err(sql_err)?;
+                                // Another device's envelope is not this device's to delete: done here.
+                                if meta.to_node == home && meta.device == device_hex {
+                                    rows.push((id.to_string(), meta));
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(error) => {
+                                failure.get_or_insert(sql_err(error));
+                            }
+                        }
+                    }
+                }
+            }
+            if rows.is_empty() {
+                continue;
+            }
             let holders: Vec<_> = members
                 .iter()
                 .filter(|m| rows.iter().any(|(_, meta)| m.name == meta.to_node || m.name == meta.from_node))
@@ -195,15 +225,20 @@ impl super::Db {
                 .collect();
             let ids: Vec<_> = rows.iter().map(|(id, _)| id.as_str()).collect();
             let deleted = store.handle.delete_stray_many("message", &ids, &holders).await;
-            for ((_, meta), result) in rows.into_iter().zip(deleted) {
+            for ((_, meta), result) in rows.iter().zip(deleted) {
                 match result {
                     Ok(()) => times.push(meta.received_at),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(sql_err(error)),
+                    Err(error) => {
+                        failure.get_or_insert(sql_err(error));
+                    }
                 }
             }
         }
-        Ok(times)
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(times),
+        }
     }
 }
 

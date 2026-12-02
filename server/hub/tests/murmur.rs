@@ -1359,3 +1359,75 @@ async fn a_hub_whose_node_stops_on_its_own_answers_503_and_exits_78() {
     .expect("one of the two runs stops");
     assert_eq!(status.code(), Some(78), "{status}");
 }
+
+fn signal(hub: &Child, signal: &str) {
+    assert!(Command::new("kill").args([signal, &hub.id().to_string()]).status().unwrap().success());
+}
+
+async fn ack_status(phone: &Phone, url: &str, ids: Vec<u64>) -> reqwest::StatusCode {
+    phone.signed(url, reqwest::Method::POST, api::INBOX_ACK, yoip::encode(&api::Ack { ids })).await.status()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ack_sent_again_while_the_home_is_down_is_done() {
+    let mut cluster = MurmCluster::start(false).await;
+    let [a, b] = [&cluster.urls[0], &cluster.urls[1]];
+    let c = cluster.urls[2].clone();
+    let bob = Phone::register_with_prekeys(&c, "bob", [21; 16], 1).await;
+    Phone::deliver_to(a, &bob, 0x51).await;
+    wait_until(Duration::from_secs(10), || {
+        [0, 2].into_iter().all(|i| {
+            cluster.db(i, "stray").query_row("SELECT EXISTS(SELECT 1 FROM message)", [], |r| r.get(0)).unwrap()
+        })
+    })
+    .await;
+    cluster.hubs[2].kill().unwrap();
+    cluster.hubs[2].wait().unwrap();
+    // Past the liveness window: hub-2 is a member that does not answer.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let inbox = bob.inbox(a, 0).await;
+    assert_eq!(inbox.items.len(), 1);
+    let ids = vec![inbox.items[0].id];
+    assert_eq!(ack_status(&bob, a, ids.clone()).await, 204);
+    // The answer was lost, say: the app sends the same ACK again, at the same hub or the next one.
+    assert_eq!(ack_status(&bob, a, ids.clone()).await, 204, "a repeated ACK of a deleted envelope is done");
+    assert_eq!(ack_status(&bob, b, ids).await, 204, "also at a hub that never held it");
+    for url in [a, b] {
+        assert!(bob.inbox(url, 0).await.items.is_empty(), "acked envelope must be gone on {url}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ack_at_a_home_that_missed_the_envelope_deletes_it_where_it_is() {
+    let cluster = MurmCluster::start(false).await;
+    let [a, b, c] = [&cluster.urls[0], &cluster.urls[1], &cluster.urls[2]];
+    let bob = Arc::new(Phone::register_with_prekeys(c, "bob", [22; 16], 1).await);
+    // Stop bob's home: the envelope is confirmed at hub-0 and routed around hub-2.
+    signal(&cluster.hubs[2], "-STOP");
+    Phone::deliver_to(a, &bob, 0x52).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let inbox = bob.inbox(a, 0).await;
+    assert_eq!(inbox.items.len(), 1);
+    let ids = vec![inbox.items[0].id];
+    // The ACK reaches the home first thing when it runs again, before the envelope's copy does.
+    let ack = tokio::spawn({
+        let bob = bob.clone();
+        let (c, ids) = (c.clone(), ids.clone());
+        async move { ack_status(&bob, &c, ids).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    signal(&cluster.hubs[2], "-CONT");
+    let mut status = ack.await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while status != 204 {
+        assert_eq!(status, 503, "an ACK that cannot reach the envelope yet is refused, not dropped");
+        assert!(tokio::time::Instant::now() < deadline, "the ACK never went through");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        status = ack_status(&bob, c, ids.clone()).await;
+    }
+    // A 204 means the envelope is gone: no hub hands it out again.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    for url in [a, b, c] {
+        assert!(bob.inbox(url, 0).await.items.is_empty(), "acked envelope came again on {url}");
+    }
+}
