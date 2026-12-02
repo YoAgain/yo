@@ -53,6 +53,118 @@ pub(crate) fn fault(node: &Node) -> Option<std::io::Error> {
     None
 }
 
+/// The marker an operator (or a restore script) leaves in or beside a data dir that came from a backup or snapshot.
+pub(crate) const RESTORED_MARKER: &str = "restored-from-backup";
+
+/// What to do with a data dir the hub will not start on: Murmur's own advice for an older copy.
+const START_ANEW: &str = "remove this member (`yo-hub remove NAME` on a member), then join anew with a NEW key and an \
+     EMPTY data dir (delete the whole data dir, node.key included, and use a new invite)";
+
+/// The run ledger beside the data dir (`<data_dir>.last-run`, outside it): every run of the data dir's Murmur marks
+/// (`synchronized.db`, table `marks`: a random run id and its counter, counted up every 30 s and on disk before any
+/// member hears of it) as this hub last saw them. A data dir restored from a backup or snapshot has an older counter
+/// for one of them, or lacks a run. Outside the data dir, so restoring the data dir alone does not restore it.
+fn ledger_path(dir: &std::path::Path) -> std::path::PathBuf {
+    let mut name = dir.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".last-run");
+    dir.with_file_name(name)
+}
+
+/// The data dir's Murmur marks: run -> counter (none before its first start).
+fn marks(dir: &std::path::Path) -> std::io::Result<std::collections::BTreeMap<u64, u64>> {
+    let path = dir.join("synchronized.db");
+    if !path.exists() {
+        return Ok(Default::default());
+    }
+    let other = std::io::Error::other;
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(other)?;
+    db.busy_timeout(Duration::from_secs(5)).map_err(other)?;
+    let tables: i64 =
+        db.query_row("SELECT count(*) FROM sqlite_schema WHERE name='marks'", [], |r| r.get(0)).map_err(other)?;
+    if tables == 0 {
+        return Ok(Default::default());
+    }
+    let mut stmt = db.prepare("SELECT run,seq FROM marks").map_err(other)?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)))
+        .map_err(other)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(other);
+    rows
+}
+
+/// Writes the data dir's marks to its ledger (`ledger_path`), atomically: at start once the node runs, then every
+/// minute (`Hub::watch_node`).
+pub(crate) fn record_runs(dir: &std::path::Path) -> std::io::Result<()> {
+    let marks = marks(dir)?;
+    if marks.is_empty() {
+        return Ok(());
+    }
+    let text: String = marks.iter().map(|(run, seq)| format!("{run:x} {seq:x}\n")).collect();
+    let path = ledger_path(dir);
+    let fresh = path.with_extension("last-run.new");
+    {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&fresh)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    std::fs::rename(fresh, path)
+}
+
+/// Refuses, for good, a start the operator tools forbid because Murmur cannot tell (or it breaks the mesh):
+/// - a data dir marked `restored-from-backup` (in it or beside it);
+/// - a data dir older than its last recorded run (`ledger_path`): restored from a backup or snapshot;
+/// - a `node.key` without the data it belongs to (no `synchronized.db`): a lost disk with the key kept or copied
+///   back. Its old member is in the mesh with that key; coming back with it would let it vote as that member.
+///
+/// Not caught: the data dir and the ledger restored together (a whole-machine or whole-volume snapshot, the founder's
+/// single-node image), and a copy younger than the ledger's last write (at most a minute). Murmur catches many of
+/// those itself once a member heard of a later run (its marks); for the rest the rule stands: never restore.
+fn refuse_restored(cfg: &murmur::Config) -> std::io::Result<()> {
+    let dir = &cfg.node.data_dir;
+    let refused = |why: String| -> std::io::Result<()> {
+        let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{why}: {START_ANEW}"));
+        Err(std::io::Error::other(RefusedForGood(error)))
+    };
+    for marker in [dir.join(RESTORED_MARKER), dir.with_file_name(RESTORED_MARKER)] {
+        if marker.exists() {
+            return refused(format!("{} says this data dir was restored from a backup", marker.display()));
+        }
+    }
+    let key = dir.join(&cfg.node.key);
+    let has_data = dir.join("synchronized.db").exists();
+    if key.exists() && !has_data {
+        return refused(format!(
+            "{} is there but the data it belongs to is gone (a lost disk); its old member still has that key",
+            key.display()
+        ));
+    }
+    let ledger = ledger_path(dir);
+    let recorded = match std::fs::read_to_string(&ledger) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !key.exists() && !has_data {
+        // A new, empty data dir (the old one deleted to join anew): the ledger was the old node's.
+        return std::fs::remove_file(ledger);
+    }
+    let now = marks(dir)?;
+    for line in recorded.lines() {
+        let Some((run, seq)) = line.split_once(' ') else { continue };
+        let (Ok(run), Ok(seq)) = (u64::from_str_radix(run, 16), u64::from_str_radix(seq, 16)) else { continue };
+        if now.get(&run).is_none_or(|have| *have < seq) {
+            return refused(format!(
+                "this data dir is older than its last recorded run ({} names run {run:x} at {seq:x}): it was \
+                 restored from a backup or snapshot",
+                ledger.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) type Statement = (String, Vec<murmur::Value>);
 pub(crate) fn statement(sql: &str, args: &[&dyn rusqlite::ToSql]) -> rusqlite::Result<Statement> {
     use rusqlite::types::ToSqlOutput;
@@ -71,6 +183,8 @@ pub(crate) fn field<T: rusqlite::types::FromSql>(row: &[murmur::Value], i: usize
 }
 pub(crate) struct Store {
     pub handle: Node,
+    /// Murmur's data dir (`record_runs`).
+    pub(crate) data_dir: std::path::PathBuf,
     name: String,
     pub(crate) clock: std::sync::atomic::AtomicU64,
     pub(crate) clock_limit: std::sync::atomic::AtomicU64,
@@ -130,6 +244,11 @@ impl Store {
             }
             tx.commit()?;
         }
+        refuse_restored(&cfg).map_err(|e| match e.get_ref().is_some_and(|inner| inner.is::<RefusedForGood>()) {
+            true => rusqlite::Error::ToSqlConversionFailure(e.into_inner().expect("checked above")),
+            false => sql_err(e),
+        })?;
+        let data_dir = cfg.node.data_dir.clone();
         let name = cfg.node.id.clone();
         let node_tag = Self::node_tag(&name)?;
         let raft_db = cfg.node.data_dir.join("synchronized.db");
@@ -156,8 +275,15 @@ impl Store {
             .join()
             .expect("node startup")
         });
+        if result.is_ok() {
+            // This run's first mark is on disk before the node answers anyone: recorded from here on.
+            if let Err(error) = record_runs(&data_dir) {
+                eprintln!("yo-hub: recording the data dir's runs: {error}");
+            }
+        }
         match result {
             Ok((handle, progress)) => Ok(Self {
+                data_dir,
                 handle,
                 name,
                 node_tag,

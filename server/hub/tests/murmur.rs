@@ -142,7 +142,30 @@ impl MurmCluster {
             Launch::Again => {}
         }
         cmd.envs(env.iter().copied());
+        // A test that reads what the hub said: its stderr to that file.
+        if let Some((_, path)) = env.iter().find(|(name, _)| *name == "TEST_STDERR") {
+            cmd.stderr(fs::File::create(path).unwrap());
+        }
         (cmd.spawn().unwrap(), url)
+    }
+
+    /// Starts hub `i` and waits up to `secs` for it to exit: its status (None: still running, then killed) and stderr.
+    async fn run_to_exit(&self, i: usize, launch: Launch, secs: u64) -> (Option<i32>, String) {
+        let log = self.root.join(format!("stderr-{i}-{}", SEQ.fetch_add(1, Ordering::Relaxed)));
+        let (mut hub, _) = self.spawn_with(i, launch, &[("TEST_STDERR", log.to_str().unwrap())]).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+        let code = loop {
+            if let Some(status) = hub.try_wait().unwrap() {
+                break status.code();
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = hub.kill();
+                let _ = hub.wait();
+                break None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        (code, fs::read_to_string(log).unwrap_or_default())
     }
 
     async fn wait_serving(&mut self, i: usize) {
@@ -1545,4 +1568,62 @@ async fn a_photo_deleted_while_a_holder_is_down_is_gone_everywhere_once_it_is_ba
         let status = client.get(format!("{url}{path}")).send().await.unwrap().status();
         assert_eq!(status, 404, "hub-{i}");
     }
+}
+
+
+// ---- operator rules: a lost or restored node never comes back (oy14, "tooling forbids risky ops") ----
+
+/// A data dir an operator marked `restored-from-backup` does not start: exit 78 (not restarted), and the hub says to
+/// remove the member and join anew.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_data_dir_marked_restored_from_backup_does_not_start() {
+    let mut cluster = MurmCluster::start(false).await;
+    let follower = (cluster.leader().await + 1) % 3;
+    cluster.kill(follower);
+    fs::write(cluster.root.join(format!("hub-{follower}/restored-from-backup")), "").unwrap();
+    let (code, said) = cluster.run_to_exit(follower, Launch::Again, 30).await;
+    assert_eq!(code, Some(78), "{said}");
+    assert!(said.contains("restored from a backup") && said.contains("yo-hub remove"), "{said}");
+}
+
+/// A data dir restored from a copy taken before its last run, started while no member answers (Murmur cannot ask
+/// anyone whether it is an older copy): the run ledger beside it refuses it at once, exit 78.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_data_dir_older_than_its_recorded_runs_does_not_start() {
+    let mut cluster = MurmCluster::start(false).await;
+    let follower = (cluster.leader().await + 1) % 3;
+    let dir = cluster.root.join(format!("hub-{follower}"));
+    let copy = cluster.root.join("backup");
+    cluster.kill(follower);
+    copy_dir(&dir, &copy);
+    cluster.restart(follower).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for i in 0..3 {
+        cluster.kill(i);
+    }
+    copy_dir(&copy, &dir);
+    let (code, said) = cluster.run_to_exit(follower, Launch::Again, 40).await;
+    assert_eq!(code, Some(78), "{said}");
+    assert!(said.contains("older than its last recorded run"), "{said}");
+}
+
+/// A node that lost its disk but kept (or copied back) its node.key does not join with it: its old member is in the
+/// mesh with that key. The hub refuses before it asks the mesh anything, exit 78, saying to delete node.key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_with_node_key_but_no_data_is_refused() {
+    let mut cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let follower = (leader + 1) % 3;
+    let dir = cluster.root.join(format!("hub-{follower}"));
+    cluster.kill(follower);
+    for entry in fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().is_some_and(|name| name != "node.key") {
+            if path.is_dir() { fs::remove_dir_all(&path).unwrap() } else { fs::remove_file(&path).unwrap() }
+        }
+    }
+    let token = cluster.command(leader, &["invite"]).trim().to_owned();
+    let (code, said) = cluster.run_to_exit(follower, Launch::Join(token), 40).await;
+    assert_eq!(code, Some(78), "{said}");
+    assert!(said.contains("node.key is there but the data it belongs to is gone"), "{said}");
 }

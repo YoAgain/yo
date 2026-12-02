@@ -298,6 +298,10 @@ pub fn exit_status(error: &std::io::Error, otherwise: i32) -> i32 {
 /// How often the hub asks its Murmur node whether it stopped on its own (`murmur::fault`).
 const FAULT_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How often the data dir's Murmur runs are recorded beside it (`murmur::record_runs`): the most a restored copy can
+/// be younger than the ledger and pass.
+const RUNS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// How often owed cleanups are retried (`Db::settle_cleanups`): a local query when nothing is owed.
 const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -580,8 +584,18 @@ impl Hub {
         let Some(store) = &self.db.murm else { return };
         let mut fault = tokio::time::interval(FAULT_CHECK);
         let mut cleanup = tokio::time::interval(CLEANUP_EVERY);
+        let mut runs = tokio::time::interval(RUNS_EVERY);
         loop {
             tokio::select! {
+                _ = runs.tick() => {
+                    // The ledger a start checks the data dir against (`murmur::record_runs`).
+                    let dir = store.data_dir.clone();
+                    match tokio::task::spawn_blocking(move || murmur::record_runs(&dir)).await {
+                        Ok(Err(error)) => eprintln!("yo-hub: recording the data dir's runs: {error}"),
+                        Err(error) => eprintln!("yo-hub: recording the data dir's runs: {error}"),
+                        Ok(Ok(())) => {}
+                    }
+                }
                 _ = fault.tick() => {
                     if let Some(error) = murmur::fault(&store.handle) {
                         self.halt(error);
