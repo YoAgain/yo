@@ -22,7 +22,11 @@ use yoip::{decode, encode, net::api, DeviceId};
 
 type Challenge = [u8; api::ATTEST_CHALLENGE_LEN];
 #[derive(Default)]
-pub(crate) struct Challenges(HashMap<DeviceId, (Challenge, u64)>, HashMap<Challenge, u64>);
+pub(crate) struct Challenges(HashMap<DeviceId, (Challenge, u64)>, HashMap<Challenge, (u64, Option<Bound>)>);
+
+/// What an unsigned challenge given back is bound to (`Challenges::give_back_open`): the account key and device of
+/// the registration that took it.
+type Bound = ([u8; 32], DeviceId);
 
 impl Challenges {
     fn issue(&mut self, id: DeviceId, now: u64) -> Res<Challenge> {
@@ -44,33 +48,41 @@ impl Challenges {
 
     /// An unsigned challenge, bound to nothing but itself.
     fn issue_open(&mut self, now: u64) -> Res<Challenge> {
-        self.1.retain(|_, expires| *expires > now);
+        self.1.retain(|_, (expires, _)| *expires > now);
         if self.1.len() >= 8192 {
-            if let Some(oldest) = self.1.iter().min_by_key(|(_, expiry)| **expiry).map(|(c, _)| *c) {
+            if let Some(oldest) = self.1.iter().min_by_key(|(_, (expiry, _))| *expiry).map(|(c, _)| *c) {
                 self.1.remove(&oldest);
             }
         }
         let mut challenge = [0; api::ATTEST_CHALLENGE_LEN];
         getrandom::fill(&mut challenge).map_err(|_| refuse(StatusCode::INTERNAL_SERVER_ERROR))?;
-        self.1.insert(challenge, now + api::ATTEST_CHALLENGE_TTL_MS);
+        self.1.insert(challenge, (now + api::ATTEST_CHALLENGE_TTL_MS, None));
         Ok(challenge)
     }
 
     /// Whether an unsigned challenge is issued and unused (the name check looks, it does not consume).
     pub(crate) fn open(&self, challenge: &[u8], now: u64) -> bool {
-        challenge.try_into().ok().and_then(|c: Challenge| self.1.get(&c).copied()).is_some_and(|e| e > now)
+        challenge.try_into().ok().and_then(|c: Challenge| self.1.get(&c).copied()).is_some_and(|(e, _)| e > now)
     }
 
-    /// Consumes an unsigned challenge: it and when it would have expired (`give_back_open`).
-    pub(crate) fn take_open(&mut self, challenge: &[u8], now: u64) -> Option<(Challenge, u64)> {
+    /// Consumes an unsigned challenge for the registration of `by` (account key, device): it and when it would have
+    /// expired (`give_back_open`). One given back is taken only by the registration it is bound to.
+    pub(crate) fn take_open(&mut self, challenge: &[u8], now: u64, by: Bound) -> Option<(Challenge, u64)> {
         let c: Challenge = challenge.try_into().ok()?;
-        self.1.remove(&c).filter(|expiry| *expiry > now).map(|expiry| (c, expiry))
+        let (expiry, bound) = *self.1.get(&c)?;
+        if bound.is_some_and(|bound| bound != by) {
+            return None;
+        }
+        self.1.remove(&c);
+        (expiry > now).then_some((c, expiry))
     }
 
-    /// An unsigned challenge taken by a registration that failed with nothing decided ("later"): open again until it
-    /// would have expired, for the same registration sent again (the app sends the same challenge).
-    pub(crate) fn give_back_open(&mut self, challenge: Challenge, expiry: u64) {
-        self.1.insert(challenge, expiry);
+    /// An unsigned challenge taken by a registration that answered "later": open again until it would have expired,
+    /// for that registration sent again (the app sends the same challenge), and bound to it. "Later" may follow a
+    /// registration that was committed after all (Murmur's TimedOut, a lost answer): then the challenge must not
+    /// attest any other one.
+    pub(crate) fn give_back_open(&mut self, challenge: Challenge, expiry: u64, to: Bound) {
+        self.1.insert(challenge, (expiry, Some(to)));
     }
 }
 
@@ -167,16 +179,21 @@ mod tests {
     use bytes::Bytes;
     use std::sync::Arc;
 
-    /// An unsigned challenge a registration took and gave back ("later") is open again until it would have expired.
+    /// An unsigned challenge a registration took and gave back ("later") is open again until it would have expired,
+    /// for that registration only.
     #[test]
     fn an_open_challenge_given_back_keeps_its_expiry() {
         let mut challenges = Challenges::default();
         let challenge = challenges.issue_open(0).unwrap();
-        let (taken, expiry) = challenges.take_open(&challenge, 1).unwrap();
-        assert!(challenges.take_open(&challenge, 2).is_none(), "single use");
-        challenges.give_back_open(taken, expiry);
+        let (mine, other) = (([1; 32], [1; 16]), ([2; 32], [2; 16]));
+        let (taken, expiry) = challenges.take_open(&challenge, 1, mine).unwrap();
+        assert!(challenges.take_open(&challenge, 2, mine).is_none(), "single use");
+        challenges.give_back_open(taken, expiry, mine);
         assert!(challenges.open(&challenge, expiry - 1));
         assert!(!challenges.open(&challenge, expiry));
+        // The registration may have been committed: no other one is attested with it.
+        assert!(challenges.take_open(&challenge, 3, other).is_none(), "bound to the registration it was given to");
+        assert!(challenges.take_open(&challenge, 3, mine).is_some());
     }
 
     #[test]

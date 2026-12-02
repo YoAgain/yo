@@ -1240,6 +1240,36 @@ async fn a_device_removal_sent_again_never_retires_a_newer_device() {
     assert_eq!(inbox, 200, "the newer device is still there");
 }
 
+/// `DELETE /v1/devices/{n}` on a leader no majority answers: "later", with the outcome unknown (it is committed once
+/// the others are back). A device registered before the app sends the removal again does not take that number, and
+/// the removal sent again answers `204` without retiring it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_removal_with_an_unknown_outcome_sent_again_retires_nothing_else() {
+    let cluster = MurmCluster::start(true).await;
+    cluster.three_voters().await;
+    let leader = cluster.leader().await;
+    let url = cluster.urls[leader].clone();
+    let account = KeyPair::generate(&mut rand::rng());
+    let first = Phone::register_account(&url, &account, "lino", [84; 16], 0).await;
+    let second = Phone::register_account(&url, &account, "lino", [85; 16], 0).await;
+    let followers: Vec<usize> = (0..3).filter(|&i| i != leader).collect();
+    for &i in &followers {
+        cluster.signal(i, "-STOP");
+    }
+    let path = "/v1/devices/2";
+    let removal = first.signed(&url, reqwest::Method::DELETE, path, vec![]).await.status();
+    for &i in &followers {
+        cluster.signal(i, "-CONT");
+    }
+    assert_eq!(removal, 503, "\"later\", the outcome unknown");
+    let newer = Phone::register_account(&url, &account, "lino", [86; 16], 0).await;
+    let again = definite(async || first.signed(&url, reqwest::Method::DELETE, path, vec![]).await.status().as_u16());
+    assert_eq!(again.await, 204, "sent again");
+    let gone = second.signed(&url, reqwest::Method::GET, &api::inbox_path(0), vec![]).await.status();
+    let kept = newer.signed(&url, reqwest::Method::GET, &api::inbox_path(0), vec![]).await.status();
+    assert_eq!((gone.as_u16(), kept.as_u16()), (410, 200), "the second device retired, the newer one kept");
+}
+
 /// `yo-hub remove NODE` is the operator's answer to Murmur's refusals ("remove this member and join with an empty
 /// data dir and a new key"). A remove or leave that would take away the voters' majority is refused with Murmur's
 /// own words. A removed hub started again is refused for good: it exits 78, which its unit does not restart.

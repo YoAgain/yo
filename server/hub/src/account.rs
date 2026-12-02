@@ -102,17 +102,20 @@ pub(crate) async fn post_register(
     let mut taken = None;
     let checked = match &request.attest {
         Some(att) if hub.config.attest => {
+            let by = (account_key, device.device_id);
             taken = crate::attest::named_challenge(&headers).and_then(|c| {
-                hub.challenges.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_open(&c, hub.clock_ms())
+                hub.challenges.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_open(&c, hub.clock_ms(), by)
             });
             crate::attest::check(&hub, att, taken.map(|(c, _)| c), hub.clock_ms())?
         }
         _ => None,
     };
     let registered = register(&hub, peer, &headers, &request, replace, &account_key, &checked, now).await;
-    // Failed with nothing decided ("later"): the app sends the same registration, with the same challenge, again.
+    // "Later": the app sends the same registration, with the same challenge, again. It may have been committed after
+    // all (an unknown outcome), so the challenge goes back bound to this registration, never free for another.
     if let (Some((challenge, expiry)), Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, _))) = (taken, &registered) {
-        hub.challenges.lock().unwrap_or_else(std::sync::PoisonError::into_inner).give_back_open(challenge, expiry);
+        let to = (account_key, device.device_id);
+        hub.challenges.lock().unwrap_or_else(std::sync::PoisonError::into_inner).give_back_open(challenge, expiry, to);
     }
     registered
 }
