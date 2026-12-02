@@ -9,14 +9,28 @@ use std::path::{Path, PathBuf};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
+/// Left in the data dir by a completed `leave`; a start that serves takes it away (`Admin::serving`).
+const LEFT: &str = "left";
+
 /// Sends `command` (its name, then its arguments: `["remove", "hub-2"]`) to the running hub and returns its answer.
 pub async fn request(command: &[&str], config: &Path) -> io::Result<String> {
-    let path = load_config(config)?.node.data_dir.join("admin.sock");
-    let mut stream = match UnixStream::connect(path).await {
-        Err(e)
-            if command == ["leave"] && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
-        {
-            return Ok("ok".into());
+    let config = load_config(config)?;
+    let dir = config.node.data_dir;
+    let mut stream = match UnixStream::connect(dir.join("admin.sock")).await {
+        Err(e) if command == ["leave"] && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+            // Nothing to leave: this node left already, or it never had a key. A hub that is stopped, crashed or
+            // refused at start is still a member (a voter, maybe): "ok" would tell the operator it is gone.
+            if dir.join(LEFT).exists() || !dir.join(&config.node.key).exists() {
+                return Ok("ok".into());
+            }
+            return Err(io::Error::new(
+                e.kind(),
+                format!(
+                    "the hub is not running ({e}), and a stopped hub is still a member of the mesh: start it and \
+                     leave again, or remove it on another member with `yo-hub remove {}`",
+                    config.node.id
+                ),
+            ));
         }
         result => result?,
     };
@@ -57,6 +71,16 @@ impl Admin {
         Ok(admin)
     }
 
+    /// The hub serves: a `leave` from before no longer holds (the node joined again).
+    pub fn serving(&self) {
+        let _ = fs::remove_file(self.dir().join(LEFT));
+    }
+
+    fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("."))
+    }
+
+    /// Answers operator commands; returns once a `leave` is done (the node handed over and stopped).
     pub async fn serve(&self, hub: &Hub) -> io::Result<()> {
         let store = hub.db.murm.as_ref().ok_or_else(|| io::Error::other("missing Murmur node"))?;
         let uid = fs::metadata(&self.path)?.uid();
@@ -86,6 +110,11 @@ impl Admin {
                 _ => Err(io::Error::other("invalid admin command")),
             };
             let quit = cmd == ["leave"] && result.is_ok();
+            if quit {
+                if let Err(error) = fs::write(self.dir().join(LEFT), b"") {
+                    eprintln!("yo-hub: noting the leave: {error}");
+                }
+            }
             let reply = serde_json::to_vec(&result.map_err(|e| e.to_string()))?;
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), socket.write_all(&reply)).await;
             if quit {
@@ -99,7 +128,7 @@ impl Admin {
         let members = node.members();
         let me =
             members.iter().find(|m| m.id == node.id()).ok_or_else(|| io::Error::other("node missing from roster"))?;
-        let dir = self.path.parent().unwrap();
+        let dir = self.dir();
         let read_db = |name| {
             Connection::open_with_flags(dir.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(io::Error::other)
         };

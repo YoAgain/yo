@@ -305,8 +305,12 @@ async fn operator_status_and_leader_leave() {
     })
     .await;
     assert_eq!(cluster.command(old, &["leave"]).trim(), "ok");
-    wait_until(Duration::from_secs(10), || cluster.hubs[old].try_wait().unwrap().is_some_and(|s| s.success())).await;
-    cluster.command(old, &["leave"]);
+    // Left, like removed: 78, which the units do not restart (0 would be, only to be refused by Murmur).
+    wait_for("the hub that left exits 78", Duration::from_secs(10), || {
+        cluster.hubs[old].try_wait().unwrap().is_some_and(|s| s.code() == Some(78))
+    })
+    .await;
+    assert_eq!(cluster.command(old, &["leave"]).trim(), "ok", "left already");
     wait_until(Duration::from_secs(15), || {
         (0..3).filter(|i| *i != old).any(|i| {
             let st = cluster.status(i);
@@ -322,6 +326,13 @@ async fn operator_status_and_leader_leave() {
     let survivor = &cluster.urls[(old + 1) % 3];
     let response = reqwest::get(format!("{survivor}{}", api::blob_path(&blob_id))).await.unwrap();
     assert_eq!(response.error_for_status().unwrap().bytes().await.unwrap().as_ref(), payload);
+
+    // A member that is not running (stopped, crashed, refused at start) has not left: "ok" would tell the operator
+    // it is gone while the mesh still counts it as a voter.
+    let stopped = (old + 2) % 3;
+    cluster.kill(stopped);
+    let (code, stdout, stderr) = cluster.try_command(stopped, &["leave"]);
+    assert!(code != Some(0) && stderr.contains("not running"), "leave on a stopped member: {code:?} {stdout} {stderr}");
 }
 
 fn public(pair: &KeyPair) -> [u8; 32] {

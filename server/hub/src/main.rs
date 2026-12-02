@@ -446,6 +446,9 @@ async fn main() {
         }
         std::process::exit(2)
     });
+    if let Some(admin) = &admin {
+        admin.serving();
+    }
     if let Some(path) = var("YO_MURMUR_INVITE_FILE") {
         let node = or_exit(hub.murmur().ok_or_else(|| "invite requires MURMUR_CONFIG".to_owned()));
         let token = or_exit(node.invite().await.map_err(|err| err.to_string()));
@@ -469,13 +472,16 @@ async fn main() {
         eprintln!("yo-hub: YO_TRUST_CLOUDFLARE with {listen}, not a loopback address: only cloudflared may reach it");
     }
     let running = hub.clone();
+    let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let leaving = left.clone();
     let result = hub
         .serve(listener, async move {
             if let Some(admin) = admin {
                 tokio::select! {
                     _ = shutdown_signal() => {}
-                    result = admin.serve(&running) => {
-                        if let Err(e) = result { eprintln!("yo-hub: admin socket: {e}"); }
+                    result = admin.serve(&running) => match result {
+                        Ok(()) => leaving.store(true, std::sync::atomic::Ordering::SeqCst),
+                        Err(e) => eprintln!("yo-hub: admin socket: {e}"),
                     }
                 }
             } else {
@@ -486,5 +492,11 @@ async fn main() {
     if let Err(error) = result {
         eprintln!("yo-hub: {error}");
         std::process::exit(yo_hub::exit_status(&error, 1));
+    }
+    if left.load(std::sync::atomic::Ordering::SeqCst) {
+        // Like a removed node: starting again cannot serve (Murmur refuses it), so 78, which the units do not
+        // restart; 0 would be restarted by `Restart=always` only to be refused.
+        eprintln!("yo-hub: this node left the mesh; it serves again only after joining with a new token");
+        std::process::exit(78);
     }
 }
