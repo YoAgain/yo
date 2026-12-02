@@ -1393,46 +1393,41 @@ async fn a_hub_restored_from_an_older_copy_exits_78() {
     assert_eq!(status.code(), Some(78), "{status}");
 }
 
-/// A copy of a running hub's data dir started as a second hub (a cloned VM): Murmur stops whichever run the members
-/// know a later mark of while it runs. That hub must answer "later" on every route and exit 78. The hub reacts to
-/// `Node::fault` (`a_halted_hub_answers_503_everywhere_and_serve_ends_with_its_fault` covers that part); Murmur does
-/// not offer it yet.
+/// A running hub that the mesh removes (the operator's `yo-hub remove`) hands over its rows, and then its node stops
+/// on its own (`Node::fault`, REMOVED). The hub answers "later" from the moment it knows, never from its copy that
+/// no longer follows, and exits 78, which its unit does not restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "waits for Murmur Node::fault (oy14/murmur-api.md, 2)"]
 async fn a_hub_whose_node_stops_on_its_own_answers_503_and_exits_78() {
     let mut cluster = MurmCluster::start(false).await;
+    cluster.three_voters().await;
     let leader = cluster.leader().await;
-    let original = (leader + 1) % 3;
-    let dir = cluster.root.join(format!("hub-{original}"));
-    let copy = cluster.root.join("clone");
-    cluster.signal(original, "-STOP");
-    copy_dir(&dir, &copy);
-    cluster.signal(original, "-CONT");
-    // The clone: the same node, its own copy of the data dir and config.
-    let config = cluster.root.join("config-clone");
-    copy_dir(&cluster.root.join(format!("config-{original}")), &config);
-    let murmur = config.join("murmur.toml");
-    let text = fs::read_to_string(&murmur).unwrap().replace(&format!("../hub-{original}"), "../clone");
-    fs::write(&murmur, text).unwrap();
-    fs::rename(cluster.root.join(format!("config-{original}")), cluster.root.join("config-original")).unwrap();
-    fs::rename(&config, cluster.root.join(format!("config-{original}"))).unwrap();
-    let (mut clone, _) = cluster.spawn(original, Launch::Again).await;
-    // One of the two runs stops on its own, refused for good; the other goes on.
+    let gone = (leader + 1) % 3;
+    let phone = Phone::register_with_prekeys(&cluster.urls[leader], "kira", [83; 16], 1).await;
+    let (code, out, err) = cluster.try_command(leader, &["remove", &format!("hub-{gone}")]);
+    assert_eq!((code, out.trim()), (Some(0), "ok"), "{err}");
+    let url = cluster.urls[gone].clone();
+    let mut last = None;
     let status = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
-            if let Some(status) = cluster.hubs[original].try_wait().unwrap() {
-                cluster.hubs[original] = clone;
+            if let Some(status) = cluster.hubs[gone].try_wait().unwrap() {
                 return status;
             }
-            if let Some(status) = clone.try_wait().unwrap() {
-                return status;
+            let inbox = api::inbox_path(0);
+            let headers = phone.headers("GET", &inbox, &[]);
+            let mut ask = reqwest::Client::new().get(format!("{url}{inbox}"));
+            for (k, v) in headers {
+                ask = ask.header(k, v);
+            }
+            if let Ok(response) = ask.send().await {
+                last = Some(response.status().as_u16());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     })
     .await
-    .expect("one of the two runs stops");
+    .expect("a removed hub stops");
     assert_eq!(status.code(), Some(78), "{status}");
+    assert_ne!(last, Some(200), "the last answer came from a copy that no longer follows");
 }
 
 fn signal(hub: &Child, signal: &str) {

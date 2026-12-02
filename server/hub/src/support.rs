@@ -34,6 +34,9 @@ pub(crate) async fn post_report(State(hub): Hubs, peer: Peer, headers: HeaderMap
         return Err(bad());
     }
     let install = limited(&hub, peer, &headers)?;
+    // Whether the reported user exists, as the mesh has it now: not "no such user" for a new one, and no report kept
+    // for an account deleted meanwhile (its cleanup has run).
+    hub.db.fresh().await?;
     if !hub.db.report(&install, &request.user_id, request.reason, now_ms()).await? {
         return Err(refuse(StatusCode::NOT_FOUND));
     }

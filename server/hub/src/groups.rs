@@ -301,6 +301,10 @@ impl axum::extract::FromRequest<std::sync::Arc<Hub>> for GroupAsk {
         let body = axum::body::to_bytes(body, yoip::net::limits::MAX_BODY)
             .await
             .map_err(|_| refuse(StatusCode::PAYLOAD_TOO_LARGE))?;
+        // Every group request reads this hub's copy: the signing device, the group and its members, a user's profile
+        // key commitment. A copy behind the others would answer "no such group" for a new one, show a member list
+        // from before a change, or vouch for a device retired meanwhile: a read barrier first ("later" without one).
+        hub.db.fresh().await?;
         match parts.headers.contains_key(yoip::net::request::HEADER_DEVICE) {
             true => hub.authenticate(&parts.method, &parts.uri, &parts.headers, &body).map(drop)?,
             // Anonymous: limited by its address, as every unsigned request (spec 4.1).
