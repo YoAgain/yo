@@ -1461,3 +1461,49 @@ async fn an_ack_at_a_home_that_missed_the_envelope_deletes_it_where_it_is() {
         assert!(bob.inbox(url, 0).await.items.is_empty(), "acked envelope came again on {url}");
     }
 }
+
+/// A photo for two, deleted while the node its id hashes to is down: both DELETEs count once each and answer 204 (a
+/// 503 after its fetch was marked would be sent again and count as the other recipient's), and once that node is
+/// back the photo is gone from every holder, not left until its time runs out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_photo_deleted_while_a_holder_is_down_is_gone_everywhere_once_it_is_back() {
+    let mut cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let (down, other) = ((leader + 1) % 3, (leader + 2) % 3);
+    let down_name = format!("hub-{down}");
+    let uploader = Phone::register_with_prekeys(&cluster.urls[leader], "ines", [76; 16], 1).await;
+    let id = (0..=255)
+        .map(|byte| [byte, 0x5a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        .find(|id| {
+            ["hub-0", "hub-1", "hub-2"]
+                .into_iter()
+                .max_by_key(|name| Sha256::new().chain_update(id).chain_update(name).finalize())
+                == Some(down_name.as_str())
+        })
+        .unwrap();
+    let key = hex(&id);
+    let data = vec![0x76; 50_000];
+    uploader.upload_blob(&cluster.urls[leader], id, 2, &data).await;
+    let copies = "SELECT count(*) FROM message_blob WHERE id=?1";
+    wait_for("both holders have the photo", Duration::from_secs(10), || cluster.stray_rows(copies, &key) >= 2).await;
+    cluster.kill(down);
+    // Out of the live set, so that it is routed around.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    let client = reqwest::Client::new();
+    let path = api::blob_path(&id);
+    let url = cluster.urls[other].clone();
+    for fetch in 0..2 {
+        let status = client.delete(format!("{url}{path}")).send().await.unwrap().status();
+        assert_eq!(status, 204, "DELETE {fetch}");
+    }
+    // Not served again; "later" while a holder is out of reach (Murmur cannot tell gone from there yet).
+    let status = client.get(format!("{url}{path}")).send().await.unwrap().status();
+    assert!(matches!(status.as_u16(), 404 | 503), "{status}");
+    cluster.restart(down).await;
+    wait_for("no holder keeps the photo", Duration::from_secs(30), || cluster.stray_rows(copies, &key) == 0).await;
+    for (i, url) in cluster.urls.iter().enumerate() {
+        let status = client.get(format!("{url}{path}")).send().await.unwrap().status();
+        assert_eq!(status, 404, "hub-{i}");
+    }
+}

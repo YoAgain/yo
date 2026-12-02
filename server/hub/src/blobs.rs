@@ -516,7 +516,17 @@ pub(crate) async fn delete_blob(
             hub.authenticate(&Method::DELETE, &uri, &headers, &[])?;
         }
         if let Some(meta) = store.find_blob(&id).await? {
-            store.mark_done(&hex(&id), &meta).await?;
+            let key = hex(&id);
+            store.mark_done(&key, &meta).await?;
+            // The fetch counts from here: whatever fails now, the answer is 204. A 503 would make the app send the
+            // DELETE again, and that one would count as another recipient's fetch (a photo gone before they saw
+            // it). What is left is finished by `Db::settle_cleanups`.
+            if let Err(error) = store.finish_blob_delete(&key, &meta).await {
+                eprintln!("yo-hub: delete of blob {key} left for later: {error}");
+                if let Err(error) = hub.db.owe_blob(&id, now_ms()) {
+                    eprintln!("yo-hub: noting blob {key} for later: {error}");
+                }
+            }
         }
         return Ok(StatusCode::NO_CONTENT);
     }
@@ -582,6 +592,7 @@ impl crate::murmur::Store {
         Ok(page.rows.len() >= most)
     }
 
+    /// Stores one fetch's marker (`blob_done`): from then on that fetch counts.
     async fn mark_done(&self, key: &str, meta: &BlobMeta) -> rusqlite::Result<()> {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(crate::murmur::sql_err)?;
@@ -594,27 +605,36 @@ impl crate::murmur::Store {
                 &[&meta.from_node, &meta.hash_node],
             )
             .await
-            .map_err(crate::murmur::sql_err)?;
-        let complete = if meta.recipients <= 1 {
-            true
-        } else {
-            self.handle
-                .query_stray("blob_done", "blob_id=?", &[key.to_owned().into()], "id", meta.recipients as usize, &[])
+            .map_err(crate::murmur::sql_err)
+    }
+
+    /// Deletes the blob everywhere once all its fetches are marked. `Ok` when it is gone or still has fetches to
+    /// come; an error when that cannot be told or done now (a holder out of reach, a count Murmur marks incomplete),
+    /// so that it is tried again: no later DELETE may come, and a holder's own `finish_blob` releases only its
+    /// copy, and only once every marker reached it.
+    pub(crate) async fn finish_blob_delete(&self, key: &str, meta: &BlobMeta) -> rusqlite::Result<()> {
+        let most = meta.recipients.max(1) as usize;
+        if most > 1 {
+            let page = self
+                .handle
+                .query_stray("blob_done", "blob_id=?", &[key.to_owned().into()], "id", most, &[])
                 .await
-                .map_err(crate::murmur::sql_err)?
-                .rows
-                .len()
-                >= meta.recipients as usize
-        };
-        if complete {
-            let holders = self.holder_ids(&[&meta.from_node, &meta.hash_node]);
-            match self.handle.delete_stray_on("message_blob", key, &holders).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(crate::murmur::sql_err(error)),
+                .map_err(crate::murmur::sql_err)?;
+            if page.rows.len() < most {
+                return match page.complete {
+                    true => Ok(()),
+                    false => Err(crate::murmur::sql_err(io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "incomplete count of the blob's fetches",
+                    ))),
+                };
             }
         }
-        Ok(())
+        let holders = self.holder_ids(&[&meta.from_node, &meta.hash_node]);
+        match self.handle.delete_stray_on("message_blob", key, &holders).await {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(crate::murmur::sql_err(error)),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn watch_blob_acks(&self) -> rusqlite::Result<()> {

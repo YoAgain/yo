@@ -77,6 +77,8 @@ CREATE TRIGGER IF NOT EXISTS local.diag_stat_deleted AFTER DELETE ON diag BEGIN
 END;
 
 CREATE TABLE IF NOT EXISTS local.device_activity(id BLOB PRIMARY KEY,last_seen_at INTEGER,app TEXT,version TEXT,ohttp_at INTEGER) WITHOUT ROWID;
+-- A photo whose delete this hub left for later (db/cleanup.rs, blobs::delete_blob).
+CREATE TABLE IF NOT EXISTS local.blob_cleanup(id BLOB PRIMARY KEY,since INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS stray.message_deleted_device ON __murm_deleted_message(to_node,device);
 CREATE INDEX IF NOT EXISTS stray.message_deleted_by_device ON __murm_deleted_message(device);
 CREATE INDEX IF NOT EXISTS stray.report_deleted_target ON __murm_deleted_support_report(reported_id);

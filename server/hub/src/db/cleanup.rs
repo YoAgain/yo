@@ -6,7 +6,12 @@
 //! a hub that crashed or was removed after the write. The hub that made the write clears what it owes at once; what
 //! is left (a holder out of reach, a page Murmur marks incomplete, an answer that never came) the leader clears every
 //! few seconds (`Db::settle_cleanups`), and the note goes once all is cleared.
+//!
+//! A photo whose last fetch was marked but whose delete did not go through (`blobs::delete_blob`) is noted here too,
+//! in this hub's `local.blob_cleanup`: no synced write owes it (the marker, a stray row, is already stored), and if
+//! this hub is gone for good the photo still goes with its time. Every hub settles its own such notes.
 use super::{array, Db};
+use yoip::protocol::content::BlobId;
 use crate::murmur::statement;
 use rusqlite::params;
 use yoip::{DeviceId, UserId};
@@ -60,12 +65,24 @@ impl Db {
         }
     }
 
-    /// On the leader (one hub at a time; any would do): everything noted, tried again (`Hub::watch_node`). Returns
-    /// how many notes are left.
+    /// A photo's delete left for later (`blobs::delete_blob`): tried again by `settle_cleanups` until it is gone.
+    pub(crate) fn owe_blob(&self, blob: &BlobId, now: u64) -> rusqlite::Result<()> {
+        if self.murm.is_none() {
+            return Ok(());
+        }
+        self.local_write(|tx| {
+            tx.execute("INSERT OR IGNORE INTO local.blob_cleanup(id,since) VALUES(?1,?2)", params![blob, now as i64])?;
+            Ok(())
+        })
+    }
+
+    /// Everything noted, tried again (`Hub::watch_node`): this hub's photo notes, and on the leader (one hub at a
+    /// time; any would do) the synced notes. Returns how many notes are left.
     pub async fn settle_cleanups(&self) -> rusqlite::Result<usize> {
         let Some(murm) = &self.murm else { return Ok(0) };
+        let mut left = self.settle_blobs().await?;
         if murm.handle.leader() != Some(murm.handle.id()) {
-            return Ok(0);
+            return Ok(left);
         }
         let noted: Vec<(String, Vec<u8>)> = {
             let conn = self.conn();
@@ -73,12 +90,38 @@ impl Db {
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
             rows
         };
-        let mut left = 0;
         for (kind, id) in noted {
             let Ok(id) = <[u8; 16]>::try_from(id.as_slice()) else { continue };
             let owed = if kind == "account" { Owed::Account(id) } else { Owed::Device(id) };
             if let Err(error) = self.settle_one(&owed).await {
                 eprintln!("yo-hub: cleanup of {owed:?} left for later: {error}");
+                left += 1;
+            }
+        }
+        Ok(left)
+    }
+
+    /// This hub's photo notes: each photo deleted where all its fetches are marked, or found gone already.
+    async fn settle_blobs(&self) -> rusqlite::Result<usize> {
+        let Some(murm) = &self.murm else { return Ok(0) };
+        let noted: Vec<Vec<u8>> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare_cached("SELECT id FROM local.blob_cleanup ORDER BY since LIMIT 256")?;
+            let rows = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            rows
+        };
+        let mut left = 0;
+        for id in noted {
+            let Ok(blob) = BlobId::try_from(id.as_slice()) else { continue };
+            let settled = async {
+                // Gone already (deleted, or released after its time): nothing left to do.
+                if let Some(meta) = murm.find_blob(&blob).await? {
+                    murm.finish_blob_delete(&crate::blobs::hex(&blob), &meta).await?;
+                }
+                self.local_write(|tx| tx.execute("DELETE FROM local.blob_cleanup WHERE id=?1", [&id]).map(drop))
+            };
+            if let Err(error) = settled.await {
+                eprintln!("yo-hub: delete of blob {} left for later: {error}", crate::blobs::hex(&blob));
                 left += 1;
             }
         }
