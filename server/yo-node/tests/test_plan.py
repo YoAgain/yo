@@ -160,3 +160,59 @@ def test_update_is_blocked(tmp_path, monkeypatch, args):
     monkeypatch.setattr(cli.run, "Runner", lambda *a, **k: pytest.fail("ran a step"))
     with pytest.raises(SystemExit, match="blocked"):
         cli.main(["--config", str(cfg), "update", *args])
+
+
+def plans(tmp_path):
+    s = config.parse({"tailscale_tags": "tag:yo-node", "node": [
+        {"id": "hub-1", "zone": "eu", "ssh": "root@192.0.2.10"},
+        {"id": "hub-2", "zone": "us", "ssh": "admin@192.0.2.20"}]})
+    n = cli.new_node(s, "root@192.0.2.30", "hub-3", "asia")
+    return s, n
+
+
+def test_add_never_copies_a_data_dir_from_another_node(tmp_path):
+    s, n = plans(tmp_path)
+    src = s.node("hub-1")
+    plan = steps.add_plan(s, src, n, "yo-hub")
+    assert not [st for st in plan if st.node.id != n.id and (src.data in st.script or "node.key" in st.script)]
+    copied = plan + [steps.Step("node", "copy the data dir", src, f"tar -C {src.data}/murmur -c .", capture="state")]
+    with pytest.raises(ValueError, match="Murmur state"):
+        steps.copies_no_data_dir(copied, n)
+    with pytest.raises(ValueError, match="Murmur state"):
+        steps.copies_no_data_dir(plan + [steps.Step("node", "key", src, f"cat {src.data}/murmur/node.key")], n)
+
+
+def run_join(tmp_path, state_files):
+    """The join step's start script on a fake node: its data dir holds `state_files`; systemctl is a stub."""
+    import subprocess
+    s, n = plans(tmp_path)
+    n.data = str(tmp_path / "data")
+    state = tmp_path / "data" / "murmur"
+    state.mkdir(parents=True)
+    for name in state_files:
+        (tmp_path / "data" / name).write_text("x")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "systemctl").write_text("#!/bin/sh\necho systemctl \"$@\"\n")
+    (bin_dir / "systemctl").chmod(0o755)
+    script = steps.join(s.node("hub-1"), n)[1].script.replace("/run/yo-node", str(tmp_path / "run"))
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+    return subprocess.run(["sh", "-c", script], input="TOKEN", capture_output=True, text=True, env=env)
+
+
+@pytest.mark.parametrize("files,why", [
+    (["murmur/node.key"], "node.key without its data"),
+    (["murmur/node.key", "murmur/synchronized.db", "murmur/restored-from-backup"], "restored from a backup"),
+    (["restored-from-backup", "murmur/node.key", "murmur/synchronized.db"], "restored from a backup"),
+])
+def test_join_refuses_a_lost_or_restored_data_dir(tmp_path, files, why):
+    done = run_join(tmp_path, files)
+    assert done.returncode == 78 and why in done.stderr and "yo-hub remove hub-3" in done.stderr, done
+    assert "systemctl" not in done.stdout, "nothing started"
+
+
+def test_join_starts_a_member_and_joins_an_empty_dir(tmp_path):
+    member = run_join(tmp_path / "a", ["murmur/node.key", "murmur/synchronized.db"])
+    assert member.returncode == 0 and "already a member" in member.stdout, member
+    fresh = run_join(tmp_path / "b", [])
+    assert fresh.returncode == 0 and "systemctl restart" in fresh.stdout, fresh

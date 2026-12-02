@@ -39,6 +39,23 @@ every step with `sudo -n`.
 Every step is an idempotent shell snippet: after a failure, fix the cause and run the same command again.
 Once done, yo-node prints the `[[node]]` entry to add to your config.
 
+## A lost or restored node never comes back
+
+A node's Murmur state (its data dir, `node.key` in it) is its own and is never restored, copied or reused:
+
+- **No restore path.** Neither yo-node nor yo-hub restores a data dir from a backup or a snapshot, and `add` never
+  copies one from another node (`steps.copies_no_data_dir` refuses such a plan). A restored copy has forgotten votes
+  and log entries the mesh counted; Murmur refuses most of them itself, but not every one (a copy of the founder's
+  single-node image, a copy younger than its last mark).
+- **A lost or restored node is removed and joins anew**: `yo-hub remove NAME` on another node, then delete the
+  node's whole data dir (`node.key` included) and `yo-node add` it again: a NEW key, an EMPTY data dir, a new invite.
+- **The hub refuses at start (exit 78, not restarted)** a data dir marked `restored-from-backup` (in it or beside
+  it: put that file there if you ever restored one by hand), a data dir older than the runs it recorded beside
+  itself (`<data dir>.last-run`, written at start and every minute), and a `node.key` without its data (a lost disk
+  with the key kept). The join step refuses the marker and a lone `node.key` before it asks for an invite.
+- **Not caught** by those checks: a whole-machine or whole-volume snapshot (the data dir and its ledger restored
+  together) and a copy younger than the ledger's last write (at most a minute). The rule covers them: never restore.
+
 ## update
 
 **Blocked:** only `--dry-run` works. `leave` is final, so `--all` could take every hub out of the mesh.

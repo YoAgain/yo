@@ -132,9 +132,22 @@ def keys(src: Node, n: Node) -> list[Step]:
     return out
 
 
+# A lost or restored node never comes back: it is removed (`yo-hub remove NAME` on a member) and joins anew with a NEW
+# key and an EMPTY data dir. The hub refuses the rest at start (exit 78); the join refuses it before asking for anything.
+REFUSE_JOIN = "refused: {why}; remove the old member (yo-hub remove {id} on another node), delete {state} entirely " \
+    "(node.key included) and add the node again"
+
+
 def join(src: Node, n: Node) -> list[Step]:
     state = f"{n.data}/murmur"
-    start = f"""if [ -n "$(ls -A {q(state)} 2>/dev/null)" ]; then
+    refuse = lambda why: q(REFUSE_JOIN.format(why=why, id=n.id, state=state))  # noqa: E731
+    start = f"""for m in {q(state + '/restored-from-backup')} {q(n.data + '/restored-from-backup')}; do
+  if [ -e "$m" ]; then echo {refuse("the data dir was restored from a backup")} >&2; cat >/dev/null; exit 78; fi
+done
+if [ -e {q(state + '/node.key')} ] && [ ! -e {q(state + '/synchronized.db')} ]; then
+  echo {refuse("node.key without its data (a lost disk)")} >&2; cat >/dev/null; exit 78
+fi
+if [ -n "$(ls -A {q(state)} 2>/dev/null)" ]; then
   echo "already a member"; cat >/dev/null; systemctl start {SERVICE}; exit 0
 fi
 install -d -m 0700 /run/yo-node
@@ -151,9 +164,23 @@ systemctl restart {SERVICE}
     ]
 
 
+def copies_no_data_dir(plan: list[Step], new: Node) -> list[Step]:
+    """A node's Murmur state (its data dir, node.key in it) is its own: a copy is a second node with the same
+    identity, or an older copy of the first. Refuses a plan with any step that reads another node's data dir or
+    node.key, or that writes a node.key."""
+    for st in plan:
+        text = st.script + (st.stdin[1] if st.stdin and st.stdin[0] == "text" else "")
+        if st.node.id != new.id and (st.node.data in text or "node.key" in text):
+            raise ValueError(f"refused: step '{st.title}' on {st.node.id} would copy a node's Murmur state")
+    if any("node.key" in k for k in KEYS):
+        raise ValueError("refused: node.key is the node's own, never copied from another")
+    return plan
+
+
 def add_plan(s: Settings, src: Node, n: Node, binary: str) -> list[Step]:
     peers = [p for p in s.nodes if p.id != n.id] + [n]
-    return base(s, n) + tailscale(s, n) + node_files(s, n, peers, binary) + keys(src, n) + join(src, n)
+    plan = base(s, n) + tailscale(s, n) + node_files(s, n, peers, binary) + keys(src, n) + join(src, n)
+    return copies_no_data_dir(plan, n)
 
 
 # --- update: one node at a time ----------------------------------------------------------------------------------
