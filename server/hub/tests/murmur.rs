@@ -101,6 +101,11 @@ impl MurmCluster {
 
     /// Starts hub `i`'s process on a fresh HTTP listener; `wait_serving` waits until it answers.
     async fn spawn(&self, i: usize, launch: Launch) -> (Child, String) {
+        self.spawn_with(i, launch, &[]).await
+    }
+
+    /// `spawn` with more environment variables.
+    async fn spawn_with(&self, i: usize, launch: Launch, env: &[(&str, &str)]) -> (Child, String) {
         let bin = env!("CARGO_BIN_EXE_yo-hub");
         let (root, keys) = (&self.root, self.root.join("keys"));
         let config_dir = root.join(format!("config-{i}"));
@@ -136,6 +141,7 @@ impl MurmCluster {
             }
             Launch::Again => {}
         }
+        cmd.envs(env.iter().copied());
         (cmd.spawn().unwrap(), url)
     }
 
@@ -162,7 +168,12 @@ impl MurmCluster {
 
     /// Starts hub `i` again on its data dir; it serves before this returns.
     async fn restart(&mut self, i: usize) {
-        let (hub, url) = self.spawn(i, Launch::Again).await;
+        self.restart_with(i, &[]).await
+    }
+
+    /// `restart` with more environment variables.
+    async fn restart_with(&mut self, i: usize, env: &[(&str, &str)]) {
+        let (hub, url) = self.spawn_with(i, Launch::Again, env).await;
         self.hubs[i] = hub;
         self.urls[i] = url;
         self.wait_serving(i).await;
@@ -1471,6 +1482,23 @@ async fn an_ack_at_a_home_that_missed_the_envelope_deletes_it_where_it_is() {
     for url in [a, b, c] {
         assert!(bob.inbox(url, 0).await.items.is_empty(), "acked envelope came again on {url}");
     }
+}
+
+/// `YO_MURMUR_INVITE_FILE` asks for one invite and writes it to a new file. The variable stays in the unit: a later
+/// start found the file there, failed with "File exists" (exit 2) and was restarted every two seconds for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_started_again_with_its_invite_file_serves_and_asks_no_second_invite() {
+    let mut cluster = MurmCluster::start(false).await;
+    let hub = 2;
+    let file = cluster.root.join("invite-file");
+    let env = [("YO_MURMUR_INVITE_FILE", file.to_str().unwrap())];
+    cluster.kill(hub);
+    cluster.restart_with(hub, &env).await;
+    let token = fs::read_to_string(&file).unwrap();
+    assert!(!token.trim().is_empty(), "the first start writes an invite");
+    cluster.kill(hub);
+    cluster.restart_with(hub, &env).await;
+    assert_eq!(fs::read_to_string(&file).unwrap(), token, "and only that one");
 }
 
 /// A photo for two, deleted while the node its id hashes to is down: both DELETEs count once each and answer 204 (a

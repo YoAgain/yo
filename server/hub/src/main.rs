@@ -449,7 +449,9 @@ async fn main() {
     if let Some(admin) = &admin {
         admin.serving();
     }
-    if let Some(path) = var("YO_MURMUR_INVITE_FILE") {
+    // Once per data dir: the file stays, and the variable often stays in the unit. Asking again on every start
+    // would fail at `write_new` (exit 2, restarted every two seconds for good).
+    if let Some(path) = var("YO_MURMUR_INVITE_FILE").filter(|path| !std::path::Path::new(path).exists()) {
         let node = or_exit(hub.murmur().ok_or_else(|| "invite requires MURMUR_CONFIG".to_owned()));
         let token = or_exit(node.invite().await.map_err(|err| err.to_string()));
         or_exit(write_new(&path, token.as_bytes(), None));
