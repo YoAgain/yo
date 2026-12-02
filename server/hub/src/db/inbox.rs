@@ -91,16 +91,79 @@ impl Store {
             |r| r.get(0),
         )
     }
+    /// Deletes this holder's envelopes that came before `cutoff`, and those of devices that are gone (retired,
+    /// replaced, account deleted), so that a clear that could not reach a holder, or a delivery a lagging hub took
+    /// after the device went, ends here on every holder. A row whose delete fails (a holder out of reach) stays
+    /// for the next round and holds up no other. Returns how many were deleted.
     pub(crate) async fn prune_local_messages(&self, cutoff: u64) -> rusqlite::Result<usize> {
-        let ids = self
-            .read()?
-            .prepare("SELECT id FROM stray.message WHERE received_at < ? LIMIT 1024")?
-            .query_map([cutoff], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for id in &ids {
-            self.delete_found("message", id).await?;
+        const BATCH: usize = 1024;
+        let mut deleted = 0;
+        let mut failed = 0;
+        let mut first_error = None;
+        let mut sweep = async |ids: Vec<String>| {
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            for result in self.handle.delete_stray_many("message", &ids, &[]).await {
+                match result {
+                    Ok(()) => deleted += 1,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        failed += 1;
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+        };
+        let mut after = (0u64, String::new());
+        loop {
+            let page = self
+                .read()?
+                .prepare(
+                    "SELECT received_at,id FROM stray.message WHERE received_at<?1 AND (received_at,id)>(?2,?3)
+                      ORDER BY received_at,id LIMIT ?4",
+                )?
+                .query_map(rusqlite::params![cutoff, after.0, after.1, BATCH], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<(u64, String)>>>()?;
+            let Some(last) = page.last().cloned() else { break };
+            let full = page.len() == BATCH;
+            sweep(page.into_iter().map(|(_, id)| id).collect()).await;
+            if !full {
+                break;
+            }
+            after = last;
         }
-        Ok(ids.len())
+        for device in self.gone_devices_with_messages()? {
+            let ids = self
+                .read()?
+                .prepare("SELECT id FROM stray.message WHERE device=? ORDER BY id")?
+                .query_map([&device], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            for batch in ids.chunks(BATCH) {
+                sweep(batch.to_vec()).await;
+            }
+        }
+        if let Some(error) = first_error {
+            eprintln!("yo-hub: prune: {failed} envelopes stay for the next round: {error}");
+        }
+        Ok(deleted)
+    }
+
+    /// The devices this holder has envelopes for that are retired, replaced or deleted (hex, as in `stray.message`).
+    fn gone_devices_with_messages(&self) -> rusqlite::Result<Vec<String>> {
+        let conn = self.read()?;
+        let devices = conn
+            .prepare("SELECT DISTINCT device FROM stray.message")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut gone = conn.prepare("SELECT 1 FROM account_device_gone WHERE id=?")?;
+        let mut found = Vec::new();
+        for device in devices {
+            if let Some(id) = crate::blobs::unhex(&device) {
+                if gone.exists([&id[..]])? {
+                    found.push(device);
+                }
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -126,6 +189,10 @@ struct AckRow {
     from_node: String,
     device: String,
     received_at: u64,
+}
+
+fn not_connected() -> std::io::Error {
+    std::io::Error::from(std::io::ErrorKind::NotConnected)
 }
 
 impl super::Db {
@@ -243,23 +310,102 @@ impl super::Db {
 }
 
 impl Store {
+    /// Deletes the envelopes of retired devices that every reachable holder has, one failed row holding up no
+    /// other, and returns. What a member out of reach still holds goes in the hourly prune on that holder
+    /// (`prune_local_messages` sweeps devices in `account_device_gone`), so the device's change, already
+    /// committed, is not answered with a 503 its client would replay.
     pub(crate) async fn clear_device_rows(&self, devices: &[DeviceId]) -> rusqlite::Result<()> {
+        let mut left = 0usize;
+        let mut first_error = None;
         for device in devices {
+            let mut after = String::new();
             loop {
-                let page = self
+                let page = match self
                     .handle
-                    .query_stray("message", "device=?", &[hex(device).into()], "id", 128, &[])
+                    .query_stray("message", "device=? AND id>?", &[hex(device).into(), after.clone().into()], "id", 128, &[])
                     .await
-                    .map_err(crate::murmur::sql_err)?;
-                if page.rows.is_empty() {
-                    cleared(page.complete)?;
+                {
+                    Ok(page) => page,
+                    Err(error) => {
+                        left += 1;
+                        first_error.get_or_insert(error);
+                        break;
+                    }
+                };
+                if !page.complete {
+                    left += 1;
+                    first_error.get_or_insert_with(not_connected);
+                }
+                let Some(last) = page.rows.last().map(|row| row.id.clone()) else { break };
+                let full = page.rows.len() == 128;
+                let ids: Vec<&str> = page.rows.iter().map(|row| row.id.as_str()).collect();
+                for result in self.handle.delete_stray_many("message", &ids, &[]).await {
+                    match result {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            left += 1;
+                            first_error.get_or_insert(error);
+                        }
+                    }
+                }
+                if !full {
                     break;
                 }
-                for row in page.rows {
-                    self.delete_found("message", &row.id).await?;
-                }
+                after = last;
             }
         }
+        if let Some(error) = first_error {
+            eprintln!("yo-hub: clearing retired devices' envelopes: {left} left for the hourly prune: {error}");
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(dir: &std::path::Path) -> Store {
+        let mut cfg: toml::Table = toml::from_str(include_str!("../../murmur.toml")).unwrap();
+        let node = cfg["node"].as_table_mut().unwrap();
+        node.insert("id".into(), "hub-0".into());
+        node.insert("listen".into(), "127.0.0.1:0".into());
+        node.insert("data_dir".into(), dir.join("data").to_str().unwrap().into());
+        let config = murmur::Config::from_toml(&toml::to_string(&cfg).unwrap()).unwrap();
+        let store = Store::start(config, None, true).unwrap();
+        crate::db::initialize(&store).unwrap();
+        store
+    }
+
+    fn devices_left(store: &Store) -> Vec<String> {
+        let conn = store.read().unwrap();
+        let mut stmt = conn.prepare("SELECT device FROM stray.message ORDER BY device").unwrap();
+        stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn prune_sweeps_envelopes_of_devices_that_are_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let (gone, kept) = ([7u8; 16], [8u8; 16]);
+        let now = 1_800_000_000_000u64;
+        // An envelope a lagging hub took after the device went, or one on a holder its clear did not reach.
+        for device in [gone, gone, kept] {
+            let id = store.next_id(&store.read().unwrap()).unwrap();
+            store.wait(store.store_envelope(id, &device, "hub-0", "hub-0", now, b"yo")).unwrap();
+        }
+        let retire = crate::murmur::statement("INSERT INTO account_device_gone VALUES(?1,?2)", &[&&gone[..], &now]);
+        store.wait(store.execute(retire.unwrap())).unwrap();
+        store.wait(store.fresh()).unwrap();
+        assert_eq!(store.wait(store.prune_local_messages(0)).unwrap(), 2);
+        assert_eq!(devices_left(&store), [hex(&kept)]);
+        // Past the cutoff, every page goes, not only the first.
+        for _ in 0..3 {
+            let id = store.next_id(&store.read().unwrap()).unwrap();
+            store.wait(store.store_envelope(id, &kept, "hub-0", "hub-0", now, b"yo")).unwrap();
+        }
+        assert_eq!(store.wait(store.prune_local_messages(now + 1)).unwrap(), 4);
+        assert!(devices_left(&store).is_empty());
     }
 }
