@@ -71,6 +71,11 @@ def test_unit_passes_every_key_as_credential():
     assert "EnvironmentFile=-/run/yo-node/join.env" in u
 
 
+def test_unit_does_not_restart_a_node_murmur_refused_for_good():
+    u = config.unit(settings().nodes[0])
+    assert "Restart=always" in u and "RestartPreventExitStatus=78" in u
+
+
 def test_config_lookup(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("YO_NODE_CONFIG", raising=False)

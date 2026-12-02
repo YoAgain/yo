@@ -180,6 +180,9 @@ StateDirectory=yo
 UMask=0077
 Restart=always
 RestartSec=2
+# 78: Murmur refused this node for good (an older copy of its data dir, removed, a key whose disk is gone). Starting
+# again asks the mesh the same every two seconds; the operator has to act (journalctl says what).
+RestartPreventExitStatus=78
 TimeoutStopSec=60
 LimitNOFILE=65536
 NoNewPrivileges=yes
