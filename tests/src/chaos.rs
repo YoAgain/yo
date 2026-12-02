@@ -505,6 +505,9 @@ struct Acct {
     backed_up: Option<bool>,
     /// Photos sealed and waiting for their upload: (to, media, ciphertext, tag).
     uploads: Vec<(usize, yo_core::Media, Vec<u8>, String)>,
+    /// A new phone whose registration ended "later" (`op_new_phone`): the hub may have committed it, so this device's
+    /// 410 is no finding.
+    maybe_replaced: bool,
 }
 
 const STATE_KEY: [u8; 32] = [7; 32];
@@ -624,6 +627,7 @@ fn new_acct(w: &World, idx: usize, rng: &mut Rng) -> Option<Acct> {
         client: Some(client),
         proc_,
         gen: 0,
+        maybe_replaced: false,
         blocked: BTreeSet::new(),
         seq: HashMap::new(),
         sent: 0,
@@ -905,6 +909,7 @@ fn note_error(w: &World, a: &Acct, what: &str, error: &Error) {
         Error::Network(_) => w.stats.count(format!("{what}: network")),
         Error::Refused(status) if *status == 429 || *status >= 500 => w.stats.count(format!("{what}: {status}")),
         _ if a.proc_.crashed.load(Relaxed) => w.stats.count(format!("{what}: during a crash")),
+        Error::Replaced if a.maybe_replaced => w.stats.count(format!("{what}: replaced by a new phone that ended \"later\"")),
         // A block the device took in from the storage during the call.
         Error::Blocked => w.stats.count(format!("{what}: blocked")),
         _ => {
@@ -1264,9 +1269,29 @@ fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
     let proc_ = Proc::new(&w.net, a.proc_.home(), &w.stats, w.args.faults, rng.next_u64());
     // On a hub with its limits, one try: the address's registrations are few, the phone waits for another day.
     let tried = if !w.args.urls.is_empty() && !w.args.own {
-        Client::register_username(proc_.clone(), &a.name, Some(a.secret), None, Push::none())
+        Client::register_username_saved(
+            proc_.clone(),
+            proc_.clone(),
+            STATE_KEY,
+            &a.name,
+            Some(a.secret),
+            None,
+            None,
+            Push::none(),
+            None,
+        )
     } else {
         register(w, &a.name, Some(a.secret), &proc_)
+    };
+    // A 503 is not "nothing changed": besides the injected fault (`Proc::send`, kind 4), a hub whose leader had no
+    // majority answers "later" with the outcome unknown, and the new phone may be committed after all (Murmur's
+    // TimedOut). Like the app, go on from the saved state until the answer is definite.
+    let tried = match tried {
+        Err(Error::Refused(503)) if !proc_.saved().is_empty() => {
+            w.stats.count("new phone: 503, going on from the saved state");
+            register(w, &a.name, Some(a.secret), &proc_)
+        }
+        other => other,
     };
     let mut client = match tried {
         Ok(client) => client,
@@ -1274,9 +1299,13 @@ fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
             w.stats.count("new phone: 429, not now");
             return;
         }
-        // A 503 here is the injected fault (`Proc::send`, kind 4): the request never reached a hub, nothing changed.
+        // Still "later": whether the old device was replaced stays unknown, so its 410 is no finding from now on.
         Err(Error::Refused(503)) => {
-            w.stats.count("new phone: 503, not now");
+            a.maybe_replaced = true;
+            // And what the old device sends or should receive may be lost with it (as after a new phone below).
+            let me = a.user.clone();
+            w.ledger().relax(|m| m.to == me || m.from == me);
+            w.stats.count("new phone: 503, outcome unknown");
             return;
         }
         Err(error) => {
@@ -1302,6 +1331,7 @@ fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
     a.uploads.clear();
     a.proc_ = proc_;
     a.gen += 1;
+    a.maybe_replaced = false;
     w.stats.count("new phone");
     // The new phone's order starts anew: what was sent again to it may be older than what the old one saw.
     w.ledger().last.retain(|(to, _), _| *to != a.user);
