@@ -31,6 +31,12 @@ type = "synced"
 [tables.account_device_gone]
 type = "synced"
 
+[tables.account_cleanup]
+type = "synced"
+
+[tables.account_slot_gone]
+type = "synced"
+
 [tables.account_backup]
 type = "synced"
 

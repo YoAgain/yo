@@ -57,7 +57,7 @@ impl Store {
         add_devices: bool,
         replace: Option<u8>,
         now: u64,
-    ) -> rusqlite::Result<Write<(UserId, Option<String>, u8)>> {
+    ) -> rusqlite::Result<(Write<(UserId, Option<String>, u8)>, Vec<super::cleanup::Owed>)> {
         let id = &device.device_id;
         let mut batch=vec![
             statement("INSERT INTO account(id,account_key,created_at) SELECT ?1,?2,?3 WHERE NOT EXISTS(SELECT 1 FROM account WHERE account_key=?2)", params![fresh,account_key,now])?,
@@ -70,6 +70,8 @@ impl Store {
             &format!("INSERT INTO account_device_gone SELECT id,?4 {retiring}"),
             params![account_key, !add_devices, replace, now],
         )?);
+        // Their envelopes are owed (`cleanup`): noted in this batch, so also if its outcome stays unknown.
+        batch.push(super::cleanup::note("device", retiring, params![account_key, !add_devices, replace, now])?);
         batch.push(statement(&format!("DELETE {retiring} RETURNING id"), params![account_key, !add_devices, replace])?);
         batch.push(statement(
             "INSERT INTO account_device(id,user_id,device_key,auth_key,push_platform,push_token,
@@ -77,6 +79,7 @@ impl Store {
             SELECT ?1,id,?3,?4,?5,?6,?7,?8,?9,?10,?11,?13,(
                 WITH RECURSIVE slots(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM slots WHERE n<?12)
                 SELECT min(n) FROM slots WHERE n NOT IN (SELECT number FROM account_device WHERE user_id=a.id)
+                AND n NOT IN (SELECT number FROM account_slot_gone WHERE user_id=a.id AND at>?14)
             ) FROM account a WHERE account_key=?2 RETURNING user_id,number",
             params![
                 id,
@@ -91,7 +94,8 @@ impl Store {
                 device.registration_id,
                 device.version,
                 yoip::net::limits::MAX_DEVICES,
-                self.node_id()
+                self.node_id(),
+                now.saturating_sub(super::SLOT_KEPT_MS)
             ],
         )?);
         if !device.push_token.is_empty() {
@@ -104,34 +108,42 @@ impl Store {
             Ok(result) => result,
             Err(error) => {
                 let msg = error.to_string();
+                // A registration sent again (its answer lost, or "later" with the outcome unknown and committed
+                // after all): the same device of the same account is there, so it answers as the first time did.
+                // Also when that device took the account's last place: then its second insert finds no free number
+                // (NOT NULL fails before the id's uniqueness), which is no device limit for it.
                 let conflict = if msg.contains("account_name.kind") || msg.contains("reserved username") {
                     Conflict::UsernameTaken
                 } else if msg.contains("account_key.key") {
                     Conflict::KeyTaken
-                } else if msg.contains("account_device.number") {
-                    Conflict::DeviceLimit
                 } else if msg.contains("retired device")
                     || msg.contains("account_device.id")
                     || msg.contains("account_device.device_key")
+                    || msg.contains("account_device.number")
                 {
                     let stmt = statement("SELECT d.user_id,d.number FROM account_device d JOIN account a ON a.id=d.user_id WHERE d.id=? AND d.device_key=? AND d.auth_key=? AND a.account_key=?",params![id,device.device_key,device.auth_key,account_key])?;
                     let known = self.execute(stmt).await?;
                     if let Some(r) = known.rows.first() {
                         let user = field(r, 0)?;
-                        return Ok(Write::Done((user, username_of(&self.read()?, &user)?, field(r, 1)?)));
+                        let done = Write::Done((user, username_of(&self.read()?, &user)?, field(r, 1)?));
+                        return Ok((done, Vec::new()));
                     }
-                    Conflict::DeviceTaken
+                    if msg.contains("account_device.number") {
+                        Conflict::DeviceLimit
+                    } else {
+                        Conflict::DeviceTaken
+                    }
                 } else {
                     return Err(error);
                 };
-                return Ok(Write::Refused(conflict));
+                return Ok((Write::Refused(conflict), Vec::new()));
             }
         };
-        let device_row = &result[5].rows[0];
-        let retired = result[4].rows.iter().map(|r| field(r, 0)).collect::<rusqlite::Result<Vec<_>>>()?;
-        self.clear_device_rows(&retired).await?;
+        let device_row = &result[6].rows[0];
+        // Their envelopes are the caller's to clear now (`Db::register`); noted for later either way.
+        let retired = super::cleanup::noted(&result[4].rows)?;
         let name = result.last().unwrap().rows.first().map(|r| field(r, 0)).transpose()?;
-        Ok(Write::Done((field(device_row, 0)?, name, field(device_row, 1)?)))
+        Ok((Write::Done((field(device_row, 0)?, name, field(device_row, 1)?)), retired))
     }
 }
 
@@ -139,22 +151,6 @@ impl Store {
     /// Whether the leader knows a device this copy does not (asked only on that miss).
     pub(crate) async fn known_device_at_leader(&self, device: &DeviceId) -> rusqlite::Result<bool> {
         let asked = statement("SELECT 1 FROM account_device WHERE id=?1", &[&device.as_slice()])?;
-        Ok(!self.execute(asked).await?.rows.is_empty())
-    }
-
-    /// Whether the leader's directory has the account a lookup names (asked only when this copy has not).
-    pub(crate) async fn known_at_leader(&self, kind: u8, value: &[u8]) -> rusqlite::Result<bool> {
-        use yoip::net::handle::{KIND_ACCOUNT_KEY, KIND_USER};
-        let sql = match kind {
-            KIND_USER => "SELECT 1 FROM account WHERE id=?1",
-            KIND_ACCOUNT_KEY => "SELECT 1 FROM account WHERE account_key=?1",
-            _ => "SELECT 1 FROM account_name n JOIN account a ON a.id=n.user_id WHERE n.kind=?2 AND n.value=?1",
-        };
-        let asked = if kind == KIND_USER || kind == KIND_ACCOUNT_KEY {
-            statement(sql, &[&value])?
-        } else {
-            statement(sql, &[&value, &kind])?
-        };
         Ok(!self.execute(asked).await?.rows.is_empty())
     }
 

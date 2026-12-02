@@ -228,6 +228,9 @@ pub struct Hub {
     live: tokio::sync::broadcast::Sender<Event>,
     /// Set when the hub shuts down: the live streams end, so a graceful shutdown does not wait for them.
     closing: tokio::sync::watch::Sender<bool>,
+    /// Why the hub stopped serving on its own: its Murmur node stopped (`murmur::fault`). Every request is `503`
+    /// from then on and `serve` ends with this error.
+    halted: std::sync::OnceLock<std::io::Error>,
     /// Each device's last push and the one held for the end of its window (spec 4.2, `mail::Pushes`).
     pushes: Mutex<mail::Pushes>,
     /// Links open for a new device (spec 2.5), in memory only.
@@ -268,9 +271,47 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
+/// Why a hub did not start, and whether starting again could change that.
+#[derive(Debug)]
+pub struct StartFailure {
+    pub message: String,
+    /// Murmur refused this node for good (`murmur::refused_for_good`): the operator has to act, a restart cannot.
+    pub for_good: bool,
+}
+
+impl From<String> for StartFailure {
+    fn from(message: String) -> Self {
+        Self { message, for_good: false }
+    }
+}
+
+/// The exit status for systemd: 78 (EX_CONFIG, `RestartPreventExitStatus=78` in the units) when Murmur refused the
+/// node for good, else `otherwise`, which systemd restarts.
+pub fn exit_status(error: &std::io::Error, otherwise: i32) -> i32 {
+    if murmur::refused_for_good(error) {
+        78
+    } else {
+        otherwise
+    }
+}
+
+/// How often the hub asks its Murmur node whether it stopped on its own (`murmur::fault`).
+const FAULT_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How often owed cleanups are retried (`Db::settle_cleanups`): a local query when nothing is owed.
+const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl Hub {
     pub fn new(config: Config, push_transport: Arc<dyn push::Transport>) -> Result<Arc<Self>, String> {
-        let mut db = Db::configured(&config).map_err(|e| format!("database: {e}"))?;
+        Self::open(config, push_transport).map_err(|failure| failure.message)
+    }
+
+    /// `new`, telling a refusal for good apart (`StartFailure::for_good`).
+    pub fn open(config: Config, push_transport: Arc<dyn push::Transport>) -> Result<Arc<Self>, StartFailure> {
+        let mut db = Db::configured(&config).map_err(|e| StartFailure {
+            for_good: murmur::is_refused_for_good(&e),
+            message: format!("database: {e}"),
+        })?;
         db.add_devices = config.add_devices;
         let db = Arc::new(db);
         if !config.reserved.is_empty() {
@@ -316,6 +357,7 @@ impl Hub {
             bot_media: config.bots.iter().map(|_| AtomicU64::new(0)).collect(),
             live: tokio::sync::broadcast::channel(LIVE_QUEUE).0,
             closing: tokio::sync::watch::channel(false).0,
+            halted: std::sync::OnceLock::new(),
             pushes: Mutex::default(),
             waiting: Mutex::default(),
             links: link::Links::default(),
@@ -445,6 +487,7 @@ impl Hub {
             .layer(from_fn_with_state(self.clone(), ohttp::direct_gone))
             .layer(axum::middleware::from_fn(ohttp::mark_inside))
             .layer(from_fn_with_state(self.clone(), request::counted))
+            .layer(from_fn_with_state(self.clone(), request::halted))
             .layer(DefaultBodyLimit::max(limits::MAX_BODY))
             .with_state(self.clone());
         // Oblivious HTTP (spec 4.1): wrapped requests served by the routes above, their keys, and ticket transfers.
@@ -486,10 +529,16 @@ impl Hub {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
         let pruner = tokio::spawn(self.clone().every_minute());
+        let watcher = self.db.murm.is_some().then(|| tokio::spawn(self.clone().watch_node()));
         let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
         let hub = self.clone();
+        let mut halted = self.closing.subscribe();
         let shutdown = async move {
-            shutdown.await;
+            // The caller's signal, or the hub halting on its own (`halt`).
+            tokio::select! {
+                _ = shutdown => {}
+                _ = halted.wait_for(|closing| *closing) => {}
+            }
             hub.closing.send_replace(true);
         };
         // Once closing: no new connections, long-polls answer at once (`get_inbox`), requests under way get
@@ -506,7 +555,46 @@ impl Hub {
             }
         };
         pruner.abort();
-        served
+        if let Some(watcher) = watcher {
+            watcher.abort();
+        }
+        match self.halted.get() {
+            Some(fault) => Err(std::io::Error::new(fault.kind(), fault.to_string())),
+            None => served,
+        }
+    }
+
+    /// Stops serving for good: every request is `503`, `serve` ends with `fault`. The first fault counts.
+    pub(crate) fn halt(&self, fault: std::io::Error) {
+        eprintln!("yo-hub: Murmur node stopped: {fault}");
+        let _ = self.halted.set(fault);
+        self.closing.send_replace(true);
+    }
+
+    pub(crate) fn halted(&self) -> bool {
+        self.halted.get().is_some()
+    }
+
+    /// While serving with Murmur: halts once the node stopped on its own, and settles owed cleanups.
+    async fn watch_node(self: Arc<Self>) {
+        let Some(store) = &self.db.murm else { return };
+        let mut fault = tokio::time::interval(FAULT_CHECK);
+        let mut cleanup = tokio::time::interval(CLEANUP_EVERY);
+        loop {
+            tokio::select! {
+                _ = fault.tick() => {
+                    if let Some(error) = murmur::fault(&store.handle) {
+                        self.halt(error);
+                        return;
+                    }
+                }
+                _ = cleanup.tick() => {
+                    if let Err(error) = self.db.settle_cleanups().await {
+                        eprintln!("yo-hub: cleanups: {error}");
+                    }
+                }
+            }
+        }
     }
 
     async fn every_minute(self: Arc<Self>) {
@@ -748,6 +836,29 @@ mod tests {
             let response = hub.router().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
             assert_eq!(response.status(), status, "{path}");
         }
+    }
+
+    /// A hub whose Murmur node stopped on its own (`murmur::fault`): every route is "later" at once, `serve` ends
+    /// with the fault, and a refusal for good exits 78, which the units do not restart.
+    #[tokio::test]
+    async fn a_halted_hub_answers_503_everywhere_and_serve_ends_with_its_fault() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+        let hub = Hub::new(Config::for_tests(), Arc::new(push::Recorder::default())).unwrap();
+        let get = |path: &str| Request::get(path).body(Body::empty()).unwrap();
+        assert_eq!(hub.router().oneshot(get(hubsig::KEY_PATH)).await.unwrap().status(), StatusCode::OK);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let serving = tokio::spawn(hub.clone().serve(listener, std::future::pending()));
+        let stale = "this data dir is an older copy of this node's, members know a later state of it";
+        hub.halt(std::io::Error::new(std::io::ErrorKind::PermissionDenied, stale));
+        for path in [hubsig::KEY_PATH, "/", "/v1/blobs/AAAAAAAAAAAAAAAAAAAAAA"] {
+            assert_eq!(hub.router().oneshot(get(path)).await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), serving).await.expect("serve ends");
+        let error = ended.unwrap().unwrap_err();
+        assert_eq!((error.kind(), exit_status(&error, 1)), (std::io::ErrorKind::PermissionDenied, 78));
+        // A fault that is not for good: systemd restarts it.
+        assert_eq!(exit_status(&std::io::Error::other("disk I/O error"), 1), 1);
     }
 
     #[tokio::test]

@@ -73,6 +73,15 @@ pub(crate) async fn too_old(State(hub): Hubs, request: Request, next: Next) -> R
     next.run(request).await
 }
 
+/// Every route of a hub whose Murmur node stopped on its own (`Hub::halt`): it has nothing current to answer from,
+/// "later", and the app goes to another hub.
+pub(crate) async fn halted(State(hub): Hubs, request: Request, next: Next) -> Response {
+    if hub.halted() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    next.run(request).await
+}
+
 /// Before a body is read (spec 4.1): too large is `413` at once, beyond `Limits::reading_per_ip` or `READING_AT_ONCE` `503`,
 /// too slow `408`.
 pub(crate) async fn admit(State(hub): Hubs, request: Request, next: Next) -> Response {
@@ -210,13 +219,14 @@ impl Hub {
                 refuse(StatusCode::GONE)
             } else if self.db.murm.as_ref().map(|store| store.replication_lagging()).transpose()?.unwrap_or(false) {
                 refuse(StatusCode::SERVICE_UNAVAILABLE)
-            } else if let Some(store) = self.db.murm.as_ref().filter(|s| {
-                s.handle.leader() != Some(s.handle.id())
-                    && tokio::runtime::Handle::try_current()
-                        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+            } else if let Some(store) = self.db.murm.as_ref().filter(|_| {
+                tokio::runtime::Handle::try_current()
+                    .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
             }) {
                 // A follower that has not heard of the device yet (registered a moment ago through another hub, the
-                // follower behind after an election): the leader decides, "later" if it knows the device.
+                // follower behind after an election): the leader decides, "later" if it knows the device. Asked on
+                // the leader too: one cut off from the others may have been replaced meanwhile, and its question then
+                // fails ("later") instead of saying the device is unknown.
                 let known = tokio::task::block_in_place(|| {
                     tokio::runtime::Handle::current().block_on(store.known_device_at_leader(&device_id))
                 })?;

@@ -1,7 +1,9 @@
 //! The hub's store (spec 1): SQLite, one connection, one transaction per method; no content key, sender or contacts.
 
+mod cleanup;
 mod inbox;
 mod leader;
+pub(crate) use inbox::cleared;
 mod schema;
 use crate::murmur::{field, statement};
 
@@ -633,6 +635,10 @@ fn blob_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(BlobId, u64)> {
     Ok((array(row.get(0)?)?, row.get::<_, i64>(1)? as u64))
 }
 
+/// How long a device number its account removed stays unused (`Db::remove_own_device`): far longer than an app
+/// takes to send a removal again.
+pub(crate) const SLOT_KEPT_MS: u64 = 10 * 60 * 1000;
+
 /// The waiting envelopes' age bands, sampled hourly (`Db::sample_levels`): under an hour, 1-6 hours, 6-24 hours,
 /// 1-7 days, older.
 const QUEUE_AGES: [&str; 5] = ["queue-age-1h", "queue-age-6h", "queue-age-24h", "queue-age-7d", "queue-age-older"];
@@ -660,21 +666,27 @@ pub(crate) fn initialize(store: &crate::murmur::Store) -> rusqlite::Result<()> {
             use std::time::Duration;
             const SYNCED: &str = include_str!("db/synced.sql");
             const LOCAL: &str = include_str!("db/local.sql");
-            // A newly bootstrapped or joined node may still be learning who the leader is.
+            // A newly bootstrapped or joined node may still be learning who the leader is. A node that stopped on
+            // its own meanwhile (an older copy found, removed) will not answer: its fault ends the wait at once.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            let mut last = None;
             loop {
+                if let Some(fault) = crate::murmur::fault(node) {
+                    return Err(std::io::Error::other(crate::murmur::RefusedForGood(fault)));
+                }
                 if node.leader().is_some() {
                     match node.execute_synced(SYNCED, &[]).await {
                         Ok(_) => break,
-                        Err(e) if tokio::time::Instant::now() >= deadline => return Err(e),
-                        Err(_) => (),
+                        Err(e) => last = Some(e),
                     }
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    return Err(std::io::Error::other("no Murmur leader"));
+                    return Err(last.unwrap_or_else(|| std::io::Error::other("no Murmur leader")));
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
+            // The schema committed: its own while to be applied here, not what the leader search left of the first.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             let mut db = node.connection()?;
             startup_write(&mut db, |tx| tx.execute_batch(LOCAL)).map_err(std::io::Error::other)?;
             while !db
@@ -692,7 +704,10 @@ pub(crate) fn initialize(store: &crate::murmur::Store) -> rusqlite::Result<()> {
             }
             Ok(())
         })
-        .map_err(crate::murmur::sql_err)
+        .map_err(|e| match e.get_ref().is_some_and(|inner| inner.is::<crate::murmur::RefusedForGood>()) {
+            true => rusqlite::Error::ToSqlConversionFailure(e.into_inner().expect("checked above")),
+            false => crate::murmur::sql_err(e),
+        })
 }
 
 impl Db {
@@ -910,21 +925,35 @@ impl Db {
     ) -> rusqlite::Result<Write<Option<bool>>> {
         if let Some(murm) = &self.murm {
             let target="FROM account_device WHERE user_id=(SELECT user_id FROM account_device WHERE id=?1) AND number=?2 AND id!=?1";
+            // The retired device's envelopes are owed (`cleanup`): noted in the same batch, so also if this write's
+            // outcome stays unknown and it is committed later.
+            // The number stays unused for `SLOT_KEPT_MS` (`account_slot_gone`): this removal sent again after a
+            // "later" (committed after all) finds it gone, `204`, and never retires a device registered meanwhile.
             let batch = vec![
                 statement("SELECT number FROM account_device WHERE id=?", params![device])?,
                 statement(
+                    "SELECT 1 FROM account_slot_gone WHERE user_id=(SELECT user_id FROM account_device WHERE id=?1)
+                     AND number=?2 AND at>?3",
+                    params![device, number, now.saturating_sub(SLOT_KEPT_MS)],
+                )?,
+                statement(
                     &format!("INSERT INTO account_device_gone SELECT id,?3 {target}"),
+                    params![device, number, now],
+                )?,
+                cleanup::note("device", target, params![device, number, now])?,
+                statement(
+                    &format!("INSERT OR REPLACE INTO account_slot_gone SELECT user_id,number,?3 {target}"),
                     params![device, number, now],
                 )?,
                 statement(&format!("DELETE {target} RETURNING id"), params![device, number])?,
             ];
             let r = murm.batch(batch).await?;
+            self.settle(&cleanup::noted(&r[3].rows)?).await;
             let Some(own) = r[0].rows.first() else { return Ok(Write::Refused(Conflict::DeviceGone)) };
             if field::<u8>(own, 0)? == number {
                 return Ok(Write::Done(Some(false)));
             }
-            if let Some(row) = r[2].rows.first() {
-                murm.clear_device_rows(&[field(row, 0)?]).await?;
+            if !r[5].rows.is_empty() || !r[1].rows.is_empty() {
                 return Ok(Write::Done(Some(true)));
             }
             return Ok(Write::Done(None));
@@ -1002,9 +1031,11 @@ impl Db {
         now: u64,
     ) -> rusqlite::Result<Write<(UserId, Option<String>, u8)>> {
         if let Some(murm) = &self.murm {
-            return murm
+            let (registered, retired) = murm
                 .register(skeleton, spelling, fresh, account_key, device, prekeys, most, self.add_devices, replace, now)
-                .await;
+                .await?;
+            self.settle(&retired).await;
+            return Ok(registered);
         }
         self.write(|tx| {
             let taken = tx
@@ -1184,6 +1215,17 @@ impl Db {
         Ok(if sender.is_some() { Admission::Request } else { Admission::Closed })
     }
 
+    /// A read barrier (`Store::fresh`): what this hub reads next is no older than what the mesh had committed when
+    /// it was called; "later" (`NotConnected`/`TimedOut`) when no majority answers. Before any answer that a copy
+    /// behind the others would get wrong for good: "not on Yo", a delivery to a roster that changed, a backup.
+    /// Without Murmur this copy is the directory.
+    pub async fn fresh(&self) -> rusqlite::Result<()> {
+        match &self.murm {
+            Some(murm) => murm.fresh().await,
+            None => Ok(()),
+        }
+    }
+
     /// Whether a username (by its skeleton) belongs to anyone or is reserved: what registration would find taken.
     pub fn username_taken(&self, skeleton: &[u8]) -> rusqlite::Result<bool> {
         self.conn()
@@ -1197,9 +1239,14 @@ impl Db {
     /// A user by a handle as stored: id, account key, devices and, if `take`, a bundle per device (spec 3.1).
     pub async fn lookup(&self, kind: u8, value: &[u8], take: bool, except: &[Key]) -> rusqlite::Result<Option<Found>> {
         if let Some(murm) = &self.murm {
-            // Account metadata is local. Bundle requests read the roster with their claims at the leader.
+            // Account metadata is read here, after a read barrier: a copy behind the others (a follower lagging,
+            // a leader cut off, a hub back from a split) would answer "not on Yo" for a new account, or the old
+            // owner of a name taken again. Bundle requests read the roster with their claims at the leader.
+            murm.fresh().await?;
             let found = {
-                let conn = self.conn();
+                // One snapshot: the account, its devices and its name as of one moment, not across a replacement.
+                let mut conn = self.conn();
+                let conn = conn.transaction()?;
                 let id = |row: &rusqlite::Row<'_>| array(row.get(0)?);
                 let user: Option<UserId> = match kind {
                     KIND_USER => row(&conn, "SELECT id FROM account WHERE id = ?1", [value], id)?,
@@ -1225,15 +1272,7 @@ impl Db {
                     None => None,
                 }
             };
-            // Not in this copy of the directory: on a follower that may only be its lag behind a registration a
-            // moment ago (a name taken again, a new account). The leader's answer decides: there, "later" (503)
-            // instead of a false "not on Yo".
-            let Some((user, account_key, roster_devices, username, bot)) = found else {
-                if murm.handle.leader() != Some(murm.handle.id()) && murm.known_at_leader(kind, value).await? {
-                    return Err(crate::murmur::sql_err(std::io::Error::from(std::io::ErrorKind::NotConnected)));
-                }
-                return Ok(None);
-            };
+            let Some((user, account_key, roster_devices, username, bot)) = found else { return Ok(None) };
             let (roster_devices, bundles) = if take {
                 let Some(found) = murm.lookup_bundles(&user, except).await? else {
                     return Ok(None);
@@ -1333,24 +1372,20 @@ impl Db {
         id: &[u8; 16],
         now: u64,
     ) -> rusqlite::Result<Option<Vec<(BlobId, u64)>>> {
+        // What the account and its devices hold is owed (`cleanup`): noted in the same batch, so also if this
+        // write's outcome stays unknown and it is committed later.
+        let devices = format!("FROM account_device WHERE user_id={target}");
+        let account = format!("FROM account WHERE id={target}");
         let batch = vec![
-            statement(&format!("INSERT INTO account_device_gone SELECT id,?2 FROM account_device WHERE user_id={target} RETURNING id"),params![id,now])?,
-            statement(&format!("DELETE FROM account WHERE id={target} RETURNING id"),params![id])?,
+            cleanup::note("device", &devices, params![id, now])?,
+            cleanup::note("account", &account, params![id, now])?,
+            statement(&format!("INSERT INTO account_device_gone SELECT id,?2 {devices} RETURNING id"),params![id,now])?,
+            statement(&format!("DELETE {account} RETURNING id"),params![id])?,
         ];
         let r = m.batch(batch).await?;
-        let Some(row) = r[1].rows.first() else { return Ok(None) };
-        let user: UserId = field(row, 0)?;
-        let retired = r[0].rows.iter().map(|r| field(r, 0)).collect::<rusqlite::Result<Vec<_>>>()?;
-        m.clear_user_blobs(&user).await?;
-        let blobs = Vec::new();
-        m.clear_device_rows(&retired).await?;
-        m.clear_reports(&user).await?;
-        self.local_write(|tx| {
-            tx.execute("DELETE FROM stat_request WHERE user_id=?", [user])?;
-            tx.execute("DELETE FROM stray.blob_day WHERE user_id=?", [crate::blobs::hex(&user)])?;
-            Ok(())
-        })?;
-        Ok(Some(blobs))
+        // Done now if every holder answers, else by `settle_cleanups`: the account is gone either way.
+        self.settle(&[cleanup::noted(&r[0].rows)?, cleanup::noted(&r[1].rows)?].concat()).await;
+        Ok(r[3].rows.first().map(|_| Vec::new()))
     }
 
     // ---- groups (spec 3.4) ----
@@ -2147,7 +2182,15 @@ impl Db {
                 let mut counts = std::collections::HashMap::<DeviceId, u32>::new();
                 for (index, item) in items.iter().enumerate() {
                     let mut prepare = || -> rusqlite::Result<Delivered> {
-                        let mut devices = match delivery_targets(&conn, item)? {
+                        // The roster, its hash and its devices from one snapshot: not across a replacement that
+                        // gives the old device's number to the new one.
+                        let targets = {
+                            let snapshot = conn.unchecked_transaction()?;
+                            let targets = delivery_targets(&snapshot, item)?;
+                            snapshot.commit()?;
+                            targets
+                        };
+                        let mut devices = match targets {
                             Targets::Skip(outcome) => return Ok(outcome),
                             Targets::Devices(devices) => devices,
                         };
@@ -2199,11 +2242,38 @@ impl Db {
                 }
             }
             let writes = to_put.into_iter().map(|(index, device, id, from, to, envelope)| async move {
-                (index, murm.store_envelope(id, &device, &from, &to, now, envelope).await)
+                (index, id, murm.store_envelope(id, &device, &from, &to, now, envelope).await)
             });
-            for (index, result) in futures_util::future::join_all(writes).await {
-                if let Err(error) = result {
-                    outcomes[index] = Delivered::Failed(error);
+            let mut stored = Vec::new();
+            let mut failed = false;
+            for (index, id, result) in futures_util::future::join_all(writes).await {
+                match result {
+                    Ok(()) => stored.push((index, id)),
+                    Err(error) => {
+                        failed = true;
+                        outcomes[index] = Delivered::Failed(error);
+                    }
+                }
+            }
+            if failed {
+                // A delivery answered "later" is sent again, perhaps through another hub: the copies it already
+                // stored for some of its devices go, or those devices get it twice (best effort: one left is a
+                // duplicate, not a loss).
+                for (index, id) in &stored {
+                    if matches!(outcomes[*index], Delivered::Failed(_)) {
+                        if let Err(error) = murm.delete_found("message", &id.to_string()).await {
+                            eprintln!("yo-hub: taking back a partly stored delivery: {error}");
+                        }
+                    }
+                }
+                // A later delivery of this batch counted the failed ones as waiting: its "full" may be wrong.
+                for outcome in &mut outcomes {
+                    if matches!(outcome, Delivered::Full) {
+                        *outcome = Delivered::Failed(crate::murmur::sql_err(std::io::Error::new(
+                            std::io::ErrorKind::NotConnected,
+                            "an earlier delivery of the batch was not stored",
+                        )));
+                    }
                 }
             }
             return Ok(outcomes);
@@ -2296,7 +2366,9 @@ impl Db {
     pub fn prune(&self, now: u64, ttl_ms: u64) -> rusqlite::Result<usize> {
         let before = now.saturating_sub(ttl_ms) as i64;
         if let Some(murm) = &self.murm {
-            let messages = murm.wait(murm.prune_local_messages(before.max(0) as u64))?;
+            // Expired envelopes go through the mesh; a holder out of reach fails that part ("later", the next prune
+            // goes on), never the local part below.
+            let messages = murm.wait(murm.prune_local_messages(before.max(0) as u64));
             let kept = now.saturating_sub(DIAGNOSTICS_KEPT_DAYS * DAY_MS);
             self.local_write(|tx| {
                 tx.execute("DELETE FROM local.device_activity WHERE id IN (SELECT id FROM account_device_gone)", [])?;
@@ -2309,7 +2381,7 @@ impl Db {
                 )?;
                 Ok(())
             })?;
-            return Ok(messages);
+            return messages;
         }
         let conn = self.conn();
         let messages = conn.execute("DELETE FROM message WHERE received_at<?", [before])?;

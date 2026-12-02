@@ -401,23 +401,27 @@ async fn main() {
         return or_exit(tool(&args));
     }
     if let Some((command, args)) =
-        args.split_first().filter(|(cmd, _)| matches!(cmd.as_str(), "invite" | "leave" | "status"))
+        args.split_first().filter(|(cmd, _)| matches!(cmd.as_str(), "invite" | "leave" | "remove" | "status"))
     {
-        let args = match (command.as_str(), args) {
-            ("status", [flag, rest @ ..]) if flag == "--json" => Some(rest),
-            ("status", _) => None,
-            _ => Some(args),
+        const USAGE: &str = "usage: yo-hub {invite|leave|remove NODE|status --json} [--config DIR]";
+        // The command as the running hub takes it, and what is left for `--config`.
+        let (sent, args): (Vec<&str>, Option<&[String]>) = match (command.as_str(), args) {
+            ("status", [flag, rest @ ..]) if flag == "--json" => (vec!["status"], Some(rest)),
+            ("status", _) => (vec![], None),
+            ("remove", [node, rest @ ..]) if !node.starts_with("--") => (vec!["remove", node.as_str()], Some(rest)),
+            ("remove", _) => (vec![], None),
+            (command, args) => (vec![command], Some(args)),
         };
         let config_arg = match args {
             Some([]) => None,
             Some([flag, path]) if flag == "--config" => Some(path.as_str()),
-            _ => return or_exit(Err("usage: yo-hub {invite|leave|status --json} [--config DIR]".into())),
+            _ => return or_exit(Err(USAGE.into())),
         };
         let path = or_exit(
             node_config_path(hub_config_path(config_arg).as_deref())
                 .ok_or_else(|| "missing Murmur config".to_owned()),
         );
-        let reply = or_exit(yo_hub::ops::request(command, &path).await.map_err(|e| e.to_string()));
+        let reply = or_exit(yo_hub::ops::request(&sent, &path).await.map_err(|e| e.to_string()));
         println!("{reply}");
         return;
     }
@@ -432,7 +436,16 @@ async fn main() {
         None => None,
     };
     let trust_cloudflare = config.trust_cloudflare;
-    let hub = or_exit(Hub::new(config, Arc::new(push::Https::default())));
+    let hub = Hub::open(config, Arc::new(push::Https::default())).unwrap_or_else(|failure| {
+        eprintln!("yo-hub: {}", failure.message);
+        // Refused for good: 78, which the units do not restart (`RestartPreventExitStatus=78`); starting again
+        // would only ask the mesh the same question every two seconds.
+        if failure.for_good {
+            eprintln!("yo-hub: not restarting: this node needs the operator (see the message above)");
+            std::process::exit(78)
+        }
+        std::process::exit(2)
+    });
     if let Some(path) = var("YO_MURMUR_INVITE_FILE") {
         let node = or_exit(hub.murmur().ok_or_else(|| "invite requires MURMUR_CONFIG".to_owned()));
         let token = or_exit(node.invite().await.map_err(|err| err.to_string()));
@@ -472,6 +485,6 @@ async fn main() {
         .await;
     if let Err(error) = result {
         eprintln!("yo-hub: {error}");
-        std::process::exit(1);
+        std::process::exit(yo_hub::exit_status(&error, 1));
     }
 }

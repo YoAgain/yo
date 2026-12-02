@@ -9,15 +9,18 @@ use std::path::{Path, PathBuf};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
-pub async fn request(command: &str, config: &Path) -> io::Result<String> {
+/// Sends `command` (its name, then its arguments: `["remove", "hub-2"]`) to the running hub and returns its answer.
+pub async fn request(command: &[&str], config: &Path) -> io::Result<String> {
     let path = load_config(config)?.node.data_dir.join("admin.sock");
     let mut stream = match UnixStream::connect(path).await {
-        Err(e) if command == "leave" && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+        Err(e)
+            if command == ["leave"] && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
+        {
             return Ok("ok".into());
         }
         result => result?,
     };
-    stream.write_all(&serde_json::to_vec(&[command])?).await?;
+    stream.write_all(&serde_json::to_vec(command)?).await?;
     stream.shutdown().await?;
     let mut reply = Vec::new();
     stream.read_to_end(&mut reply).await?;
@@ -71,15 +74,18 @@ impl Admin {
             if !matches!(read, Ok(Ok(_))) {
                 continue;
             }
-            let cmd = serde_json::from_slice::<[String; 1]>(&bytes);
-            let command = cmd.as_ref().ok().map(|[s]| s.as_str());
-            let result = match command {
-                Some("invite") => store.handle.invite().await,
-                Some("leave") => store.handle.leave().await.map(|_| "ok".into()),
-                Some("status") => self.status(store).map(|v| v.to_string()),
+            let cmd = serde_json::from_slice::<Vec<String>>(&bytes).unwrap_or_default();
+            let cmd: Vec<&str> = cmd.iter().map(String::as_str).collect();
+            // Murmur's refusals (a remove or leave that would take away the voters' majority) go back as they are:
+            // they name the voters that do not answer and what to do first.
+            let result = match cmd.as_slice() {
+                ["invite"] => store.handle.invite().await,
+                ["leave"] => store.handle.leave().await.map(|_| "ok".into()),
+                ["remove", name] => store.handle.remove(name).await.map(|_| "ok".into()),
+                ["status"] => self.status(store).map(|v| v.to_string()),
                 _ => Err(io::Error::other("invalid admin command")),
             };
-            let quit = command == Some("leave") && result.is_ok();
+            let quit = cmd == ["leave"] && result.is_ok();
             let reply = serde_json::to_vec(&result.map_err(|e| e.to_string()))?;
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), socket.write_all(&reply)).await;
             if quit {

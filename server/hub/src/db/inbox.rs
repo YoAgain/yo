@@ -104,6 +104,16 @@ impl Store {
     }
 }
 
+/// The end of a `clear_*` loop: an empty page is all cleared only if every holder answered. Murmur leaves out members
+/// out of reach or suspected (and marks the page incomplete): their rows wait for the next try (`Db::settle_cleanups`).
+pub(crate) fn cleared(complete: bool) -> rusqlite::Result<()> {
+    if complete {
+        Ok(())
+    } else {
+        Err(sql_err(std::io::Error::new(std::io::ErrorKind::NotConnected, "incomplete: a holder did not answer")))
+    }
+}
+
 #[derive(Deserialize)]
 struct Message {
     envelope: String,
@@ -201,16 +211,16 @@ impl Store {
     pub(crate) async fn clear_device_rows(&self, devices: &[DeviceId]) -> rusqlite::Result<()> {
         for device in devices {
             loop {
-                let rows = self
+                let page = self
                     .handle
                     .query_stray("message", "device=?", &[hex(device).into()], "id", 128, &[])
                     .await
-                    .map_err(crate::murmur::sql_err)?
-                    .rows;
-                if rows.is_empty() {
+                    .map_err(crate::murmur::sql_err)?;
+                if page.rows.is_empty() {
+                    cleared(page.complete)?;
                     break;
                 }
-                for row in rows {
+                for row in page.rows {
                     self.delete_found("message", &row.id).await?;
                 }
             }

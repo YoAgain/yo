@@ -89,16 +89,15 @@ impl crate::murmur::Store {
     pub(crate) async fn clear_reports(&self, user: &yoip::UserId) -> rusqlite::Result<()> {
         let params = [blobs::hex(user).into()];
         loop {
-            let reports = self
+            let page = self
                 .handle
                 .query_stray("support_report", "reported_id=?", &params, "id", 128, &[])
                 .await
-                .map_err(crate::murmur::sql_err)?
-                .rows;
-            if reports.is_empty() {
-                return Ok(());
+                .map_err(crate::murmur::sql_err)?;
+            if page.rows.is_empty() {
+                return crate::db::cleared(page.complete);
             }
-            for row in reports {
+            for row in page.rows {
                 self.delete_found("support_report", &row.id).await?;
             }
         }

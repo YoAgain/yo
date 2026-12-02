@@ -40,13 +40,25 @@ impl From<rusqlite::Error> for Refusal {
         eprintln!("yo-hub: database: {error}");
         if let rusqlite::Error::ToSqlConversionFailure(cause) = &error {
             use std::io::ErrorKind::*;
+            // The mesh's "later": no majority (`TimedOut`: the outcome is unknown, the write may still be
+            // committed), a holder or the leader out of reach, an election or a full write queue that outlasted
+            // Murmur's own retries (`WouldBlock`, `ResourceBusy`), a peer that does not know this node yet
+            // (`PermissionDenied` on a running node's call, oy14/murmur-api-final.md).
             match cause.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
-                Some(NotConnected | TimedOut | ConnectionReset | BrokenPipe) => {
-                    return refuse(StatusCode::SERVICE_UNAVAILABLE)
-                }
+                Some(
+                    NotConnected | TimedOut | ConnectionReset | ConnectionRefused | ConnectionAborted | BrokenPipe
+                    | UnexpectedEof | WouldBlock | ResourceBusy | PermissionDenied,
+                ) => return refuse(StatusCode::SERVICE_UNAVAILABLE),
                 Some(NotFound) => return refuse(StatusCode::NOT_FOUND),
                 _ => {}
             }
+        }
+        // Murmur writing the same file meanwhile (a catch-up, a snapshot) past the busy timeout: later too.
+        if matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        ) {
+            return refuse(StatusCode::SERVICE_UNAVAILABLE);
         }
         refuse(StatusCode::INTERNAL_SERVER_ERROR)
     }
@@ -82,7 +94,13 @@ mod tests {
             (NotConnected, 503),
             (TimedOut, 503),
             (ConnectionReset, 503),
+            (ConnectionRefused, 503),
+            (ConnectionAborted, 503),
             (BrokenPipe, 503),
+            (UnexpectedEof, 503),
+            (WouldBlock, 503),
+            (ResourceBusy, 503),
+            (PermissionDenied, 503),
             (NotFound, 404),
             (Other, 500),
         ] {
@@ -94,5 +112,7 @@ mod tests {
                 (status == 503).then_some("1")
             );
         }
+        let busy = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None);
+        assert_eq!(Refusal::from(busy).into_response().status(), 503);
     }
 }

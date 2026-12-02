@@ -7,6 +7,52 @@ use std::{future::Future, time::Duration};
 pub(crate) fn sql_err(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(e.into())
 }
+/// Whether an error of `Node::start`/`Node::join` is a refusal for good: starting again with the same data dir, key
+/// and token cannot succeed, the operator has to act (a data dir restored from an older copy, a node removed from the
+/// mesh, a key whose disk is gone). Murmur says so with `ErrorKind::PermissionDenied` (oy14/murmur-api-final.md, 1;
+/// an OS refusal on the data dir has that kind too, and a restart does not fix it either); Murmur f7421e5 does not
+/// yet, so its texts tell. Only for start and join: a running node's calls can be `PermissionDenied` in passing.
+pub(crate) fn refused_for_good(error: &std::io::Error) -> bool {
+    const TEXTS: [&str; 5] = [
+        "an older copy of this node",
+        "removed from the mesh",
+        "this key was a member",
+        "removed more than 23 hours ago",
+        "invite belongs to an unknown leader",
+    ];
+    error.kind() == std::io::ErrorKind::PermissionDenied || {
+        let text = error.to_string();
+        TEXTS.iter().any(|t| text.contains(t))
+    }
+}
+
+/// A start or join refused for good (`refused_for_good`), as `Store::start` hands it on: told apart from every other
+/// startup failure by its type, not by where it came from.
+#[derive(Debug)]
+pub struct RefusedForGood(pub std::io::Error);
+
+impl std::fmt::Display for RefusedForGood {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for RefusedForGood {}
+
+/// Whether a database error is a start or join refused for good.
+pub(crate) fn is_refused_for_good(error: &rusqlite::Error) -> bool {
+    matches!(error, rusqlite::Error::ToSqlConversionFailure(cause) if cause.is::<RefusedForGood>())
+}
+
+/// Why the node stopped on its own while it ran, `None` while it runs: its data dir is an older copy, or it was
+/// removed and has handed over its rows (kind `PermissionDenied`, set for good). `Node::fault` as Murmur builds it
+/// (oy14/murmur-api-final.md, 2, patch r14/a-15); Murmur f7421e5 has no such call yet, so the hub cannot tell. Once
+/// it lands, this is `node.fault()`.
+pub(crate) fn fault(node: &Node) -> Option<std::io::Error> {
+    let _ = node;
+    None
+}
+
 pub(crate) type Statement = (String, Vec<murmur::Value>);
 pub(crate) fn statement(sql: &str, args: &[&dyn rusqlite::ToSql]) -> rusqlite::Result<Statement> {
     use rusqlite::types::ToSqlOutput;
@@ -31,6 +77,10 @@ pub(crate) struct Store {
     raft_db: std::sync::Mutex<Connection>,
     pub(crate) node_tag: u64,
     runtime: Option<tokio::runtime::Runtime>,
+    /// Callers of `fresh` so far, numbered from 1.
+    arrivals: std::sync::atomic::AtomicU64,
+    /// The arrivals the last read barrier covered (all numbered up to it); held while one is under way.
+    barrier: tokio::sync::Mutex<u64>,
 }
 
 impl Drop for Store {
@@ -87,13 +137,19 @@ impl Store {
         let result = std::thread::scope(|s| {
             s.spawn(|| {
                 rt.block_on(async {
-                    let node = match join {
-                        Some(token) => Node::join(cfg, token).await?,
-                        None if new_mesh => Node::found(cfg).await?,
-                        None => Node::start(cfg).await?,
+                    let started = match join {
+                        Some(token) => Node::join(cfg, token).await,
+                        None if new_mesh => Node::found(cfg).await,
+                        None => Node::start(cfg).await,
                     };
+                    let node = started.map_err(|e| match refused_for_good(&e) {
+                        true => std::io::Error::other(RefusedForGood(e)),
+                        false => e,
+                    })?;
                     let progress = Connection::open_with_flags(raft_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                         .map_err(std::io::Error::other)?;
+                    // Murmur writes it meanwhile (a catch-up, a snapshot): wait for it rather than fail with BUSY.
+                    progress.busy_timeout(Duration::from_millis(500)).map_err(std::io::Error::other)?;
                     Ok::<_, std::io::Error>((node, progress))
                 })
             })
@@ -109,9 +165,15 @@ impl Store {
                 clock_limit: 0.into(),
                 raft_db: progress.into(),
                 runtime: Some(rt),
+                arrivals: 0.into(),
+                barrier: tokio::sync::Mutex::new(0),
             }),
             Err(error) => {
                 rt.shutdown_background();
+                // A refusal for good keeps its type (`is_refused_for_good`), every other failure its kind.
+                if error.get_ref().is_some_and(|inner| inner.is::<RefusedForGood>()) {
+                    return Err(rusqlite::Error::ToSqlConversionFailure(error.into_inner().expect("checked above")));
+                }
                 Err(sql_err(error))
             }
         }
@@ -143,22 +205,6 @@ impl Store {
         )
     }
 
-    /// Waits up to `budget` until this replica has applied what it knew to be committed when asked: false if not.
-    pub(crate) async fn caught_up(&self, budget: Duration) -> rusqlite::Result<bool> {
-        let (applied, committed) = self.sync_progress()?;
-        if applied >= committed {
-            return Ok(true);
-        }
-        let deadline = tokio::time::Instant::now() + budget;
-        while tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            if self.sync_progress()?.0 >= committed {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub(crate) fn replication_lagging(&self) -> rusqlite::Result<bool> {
         let (applied, committed) = self.sync_progress()?;
         Ok(applied < committed)
@@ -166,6 +212,28 @@ impl Store {
 
     pub(crate) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
         self.runtime.as_ref().unwrap().spawn(task);
+    }
+
+    /// A read barrier: once it returns, this copy has applied everything the mesh committed before it was called, so
+    /// what the hub reads here next is no older than that (a lagging follower, a leader cut off from the others, a
+    /// node back from a split). A no-op through the leader's log: committed by a majority, and on a follower waited
+    /// for until applied here (`execute_synced`). Fails, "later", when no majority answers. Murmur is to offer a
+    /// cheaper one without a log entry (`Node::read_barrier`, oy14/murmur-api.md, 3).
+    ///
+    /// Callers share barriers: one started after a caller arrived serves it too, and one is under way at a time, so
+    /// the mesh sees one such entry per round trip however many requests wait.
+    pub(crate) async fn fresh(&self) -> rusqlite::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let me = self.arrivals.fetch_add(1, SeqCst) + 1;
+        let mut covered = self.barrier.lock().await;
+        if *covered >= me {
+            return Ok(());
+        }
+        // Everyone who arrived so far arrived before this barrier starts.
+        let now = self.arrivals.load(SeqCst);
+        self.handle.execute_synced("SELECT 1", &[]).await.map_err(sql_err)?;
+        *covered = now;
+        Ok(())
     }
 
     pub(crate) async fn execute(&self, (sql, args): Statement) -> rusqlite::Result<murmur::WriteResult> {
@@ -196,5 +264,36 @@ impl Store {
     pub(crate) fn wait<F: Future>(&self, f: F) -> F::Output {
         let _entered = self.runtime.as_ref().unwrap().enter();
         futures_executor::block_on(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+
+    /// Murmur's start and join refusals as of f7421e5 are for good; what a restart can change is not.
+    #[test]
+    fn refusals_for_good_are_told_from_passing_failures() {
+        for text in [
+            "this data dir is an older copy of this node's, members know a later state of it: remove this member and \
+             join with an empty data dir and a new key",
+            "removed from the mesh; join again with a new token",
+            "removed from the mesh; join again with a new token; 3 rows in this data dir were not handed over, \
+             joining from it saves them",
+            "this key was a member and its disk is gone: remove the old member, delete node.key and join with a new key",
+            "removed more than 23 hours ago: join with an empty data dir and a new key",
+            "invite belongs to an unknown leader",
+        ] {
+            assert!(super::refused_for_good(&Error::other(text)), "{text}");
+        }
+        // The kind Murmur is to give them (oy14/murmur-api.md).
+        assert!(super::refused_for_good(&Error::new(ErrorKind::PermissionDenied, "refused")));
+        for (kind, text) in [
+            (ErrorKind::NotConnected, "cannot confirm membership with the mesh leader"),
+            (ErrorKind::TimedOut, "no majority answers the leader; the outcome is unknown"),
+            (ErrorKind::Other, "no Murmur leader"),
+        ] {
+            assert!(!super::refused_for_good(&Error::new(kind, text)), "{text}");
+        }
     }
 }

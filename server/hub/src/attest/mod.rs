@@ -61,10 +61,16 @@ impl Challenges {
         challenge.try_into().ok().and_then(|c: Challenge| self.1.get(&c).copied()).is_some_and(|e| e > now)
     }
 
-    /// Consumes an unsigned challenge.
-    pub(crate) fn take_open(&mut self, challenge: &[u8], now: u64) -> Option<Challenge> {
+    /// Consumes an unsigned challenge: it and when it would have expired (`give_back_open`).
+    pub(crate) fn take_open(&mut self, challenge: &[u8], now: u64) -> Option<(Challenge, u64)> {
         let c: Challenge = challenge.try_into().ok()?;
-        self.1.remove(&c).filter(|expiry| *expiry > now).map(|_| c)
+        self.1.remove(&c).filter(|expiry| *expiry > now).map(|expiry| (c, expiry))
+    }
+
+    /// An unsigned challenge taken by a registration that failed with nothing decided ("later"): open again until it
+    /// would have expired, for the same registration sent again (the app sends the same challenge).
+    pub(crate) fn give_back_open(&mut self, challenge: Challenge, expiry: u64) {
+        self.1.insert(challenge, expiry);
     }
 }
 
@@ -160,6 +166,18 @@ mod tests {
     use crate::{config::Config, push, request::Signed, Hub};
     use bytes::Bytes;
     use std::sync::Arc;
+
+    /// An unsigned challenge a registration took and gave back ("later") is open again until it would have expired.
+    #[test]
+    fn an_open_challenge_given_back_keeps_its_expiry() {
+        let mut challenges = Challenges::default();
+        let challenge = challenges.issue_open(0).unwrap();
+        let (taken, expiry) = challenges.take_open(&challenge, 1).unwrap();
+        assert!(challenges.take_open(&challenge, 2).is_none(), "single use");
+        challenges.give_back_open(taken, expiry);
+        assert!(challenges.open(&challenge, expiry - 1));
+        assert!(!challenges.open(&challenge, expiry));
+    }
 
     #[test]
     fn replaces_consumes_and_expires_challenges() {

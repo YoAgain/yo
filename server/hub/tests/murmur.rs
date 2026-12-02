@@ -22,6 +22,7 @@ struct MurmCluster {
     root: PathBuf,
     hubs: Vec<Child>,
     urls: Vec<String>,
+    add_devices: bool,
 }
 
 impl Drop for MurmCluster {
@@ -44,6 +45,24 @@ async fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
     .expect("timed out waiting for Murmur cluster condition");
 }
 
+/// `wait_until`, naming what it waited for when it times out.
+async fn wait_for(what: &str, timeout: Duration, mut pred: impl FnMut() -> bool) {
+    let waited = tokio::time::timeout(timeout, async {
+        while !pred() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(waited.is_ok(), "timed out after {timeout:?} waiting until {what}");
+}
+
+/// How a hub process starts its node.
+enum Launch {
+    New,
+    Join(String),
+    Again,
+}
+
 impl MurmCluster {
     async fn start(add_devices: bool) -> Self {
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -54,62 +73,155 @@ impl MurmCluster {
         let bin = env!("CARGO_BIN_EXE_yo-hub");
         let keys = root.join("keys");
         assert!(Command::new(bin).env_clear().arg("test-keys").arg(&keys).status().unwrap().success());
-        let mut cluster = Self { root: root.clone(), hubs: vec![], urls: vec![] };
+        let mut cluster = Self { root: root.clone(), hubs: vec![], urls: vec![], add_devices };
         for (i, region) in REGIONS.iter().enumerate() {
             let mut config: toml::Table = toml::from_str(include_str!("../murmur.toml")).unwrap();
             let node = config["node"].as_table_mut().unwrap();
             node.insert("id".into(), format!("hub-{i}").into());
             node.insert("zone".into(), (*region).into());
-            node.insert("listen".into(), "127.0.0.1:0".into());
+            // A fixed port: a hub started again must come back at the address the mesh admitted.
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            node.insert("listen".into(), format!("127.0.0.1:{port}").into());
             node.insert("data_dir".into(), format!("../hub-{i}").into());
             let config_dir = root.join(format!("config-{i}"));
             fs::create_dir(&config_dir).unwrap();
             let path = config_dir.join("murmur.toml");
             fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
-            let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = socket.local_addr().unwrap();
-            let url = format!("http://{addr}");
-            // Pass the reserved listener as systemd would, so another cluster cannot claim the port.
-            let fd = std::os::fd::OwnedFd::from(socket.into_std().unwrap());
-            let mut cmd = Command::new("/bin/sh");
-            cmd.args(["-c", r#"exec "$0" 3<&0 </dev/null"#, bin]).stdin(std::process::Stdio::from(fd));
-            let hub_config = config_dir.join("hub.toml");
-            fs::write(&hub_config, format!("listen = \"{addr}\"\n[mail]\nenabled = true\n")).unwrap();
-            cmd.env_clear()
-                .env("LISTEN_PID", std::process::id().to_string())
-                .env("LISTEN_FDS", "1")
-                .current_dir(&root)
-                .env("TOKIO_WORKER_THREADS", "2")
-                .env("YO_CONFIG", hub_config)
-                .env("YO_DB", ":memory:")
-                .env("YO_LIMITS", "unlimited")
-                .env("YO_ADD_DEVICES", if add_devices { "1" } else { "0" })
-                .env("YO_BLOB_DIR", root.join(format!("blobs-{i}")))
-                .env("YO_BLOB_MIN_FREE_MB", "0")
-                .env("YO_HUB_KEY_FILE", keys.join("hub.key"))
-                .env("YO_SERVER_CERT_FILE", keys.join("server.cert"))
-                .env("YO_ZK_PARAMS_FILE", keys.join("zk.params"));
-            if i == 0 {
-                cmd.env("YO_MURMUR_NEW_MESH", "1");
-            } else {
-                let token = cluster.command(i - 1, &["invite"]);
-                cmd.env("YO_MURMUR_JOIN", token.trim());
-            }
-            cluster.hubs.push(cmd.spawn().unwrap());
-            tokio::time::timeout(Duration::from_secs(25), async {
-                loop {
-                    assert!(cluster.hubs[i].try_wait().unwrap().is_none(), "hub {i} exited before listening");
-                    if reqwest::get(&url).await.is_ok_and(|response| response.status().is_success()) {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(40)).await;
-                }
-            })
-            .await
-            .unwrap();
+            let launch = match i {
+                0 => Launch::New,
+                _ => Launch::Join(cluster.command(i - 1, &["invite"]).trim().to_owned()),
+            };
+            let (hub, url) = cluster.spawn(i, launch).await;
+            cluster.hubs.push(hub);
             cluster.urls.push(url);
+            cluster.wait_serving(i).await;
         }
         cluster
+    }
+
+    /// Starts hub `i`'s process on a fresh HTTP listener; `wait_serving` waits until it answers.
+    async fn spawn(&self, i: usize, launch: Launch) -> (Child, String) {
+        let bin = env!("CARGO_BIN_EXE_yo-hub");
+        let (root, keys) = (&self.root, self.root.join("keys"));
+        let config_dir = root.join(format!("config-{i}"));
+        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let url = format!("http://{addr}");
+        // Pass the reserved listener as systemd would, so another cluster cannot claim the port.
+        let fd = std::os::fd::OwnedFd::from(socket.into_std().unwrap());
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", r#"exec "$0" 3<&0 </dev/null"#, bin]).stdin(std::process::Stdio::from(fd));
+        let hub_config = config_dir.join("hub.toml");
+        fs::write(&hub_config, format!("listen = \"{addr}\"\n[mail]\nenabled = true\n")).unwrap();
+        cmd.env_clear()
+            .env("LISTEN_PID", std::process::id().to_string())
+            .env("LISTEN_FDS", "1")
+            .current_dir(root)
+            .env("TOKIO_WORKER_THREADS", "2")
+            .env("YO_CONFIG", hub_config)
+            .env("YO_DB", ":memory:")
+            .env("YO_LIMITS", "unlimited")
+            .env("YO_ADD_DEVICES", if self.add_devices { "1" } else { "0" })
+            .env("YO_BLOB_DIR", root.join(format!("blobs-{i}")))
+            .env("YO_BLOB_MIN_FREE_MB", "0")
+            .env("YO_HUB_KEY_FILE", keys.join("hub.key"))
+            .env("YO_SERVER_CERT_FILE", keys.join("server.cert"))
+            .env("YO_ZK_PARAMS_FILE", keys.join("zk.params"));
+        match launch {
+            Launch::New => {
+                cmd.env("YO_MURMUR_NEW_MESH", "1");
+            }
+            Launch::Join(token) => {
+                cmd.env("YO_MURMUR_JOIN", token);
+            }
+            Launch::Again => {}
+        }
+        (cmd.spawn().unwrap(), url)
+    }
+
+    async fn wait_serving(&mut self, i: usize) {
+        let url = self.urls[i].clone();
+        tokio::time::timeout(Duration::from_secs(25), async {
+            loop {
+                assert!(self.hubs[i].try_wait().unwrap().is_none(), "hub {i} exited before listening");
+                if reqwest::get(&url).await.is_ok_and(|response| response.status().is_success()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Kills hub `i` (no shutdown) and waits for it.
+    fn kill(&mut self, i: usize) {
+        let _ = self.hubs[i].kill();
+        let _ = self.hubs[i].wait();
+    }
+
+    /// Starts hub `i` again on its data dir; it serves before this returns.
+    async fn restart(&mut self, i: usize) {
+        let (hub, url) = self.spawn(i, Launch::Again).await;
+        self.hubs[i] = hub;
+        self.urls[i] = url;
+        self.wait_serving(i).await;
+    }
+
+    /// Freezes (SIGSTOP) or thaws (SIGCONT) hub `i`: cut off without losing anything.
+    fn signal(&self, i: usize, signal: &str) {
+        let pid = self.hubs[i].id().to_string();
+        assert!(Command::new("kill").args([signal, &pid]).status().unwrap().success());
+    }
+
+    /// Waits until all three are voters (a joined hub starts as a learner): only then do two make a majority.
+    async fn three_voters(&self) {
+        wait_for("three voters", Duration::from_secs(30), || {
+            (0..3).filter(|&i| self.status(i)["role"] == "follower").count() == 2
+        })
+        .await;
+    }
+
+    /// The leader's index, from the hubs' own status.
+    async fn leader(&self) -> usize {
+        let mut leader = None;
+        wait_until(Duration::from_secs(20), || {
+            leader = (0..3).find(|&i| self.status(i)["role"] == "leader");
+            leader.is_some()
+        })
+        .await;
+        leader.unwrap()
+    }
+
+    /// The operator command's exit status, stdout and stderr, whatever they are.
+    fn try_command(&self, i: usize, args: &[&str]) -> (Option<i32>, String, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_yo-hub"))
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "1")
+            .args(args)
+            .arg("--config")
+            .arg(self.root.join(format!("config-{i}")))
+            .output()
+            .unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        (output.status.code(), text(output.stdout), text(output.stderr))
+    }
+
+    /// Rows of a stray table that are still there on any hub (`device`/`user_id` as hex).
+    fn stray_rows(&self, sql: &str, hex: &str) -> i64 {
+        (0..3)
+            .map(|i| {
+                rusqlite::Connection::open_with_flags(
+                    self.root.join(format!("hub-{i}/stray.db")),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .and_then(|db| {
+                    db.busy_timeout(Duration::from_secs(5))?;
+                    db.query_row(sql, [hex], |r| r.get::<_, i64>(0))
+                })
+                .unwrap_or_else(|e| panic!("hub-{i} stray.db: {e}"))
+            })
+            .sum()
     }
 
     fn command(&self, i: usize, args: &[&str]) -> String {
@@ -261,6 +373,17 @@ struct Phone {
 impl Phone {
     async fn register_with_prekeys(url: &str, name: &str, device_id: [u8; 16], one_time_count: u32) -> Self {
         let account = KeyPair::generate(&mut rand::rng());
+        Self::register_account(url, &account, name, device_id, one_time_count).await
+    }
+
+    /// Registers a device of `account` (the same key again: its user, the device replacing the others).
+    async fn register_account(
+        url: &str,
+        account: &KeyPair,
+        name: &str,
+        device_id: [u8; 16],
+        one_time_count: u32,
+    ) -> Self {
         let auth = KeyPair::generate(&mut rand::rng());
         let device_key = public(&KeyPair::generate(&mut rand::rng()));
         let prekeys = api::Prekeys {
@@ -271,7 +394,7 @@ impl Phone {
                 .collect(),
             kyber: (100..100 + one_time_count).map(signed_prekey).collect(),
         };
-        let encoded = build_register_body(&account, &auth, device_id, device_key, name, prekeys);
+        let encoded = build_register_body(account, &auth, device_id, device_key, name, prekeys);
         let bytes = reqwest::Client::new()
             .post(format!("{url}{}", api::REGISTER))
             .body(encoded)
@@ -287,7 +410,7 @@ impl Phone {
         Self {
             user,
             device: device_id,
-            hash: devices::hash(&public(&account), &[device_key]),
+            hash: devices::hash(&public(account), &[device_key]),
             auth,
             last_time: AtomicU64::new(0),
         }
@@ -865,4 +988,374 @@ async fn lookup_under_concurrent_device_replacement_never_omits_bundle() {
     }
     done.store(true, Ordering::Relaxed);
     reader.await.unwrap();
+}
+
+// ---- Murmur f7421e5: unknown outcomes, refusals, removal (oy14) ----
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    let _ = fs::remove_dir_all(to);
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else if entry.file_type().unwrap().is_file() {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn prekeys() -> api::Prekeys {
+    api::Prekeys {
+        signed: Some(signed_prekey(1)),
+        last_resort: Some(signed_prekey(2)),
+        one_time: Vec::new(),
+        kyber: Vec::new(),
+    }
+}
+
+/// A sealed envelope for every device of `user` as `hash` names them: the status only.
+async fn deliver_status(url: &str, user: &yoip::UserId, hash: &[u8; 32]) -> u16 {
+    reqwest::Client::new()
+        .post(format!("{url}{}/{}", api::INBOX, yoip::b64(user)))
+        .header(api::HEADER_DEVICES, yoip::b64(hash))
+        .body(vec![yoip::protocol::envelope::SEALED; 1024])
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// Sends `request` until its answer is not "later" (a 503 of a hub that waits for its majority): what the app does.
+async fn definite(mut request: impl AsyncFnMut() -> u16) -> u16 {
+    for _ in 0..60 {
+        match request().await {
+            503 => tokio::time::sleep(Duration::from_millis(500)).await,
+            status => return status,
+        }
+    }
+    request().await
+}
+
+const WAITING: &str = "SELECT count(*) FROM message WHERE device=?1";
+
+/// A synced write on a leader that no majority answers fails in time, "later", with its outcome unknown: Murmur may
+/// commit it once the others are back. Here: a new phone with the account key (the old device retired). Its replay
+/// answers as the first time would have, and the old device's envelopes still go: before, only a first answer
+/// cleared them, and a replay found the device already retired and left them for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replacement_on_a_cut_off_leader_is_503_in_time_and_still_clears_the_old_device() {
+    let cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let url = cluster.urls[leader].clone();
+    let account = KeyPair::generate(&mut rand::rng());
+    let old = Phone::register_account(&url, &account, "dora", [70; 16], 1).await;
+    Phone::deliver_to(&url, &old, 0x70).await;
+    let device = hex(&old.device);
+    wait_for("the envelope is stored", Duration::from_secs(10), || cluster.stray_rows(WAITING, &device) >= 1).await;
+
+    let followers: Vec<usize> = (0..3).filter(|&i| i != leader).collect();
+    for &i in &followers {
+        cluster.signal(i, "-STOP");
+    }
+    let auth = KeyPair::generate(&mut rand::rng());
+    let body = build_register_body(&account, &auth, [71; 16], public(&KeyPair::generate(&mut rand::rng())), "dora", prekeys());
+    let register = format!("{url}{}", api::REGISTER);
+    let client = reqwest::Client::new();
+    let started = std::time::Instant::now();
+    let status = client.post(&register).body(body.clone()).send().await.unwrap().status();
+    let took = started.elapsed();
+    for &i in &followers {
+        cluster.signal(i, "-CONT");
+    }
+    assert_eq!(status, 503, "a write without a majority is \"later\"");
+    assert!(took < Duration::from_secs(10), "and that in time, not for as long as the split lasts: {took:?}");
+
+    // The app sends the same registration again.
+    let replayed = definite(async || client.post(&register).body(body.clone()).send().await.unwrap().status().as_u16());
+    assert_eq!(replayed.await, 200);
+    let inbox = old.signed(&url, reqwest::Method::GET, &api::inbox_path(0), vec![]).await;
+    assert_eq!(inbox.status(), 410, "the old device is retired");
+    wait_for("the old device's envelopes are gone", Duration::from_secs(30), || {
+        cluster.stray_rows(WAITING, &device) == 0
+    })
+    .await;
+}
+
+/// An account deleted on a leader that no majority answers: "later", committed once the others are back, and its
+/// replay answers 410 (the device is gone with it). Its envelopes and photos still go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_account_deleted_on_a_cut_off_leader_still_loses_its_rows() {
+    let cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let url = cluster.urls[leader].clone();
+    let phone = Phone::register_with_prekeys(&url, "erin", [72; 16], 1).await;
+    Phone::deliver_to(&url, &phone, 0x72).await;
+    phone.upload_blob(&url, [73; 16], 1, &[0x73; 4096]).await;
+    let (device, user) = (hex(&phone.device), hex(&phone.user));
+    let photos = "SELECT count(*) FROM message_blob WHERE user_id=?1";
+    wait_for("the envelope and the photo are stored", Duration::from_secs(10), || {
+        cluster.stray_rows(WAITING, &device) >= 1 && cluster.stray_rows(photos, &user) >= 1
+    })
+    .await;
+
+    let followers: Vec<usize> = (0..3).filter(|&i| i != leader).collect();
+    for &i in &followers {
+        cluster.signal(i, "-STOP");
+    }
+    let status = phone.signed(&url, reqwest::Method::DELETE, api::ACCOUNT, vec![]).await.status();
+    for &i in &followers {
+        cluster.signal(i, "-CONT");
+    }
+    assert_eq!(status, 503);
+    let replayed = definite(async || phone.signed(&url, reqwest::Method::DELETE, api::ACCOUNT, vec![]).await.status().as_u16());
+    let replayed = replayed.await;
+    assert!(matches!(replayed, 204 | 410), "{replayed}");
+    wait_for("the account's envelopes and photos are gone", Duration::from_secs(30), || {
+        cluster.stray_rows(WAITING, &device) == 0 && cluster.stray_rows(photos, &user) == 0
+    })
+    .await;
+}
+
+/// A leader cut off from the others cannot know what was registered or replaced meanwhile: a delivery, a lookup and a
+/// device it has not seen are "later", never "not on Yo" (404) or "unknown device" (401). Back together, a made-up
+/// account is 404 again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cut_off_leader_answers_later_not_unknown() {
+    let cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let url = cluster.urls[leader].clone();
+    let phone = Phone::register_with_prekeys(&url, "fynn", [74; 16], 1).await;
+    let made_up = [0xEE; 16];
+    let followers: Vec<usize> = (0..3).filter(|&i| i != leader).collect();
+    for &i in &followers {
+        cluster.signal(i, "-STOP");
+    }
+    let delivery = deliver_status(&url, &made_up, &phone.hash).await;
+    let lookup = yoip::encode(&api::Lookup { handle: Handle::username("nobody"), flags: 0, except: Vec::new() });
+    let lookup = phone.signed(&url, reqwest::Method::POST, api::LOOKUP, lookup).await.status().as_u16();
+    let stranger = Phone {
+        user: made_up,
+        device: [0xEF; 16],
+        hash: [0; 32],
+        auth: KeyPair::generate(&mut rand::rng()),
+        last_time: AtomicU64::new(0),
+    };
+    let unknown_device = stranger.signed(&url, reqwest::Method::GET, &api::inbox_path(0), vec![]).await.status().as_u16();
+    for &i in &followers {
+        cluster.signal(i, "-CONT");
+    }
+    assert_eq!((delivery, lookup, unknown_device), (503, 503, 503), "a cut-off leader cannot tell");
+    assert_eq!(definite(async || deliver_status(&url, &made_up, &phone.hash).await).await, 404);
+}
+
+/// A hub that was cut off while a device was replaced, and comes back, has the old roster until it catches up. A
+/// delivery addressed to the old roster must not be stored for the retired device there (`202`, then never read:
+/// the Yo is lost): it is `409` with the new roster, or "later". Here the old leader, frozen while the others
+/// replaced the device, answers the moment it is thawed, before any member has told it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_back_from_a_split_never_stores_for_a_replaced_device() {
+    let cluster = MurmCluster::start(false).await;
+    cluster.three_voters().await;
+    let old = cluster.leader().await;
+    let account = KeyPair::generate(&mut rand::rng());
+    let first = Phone::register_account(&cluster.urls[old], &account, "hedy", [76; 16], 1).await;
+    wait_for("the account on every hub", Duration::from_secs(10), || {
+        (0..3).all(|i| {
+            let db = cluster.db(i, "app");
+            db.query_row("SELECT count(*) FROM account WHERE id=?1", [&first.user], |r| r.get::<_, i64>(0)).unwrap() == 1
+        })
+    })
+    .await;
+    cluster.signal(old, "-STOP");
+    let others: Vec<usize> = (0..3).filter(|&i| i != old).collect();
+    let mut new_leader = None;
+    wait_for("a new leader", Duration::from_secs(20), || {
+        new_leader = others.iter().copied().find(|&i| cluster.status(i)["role"] == "leader");
+        new_leader.is_some()
+    })
+    .await;
+    let new_leader = new_leader.unwrap();
+    // A new phone with the account key: the first device is retired.
+    let auth = KeyPair::generate(&mut rand::rng());
+    let body = build_register_body(&account, &auth, [77; 16], public(&KeyPair::generate(&mut rand::rng())), "hedy", prekeys());
+    let register = format!("{}{}", cluster.urls[new_leader], api::REGISTER);
+    let client = reqwest::Client::new();
+    let registered = definite(async || client.post(&register).body(body.clone()).send().await.unwrap().status().as_u16());
+    assert_eq!(registered.await, 200);
+    // The new leader goes quiet too, and the old one comes back: it has not heard of the new phone.
+    cluster.signal(new_leader, "-STOP");
+    cluster.signal(old, "-CONT");
+    let url = cluster.urls[old].clone();
+    let at_once = deliver_status(&url, &first.user, &first.hash).await;
+    let settled = definite(async || deliver_status(&url, &first.user, &first.hash).await).await;
+    cluster.signal(new_leader, "-CONT");
+    assert_ne!(at_once, 202, "stored for the retired device");
+    assert!(matches!(at_once, 409 | 503), "{at_once}");
+    assert_eq!(settled, 409, "the new roster");
+}
+
+/// A registration sent again after its first try was taken (its answer lost, or "later" and committed after all)
+/// answers as the first time did, also when that device took the account's last place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_registration_sent_again_into_the_last_place_answers_as_the_first_time() {
+    let cluster = MurmCluster::start(true).await;
+    let url = cluster.urls[0].clone();
+    let account = KeyPair::generate(&mut rand::rng());
+    for n in 1..yoip::net::limits::MAX_DEVICES as u8 {
+        Phone::register_account(&url, &account, "ivo", [n; 16], 0).await;
+    }
+    let auth = KeyPair::generate(&mut rand::rng());
+    let last = build_register_body(&account, &auth, [99; 16], public(&KeyPair::generate(&mut rand::rng())), "ivo", prekeys());
+    let client = reqwest::Client::new();
+    let mut answers = Vec::new();
+    for _ in 0..2 {
+        let resp = client.post(format!("{url}{}", api::REGISTER)).body(last.clone()).send().await.unwrap();
+        answers.push(resp.status().as_u16());
+    }
+    assert_eq!(answers, [200, 200], "the last place, then the same registration again");
+}
+
+/// `DELETE /v1/devices/{n}` sent again (after a "later" whose removal was committed after all) must not retire a
+/// device registered meanwhile: a number its account removed is not given to a new device for a while, and the
+/// removal sent again answers `204`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_removal_sent_again_never_retires_a_newer_device() {
+    let cluster = MurmCluster::start(true).await;
+    let url = cluster.urls[0].clone();
+    let account = KeyPair::generate(&mut rand::rng());
+    let first = Phone::register_account(&url, &account, "jola", [80; 16], 0).await;
+    Phone::register_account(&url, &account, "jola", [81; 16], 0).await;
+    let path = "/v1/devices/2";
+    assert_eq!(first.signed(&url, reqwest::Method::DELETE, path, vec![]).await.status(), 204);
+    let newer = Phone::register_account(&url, &account, "jola", [82; 16], 0).await;
+    assert_eq!(first.signed(&url, reqwest::Method::DELETE, path, vec![]).await.status(), 204, "sent again");
+    let inbox = newer.signed(&url, reqwest::Method::GET, &api::inbox_path(0), vec![]).await.status();
+    assert_eq!(inbox, 200, "the newer device is still there");
+}
+
+/// `yo-hub remove NODE` is the operator's answer to Murmur's refusals ("remove this member and join with an empty
+/// data dir and a new key"). A remove or leave that would take away the voters' majority is refused with Murmur's
+/// own words. A removed hub started again is refused for good: it exits 78, which its unit does not restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn operator_remove_keeps_the_majority_and_a_removed_hub_exits_78() {
+    let mut cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let (gone, staying) = ((leader + 1) % 3, (leader + 2) % 3);
+    // Both others voters (a learner's removal needs no majority check), every member reachable.
+    wait_for("three voters, all reachable", Duration::from_secs(30), || {
+        (0..3).filter(|&i| cluster.status(i)["role"] == "follower").count() == 2
+            && cluster.status(leader)["members"].as_array().unwrap().iter().all(|m| m["reachable"] == true)
+    })
+    .await;
+    cluster.kill(gone);
+    let (gone_name, staying_name) = (format!("hub-{gone}"), format!("hub-{staying}"));
+
+    let (code, _, stderr) = cluster.try_command(leader, &["remove", &staying_name]);
+    assert!(code != Some(0) && stderr.contains("refused"), "remove {staying_name}: {code:?} {stderr}");
+    let (code, _, stderr) = cluster.try_command(staying, &["leave"]);
+    assert!(code != Some(0) && stderr.contains("refused"), "leave {staying_name}: {code:?} {stderr}");
+
+    let mut removed = cluster.try_command(leader, &["remove", &gone_name]);
+    for _ in 0..40 {
+        if removed.0 == Some(0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        removed = cluster.try_command(leader, &["remove", &gone_name]);
+    }
+    assert_eq!((removed.0, removed.1.trim()), (Some(0), "ok"), "{}", removed.2);
+    let members = cluster.status(leader)["members"].clone();
+    assert!(members.as_array().unwrap().iter().all(|m| m["id"] != gone_name.as_str()), "{members}");
+
+    let (mut hub, _) = cluster.spawn(gone, Launch::Again).await;
+    let status = tokio::time::timeout(Duration::from_secs(40), async {
+        loop {
+            if let Some(status) = hub.try_wait().unwrap() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("a removed hub does not serve");
+    assert_eq!(status.code(), Some(78), "{status}");
+}
+
+/// A hub whose data dir was restored from an older copy (a backup, a VM snapshot) is refused by Murmur at start:
+/// it exits 78, and the unit leaves it stopped for the operator instead of asking the mesh again every two seconds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_restored_from_an_older_copy_exits_78() {
+    let mut cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let follower = (leader + 1) % 3;
+    let dir = cluster.root.join(format!("hub-{follower}"));
+    let copy = cluster.root.join("copy");
+    cluster.kill(follower);
+    copy_dir(&dir, &copy);
+    cluster.restart(follower).await;
+    Phone::register_with_prekeys(&cluster.urls[follower], "gina", [75; 16], 1).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    cluster.kill(follower);
+    copy_dir(&copy, &dir);
+    let (mut hub, _) = cluster.spawn(follower, Launch::Again).await;
+    let status = tokio::time::timeout(Duration::from_secs(40), async {
+        loop {
+            if let Some(status) = hub.try_wait().unwrap() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("an older copy does not serve");
+    assert_eq!(status.code(), Some(78), "{status}");
+}
+
+/// A copy of a running hub's data dir started as a second hub (a cloned VM): Murmur stops whichever run the members
+/// know a later mark of while it runs. That hub must answer "later" on every route and exit 78. The hub reacts to
+/// `Node::fault` (`a_halted_hub_answers_503_everywhere_and_serve_ends_with_its_fault` covers that part); Murmur does
+/// not offer it yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "waits for Murmur Node::fault (oy14/murmur-api.md, 2)"]
+async fn a_hub_whose_node_stops_on_its_own_answers_503_and_exits_78() {
+    let mut cluster = MurmCluster::start(false).await;
+    let leader = cluster.leader().await;
+    let original = (leader + 1) % 3;
+    let dir = cluster.root.join(format!("hub-{original}"));
+    let copy = cluster.root.join("clone");
+    cluster.signal(original, "-STOP");
+    copy_dir(&dir, &copy);
+    cluster.signal(original, "-CONT");
+    // The clone: the same node, its own copy of the data dir and config.
+    let config = cluster.root.join("config-clone");
+    copy_dir(&cluster.root.join(format!("config-{original}")), &config);
+    let murmur = config.join("murmur.toml");
+    let text = fs::read_to_string(&murmur).unwrap().replace(&format!("../hub-{original}"), "../clone");
+    fs::write(&murmur, text).unwrap();
+    fs::rename(cluster.root.join(format!("config-{original}")), cluster.root.join("config-original")).unwrap();
+    fs::rename(&config, cluster.root.join(format!("config-{original}"))).unwrap();
+    let (mut clone, _) = cluster.spawn(original, Launch::Again).await;
+    // One of the two runs stops on its own, refused for good; the other goes on.
+    let status = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(status) = cluster.hubs[original].try_wait().unwrap() {
+                cluster.hubs[original] = clone;
+                return status;
+            }
+            if let Some(status) = clone.try_wait().unwrap() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("one of the two runs stops");
+    assert_eq!(status.code(), Some(78), "{status}");
 }

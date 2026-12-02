@@ -47,6 +47,22 @@ CREATE TABLE IF NOT EXISTS account_device_gone (
     id BLOB PRIMARY KEY,
     gone_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+-- What a write owes the stray tables (db/cleanup.rs), written in the write's own batch: kind 'device' (its envelopes)
+-- or 'account' (its photos and reports), until a hub has cleared them.
+-- A device number removed by its account (DELETE /v1/devices/{n}) and when: not given to a new device for a while,
+-- so that the removal sent again after a "later" finds it gone instead of retiring the new device.
+CREATE TABLE IF NOT EXISTS account_slot_gone (
+    user_id BLOB NOT NULL,
+    number INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, number)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS account_cleanup (
+    kind TEXT NOT NULL,
+    id BLOB NOT NULL,
+    since INTEGER NOT NULL,
+    PRIMARY KEY (kind, id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS account_prekey (
     device_id BLOB NOT NULL REFERENCES account_device(id) ON DELETE CASCADE,
     kind INTEGER NOT NULL,

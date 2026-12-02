@@ -46,7 +46,8 @@ pub(crate) struct Delivery {
     pub from_bot: bool,
     /// A request (signed, 3.3): its pushes are paced by the requests' window, a contact's by the contacts'.
     pub request: Option<limiter::RequestReservation>,
-    pub stored: tokio::sync::oneshot::Sender<Result<Delivered, ()>>,
+    /// The outcome, or the status of a batch that failed as a whole (`503` for the mesh's "later").
+    pub stored: tokio::sync::oneshot::Sender<Result<Delivered, StatusCode>>,
     /// Where its pushes are sent from.
     pub runtime: tokio::runtime::Handle,
 }
@@ -117,10 +118,12 @@ pub(crate) fn writer(
                 }
             }
             Err(error) => {
-                eprintln!("yo-hub: database: {error}");
+                // As any request's database error answers (`Refusal::from`, which logs it): the mesh's "later" is
+                // `503`, not `500`.
+                let status = Refusal::from(error).0;
                 for delivery in batch {
                     drop(delivery.request);
-                    let _ = delivery.stored.send(Err(()));
+                    let _ = delivery.stored.send(Err(status));
                 }
             }
         }
@@ -331,11 +334,22 @@ pub(crate) async fn get_inbox(State(hub): Hubs, method: Method, uri: Uri, header
         // Mail that came between the first fetch and `enable` is found here.
         items = read().await?;
         if items.is_empty() {
-            // A stopping hub answers at once: the client asks again and reaches the next process.
+            // A stopping hub answers at once: the client asks again and reaches the next process. So does one that
+            // leaves the mesh or whose node stopped (`Hub::halt`): "later", its copy no longer follows the others.
             let mut closing = hub.closing.subscribe();
+            let gone = || hub.halted() || hub.db.murm.as_ref().is_some_and(|store| store.handle.leaving());
+            let leaving = async {
+                while !gone() {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            };
             tokio::select! {
                 _ = tokio::time::timeout(Duration::from_secs(wait_s), notified) => {}
                 _ = closing.wait_for(|closing| *closing) => {}
+                _ = leaving => {}
+            }
+            if gone() {
+                return Err(refuse(StatusCode::SERVICE_UNAVAILABLE));
             }
             items = read().await?;
         }
@@ -422,6 +436,12 @@ pub(crate) async fn post_envelope(
     }
     let shown = header(&headers, api::HEADER_ACCESS).and_then(b64_array).map(|key| api::access_check(&key));
     let endorsed = header(&headers, api::HEADER_GROUP_SEND).is_some_and(|token| hub.endorsed(&user, token));
+    // What follows reads this hub's copy of the directory: whether the recipient exists, its contact key, the roster
+    // its devices hash is checked against (`Db::deliver`). A copy behind the others (a follower lagging, a leader cut
+    // off, a hub back from a split) would answer "not on Yo" for a new account, or store an envelope for a device
+    // replaced meanwhile, which then never arrives. A read barrier first, else "later": the envelope stays with its
+    // sender.
+    hub.db.fresh().await?;
     let request = if endorsed || from.is_some() {
         None
     } else {
@@ -445,14 +465,6 @@ pub(crate) async fn post_envelope(
         let cost = body.len() as u64;
         let limited = |ms: u64| error::limited("recipient", Some(ms.div_ceil(60_000).clamp(1, 60) * 60_000));
         hub.limiter.take_shaped(key, cost, size, per, crate::request::HOUR).map_err(limited)?;
-    }
-    // The devices hash is checked against this hub's copy of the roster: while that copy is behind the leader, a
-    // device replaced moments ago may still be in it and the envelope would be stored for a device that is gone.
-    // It waits a moment for the copy to catch up; else "later": the sender tries again and learns of the new device.
-    if let Some(store) = &hub.db.murm {
-        if !store.caught_up(std::time::Duration::from_secs(1)).await? {
-            return Err(refuse(StatusCode::SERVICE_UNAVAILABLE));
-        }
     }
     // Taken now, before the writer stores it (requests sent together must not pass one token), given back unless stored.
     let reserved = match request {
@@ -489,7 +501,11 @@ pub(crate) async fn post_envelope(
             queued.fetch_sub(size, std::sync::atomic::Ordering::Relaxed);
             refuse(StatusCode::SERVICE_UNAVAILABLE)
         })?;
-    let outcome = outcome.await.ok().and_then(Result::ok).ok_or_else(|| refuse(StatusCode::INTERNAL_SERVER_ERROR))?;
+    let outcome = match outcome.await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(status)) => return Err(refuse(status)),
+        Err(_) => return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR)),
+    };
     match outcome {
         Delivered::Failed(error) => Err(error.into()),
         Delivered::Stored(_) => {

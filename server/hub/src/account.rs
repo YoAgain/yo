@@ -99,18 +99,45 @@ pub(crate) async fn post_register(
     // A known account key restores its user and keeps its name; only a new user's name is measured.
     // The attestation, if any, over the unsigned challenge named in `Yo-Attest-Challenge`, consumed once.
     let now = now_ms();
+    let mut taken = None;
     let checked = match &request.attest {
         Some(att) if hub.config.attest => {
-            let challenge = crate::attest::named_challenge(&headers).and_then(|c| {
+            taken = crate::attest::named_challenge(&headers).and_then(|c| {
                 hub.challenges.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_open(&c, hub.clock_ms())
             });
-            crate::attest::check(&hub, att, challenge, hub.clock_ms())?
+            crate::attest::check(&hub, att, taken.map(|(c, _)| c), hub.clock_ms())?
         }
         _ => None,
     };
+    let registered = register(&hub, peer, &headers, &request, replace, &account_key, &checked, now).await;
+    // Failed with nothing decided ("later"): the app sends the same registration, with the same challenge, again.
+    if let (Some((challenge, expiry)), Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, _))) = (taken, &registered) {
+        hub.challenges.lock().unwrap_or_else(std::sync::PoisonError::into_inner).give_back_open(challenge, expiry);
+    }
+    registered
+}
+
+/// `post_register` once the request is checked and its attestation, if any, judged.
+#[allow(clippy::too_many_arguments)]
+async fn register(
+    hub: &Hub,
+    peer: std::net::SocketAddr,
+    headers: &HeaderMap,
+    request: &api::Register,
+    replace: Option<u8>,
+    account_key: &Key,
+    checked: &Option<crate::attest::Checked>,
+    now: u64,
+) -> Res<Vec<u8>> {
+    let handle = Handle { kind: KIND_USERNAME, value: request.username.clone() };
+    let device = &request.device;
     let attested = checked.as_ref().is_some_and(|c| c.result.is_ok());
-    if hub.db.user_of_account_key(&account_key)?.is_none() {
-        hub.limit_account_creation(peer, &headers)?;
+    // Whether the account key has a user decides whether the name is measured and the address charged: a copy behind
+    // the others would take a restore (or this registration sent again after a "later") for a new account. A read
+    // barrier first, which also makes the devices of a `409 device_limit` below the current ones.
+    hub.db.fresh().await?;
+    if hub.db.user_of_account_key(account_key)?.is_none() {
+        hub.limit_account_creation(peer, headers)?;
         Hub::long_enough(request.username.as_slice(), hub.name_min(attested))?;
     }
     Hub::check_prekeys(&device.prekeys, true)?;
@@ -122,8 +149,8 @@ pub(crate) async fn post_register(
         registration_id: device.registration_id,
         push_platform: device.push.platform,
         push_token: device.push.token.as_slice().to_vec(),
-        app: named_app(&headers).map(|(app, _)| app.to_owned()),
-        version: named_app(&headers).and_then(|(_, version)| version).map(str::to_owned),
+        app: named_app(headers).map(|(app, _)| app.to_owned()),
+        version: named_app(headers).and_then(|(_, version)| version).map(str::to_owned),
     };
     let mut fresh: UserId = [0; 16];
     getrandom::fill(&mut fresh).map_err(|_| refuse(StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -131,11 +158,11 @@ pub(crate) async fn post_register(
     let skeleton = hub.stored_handle(&handle);
     let most = PREKEY_TARGET * 2;
     let registered =
-        hub.db.register(&skeleton, spelling, &fresh, &account_key, &new, &device.prekeys, most, replace, now).await?;
+        hub.db.register(&skeleton, spelling, &fresh, account_key, &new, &device.prekeys, most, replace, now).await?;
     // Past the account's devices (a hub that adds them): `409 device_limit` with the devices, for the owner to
     // choose the one that goes (`RegisterReplacing`). Only the account key's holder gets here (its proof above).
     if let db::Write::Refused(db::Conflict::DeviceLimit) = registered {
-        let user = hub.db.user_of_account_key(&account_key)?.ok_or_else(|| refuse(StatusCode::CONFLICT))?;
+        let user = hub.db.user_of_account_key(account_key)?.ok_or_else(|| refuse(StatusCode::CONFLICT))?;
         let devices = hub.db.devices_of_user(&user)?;
         let body = [api::DEVICE_LIMIT, &encode(&api::OwnDevices { devices })].concat();
         return Err(Refusal(StatusCode::CONFLICT, body));
@@ -143,7 +170,7 @@ pub(crate) async fn post_register(
     let (user_id, username, device_id) = registered.done()?;
     // Recorded as the account's attestation, as `POST /attest` would.
     if let Some(checked) = checked {
-        crate::attest::report(&hub, &checked, new.app.as_deref(), now)?;
+        crate::attest::report(hub, checked, new.app.as_deref(), now)?;
         hub.db.record_attestation(&new.device_id, checked.platform, checked.result.err(), checked.level, now).await?;
     }
     Ok(encode(&api::Registered { user_id, username: username.map(|name| name.into_bytes().into()), device_id }))
@@ -230,6 +257,8 @@ pub(crate) async fn post_lookup(
 
 /// `GET /v1/certificate` (spec 4.1): a sender certificate for the signing device, good for a day.
 pub(crate) async fn get_certificate(State(hub): Hubs, Auth(device, _): Auth) -> Res<Vec<u8>> {
+    // Good for a day: not for a device retired meanwhile that a copy behind the others still lists.
+    hub.db.fresh().await?;
     let number = hub.db.device_number(&device.device_id)?.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED))?;
     let account_key = hub.db.account_key(&device.user_id)?.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED))?;
     hub.signer.issue(&device.user_id, number, &account_key, hub.clock_ms()).map_err(|error| {
@@ -250,6 +279,8 @@ pub(crate) async fn put_push(State(hub): Hubs, Auth(device, body): Auth) -> Res<
 
 /// `GET /v1/devices` (multi-device): the account's devices, for the owner to choose one to remove.
 pub(crate) async fn get_devices(State(hub): Hubs, Auth(device, _): Auth) -> Res<Vec<u8>> {
+    // The owner removes one of them by its number: the list as it is, not as a copy behind the others has it.
+    hub.db.fresh().await?;
     let devices = hub.db.own_devices(&device.device_id)?.done()?;
     Ok(encode(&api::OwnDevices { devices }))
 }
@@ -310,6 +341,8 @@ pub(crate) async fn delete_account(State(hub): Hubs, Auth(device, _): Auth) -> R
 
 /// `GET /v1/storage`: `404` while there is none.
 pub(crate) async fn get_storage(State(hub): Hubs, Auth(device, _): Auth) -> Res<Vec<u8>> {
+    // "None yet" from a copy behind the others would start the account's storage anew.
+    hub.db.fresh().await?;
     let (version, data) = hub.db.storage(&device.user_id)?.ok_or_else(|| refuse(StatusCode::NOT_FOUND))?;
     Ok(encode(&api::Storage { version, data: data.into() }))
 }
@@ -371,6 +404,8 @@ pub(crate) async fn get_backup(
     };
     let id: [u8; api::LOCATOR_LEN] = path_id(&id).map_err(|_| not_found())?;
     let now = now_ms();
+    // Signed below as this hub's answer: never an older record, nor "none" for a new one, from a copy behind.
+    hub.db.fresh().await?;
     let found = hub.db.backup(&id)?;
     let (time, signature) = signature_of(&headers, now).ok_or_else(not_found)?;
     let auth = found.as_ref().map(|(_, auth)| auth.clone()).unwrap_or_default();
