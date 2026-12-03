@@ -49,6 +49,9 @@ type = "synced"
 [tables.grp_gone]
 type = "synced"
 
+[tables.grp_change]
+type = "synced"
+
 [tables.account_attestation]
 type = "synced"
 

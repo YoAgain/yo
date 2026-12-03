@@ -1622,3 +1622,19 @@ async fn a_join_with_node_key_but_no_data_is_refused() {
     assert_eq!(code, Some(78), "{said}");
     assert!(said.contains("node.key is there but the data it belongs to is gone"), "{said}");
 }
+
+
+/// `PUT /v1/storage` sent again after its first try was stored (its answer lost, or "later" with the outcome unknown
+/// and committed after all) finds its own write: `204`, not `409` with its own data. Another write at the old
+/// version is still `409`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_storage_write_sent_again_after_it_was_stored_is_done() {
+    let cluster = MurmCluster::start(false).await;
+    let url = cluster.urls[1].clone();
+    let phone = Phone::register_with_prekeys(&url, "mona", [87; 16], 1).await;
+    let write = |data: &[u8]| yoip::encode(&api::Storage { version: 0, data: data.to_vec().into() });
+    let put = async |body: Vec<u8>| phone.signed(&url, reqwest::Method::PUT, api::STORAGE, body).await.status().as_u16();
+    assert_eq!(put(write(b"first")).await, 204);
+    assert_eq!(put(write(b"first")).await, 204, "the same write again: done");
+    assert_eq!(put(write(b"other")).await, 409, "another write at the old version");
+}

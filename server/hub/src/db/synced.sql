@@ -97,6 +97,13 @@ CREATE TABLE IF NOT EXISTS grp_gone (
     id BLOB PRIMARY KEY,
     at INTEGER NOT NULL
 ) WITHOUT ROWID;
+-- A group's last change: its revision and the digest of the request that made it, written with it. The same request
+-- sent again (a "later" whose change was committed after all) is answered as done, not 409 (groups.rs).
+CREATE TABLE IF NOT EXISTS grp_change (
+    id BLOB PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    digest BLOB NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS account_attestation (
     user_id BLOB PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
     state TEXT NOT NULL CHECK(state IN ('attested','failed')),

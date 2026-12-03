@@ -1178,6 +1178,21 @@ impl Db {
     /// For tests: a commitment without an account.
     #[cfg(test)]
     pub fn set_commitment_for_tests(&self, user: &UserId, commitment: &[u8]) {
+        if let Some(m) = &self.murm {
+            // Synced: through the mesh, with an account for it (its key made up from the id).
+            let key = [&user[..], &user[..]].concat();
+            let batch = vec![
+                statement("INSERT OR IGNORE INTO account(id,account_key,created_at) VALUES(?1,?2,0)", params![user, key])
+                    .unwrap(),
+                statement(
+                    "INSERT OR REPLACE INTO account_profile (user_id, commitment) VALUES (?1, ?2)",
+                    params![user, commitment],
+                )
+                .unwrap(),
+            ];
+            tokio::task::block_in_place(|| m.wait(m.batch(batch))).unwrap();
+            return;
+        }
         self.write(|tx| {
             tx.execute(
                 "INSERT OR REPLACE INTO account_profile (user_id, commitment) VALUES (?1, ?2)",
@@ -1406,15 +1421,41 @@ impl Db {
         row(&self.conn(), "SELECT params, state FROM grp WHERE id = ?1", [id], |row| Ok((row.get(0)?, row.get(1)?)))
     }
 
-    /// A group's next revision, only if it is still at `revision` (compare and swap).
-    pub async fn update_group(&self, id: &[u8], revision: u32, state: &[u8], now: u64) -> rusqlite::Result<bool> {
+    /// A group's next revision, only if it is still at `revision` (compare and swap). With Murmur, `digest` (the
+    /// request's) is kept as the group's last change in the same batch (`group_change`).
+    pub async fn update_group(
+        &self,
+        id: &[u8],
+        revision: u32,
+        state: &[u8],
+        digest: &[u8; 32],
+        now: u64,
+    ) -> rusqlite::Result<bool> {
         const SQL: &str =
             "UPDATE grp SET revision = revision + 1, state = ?3, updated_at = ?4 WHERE id = ?1 AND revision = ?2";
         if let Some(m) = &self.murm {
-            let stmt = statement(SQL, params![id, revision, state, now as i64])?;
-            return Ok(m.execute(stmt).await?.changes == 1);
+            let batch = vec![
+                statement(SQL, params![id, revision, state, now as i64])?,
+                statement(
+                    "INSERT OR REPLACE INTO grp_change SELECT ?1,?2+1,?4 WHERE EXISTS
+                     (SELECT 1 FROM grp WHERE id=?1 AND revision=?2+1 AND state=?3)",
+                    params![id, revision, state, digest],
+                )?,
+            ];
+            return Ok(m.batch(batch).await?[0].changes == 1);
         }
         self.one_changed(SQL, params![id, revision, state, now as i64])
+    }
+
+    /// The revision a group's last change made and the digest of its request (Murmur only: where a "later" may
+    /// follow a change that was committed after all).
+    pub fn group_change(&self, id: &[u8]) -> rusqlite::Result<Option<(u32, [u8; 32])>> {
+        if self.murm.is_none() {
+            return Ok(None);
+        }
+        row(&self.conn(), "SELECT revision, digest FROM grp_change WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, array(r.get(1)?)?))
+        })
     }
 
     /// The group ends (its last member left), if it is still at `revision`; its id is gone for good.

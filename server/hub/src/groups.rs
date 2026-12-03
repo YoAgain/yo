@@ -172,8 +172,17 @@ impl Hub {
             return Err(bad());
         }
         let state = GroupState { revision: 1, title: request.title.clone(), members };
-        if !self.db.create_group(id, request.public_params.as_slice(), &encode(&state), now_ms()).await? {
-            return Err(refuse(StatusCode::CONFLICT));
+        let made = encode(&state);
+        if !self.db.create_group(id, request.public_params.as_slice(), &made, now_ms()).await? {
+            // Taken; or this very group, made by this request sent before (its answer lost, or "later" with the
+            // outcome unknown, committed after all): that one is done.
+            let ours = self.db.group(id)?.is_some_and(|(params, stored)| {
+                params == request.public_params.as_slice() && stored == made
+            });
+            if !ours {
+                return Err(refuse(StatusCode::CONFLICT));
+            }
+            return self.answer(state, &maker);
         }
         self.count(crate::Event::GroupCreate, 1);
         self.answer(state, &maker)
@@ -197,10 +206,19 @@ impl Hub {
         if request.actions.is_empty() {
             return self.answer(state, &me);
         }
-        self.db_room()?;
+        // This request, byte for byte: sent again after a "later" whose change was committed after all, it finds its
+        // own change as the group's last and is answered as done, not `409` (a client redoing it would add twice).
+        let digest = yoip::sha256(&encode(request));
+        let made_by_this = |revision: u32| -> Res<bool> {
+            Ok(revision == request.revision && self.db.group_change(id)? == Some((request.revision, digest)))
+        };
         if request.revision != state.revision.wrapping_add(1) {
+            if made_by_this(state.revision)? {
+                return self.answer(state, &me);
+            }
             return Err(Refusal(StatusCode::CONFLICT, encode(&self.answer(state, &me)?)));
         }
+        self.db_room()?;
         let before = state.revision;
         for action in &request.actions {
             self.apply(&params, &mut state, action, &me)?;
@@ -211,11 +229,15 @@ impl Hub {
         state.revision = request.revision;
         let stored = match state.members.is_empty() {
             true => self.db.end_group(id, before, now_ms()).await?,
-            false => self.db.update_group(id, before, &encode(&state), now_ms()).await?,
+            false => self.db.update_group(id, before, &encode(&state), &digest, now_ms()).await?,
         };
         if !stored {
-            // Another change came in between: as if it had come first.
-            return Err(Refusal(StatusCode::CONFLICT, encode(&self.answer(self.group(id)?.1, &me)?)));
+            // Another change came in between: as if it had come first. Unless it was this one.
+            let now = self.group(id)?.1;
+            if made_by_this(now.revision)? {
+                return self.answer(now, &me);
+            }
+            return Err(Refusal(StatusCode::CONFLICT, encode(&self.answer(now, &me)?)));
         }
         self.answer(state, &me)
     }
@@ -387,6 +409,54 @@ mod tests {
         NewMember { user: user.into(), presentation: Vec::new().into() }
     }
 
+    /// A hub on a one-node Murmur mesh in `dir` (where a "later" may follow a change committed after all).
+    fn murmur_hub(dir: &std::path::Path) -> Arc<Hub> {
+        let mut cfg: toml::Table = toml::from_str(include_str!("../murmur.toml")).unwrap();
+        let node = cfg["node"].as_table_mut().unwrap();
+        node.insert("id".into(), "hub-0".into());
+        node.insert("listen".into(), "127.0.0.1:0".into());
+        node.insert("data_dir".into(), dir.join("data").to_str().unwrap().into());
+        let path = dir.join("murmur.toml");
+        std::fs::write(&path, toml::to_string(&cfg).unwrap()).unwrap();
+        let murmur = crate::config::MurmurConfig { config: path, join: None, new_mesh: true };
+        let config = Config { murmur: Some(murmur), ..Config::for_tests() };
+        tokio::task::block_in_place(|| Hub::new(config, Arc::new(crate::push::Recorder::default()))).unwrap()
+    }
+
+    /// A group made or changed by a request whose answer was lost, or that answered "later" with the outcome unknown
+    /// and was committed after all: the same request sent again is answered as done, not `409` (a client redoing its
+    /// change would add a member twice). Another request is still `409`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_group_request_sent_again_after_it_was_stored_is_answered_as_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = murmur_hub(dir.path());
+        let (ann, ben, cleo) = ([1u8; 16], [2u8; 16], [3u8; 16]);
+        let secret = GroupSecretParams::derive_from_master_key(GroupMasterKey::new([7; 32]));
+        let id = secret.get_group_identifier();
+        let new = NewGroup {
+            public_params: zkgroup::serialize(&secret.get_public_params()).into(),
+            auth: auth(&hub, &ann, &secret),
+            title: secret.encrypt_blob_with_padding(random(), b"T", 31).into(),
+            members: vec![keyed(&hub, &ann, [9; 32], &secret), invited(&ben, &secret)],
+        };
+        assert_eq!(hub.create_group(&id, &new).await.unwrap().state.revision, 1);
+        let again = hub.create_group(&id, &new).await.expect("the same request: made");
+        assert_eq!(again.state.revision, 1);
+        let other = NewGroup { title: secret.encrypt_blob_with_padding(random(), b"U", 31).into(), ..new.clone() };
+        assert_eq!(hub.create_group(&id, &other).await.unwrap_err().0, StatusCode::CONFLICT, "another: taken");
+        let add = |who: &UserId| api::GroupRequest {
+            auth: auth(&hub, &ann, &secret),
+            revision: 2,
+            actions: vec![GroupAction { kind: api::ACTION_ADD, data: yoip::encode(&invited(who, &secret)).into() }],
+        };
+        let change = add(&cleo);
+        assert_eq!(hub.group_request(&id, &change).await.unwrap().state.members.len(), 3);
+        let again = hub.group_request(&id, &change).await.expect("the same change: done");
+        assert_eq!((again.state.revision, again.state.members.len()), (2, 3), "once");
+        let refused = hub.group_request(&id, &add(&[4; 16])).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::CONFLICT, "another change at that revision");
+    }
+
     #[test]
     fn a_group_is_made_changed_by_revision_and_endorses_its_members() {
         let hub = hub();
@@ -403,7 +473,8 @@ mod tests {
         assert_eq!(made.state.revision, 1);
         assert!(!made.state.members[0].profile_key.as_slice().is_empty(), "with its key");
         assert!(made.state.members[1].profile_key.as_slice().is_empty(), "invited");
-        assert_eq!(hub.create_group(&id, &new).wait().unwrap_err().0, StatusCode::CONFLICT, "taken");
+        let other = NewGroup { title: secret.encrypt_blob_with_padding(random(), b"U", 31).into(), ..new.clone() };
+        assert_eq!(hub.create_group(&id, &other).wait().unwrap_err().0, StatusCode::CONFLICT, "taken");
         // Counted once, with nothing of which group; the group knows when it was made.
         hub.flush_events(120_000).unwrap();
         let counted: Vec<(String, i64, i64)> = hub

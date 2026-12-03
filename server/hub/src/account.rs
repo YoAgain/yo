@@ -362,6 +362,11 @@ pub(crate) async fn put_storage(State(hub): Hubs, Auth(device, body): Auth) -> R
     let stored =
         hub.db.put_storage(&device.device_id, request.version, request.data.as_slice(), now_ms()).await?.done()?;
     if let Err((version, data)) = stored {
+        // This very write, stored by this request sent before (its answer lost, or "later" with the outcome unknown,
+        // committed after all): done, not `409` (a client merging its own data into itself would write it again).
+        if version == request.version.wrapping_add(1) && data == request.data.as_slice() {
+            return Ok(StatusCode::NO_CONTENT);
+        }
         return Err(Refusal(StatusCode::CONFLICT, encode(&api::Storage { version, data: data.into() })));
     }
     Ok(StatusCode::NO_CONTENT)

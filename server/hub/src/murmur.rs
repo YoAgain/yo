@@ -186,7 +186,10 @@ impl Drop for Store {
             let node = self.handle.clone();
             std::thread::scope(|s| {
                 s.spawn(move || {
-                    let _ = rt.block_on(node.stop());
+                    // Murmur saves its marks last: a failed save is worth the operator's eye.
+                    if let Err(error) = rt.block_on(node.stop()) {
+                        eprintln!("yo-hub: Murmur node stop: {error}");
+                    }
                     rt.shutdown_timeout(Duration::from_secs(2));
                 })
                 .join()
