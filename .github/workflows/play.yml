@@ -140,13 +140,13 @@ jobs:
 
       # Closed testing (alpha) gets only released builds, as TestFlight's outside testers; one upload for both tracks.
       - uses: actions/upload-artifact@v7
-        if: inputs.upload == false
+        if: github.event_name == 'workflow_dispatch' && !inputs.upload
         with:
           name: yo-aab
           path: apps/android/app/build/outputs/bundle/playRelease/app-play-release.aab
           retention-days: 14
       - name: Upload
-        if: inputs.upload != false
+        if: github.event_name != 'workflow_dispatch' || inputs.upload
         run: |
           tracks=internal
           [ "${{ github.event_name }}" = release ] && tracks=internal,alpha

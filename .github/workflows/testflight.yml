@@ -113,7 +113,7 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           VERSION: ${{ needs.channel.outputs.version }}
           BUILD: ${{ needs.channel.outputs.build }}
-          DRY: ${{ inputs.upload == false && '--dry-run' || '' }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload && '--dry-run' || '' }}
         run: |
           umask 077
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
@@ -608,14 +608,14 @@ jobs:
           codesign --verify --deep --strict xtool/YoApp.app
 
       - uses: actions/upload-artifact@v7
-        if: inputs.upload == false
+        if: github.event_name == 'workflow_dispatch' && !inputs.upload
         with:
           name: yo-ipa
           path: apps/ios/YoApp/xtool/YoApp.ipa
           retention-days: 14
 
       - name: Upload
-        if: inputs.upload != false
+        if: github.event_name != 'workflow_dispatch' || inputs.upload
         working-directory: apps/ios/YoApp
         timeout-minutes: 20
         env:
