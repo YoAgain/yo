@@ -217,7 +217,7 @@ impl Hub {
             // A replaced device learns that it was replaced.
             return Err(if self.db.is_gone(&device_id)? {
                 refuse(StatusCode::GONE)
-            } else if self.db.murm.as_ref().map(|store| store.replication_lagging()).transpose()?.unwrap_or(false) {
+            } else if self.db.murm.as_ref().is_some_and(|store| store.replication_lagging()) {
                 refuse(StatusCode::SERVICE_UNAVAILABLE)
             } else if let Some(store) = self.db.murm.as_ref().filter(|_| {
                 tokio::runtime::Handle::try_current()

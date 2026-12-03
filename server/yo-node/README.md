@@ -79,7 +79,10 @@ These keep the mesh inside what Murmur guarantees; each avoids a known gap (Murm
 
 **Blocked:** only `--dry-run` works. `leave` is final, so `--all` could take every hub out of the mesh.
 
-Per node, one after the other: upload the binary beside the old one, swap it in, `yo-hub leave` (hands over
+First, per node, the hub must say the mesh is safe to update (`upgrade.safe` in its status, Murmur's upgrade
+blockers: a retired member, a removal within 23 h, a join within 5 minutes, a handover under way; "cannot tell" when
+the leader does not answer); else the plan stops with the reasons. Then, per node, one after the other: upload the
+binary beside the old one, swap it in, `yo-hub leave` (hands over
 leadership and stray copies), restart, wait until healthy and caught up. `--skip-leave` for a node that is down.
 
 A `yo-hub leave` that cannot finish (a voter whose last count of the voters fails while the leader does not call it
@@ -103,7 +106,8 @@ yo-node talks to the running hub as user `yo` with `YO_CONFIG` and `MURMUR_CONFI
   `yo-hub remove --id ID --generation G`, never by name (the name may be another node's by then)
 - `yo-hub status --json`: one line, e.g.
   `{"role":"leader","lag":0,"sync":{"done":120,"total":120},"media":{"starts_in":0,"done":7,"total":9}}`
-  (also `member_id`, `generation`, `leaving`, and `handover_pending`: rows a leaving or removed node still hands over, null if none);
+  (also `member_id`, `generation`, `leaving`, `leader_heard_ms`, `read_barrier_failed` (Murmur's reason and how long
+  ago), `upgrade` (`safe` and its `blockers`), and `handover_pending`: rows a leaving or removed node still hands over, null if none);
   a missing field is shown as `?` and a wait without it falls back to `lag` (sync) or is skipped (media)
 - `YO_MURMUR_JOIN=<token>` at start (exists today)
 

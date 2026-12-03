@@ -69,7 +69,7 @@ def test_existing_non_root_node_uses_sudo(tmp_path, capsys):
 def test_update_dry_run_is_rolling_with_leave(tmp_path, capsys):
     out = dry(tmp_path, capsys, "update", "--all", "--dry-run")
     titles = [line.split("] ", 1)[1].split(" -- ")[0] for line in out.splitlines() if line.startswith("# [")]
-    one = ["upload binary", "swap binary", "leave: hand over leadership and stray copies", "restart",
+    one = ["safe to update (upgrade blockers)", "upload binary", "swap binary", "leave: hand over leadership and stray copies", "restart",
            "wait healthy", "catch up"]
     assert titles == one + one
     assert out.index("-- hub-1") < out.index("-- hub-2")
@@ -216,3 +216,22 @@ def test_join_starts_a_member_and_joins_an_empty_dir(tmp_path):
     assert member.returncode == 0 and "already a member" in member.stdout, member
     fresh = run_join(tmp_path / "b", [])
     assert fresh.returncode == 0 and "systemctl restart" in fresh.stdout, fresh
+
+
+@pytest.mark.parametrize("status,ok", [
+    ('{"upgrade":{"safe":true,"blockers":[]}}', True),
+    ('{"upgrade":{"safe":false,"blockers":["hub-3 (id 7, generation 1) is retired but still a member"]}}', False),
+    ('{"role":"leader"}', False),
+])
+def test_update_refuses_unless_the_hub_says_it_is_safe(tmp_path, status, ok):
+    import subprocess
+    hub = tmp_path / "yo-hub"
+    hub.write_text(f"#!/bin/sh\n[ \"$1 $2\" = \"status --json\" ] && echo '{status}'\n")
+    hub.chmod(0o755)
+    n = config.Node("hub-1", "local", "local", bin=str(hub), run_as="", listen="127.0.0.1:1")
+    done = subprocess.run(["sh", "-c", steps.upgrade_check(n).script], capture_output=True, text=True)
+    assert (done.returncode == 0) == ok, done
+    if not ok:
+        assert "refused: not safe to update now" in done.stderr, done
+    if "retired" in status:
+        assert "is retired but still a member" in done.stderr

@@ -175,7 +175,9 @@ pub(crate) struct Store {
     name: String,
     pub(crate) clock: std::sync::atomic::AtomicU64,
     pub(crate) clock_limit: std::sync::atomic::AtomicU64,
-    raft_db: std::sync::Mutex<Connection>,
+    /// Why the last read barrier failed and when (`fresh`): no leader, leader unreachable, no read point, no majority,
+    /// applying behind (Murmur names it; the kind stays NotConnected/TimedOut, so the answer stays 503).
+    barrier_failure: std::sync::Mutex<Option<(String, std::time::Instant)>>,
     pub(crate) node_tag: u64,
     runtime: Option<tokio::runtime::Runtime>,
 }
@@ -238,7 +240,6 @@ impl Store {
         let has_data = data_dir.join("synchronized.db").exists();
         let name = cfg.node.id.clone();
         let node_tag = Self::node_tag(&name)?;
-        let raft_db = cfg.node.data_dir.join("synchronized.db");
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().map_err(sql_err)?;
         let result = std::thread::scope(|s| {
             s.spawn(|| {
@@ -262,11 +263,7 @@ impl Store {
                         true => std::io::Error::other(RefusedForGood(e)),
                         false => e,
                     })?;
-                    let progress = Connection::open_with_flags(raft_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                        .map_err(std::io::Error::other)?;
-                    // Murmur writes it meanwhile (a catch-up, a snapshot): wait for it rather than fail with BUSY.
-                    progress.busy_timeout(Duration::from_millis(500)).map_err(std::io::Error::other)?;
-                    Ok::<_, std::io::Error>((node, progress))
+                    Ok::<_, std::io::Error>(node)
                 })
             })
             .join()
@@ -279,14 +276,14 @@ impl Store {
             }
         }
         match result {
-            Ok((handle, progress)) => Ok(Self {
+            Ok(handle) => Ok(Self {
                 data_dir,
                 handle,
                 name,
                 node_tag,
                 clock: 0.into(),
                 clock_limit: 0.into(),
-                raft_db: progress.into(),
+                barrier_failure: std::sync::Mutex::new(None),
                 runtime: Some(rt),
             }),
             Err(error) => {
@@ -314,21 +311,28 @@ impl Store {
         self.handle.members().into_iter().filter(|m| names.contains(&m.name.as_str())).map(|m| m.id).collect()
     }
 
-    pub(crate) fn sync_progress(&self) -> rusqlite::Result<(u64, u64)> {
-        // Murmur persists its local Raft progress as JSON LogIds. Read both indices in one snapshot.
-        let db = self.raft_db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        db.query_row(
-            "SELECT coalesce(max(CASE key WHEN 'applied' THEN json_extract(CAST(value AS TEXT),'$.index') END),0)
-                         , coalesce(max(CASE key WHEN 'commit' THEN json_extract(CAST(value AS TEXT),'$.index') END),0)
-                      FROM raft_meta WHERE key IN ('commit','applied')",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+    /// What this node applied, what the leader last reported committed, how far behind that is and since when the
+    /// leader was heard (Murmur's `Node::sync_progress`). The commit index saved here only says what this node heard
+    /// of: a follower the leader no longer reaches looked caught up (lag 0) however far behind it was.
+    pub(crate) fn sync_progress(&self) -> murmur::SyncProgress {
+        self.handle.sync_progress()
     }
 
-    pub(crate) fn replication_lagging(&self) -> rusqlite::Result<bool> {
-        let (applied, committed) = self.sync_progress()?;
-        Ok(applied < committed)
+    pub(crate) fn replication_lagging(&self) -> bool {
+        self.sync_progress().behind > 0
+    }
+
+    /// Notes why the last read barrier failed (`fresh`), for `yo-hub status`.
+    fn barrier_failed(&self, error: &std::io::Error) {
+        eprintln!("yo-hub: read barrier: {error}");
+        *self.barrier_failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((error.to_string(), std::time::Instant::now()));
+    }
+
+    /// Why the last read barrier failed and how long ago (`None`: none failed since the start).
+    pub(crate) fn last_barrier_failure(&self) -> Option<(String, Duration)> {
+        let failure = self.barrier_failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        failure.as_ref().map(|(why, at)| (why.clone(), at.elapsed()))
     }
 
     pub(crate) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
@@ -340,7 +344,10 @@ impl Store {
     /// lagging follower, a leader cut off from the others, a node back from a split). One heartbeat round of the
     /// leader to a majority, no log entry; calls under way share a round. Fails, "later", when no majority answers.
     pub(crate) async fn fresh(&self) -> rusqlite::Result<()> {
-        self.handle.read_barrier().await.map_err(sql_err)
+        self.handle.read_barrier().await.map_err(|e| {
+            self.barrier_failed(&e);
+            sql_err(e)
+        })
     }
 
     pub(crate) async fn execute(&self, (sql, args): Statement) -> rusqlite::Result<murmur::WriteResult> {

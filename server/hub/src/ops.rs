@@ -187,7 +187,16 @@ impl Admin {
                 "learner"
             }
         };
-        let (done, committed) = store.sync_progress().map_err(io::Error::other)?;
+        let sync = store.sync_progress();
+        let (done, committed) = (sync.applied, sync.leader_committed);
+        let barrier = store.last_barrier_failure().map(|(why, ago)| json!({"reason": why, "ago_ms": ago.as_millis() as u64}));
+        // Safe to stop every node and update (Murmur's `upgrade_blockers`: no retired member, no recent removal or
+        // join, ...). It asks the leader first (a read barrier), so it can say "not safe" because nobody answers.
+        let upgrade = match tokio::time::timeout(std::time::Duration::from_secs(8), node.upgrade_blockers()).await {
+            Ok(Ok(blockers)) => json!({"safe": blockers.is_empty(), "blockers": blockers}),
+            Ok(Err(e)) => json!({"safe": false, "blockers": [format!("cannot tell: {e}")]}),
+            Err(_) => json!({"safe": false, "blockers": ["cannot tell: no answer within 8 s"]}),
+        };
         // spread has one queued parity job per record. Include outstanding media tombstones in both counts.
         let (pending, media, distributing): (u64, u64, u64) = read_db("stray.db")?
             .query_row(
@@ -203,13 +212,15 @@ impl Admin {
             .iter()
             .map(|m| {
                 json!({"id": m.name, "member_id": m.id.to_string(), "generation": m.generation.to_string(),
-                    "zone": m.zone, "reachable": m.live})
+                    "zone": m.zone, "reachable": m.live, "retired": m.retired})
             })
             .collect();
         Ok(json!({
             "id": my_name, "member_id": node.id().to_string(), "generation": my_generation, "zone": my_zone, "role": role, "members": members,
             "leaving": node.leaving(), "handover_pending": handover_pending,
-            "lag": committed.saturating_sub(done), "sync": {"done": done, "total": committed.max(done)},
+            "lag": sync.behind, "sync": {"done": done, "total": committed.max(done)},
+            "leader_heard_ms": sync.leader_heard.map(|d| d.as_millis() as u64),
+            "read_barrier_failed": barrier, "upgrade": upgrade,
             "pending_parity_copies": pending,
             "media": {"starts_in": 0, "done": media - distributing, "total": media}
         }))

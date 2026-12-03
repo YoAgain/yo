@@ -185,9 +185,23 @@ def add_plan(s: Settings, src: Node, n: Node, binary: str) -> list[Step]:
 
 # --- update: one node at a time ----------------------------------------------------------------------------------
 
+def upgrade_check(n: Node) -> Step:
+    """Refuses (exit 1, the plan stops) unless the hub says the mesh is safe to update now (Murmur's upgrade blockers:
+    a retired member, a recent removal or join, ...; "cannot tell" when the leader does not answer)."""
+    check = f"""s=$({mesh_cmd(n, "status", "--json")}) || {{ echo "refused: no status from {n.id}" >&2; exit 1; }}
+if [ "$(printf '%s' "$s" | jq -r '.upgrade.safe')" != true ]; then
+  echo "refused: not safe to update now:" >&2
+  printf '%s' "$s" | jq -r '.upgrade.blockers[]? // "the hub names no upgrade state (too old?)"' | sed 's/^/  /' >&2
+  exit 1
+fi
+"""
+    return Step("update", "safe to update (upgrade blockers)", n, check)
+
+
 def update_plan(n: Node, binary: str, leave: bool = True) -> list[Step]:
     new = q(n.bin + ".new")
-    steps = [Step("update", "upload binary", n, f"cat > {new}\nchmod 0755 {new}\n", stdin=("file", binary))]
+    steps = [upgrade_check(n)]
+    steps.append(Step("update", "upload binary", n, f"cat > {new}\nchmod 0755 {new}\n", stdin=("file", binary)))
     # The running hub keeps its old file open; the swap first, so a restart by systemd after leave takes the new one.
     steps.append(Step("update", "swap binary", n, f"mv -f {new} {q(n.bin)}\n"))
     if leave:

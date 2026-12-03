@@ -1743,3 +1743,46 @@ async fn status_names_the_member_id_and_the_handover_left() {
     assert_eq!((st["leaving"].clone(), st["handover_pending"].clone()), (serde_json::json!(false), serde_json::Value::Null));
     assert!(st["members"].as_array().unwrap().iter().all(|m| m["member_id"].is_string()), "{st}");
 }
+
+
+/// `yo-hub status --json` says whether the mesh is safe to update (Murmur's upgrade blockers): not right after two
+/// nodes joined, naming why. It reports sync from Murmur's own progress (applied, the leader's commit, how far behind,
+/// when the leader was heard) and every member's `retired`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn status_says_whether_an_update_is_safe_and_why_not() {
+    let cluster = MurmCluster::start(false).await;
+    let st = cluster.status(1);
+    assert_eq!(st["upgrade"]["safe"], false, "{st}");
+    let blockers = st["upgrade"]["blockers"].as_array().unwrap();
+    assert!(blockers.iter().any(|b| b.as_str().unwrap().contains("joined less than 5 minutes ago")), "{st}");
+    assert!(st["lag"].is_u64() && st["leader_heard_ms"].is_u64(), "{st}");
+    assert!(st["sync"]["done"].as_u64().unwrap() > 0, "{st}");
+    assert!(st["members"].as_array().unwrap().iter().all(|m| m["retired"] == false), "{st}");
+}
+
+/// A read barrier that fails (here: a follower whose leader and other voter are frozen) answers 503, and status names
+/// why it failed, Murmur's reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_read_barrier_is_503_and_status_names_its_reason() {
+    let cluster = MurmCluster::start(false).await;
+    cluster.three_voters().await;
+    let leader = cluster.leader().await;
+    let follower = (leader + 1) % 3;
+    let others: Vec<usize> = (0..3).filter(|&i| i != follower).collect();
+    for &i in &others {
+        cluster.signal(i, "-STOP");
+    }
+    let made_up = [0xEE; 16];
+    let delivery = deliver_status(&cluster.urls[follower], &made_up, &[0; 32]).await;
+    let st = cluster.status(follower);
+    for &i in &others {
+        cluster.signal(i, "-CONT");
+    }
+    assert_eq!(delivery, 503);
+    let reason = st["read_barrier_failed"]["reason"].as_str().unwrap_or_default().to_owned();
+    assert!(!reason.is_empty() && st["read_barrier_failed"]["ago_ms"].is_u64(), "{st}");
+    assert!(
+        ["leader", "majority", "read point", "applying"].iter().any(|w| reason.contains(w)),
+        "{reason}"
+    );
+}
