@@ -118,10 +118,10 @@ mod tests {
 
     #[test]
     fn a_v3_item_round_trips_and_a_v1_item_converts_keeping_its_seed() {
-        let v3 = decode(include_bytes!("../../tests/fixtures/keychain-v1/item-v3.json")).unwrap();
+        let v3 = decode(include_bytes!("../tests/fixtures/keychain-v1/item-v3.json")).unwrap();
         assert_eq!(upgraded(&v3), Some(v3.clone()));
         assert_eq!(decode(&encode(&v3)), Some(v3.clone()));
-        let v1 = decode(include_bytes!("../../tests/fixtures/keychain-v1/item-v1.json")).unwrap();
+        let v1 = decode(include_bytes!("../tests/fixtures/keychain-v1/item-v1.json")).unwrap();
         let up = upgraded(&v1).unwrap();
         assert_eq!(up.version, Some(ITEM_VERSION));
         assert_eq!(up.legacy_seed.as_deref(), Some(v1.account_key.as_slice()));
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn short_keys_and_unknown_versions_are_no_item() {
-        let mut item = decode(include_bytes!("../../tests/fixtures/keychain-v1/item-v3.json")).unwrap();
+        let mut item = decode(include_bytes!("../tests/fixtures/keychain-v1/item-v3.json")).unwrap();
         item.version = Some(4);
         assert_eq!(upgraded(&item), None);
         item.version = None;

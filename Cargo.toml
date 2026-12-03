@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "core/bindings", "core/ui", "cli", "services", "tests"]
+members = ["core", "core/bindings", "core/ui", "core/tests", "cli", "services"]
 # Fuzz targets build with nightly and cargo-fuzz: dev/fuzz.
 exclude = ["tests/fuzz"]
 
@@ -47,7 +47,7 @@ libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", tag =
 # Oy (AGPL-3.0, github.com/chriopter/Oy): the protocol (oyip), the client core (oy-client) and, for the tests only,
 # the server (oy-hub). By tag; the commit in Cargo.lock (--locked), as libsignal's. dev/oy-local.sh points them at a
 # sibling checkout for work across both (a git-ignored patch).
-oyip = { package = "oy-protocol", git = "https://github.com/chriopter/Oy", branch = "main" }
+oyip = { git = "https://github.com/chriopter/Oy", branch = "main" }
 oy-client = { git = "https://github.com/chriopter/Oy", branch = "main" }
 oy-hub = { git = "https://github.com/chriopter/Oy", branch = "main" }
 async-trait = "=0.1.92"
@@ -71,6 +71,6 @@ debug = false
 
 # TEMPORARY (wip-flat): the sibling Oy checkout until wip-client is pushed and tagged.
 [patch."https://github.com/chriopter/Oy"]
-oy-protocol = { path = "../oy/protocol" }
+oyip = { path = "../oy/protocol" }
 # oy-client = { path = "../oy/client" }
 oy-hub = { path = "../oy/server" }

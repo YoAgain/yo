@@ -23,5 +23,5 @@ toml = { workspace = true }
 
 [dev-dependencies]
 yo-core = { path = "../core", features = ["test-support"] }
-yo-tests = { path = "../tests" }
+yo-tests = { path = "../core/tests" }
 oyip = { workspace = true }

@@ -1,4 +1,4 @@
-//! What a Yo carries (YoIP, SPEC.md §1): the plaintext of a message between Yo devices, a typed content, never
+//! YoIP – Yo over OyIP: what a Yo carries (core/SPEC.md): the plaintext of a message between Yo devices, a typed content, never
 //! free-form bytes. Built on OyIP's frame and control messages (`oyip::seal::control`): a Yo (type 1) with a photo
 //! (`With` 4) or a video (`With` 5), and a service's connection (type 14) are Yo's; a name, a receipt, a group's
 //! change, a profile key, a probe and a sync are OyIP's control messages, here under the names Yo has always used.

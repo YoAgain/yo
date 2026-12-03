@@ -3142,7 +3142,7 @@ dependencies = [
  "libsignal-protocol",
  "murmur",
  "ohttp",
- "oy-protocol",
+ "oyip",
  "rand 0.9.5",
  "reqwest",
  "rusqlite",
@@ -3164,7 +3164,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oy-protocol"
+name = "oyip"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
@@ -6318,7 +6318,7 @@ dependencies = [
  "h3-quinn",
  "http",
  "oy-hub",
- "oy-protocol",
+ "oyip",
  "qrcode",
  "quinn",
  "ratatui",
@@ -6344,7 +6344,7 @@ dependencies = [
  "httpdate",
  "libsignal-protocol",
  "ohttp",
- "oy-protocol",
+ "oyip",
  "proptest",
  "rand 0.9.5",
  "rusqlite",
@@ -6367,7 +6367,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
  "image",
- "oy-protocol",
+ "oyip",
  "qrcode",
  "reqwest",
  "rusqlite",
@@ -6390,7 +6390,7 @@ dependencies = [
  "libc",
  "libsignal-protocol",
  "oy-hub",
- "oy-protocol",
+ "oyip",
  "rand 0.9.5",
  "reqwest",
  "rusqlite",
