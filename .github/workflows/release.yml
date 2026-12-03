@@ -3,6 +3,8 @@
 # version) in one commit made through the GitHub API, which GitHub signs (main requires signed commits), and publishes
 # the release v<version> on that commit (pre-release for -RC). That release event runs testflight.yml, play.yml,
 # android.yml and cli.yml, and F-Droid's checkupdates picks the tag up from version.properties.
+# A release candidate (1.0.1-RC1) goes to TestFlight's testers; a stable version (1.0.1) to the App Store, submitted for
+# App Review (testflight.yml, with the release text as What's New); Play gets either on internal and closed testing only.
 #
 # A release made with GITHUB_TOKEN starts no other workflow, so the release is created with the secret
 # YO_RELEASE_TOKEN: a fine-grained personal access token for YoAgain/yo with Contents: read and write.
@@ -64,6 +66,20 @@ jobs:
           jq -n --arg m "Release $VERSION: F-Droid changelog" --arg c "$(base64 -w0 changelog.txt)" \
               '{message: $m, content: $c, branch: "main"}' \
             | gh api -X PUT "repos/$REPO/contents/$changelog" --input - --silent
+          # A stable version goes to the App Store (testflight.yml): the same text as its What's New (at most 4000
+          # characters), unless apps/ios/release-notes/<version>.txt is on main already (written by hand).
+          if [[ "$VERSION" != *-RC* ]]; then
+            whatsnew=apps/ios/release-notes/$VERSION.txt
+            if gh api "repos/$REPO/contents/$whatsnew?ref=main" --silent 2>/dev/null; then
+              echo "What's New: $whatsnew is on main already"
+            else
+              sed -e '/Full Changelog/d' -e 's/\*\*//g' -e 's/`//g' -e 's/\[\([^]]*\)\]([^)]*)/\1/g' -e 's/^- /• /' notes.md \
+                | cat -s | head -c 4000 > whatsnew.txt
+              jq -n --arg m "Release $VERSION: App Store What's New" --arg c "$(base64 -w0 whatsnew.txt)" \
+                  '{message: $m, content: $c, branch: "main"}' \
+                | gh api -X PUT "repos/$REPO/contents/$whatsnew" --input - --silent
+            fi
+          fi
           # The blob's sha makes the update fail if main's file changed in between; the commit lands on main's head.
           sha=$(jq -n --arg m "Release $VERSION: version.properties versionCode $code, versionName $VERSION" \
               --arg c "$(base64 -w0 new.properties)" --arg s "$(jq -r .sha current.json)" \

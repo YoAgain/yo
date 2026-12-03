@@ -8,7 +8,9 @@
 # release workflows, and sends the release card from the sibling yo-hub checkout (release-yo) when it is there.
 # YO_GH_USER picks the gh account that pushes and releases (default: gh's active one); YO_HUB_DIR the yo-hub checkout.
 # The same commit adds the notes as F-Droid's changelog (apps/android/app/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt,
-# plain text, at most 500 characters). Only these two files are committed; other changes in the checkout stay as they are.
+# plain text, at most 500 characters), and for a stable version (x.y.z, which testflight.yml submits to the App Store)
+# as its What's New (apps/ios/release-notes/<version>.txt) unless that file is there already. Only these files are
+# committed; other changes in the checkout stay as they are.
 set -euo pipefail
 version=${1:?usage: dev/release.sh x.y.z[-RCn] NOTES.md}
 notes=${2:?usage: dev/release.sh x.y.z[-RCn] NOTES.md (the release text)}
@@ -38,7 +40,24 @@ mkdir -p "$(dirname "$changelog")"
 sed -e '/Full Changelog/d' -e 's/\*\*//g' -e 's/`//g' -e 's/\[\([^]]*\)\]([^)]*)/\1/g' -e 's/^- /• /' "$notes" \
   | cat -s | head -c 500 > "$changelog"
 git add -- "$changelog"
-git commit -q -S --only -m "Release $version: version.properties versionCode $code, versionName $version; F-Droid changelog" -- "$file" "$changelog"
+files=("$file" "$changelog")
+what="F-Droid changelog"
+# A stable version (no -RC) goes to the App Store (testflight.yml): its What's New, the same text (at most 4000
+# characters), unless apps/ios/release-notes/<version>.txt was written by hand before.
+if [[ "$version" != *-RC* ]]; then
+  whatsnew=apps/ios/release-notes/$version.txt
+  if [ ! -s "$whatsnew" ]; then
+    mkdir -p "$(dirname "$whatsnew")"
+    sed -e '/Full Changelog/d' -e 's/\*\*//g' -e 's/`//g' -e 's/\[\([^]]*\)\]([^)]*)/\1/g' -e 's/^- /• /' "$notes" \
+      | cat -s | head -c 4000 > "$whatsnew"
+  fi
+  if [ -n "$(git status --porcelain -- "$whatsnew")" ]; then  # not committed already
+    git add -- "$whatsnew"
+    files+=("$whatsnew")
+    what="F-Droid changelog, App Store What's New"
+  fi
+fi
+git commit -q -S --only -m "Release $version: version.properties versionCode $code, versionName $version; $what" -- "${files[@]}"
 git push origin HEAD:main
 sha=$(git rev-parse HEAD)
 prerelease=()
