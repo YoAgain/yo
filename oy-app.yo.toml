@@ -1,0 +1,43 @@
+# Yo's section of an Oy server's oy.toml (github.com/chriopter/Oy, server/oy.example.toml): everything that sets the
+# app `yo` apart. Append it to the server's oy.toml. No secrets here: files are named relative to oy.toml, ids the
+# operator has to fill in are commented out. With any [apps.*], oy.toml's top-level [push] and [attestation] stay off.
+# `oy reload` reads it again. Check: python3 -I dev/check-app-section.py
+
+[apps.yo]
+# The app's server certificate (`oy trust-root server`) and zkgroup params (`oy zk new`); these are the defaults.
+server_certificate = "yo/server.cert"
+zk_params = "yo/zk.params"
+min_build = []                # "ios/YYYYMMDDHHMM", "android/N": older builds get 426
+link = false                  # a new phone replaces the account's device
+
+[apps.yo.names]
+min = 3
+attest = false                # true: min_attested with a valid attestation, min_unattested without (min unused)
+min_attested = 4
+min_unattested = 8
+
+[apps.yo.limits]              # the rates and quotas are the server's defaults
+group_size = 20
+
+[apps.yo.retention]           # days
+envelope_days = 30
+blob_days = 30
+
+[apps.yo.push]
+enabled = true
+apns_key_file = "yo/apns.p8"
+# apns_key_id = "…"           # required: the server refuses to start without it
+# apns_team_id = "…"          # required
+apns_topic = "app.justyo.ios"
+fcm_service_account_file = "yo/fcm.json"
+alert = "You may have received a Yo"
+sound = "yo.caf"
+category = "yo"
+data_key = "yo"
+
+[apps.yo.attestation]
+enabled = false
+# play_decrypt_key_file = "yo/play-decrypt.key"
+# play_verify_key_file = "yo/play-verify.key"
+play_package = "app.justyo.android"
+# apple_app_ids = ["TEAMID.app.justyo.ios"]   # passkeys for the server's domain, App Attest
