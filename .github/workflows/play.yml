@@ -14,6 +14,10 @@ on:
         description: "Upload to Play internal testing (off: build only, the AAB as artifact)"
         type: boolean
         default: true
+      version:
+        description: "Version as a release tag without the v (1.0.1), else version.properties' (internal track only)"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -109,13 +113,13 @@ jobs:
       # The version code only rises: minutes since 1970 (29 million in 2026; Play takes up to 2100000000).
       - name: Build and sign
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || format('v{0}', inputs.version) }}
           YO_UPLOAD_STOREPASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
           YO_UPLOAD_KEYALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
           YO_UPLOAD_KEYPASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
         run: |
           version=()
-          if [ "${{ github.event_name }}" = release ]; then
+          if [ "${{ github.event_name }}" = release ] || [ "$TAG" != v ]; then
             [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
               || { echo "::error::release tag '$TAG' is not v<x.y.z> or v<x.y.z>-<suffix> (v1.0.0, v1.0.0-RC)"; exit 1; }
             version=("-PyoVersionName=${TAG#v}")

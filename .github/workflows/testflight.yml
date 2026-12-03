@@ -15,6 +15,10 @@ on:
         description: "Upload to TestFlight (off: build and check only, the IPA as artifact)"
         type: boolean
         default: true
+      version:
+        description: "Version as a release tag without the v (1.0.1), else Info.plist's"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -290,10 +294,12 @@ jobs:
       # The release tag is the version: v1.0.0-RC makes CFBundleShortVersionString 1.0.0 (App Store versions are
       # numbers only, the suffix stays with the tag; ship.sh copies the app's version into the extensions). Builds of
       # main keep Info.plist's. The build number stays ship.sh's (UTC yyyymmddHHMM).
+      # A manual run with a version (1.0.1, as a tag without the v) takes it as a release would, without the release's
+      # outside testers (Public beta below): a store build for review.
       - name: Version from the release tag
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.version != ''
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || format('v{0}', inputs.version) }}
         run: |
           [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$ ]] \
             || { echo "::error::release tag '$TAG' is not v<x.y.z> or v<x.y.z>-<suffix> (v1.0.0, v1.0.0-RC)"; exit 1; }
