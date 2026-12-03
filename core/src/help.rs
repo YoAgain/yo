@@ -3,8 +3,8 @@
 //! tie any of it to an account. Losing the id loses the thread.
 
 use crate::{expect, refused, Error, Result, Transport};
-use yoip::net::api::{self, status};
-use yoip::{decode, encode, UserId};
+use oyip::net::api::{self, status};
+use oyip::{decode, encode, UserId};
 
 /// A new install id: 128 random bits as 32 lowercase hex digits.
 pub fn new_install_id() -> String {
@@ -82,7 +82,7 @@ fn legacy_crash(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let meta: Vec<&str> = lines.first().unwrap_or(&"").split(" · ").collect();
     let field = |i: usize| meta.get(i).map(|v| v.trim()).filter(|v| !v.is_empty()).unwrap_or("?");
-    let hash = crate::state::hex(&yoip::sha256(text.as_bytes())[..16]);
+    let hash = crate::state::hex(&oyip::sha256(text.as_bytes())[..16]);
     let uuid = format!("{}-{}-{}-{}-{}", &hash[..8], &hash[8..12], &hash[12..16], &hash[16..20], &hash[20..32]);
     let frames: String = lines.iter().skip(2).copied().collect::<Vec<_>>().join("\n").chars().take(40_000).collect();
     serde_json::json!({"uuid": uuid, "app": field(0), "os": field(1), "model": field(2),

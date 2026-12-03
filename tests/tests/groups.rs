@@ -275,8 +275,8 @@ fn a_new_phone_gets_its_groups_back_before_any_yo() {
     let version = legacy.version;
     legacy.version += 1;
     let data = yo_core::storage::seal(&b.account_secret(), &yo_tests::user_id(b.user_id()), &legacy).unwrap();
-    let body = yoip::encode(&yoip::net::api::Storage { version, data: data.into() });
-    assert_eq!(b.signed_for_tests("PUT", yoip::net::api::STORAGE, &body).unwrap().status, 204);
+    let body = oyip::encode(&oyip::net::api::Storage { version, data: data.into() });
+    assert_eq!(b.signed_for_tests("PUT", oyip::net::api::STORAGE, &body).unwrap().status, 204);
     let mut ben = yo_tests::new_phone(Http::new(hub.url()), &names[1], b);
     ben.sync(0).unwrap();
     assert!(!ben.groups().iter().any(|g| g.id == id));
@@ -289,8 +289,8 @@ fn a_new_phone_gets_its_groups_back_before_any_yo() {
 
 /// Deliveries `of` sent to `to` signed by its device: requests (spec 3.3), counted in the hub's buckets.
 fn signed_to(of: &Http, to: &Client) -> usize {
-    let path = yoip::net::api::deliver_path(&yo_tests::user_id(to.user_id()));
-    let signed = |hs: &[(String, String)]| hs.iter().any(|(n, _)| n == yoip::net::request::HEADER_DEVICE);
+    let path = oyip::net::api::deliver_path(&yo_tests::user_id(to.user_id()));
+    let signed = |hs: &[(String, String)]| hs.iter().any(|(n, _)| n == oyip::net::request::HEADER_DEVICE);
     of.recorded.lock().unwrap().iter().filter(|(_, p, hs, _)| *p == path && signed(hs)).count()
 }
 
@@ -397,7 +397,7 @@ fn a_burst_into_a_group_costs_its_deliveries_alone() {
         }
     }
     let paths: Vec<String> = ha.sent.lock().unwrap()[sent_before..].iter().map(|(_, p, _)| p.clone()).collect();
-    let to = |x: &Client| yoip::net::api::deliver_path(&yo_tests::user_id(x.user_id()));
+    let to = |x: &Client| oyip::net::api::deliver_path(&yo_tests::user_id(x.user_id()));
     assert!(paths.iter().all(|p| *p == to(&b) || *p == to(&c)), "deliveries only: {paths:?}");
     assert_eq!(paths.len(), 2 * N, "one per member and Yo");
     assert_eq!(a.waiting(), 0);
@@ -465,10 +465,10 @@ fn a_commitment_the_hub_lacks_is_told_again_and_not_asked_for_after_every_read()
     let told: usize =
         db.query_row("SELECT count(*) FROM account_profile WHERE user_id = ?1", [&user], |row| row.get(0)).unwrap();
     assert_eq!(told, 1, "the commitment is at the hub again");
-    let before = asked(&https[1], yoip::net::api::GROUP_CREDENTIAL);
+    let before = asked(&https[1], oyip::net::api::GROUP_CREDENTIAL);
     assert!(before <= 2, "its own credential asked for {before} times");
     rounds(&mut c, 10);
-    assert_eq!(asked(&https[1], yoip::net::api::GROUP_CREDENTIAL), before, "keyed: not asked for again");
+    assert_eq!(asked(&https[1], oyip::net::api::GROUP_CREDENTIAL), before, "keyed: not asked for again");
     // And the group works for it: Ann's Yo reaches the bot.
     a.send_group(&id, Content::Yo).unwrap();
     assert_eq!(group_yos(&take(&mut c)), [(id.clone(), a.user_id().to_owned())]);
@@ -489,10 +489,10 @@ fn an_own_credential_refused_for_good_is_asked_for_after_a_pause_only() {
     let (id, _) = a.create_group("BOTS", &[c.user_id().to_owned()]).unwrap();
     take(&mut c);
     for _ in 0..200 {
-        https[1].fault(yoip::net::api::GROUP_CREDENTIAL, yo_tests::Fault::Answer(404));
+        https[1].fault(oyip::net::api::GROUP_CREDENTIAL, yo_tests::Fault::Answer(404));
     }
-    let credential = |h: &Http| asked(h, yoip::net::api::GROUP_CREDENTIAL);
-    let access = |h: &Http| asked(h, yoip::net::api::ACCESS_KEY);
+    let credential = |h: &Http| asked(h, oyip::net::api::GROUP_CREDENTIAL);
+    let access = |h: &Http| asked(h, oyip::net::api::ACCESS_KEY);
     let (asked_before, told_before) = (credential(&https[1]), access(&https[1]));
     c.accept_group(&id).unwrap();
     rounds(&mut c, 20);
@@ -538,17 +538,17 @@ fn group_requests_name_no_account() {
     c.leave_group(&id).unwrap();
     a.add_to_group(&id, &[c.user_id().to_owned()]).unwrap();
     let is_group = |path: &str| {
-        path.starts_with(&format!("{}/", yoip::net::api::GROUPS)) || path == yoip::net::api::GROUP_CREDENTIAL
+        path.starts_with(&format!("{}/", oyip::net::api::GROUPS)) || path == oyip::net::api::GROUP_CREDENTIAL
     };
     let mut groups = 0;
     for http in &https {
         for (method, path, _) in http.sent.lock().unwrap().iter().filter(|(_, p, _)| is_group(p)) {
             groups += 1;
-            assert!(yoip::net::api::anonymous(method, path), "{method} {path} on the anonymous connection");
+            assert!(oyip::net::api::anonymous(method, path), "{method} {path} on the anonymous connection");
         }
         // Signed requests (those with headers) are recorded: none is a group's.
         for (method, path, headers, _) in http.recorded.lock().unwrap().iter().filter(|(_, p, _, _)| is_group(p)) {
-            let signed = headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(yoip::net::request::HEADER_DEVICE));
+            let signed = headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(oyip::net::request::HEADER_DEVICE));
             assert!(!signed, "{method} {path} signed");
         }
     }

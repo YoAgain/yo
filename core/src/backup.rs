@@ -6,10 +6,10 @@ use crate::error::{Error, Result};
 use crate::identity::Key;
 use crate::{Client, Transport};
 use std::sync::atomic::{AtomicU64, Ordering};
-use yoip::net::api::{self, status, Backup, LOCATOR_LEN};
-use yoip::net::hubsig;
-use yoip::protocol::backup;
-pub use yoip::protocol::backup::{locator, open, parse_recovery_key, AccountEntropyPool, Door, Opened, PasskeyDoor};
+use oyip::net::api::{self, status, Backup, LOCATOR_LEN};
+use oyip::net::hubsig;
+use oyip::seal::backup;
+pub use oyip::seal::backup::{locator, open, parse_recovery_key, AccountEntropyPool, Door, Opened, PasskeyDoor};
 use zeroize::Zeroizing;
 
 /// A new recovery key: 64 characters, a–z and 0–9 (libsignal's `AccountEntropyPool::generate`).
@@ -51,17 +51,17 @@ impl Client {
             let signature = key.calculate_signature(message, &mut rand::rng()).expect("a Curve25519 key signs");
             (*signature).try_into().expect("an XEdDSA signature is 64 bytes")
         };
-        let mut headers = crate::signature_headers(sign, "GET", &path, time, &yoip::sha256(&[]));
+        let mut headers = crate::signature_headers(sign, "GET", &path, time, &oyip::sha256(&[]));
         let nonce =
             (!hub_keys.is_empty() && !transport.authenticated()).then(crate::identity::random::<{ hubsig::NONCE_LEN }>);
         if let Some(nonce) = &nonce {
-            headers.push((hubsig::NONCE_HEADER.to_owned(), yoip::b64(nonce)));
+            headers.push((hubsig::NONCE_HEADER.to_owned(), oyip::b64(nonce)));
         }
         let response = transport.request("GET", &path, &headers, &[]).map_err(Error::Network)?;
         match response.status {
             status::OK => {
                 let body = crate::hub_signed(hub_keys, nonce.as_ref(), &path, &[], &response.body)?;
-                let backup: Backup = yoip::decode(body)?;
+                let backup: Backup = oyip::decode(body)?;
                 backup.check()?;
                 Ok(Some(backup))
             }

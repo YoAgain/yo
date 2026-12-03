@@ -12,8 +12,8 @@
 
 use crate::Attested;
 use unicode_segmentation::UnicodeSegmentation;
-use yoip::net::api::status;
-use yoip::net::handle;
+use oyip::net::api::status;
+use oyip::net::handle;
 
 /// How long the device check may take before the name is checked as not verifiable.
 pub const DEVICE_TIMEOUT_MS: u64 = 3000;

@@ -7,7 +7,7 @@ use yo_core::media;
 use yo_core::ohttp::Ohttp;
 use yo_core::{Client, Content, Event, Push, Response, Transport};
 use yo_tests::{ohttp_config, random_u64, username, Http, TestHub};
-use yoip::net::{api, limits};
+use oyip::net::{api, limits};
 
 /// A line that notes what goes out on it: path and size.
 struct Seen(Arc<Http>, Mutex<Vec<(String, String, usize, usize)>>);

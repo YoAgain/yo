@@ -2,7 +2,7 @@ use std::{net::SocketAddr, sync::Arc};
 use yo_core::{media, Client, Content, Event, Response, Transport};
 use yo_hub::{config::Config, Hub};
 use yo_tests::{Http, TestHub};
-use yoip::net::api::Push;
+use oyip::net::api::Push;
 
 fn config() -> Config {
     Config { add_devices: true, ..Config::for_tests() }
@@ -249,7 +249,7 @@ fn a_known_contact_gets_a_yo_without_a_lookup() {
     yo_tests::register(Http::new(hub.url()), &cn, None);
     let lookups = || {
         let mut sent = ha.sent.lock().unwrap();
-        let n = sent.iter().filter(|(m, p, _)| m == "POST" && p == yoip::net::api::LOOKUP).count();
+        let n = sent.iter().filter(|(m, p, _)| m == "POST" && p == oyip::net::api::LOOKUP).count();
         sent.clear();
         n
     };

@@ -27,7 +27,7 @@ pub enum Error {
     /// A registration past the account's devices (a hub that adds devices, `409 device_limit`): these are its
     /// devices; the owner chooses one to go (`replace_on_register`) and the registration is finished again.
     #[error("the account has the most devices")]
-    DeviceLimit(Vec<yoip::net::api::OwnDevice>),
+    DeviceLimit(Vec<oyip::net::api::OwnDevice>),
     /// This device was replaced by another registration of the account.
     #[error("this device was replaced")]
     Replaced,
@@ -49,8 +49,8 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-impl From<yoip::Error> for Error {
-    fn from(_: yoip::Error) -> Self {
+impl From<oyip::Error> for Error {
+    fn from(_: oyip::Error) -> Self {
         Error::Protocol("format")
     }
 }

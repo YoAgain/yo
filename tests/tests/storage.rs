@@ -4,7 +4,7 @@
 use yo_core::storage::{self, Storage};
 use yo_core::{Client, Content, Error, Event, Push};
 use yo_tests::{random_u64, Http, TestHub};
-use yoip::net::api::{self, status};
+use oyip::net::api::{self, status};
 
 fn by_name(hub: &TestHub, name: &str, secret: Option<[u8; 32]>) -> Client {
     Client::register_username(Http::new(hub.url()), name, secret, None, Push::none()).unwrap()
@@ -23,7 +23,7 @@ fn texts(events: &[Event]) -> Vec<String> {
 fn stored(client: &mut Client) -> api::Storage {
     let response = client.signed_for_tests("GET", api::STORAGE, &[]).unwrap();
     assert_eq!(response.status, status::OK);
-    yoip::decode(&response.body).unwrap()
+    oyip::decode(&response.body).unwrap()
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn two_writers_merge_and_converge() {
     theirs.friends.get_mut(&"11".repeat(16)).unwrap().name = storage::Field { value: Some("Leon".into()), at: later };
     theirs.icon = storage::Field { value: None, at: later };
     theirs.version = 2; // as the hub will store it
-    let body = yoip::encode(&api::Storage {
+    let body = oyip::encode(&api::Storage {
         version: 1,
         data: storage::seal(&a.account_secret(), &user, &theirs).unwrap().into(),
     });
@@ -138,15 +138,15 @@ fn two_writers_merge_and_converge() {
     assert_eq!(merged.icon.value, None);
     assert_eq!(a.friends().len(), 3, "A has the merge too");
     // A stale write of the version before is refused with the current one.
-    let stale = yoip::encode(&api::Storage { version: 2, data: vec![1; 100].into() });
+    let stale = oyip::encode(&api::Storage { version: 2, data: vec![1; 100].into() });
     let response = a.signed_for_tests("PUT", api::STORAGE, &stale).unwrap();
     assert_eq!(response.status, status::CONFLICT);
-    assert_eq!(yoip::decode::<api::Storage>(&response.body).unwrap().version, 3);
+    assert_eq!(oyip::decode::<api::Storage>(&response.body).unwrap().version, 3);
     // Too large, or empty: refused.
     let large =
-        yoip::encode(&api::Storage { version: 3, data: vec![1; yoip::net::limits::MAX_STORAGE_LEN + 1].into() });
+        oyip::encode(&api::Storage { version: 3, data: vec![1; oyip::net::limits::MAX_STORAGE_LEN + 1].into() });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &large).unwrap().status, status::TOO_LARGE);
-    let empty = yoip::encode(&api::Storage { version: 3, data: Vec::new().into() });
+    let empty = oyip::encode(&api::Storage { version: 3, data: Vec::new().into() });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &empty).unwrap().status, status::BAD_REQUEST);
 }
 
@@ -175,7 +175,7 @@ fn a_replayed_storage_is_not_taken() {
     a.maintenance().unwrap();
     // The hub (or someone at it) puts the old blob, sealed as version 1, under version 2.
     let old = stored(&mut a).data;
-    let body = yoip::encode(&api::Storage { version: 1, data: old });
+    let body = oyip::encode(&api::Storage { version: 1, data: old });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &body).unwrap().status, status::NO_CONTENT);
     let new = by_name(&hub, &name, Some(a.account_secret()));
     assert_eq!(new.app_icon(), None, "not taken: sealed as another version");
@@ -192,7 +192,7 @@ fn a_storage_that_does_not_open_is_left_standing() {
     let mut a = by_name(&hub, &name, None);
     a.set_app_icon(Some("Negative".into())).unwrap();
     a.maintenance().unwrap();
-    let body = yoip::encode(&api::Storage { version: 1, data: vec![7; 1024].into() });
+    let body = oyip::encode(&api::Storage { version: 1, data: vec![7; 1024].into() });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &body).unwrap().status, status::NO_CONTENT);
     // As the answer to a write (a 409 to the phone that wrote before it): left standing too.
     a.set_app_icon(Some("Other".into())).unwrap();

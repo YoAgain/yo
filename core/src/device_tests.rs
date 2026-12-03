@@ -1,6 +1,6 @@
 //! Exercise the real session stores and payloads without a network or device.
 use super::*;
-use yoip::protocol::content::{Read, SyncMessage};
+use crate::content::{Read, SyncMessage};
 
 struct NoNetwork;
 impl Transport for NoNetwork {
@@ -118,11 +118,11 @@ fn sixteen_devices_get_a_payload_each_and_every_device_can_answer() {
         .map(|p| {
             let envelope = sealed::seal(&cert, &own, &signal::identity_of(&key).unwrap(), &p.payload, false).unwrap();
             // A Yo per device: a small envelope each (a first message carries the PQXDH prekey material).
-            assert!(envelope.len() <= yoip::protocol::envelope::BUCKETS[1]);
+            assert!(envelope.len() <= oyip::seal::envelope::BUCKETS[1]);
             api::CopyFor { device: p.device, envelope: envelope.into() }
         })
         .collect();
-    assert!(encode(&api::Copies { copies }).len() <= yoip::net::limits::MAX_DELIVERY_BODY);
+    assert!(encode(&api::Copies { copies }).len() <= oyip::net::limits::MAX_DELIVERY_BODY);
 
     let (misdirected, _) = sender.encrypt_for(&user, &plaintext(Some([5; 16]), Content::Yo), false, &[]).unwrap();
     assert_eq!(receive(&mut peers[0], &misdirected[0].payload), Err(Error::Protocol("a copy for another")));
@@ -351,7 +351,7 @@ fn lookup_and_signed_conflict_keep_usable_sessions_and_reencrypt() {
         .iter()
         .map(|copy| {
             let payload =
-                yoip::protocol::envelope::unpad(copy.envelope.as_slice(), &yoip::protocol::envelope::BUCKETS).unwrap();
+                oyip::seal::envelope::unpad(copy.envelope.as_slice(), &oyip::seal::envelope::BUCKETS).unwrap();
             decode::<Payload>(payload).unwrap().copies[0].device_key
         })
         .collect();

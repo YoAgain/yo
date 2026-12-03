@@ -3,7 +3,7 @@
 //! Signal, the app is told of every device added. One the roster dropped (removed or replaced, `siblings_retired`)
 //! gets nothing from here even if the hub lists it again. None of it is an app event.
 use super::*;
-use yoip::protocol::content::{Read, SyncMessage, MAX_READ};
+use crate::content::{Read, SyncMessage, MAX_READ};
 
 /// The most threads whose newest message is kept (`last_in`).
 const KEPT_THREADS: usize = 1000;

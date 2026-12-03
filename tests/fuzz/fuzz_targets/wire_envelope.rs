@@ -2,7 +2,7 @@
 //! is encoded back the same.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use yoip::protocol::envelope::{self, Payload, Plain};
+use oyip::seal::envelope::{self, Payload, Plain};
 
 fuzz_target!(|data: &[u8]| {
     let _ = envelope::check(data, true);
@@ -12,10 +12,10 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(envelope::pad(message, sizes).unwrap(), data);
         }
     }
-    if let Ok(payload) = yoip::decode::<Payload>(data) {
-        assert_eq!(yoip::encode(&payload), data);
+    if let Ok(payload) = oyip::decode::<Payload>(data) {
+        assert_eq!(oyip::encode(&payload), data);
     }
-    if let Ok(plain) = yoip::decode::<Plain>(data) {
-        assert_eq!(yoip::encode(&plain), data);
+    if let Ok(plain) = oyip::decode::<Plain>(data) {
+        assert_eq!(oyip::encode(&plain), data);
     }
 });

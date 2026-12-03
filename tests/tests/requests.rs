@@ -6,7 +6,7 @@ use std::sync::Arc;
 use yo_core::{Client, Content, Event};
 use yo_hub::config::Config;
 use yo_tests::{random_u64, register, user_id, username, Fault, Http, TestHub};
-use yoip::net::api;
+use oyip::net::api;
 
 /// An account: its client, its transport, its username.
 type Account = (Client, Arc<Http>, String);
@@ -176,10 +176,10 @@ fn kinds(of: &Http, to: &Client) -> (usize, usize) {
     let has = |h: &[(String, String)], name: &str| h.iter().any(|(n, _)| n == name);
     (
         to_them()
-            .filter(|(_, _, h, _)| has(h, yoip::net::request::HEADER_DEVICE) && !has(h, api::HEADER_ACCESS))
+            .filter(|(_, _, h, _)| has(h, oyip::net::request::HEADER_DEVICE) && !has(h, api::HEADER_ACCESS))
             .count(),
         to_them()
-            .filter(|(_, _, h, _)| has(h, api::HEADER_ACCESS) && !has(h, yoip::net::request::HEADER_DEVICE))
+            .filter(|(_, _, h, _)| has(h, api::HEADER_ACCESS) && !has(h, oyip::net::request::HEADER_DEVICE))
             .count(),
     )
 }
@@ -419,7 +419,7 @@ fn the_access_key_comes_from_the_profile_key_and_a_block_replaces_it() {
     friends(&mut a, &mut b, &b_name);
     let shown = yo_tests::access_shown(&ha, b.user_id()).expect("a contact's delivery");
     assert_eq!(Some(shown.clone()), b.access_key_for_tests());
-    assert_eq!(yoip::unb64(&shown).unwrap().len(), api::ACCESS_KEY_LEN);
+    assert_eq!(oyip::unb64(&shown).unwrap().len(), api::ACCESS_KEY_LEN);
     // B blocks someone else: a new profile key, a new access key; unsigned with the old one, nothing is taken.
     let (c, _, _) = account(&hub, "Cleo");
     b.set_blocked(c.user_id(), true).unwrap();
@@ -628,7 +628,7 @@ fn a_group_accepted_before_the_commitment_is_stored_and_keyed_later() {
     assert!(!group(&b).keyed);
     b.write_storage().unwrap();
     let response = b.signed_for_tests("GET", api::STORAGE, &[]).unwrap();
-    let stored: api::Storage = yoip::decode(&response.body).unwrap();
+    let stored: api::Storage = oyip::decode(&response.body).unwrap();
     let user = yo_core::state::unhex(b.user_id()).unwrap();
     let storage = yo_core::storage::open(&b.account_secret(), &user, stored.data.as_slice()).unwrap();
     assert!(storage.groups[&id].accepted.value, "joined in the storage");

@@ -391,7 +391,7 @@ fn main() {
             let c = &peer.client;
             let access = c.access_key_for_tests();
             let hash = yo_tests::devices_hash_with(&url, c.user_id(), access.as_deref()).expect("a registered user");
-            (yoip::net::api::deliver_path(&yo_tests::user_id(c.user_id())), yoip::b64(&hash), access)
+            (oyip::net::api::deliver_path(&yo_tests::user_id(c.user_id())), oyip::b64(&hash), access)
         })
         .collect();
     let envelope = yo_tests::junk(0x5A);
@@ -411,9 +411,9 @@ fn main() {
                         k += 1;
                         let t = Instant::now();
                         let mut request =
-                            client.post(format!("{url}{path}")).header(yoip::net::api::HEADER_DEVICES, hash.as_str());
+                            client.post(format!("{url}{path}")).header(oyip::net::api::HEADER_DEVICES, hash.as_str());
                         if let Some(access) = access {
-                            request = request.header(yoip::net::api::HEADER_ACCESS, access.as_str());
+                            request = request.header(oyip::net::api::HEADER_ACCESS, access.as_str());
                         }
                         let request = request.body(envelope.clone());
                         match request.send().await {

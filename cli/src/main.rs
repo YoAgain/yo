@@ -434,7 +434,7 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["version"] => {
             return print(
                 "version",
-                Ok(json!({ "version": VERSION, "core_version": yo_core::VERSION, "protocol_version": yoip::VERSION })),
+                Ok(json!({ "version": VERSION, "core_version": yo_core::VERSION, "protocol_version": oyip::VERSION })),
             )
         }
         ["completion", shell @ ("bash" | "zsh" | "fish")] => return text(&human::completion(shell, VERBS)),
@@ -581,7 +581,7 @@ fn signup(config: &Config, rest: &[&str], backup: bool) -> i32 {
 /// A name the hub may take, checked here first: the form of spec 2.2, and 12 characters at the least (a client
 /// that is not an attested app gets no shorter name).
 pub fn name_ok(name: &str) -> Result<(), Failure> {
-    use yoip::net::handle;
+    use oyip::net::handle;
     if handle::check_username_form(name).is_err() {
         return Err(Failure::usage("name: letters, digits, _ and emoji, up to 16 characters, not starting with _"));
     }

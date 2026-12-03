@@ -5,7 +5,7 @@ use yo_core::{Client, Push};
 use yo_hub::config::{ApnsConfig, Config, FcmConfig};
 use yo_hub::push::Request;
 use yo_tests::{random_u64, register, username, Http, TestHub};
-use yoip::net::api::{PUSH_APNS, PUSH_FCM};
+use oyip::net::api::{PUSH_APNS, PUSH_FCM};
 
 fn hub() -> TestHub {
     let mut config = Config::for_tests();

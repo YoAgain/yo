@@ -22,6 +22,6 @@ tokio = { workspace = true, features = ["io-util"] }
 toml = { workspace = true }
 
 [dev-dependencies]
-yo-core = { path = "../../app/core", features = ["test-support"] }
-yo-tests = { path = "../../tests" }
-yoip = { path = "../../yoip" }
+yo-core = { path = "../core", features = ["test-support"] }
+yo-tests = { path = "../tests" }
+oyip = { workspace = true }

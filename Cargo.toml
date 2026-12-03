@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["yoip", "app/core", "app/core/bindings", "app/core/ui", "server/hub", "tests", "app/cli", "server/services", "server/mesh"]
+members = ["core", "core/bindings", "core/ui", "cli", "services", "tests"]
 # Fuzz targets build with nightly and cargo-fuzz: dev/fuzz.
 exclude = ["tests/fuzz"]
 
@@ -40,10 +40,16 @@ proptest = "=1.12.0"
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
 # Its profile key and the access key derived from it (spec 3.3), from the same tag (AGPL-3.0 too).
 zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
-# Its curve (Curve25519 keys, XEdDSA signatures) for the account key: what yoip checks (spec 2.1, 4.2).
+# Its curve (Curve25519 keys, XEdDSA signatures) for the account key: what oyip checks (spec 2.1, 4.2).
 libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
 # Its account entropy pool, the recovery key, and the backup key derived from it (spec 2.4).
 libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
+# Oy (AGPL-3.0, github.com/chriopter/Oy): the protocol (oyip), the client core (oy-client) and, for the tests only,
+# the server (oy-hub). By tag; the commit in Cargo.lock (--locked), as libsignal's. dev/oy-local.sh points them at a
+# sibling checkout for work across both (a git-ignored patch).
+oyip = { package = "oy-protocol", git = "https://github.com/chriopter/Oy", branch = "main" }
+oy-client = { git = "https://github.com/chriopter/Oy", branch = "main" }
+oy-hub = { git = "https://github.com/chriopter/Oy", branch = "main" }
 async-trait = "=0.1.92"
 # Pinned to 0.9: libsignal (v0.108.5) takes rand 0.9 RNGs; rand 0.10's rng() does not fit its CryptoRng bound.
 rand = "=0.9.5"
@@ -62,3 +68,9 @@ debug = "line-tables-only"
 opt-level = 2
 debug-assertions = false
 debug = false
+
+# TEMPORARY (wip-flat): the sibling Oy checkout until wip-client is pushed and tagged.
+[patch."https://github.com/chriopter/Oy"]
+oy-protocol = { path = "../oy/protocol" }
+# oy-client = { path = "../oy/client" }
+oy-hub = { path = "../oy/server" }

@@ -1,4 +1,4 @@
-//! The Yo client core (yoip/SPEC.md): sessions, delivery and the outbox for iOS and Android; the platform supplies
+//! The Yo client core (oyip/SPEC.md): sessions, delivery and the outbox for iOS and Android; the platform supplies
 //! HTTP and opens the local database.
 
 /// Version of the client core.
@@ -7,6 +7,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod aead;
 pub mod backup;
 pub mod connect;
+pub mod content;
 mod contacts;
 #[cfg(test)]
 mod device_tests;
@@ -42,13 +43,13 @@ pub use testing::{Memory, Saved};
 
 pub use error::{Error, Result};
 pub use net::{Response, Transport};
-pub use yoip::net::api::anonymous as anonymous_request;
-pub use yoip::net::api::{
+pub use oyip::net::api::anonymous as anonymous_request;
+pub use oyip::net::api::{
     Backup, OwnDevice, Push, SupportThread, BACKUP_VERSION, REPORT_ABUSE, REPORT_OTHER, REPORT_SPAM,
 };
-pub use yoip::protocol::content::{Content, Media};
+pub use crate::content::{Content, Media};
 /// Usernames as the hub takes and compares them (spec 2.2), for the apps.
-pub use yoip::{net::handle, unb64};
+pub use oyip::{net::handle, unb64};
 
 use identity::Key;
 use libsignal_protocol::{
@@ -61,14 +62,14 @@ use state::{hex, unhex, Contact, DecryptionError, DevicePayload, Outgoing, Regis
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use yoip::net::api::{self, status};
-use yoip::net::handle::{same_name, Handle, KIND_USER, KIND_USERNAME};
-use yoip::net::hubsig;
-use yoip::net::limits::{MAX_INBOX_FETCH, PREKEY_REFILL_BELOW, PREKEY_TARGET};
-use yoip::net::request::{HEADER_DEVICE, HEADER_SIGNATURE, HEADER_TIME};
-use yoip::protocol::content::Message;
-use yoip::protocol::envelope::{ForDevice, Payload, Plain, KIND_MESSAGE, KIND_PLAINTEXT, KIND_PREKEY};
-use yoip::{decode, encode, sha256, DeviceId as HubDeviceId, UserId};
+use oyip::net::api::{self, status};
+use oyip::net::handle::{same_name, Handle, KIND_USER, KIND_USERNAME};
+use oyip::net::hubsig;
+use oyip::net::limits::{MAX_INBOX_FETCH, PREKEY_REFILL_BELOW, PREKEY_TARGET};
+use oyip::net::request::{HEADER_DEVICE, HEADER_SIGNATURE, HEADER_TIME};
+use crate::content::Message;
+use oyip::seal::envelope::{ForDevice, Payload, Plain, KIND_MESSAGE, KIND_PLAINTEXT, KIND_PREKEY};
+use oyip::{decode, encode, sha256, DeviceId as HubDeviceId, UserId};
 
 const OUTBOX_KEPT_MS: u64 = 30 * 24 * 3600 * 1000;
 const OUTBOX_PER_RECIPIENT: usize = 1_000;
@@ -105,7 +106,7 @@ fn test_trust_roots() -> Vec<Key> {
     #[cfg(feature = "test-support")]
     {
         let private =
-            libsignal_protocol::PrivateKey::deserialize(&yoip::protocol::envelope::TEST_TRUST_ROOT).expect("a key");
+            libsignal_protocol::PrivateKey::deserialize(&oyip::seal::envelope::TEST_TRUST_ROOT).expect("a key");
         let public = private.public_key().expect("a key").public_key_bytes().try_into().expect("32 bytes");
         vec![public]
     }
@@ -325,10 +326,10 @@ impl Whois {
 }
 
 /// A username the hub tells, if it is one.
-fn spelled(username: Option<yoip::VLBytes>) -> Option<String> {
+fn spelled(username: Option<oyip::VLBytes>) -> Option<String> {
     username
         .and_then(|n| String::from_utf8(n.into()).ok())
-        .filter(|n| yoip::net::handle::check_username_form(n).is_ok())
+        .filter(|n| oyip::net::handle::check_username_form(n).is_ok())
 }
 
 /// A request signed under the client and sent without it, so the client's lock is not held for the round trip.
@@ -415,7 +416,7 @@ fn carried_key_taken(contact: &Contact, key: &[u8; 32], generation: u32) -> bool
 
 /// Whether a queued message is this account's profile key (type 10).
 fn is_key(item: &state::Outgoing) -> bool {
-    decode::<yoip::protocol::envelope::Plain>(&item.plain)
+    decode::<oyip::seal::envelope::Plain>(&item.plain)
         .ok()
         .and_then(|plain| Message::decode(plain.content.as_slice()).ok())
         .is_some_and(|m| matches!(m.content, Content::ProfileKey(_)))
@@ -424,7 +425,7 @@ fn is_key(item: &state::Outgoing) -> bool {
 /// Sync copies and protocol traffic must never trigger a visible push.
 fn urgent(plain: &[u8], control_or_own: bool) -> bool {
     !control_or_own
-        && decode::<yoip::protocol::envelope::Plain>(plain)
+        && decode::<oyip::seal::envelope::Plain>(plain)
             .ok()
             .filter(|plain| plain.to.is_none())
             .and_then(|plain| Message::decode(plain.content.as_slice()).ok())
@@ -625,7 +626,7 @@ pub struct Client {
 /// Request headers with the nonce a signed answer is asked for (spec 4.1), if any.
 fn with_nonce(mut headers: Vec<(String, String)>, nonce: Option<[u8; hubsig::NONCE_LEN]>) -> Vec<(String, String)> {
     if let Some(nonce) = nonce {
-        headers.push((hubsig::NONCE_HEADER.to_owned(), yoip::b64(&nonce)));
+        headers.push((hubsig::NONCE_HEADER.to_owned(), oyip::b64(&nonce)));
     }
     headers
 }
@@ -634,7 +635,7 @@ fn with_nonce(mut headers: Vec<(String, String)>, nonce: Option<[u8; hubsig::NON
 fn validate_roster(devices: &[api::Device]) -> Result<()> {
     let mut keys = BTreeSet::new();
     let mut numbers = BTreeSet::new();
-    if devices.len() > yoip::net::limits::MAX_DEVICES
+    if devices.len() > oyip::net::limits::MAX_DEVICES
         || devices.iter().any(|d| !(1..=127).contains(&d.id) || !keys.insert(d.key) || !numbers.insert(d.id))
     {
         return Err(Error::Protocol("invalid device roster"));
@@ -670,14 +671,14 @@ fn wall_ms() -> u64 {
 
 /// The time and signature headers of a signed request (spec 4.1), signed by `sign` (XEdDSA).
 fn signature_headers(
-    sign: impl FnOnce(&[u8]) -> [u8; yoip::SIGNATURE_LEN],
+    sign: impl FnOnce(&[u8]) -> [u8; oyip::SIGNATURE_LEN],
     method: &str,
     path: &str,
     time: u64,
     body_hash: &[u8; 32],
 ) -> Vec<(String, String)> {
-    let signature = sign(&yoip::net::request::to_be_signed_hash(method, path, time, body_hash));
-    vec![(HEADER_TIME.to_owned(), time.to_string()), (HEADER_SIGNATURE.to_owned(), yoip::b64(&signature))]
+    let signature = sign(&oyip::net::request::to_be_signed_hash(method, path, time, body_hash));
+    vec![(HEADER_TIME.to_owned(), time.to_string()), (HEADER_SIGNATURE.to_owned(), oyip::b64(&signature))]
 }
 
 fn user_bytes(user: &str) -> Result<UserId> {
@@ -807,7 +808,7 @@ impl Client {
         let (mut client, device) = Client::new_device(transport, &handle, account, name, push)?;
         let (attest, attest_challenge) = match attest {
             Some(a) => {
-                (Some(api::Attest { platform: a.platform, payload: a.payload.into() }), Some(yoip::b64(&a.challenge)))
+                (Some(api::Attest { platform: a.platform, payload: a.payload.into() }), Some(oyip::b64(&a.challenge)))
             }
             None => (None, None),
         };
@@ -938,7 +939,7 @@ impl Client {
     /// `204` free, `409` taken, `400` no username or too short, `429` asked too often.
     pub fn username_check(transport: &dyn Transport, username: &str, challenge: Option<&[u8]>) -> Result<NameCheck> {
         let headers: Vec<_> =
-            challenge.iter().map(|c| (api::HEADER_ATTEST_CHALLENGE.to_owned(), yoip::b64(c))).collect();
+            challenge.iter().map(|c| (api::HEADER_ATTEST_CHALLENGE.to_owned(), oyip::b64(c))).collect();
         let (response, answer) =
             transport.request_headers("GET", &api::username_path(username), &headers, &[]).map_err(Error::Network)?;
         let name_min = answer
@@ -1244,7 +1245,7 @@ impl Client {
         let now = (self.clock)();
         let mut entries: Vec<OutboxEntry> = Vec::new();
         for item in &self.state.outbox {
-            let group = decode::<yoip::protocol::envelope::Plain>(&item.plain)
+            let group = decode::<oyip::seal::envelope::Plain>(&item.plain)
                 .ok()
                 .and_then(|plain| Message::decode(plain.content.as_slice()).ok())
                 .and_then(|m| m.group)
@@ -1372,7 +1373,7 @@ impl Client {
     /// one.
     pub(crate) fn hub_told_time(&self, response: &Response) -> bool {
         let told =
-            (response.status == status::UNAUTHORIZED).then(|| yoip::net::request::clock_of(&response.body)).flatten();
+            (response.status == status::UNAUTHORIZED).then(|| oyip::net::request::clock_of(&response.body)).flatten();
         if let Some(hub) = told {
             let offset = hub as i64 - self.device_wall() as i64;
             self.hub_offset_ms.set(offset);
@@ -1686,7 +1687,7 @@ impl Client {
                 self.state.own_roster_at = (self.clock)().max(1);
                 if !std::mem::replace(&mut self.state.own_roster_known, true) {
                     // Joined an account with devices: they read the storage, and learn of this one if they had not.
-                    self.queue_sync(yoip::protocol::content::SyncMessage::StorageChanged)?;
+                    self.queue_sync(crate::content::SyncMessage::StorageChanged)?;
                 }
             }
             Err(error) => {
@@ -2614,7 +2615,7 @@ mod handle_tests {
 
     #[test]
     fn urgency_is_only_visible_content_and_never_sync_or_control() {
-        use yoip::protocol::content::{GroupTag, Media};
+        use crate::content::{GroupTag, Media};
         let tag = GroupTag { key: [1; 32], revision: 1 };
         let media = Media { id: [1; 16], key: [2; 32], sha256: [3; 32], size: 32, width: 1, height: 1 };
         let cases = vec![
@@ -2641,7 +2642,7 @@ mod handle_tests {
                     Message { sent_at_ms: 1, group, content: content.clone() }.encode().unwrap()
                 };
                 for to in [None, Some([5; 16])] {
-                    let plain = encode(&yoip::protocol::envelope::Plain { to, content: message.clone().into() });
+                    let plain = encode(&oyip::seal::envelope::Plain { to, content: message.clone().into() });
                     assert_eq!(urgent(&plain, false), expected && to.is_none(), "{content:?}, {to:?}");
                     assert!(!urgent(&plain, true), "control reply or own-account copy, including group sync");
                 }
@@ -2655,7 +2656,7 @@ mod handle_tests {
         let mut client =
             Client::registering(Arc::new(Offline), "RESEND", None, None, None, Push::none(), None).unwrap();
         let message = Message { sent_at_ms: 1, group: None, content: Content::Yo }.encode().unwrap();
-        let plain = encode(&yoip::protocol::envelope::Plain { to: None, content: message.into() });
+        let plain = encode(&oyip::seal::envelope::Plain { to: None, content: message.into() });
         client.enqueue_with_urgency("other", plain, true);
         let item = client.state.outbox.back().unwrap();
         let value = serde_json::to_value(item).unwrap();
@@ -2712,10 +2713,10 @@ mod handle_tests {
             let time: u64 = headers.iter().find(|(n, _)| n == HEADER_TIME).unwrap().1.parse().unwrap();
             self.0.lock().unwrap().push(time);
             let now = wall_ms();
-            match now.abs_diff(time) > yoip::net::limits::MAX_SKEW_MS || self.1 != 0 {
+            match now.abs_diff(time) > oyip::net::limits::MAX_SKEW_MS || self.1 != 0 {
                 true => Ok(Response {
                     status: status::UNAUTHORIZED,
-                    body: yoip::net::request::clock_body(now.saturating_add_signed(self.1)),
+                    body: oyip::net::request::clock_body(now.saturating_add_signed(self.1)),
                 }),
                 false => Ok(Response { status: status::NO_CONTENT, body: Vec::new() }),
             }
@@ -2753,7 +2754,7 @@ mod handle_tests {
         let mut state = State::default();
         for content in [Content::Profile { name: "OLD".into() }, Content::Yo] {
             let bytes = Message { sent_at_ms: 1, group: None, content }.encode().unwrap();
-            let plain = encode(&yoip::protocol::envelope::Plain { to: None, content: bytes.into() });
+            let plain = encode(&oyip::seal::envelope::Plain { to: None, content: bytes.into() });
             state.outbox.push_back(Outgoing { seq: state.outbox.len() as u64, plain, ..Default::default() });
         }
         assert!(state.discard_profiles());
@@ -2937,7 +2938,7 @@ mod handle_tests {
 
     fn yo() -> Vec<u8> {
         let message = Message { sent_at_ms: 1, group: None, content: Content::Yo }.encode().unwrap();
-        encode(&yoip::protocol::envelope::Plain { to: None, content: message.into() })
+        encode(&oyip::seal::envelope::Plain { to: None, content: message.into() })
     }
 
     /// The banner stayed on though every Yo went: a bot's echo queues a receipt, on its way (or waiting) just as the
@@ -2947,7 +2948,7 @@ mod handle_tests {
         let mut client =
             Client::registering(Arc::new(Offline), "INFLIGHT", None, None, None, Push::none(), None).unwrap();
         let receipt = Message { sent_at_ms: 1, group: None, content: Content::Receipt }.encode().unwrap();
-        client.enqueue("bot", encode(&yoip::protocol::envelope::Plain { to: None, content: receipt.into() }));
+        client.enqueue("bot", encode(&oyip::seal::envelope::Plain { to: None, content: receipt.into() }));
         assert_eq!((client.waiting(), client.waiting_unheld()), (1, 0), "a receipt is nothing the user sent");
         client.enqueue("friend", yo());
         client.delivering.insert("friend".into());

@@ -456,7 +456,7 @@ impl Proc {
                 let _ = self.net.send(&m, &p, &h, &b, &self.ip);
             }
         }
-        let upload = method == "PUT" && path.starts_with(yoip::net::api::BLOBS);
+        let upload = method == "PUT" && path.starts_with(oyip::net::api::BLOBS);
         if upload && self.roll(1000) < 120 {
             // Cut off halfway; now and then the connection hangs on a while (the hub has it "under way").
             let keep = self.roll(body.len() as u64 + 1) as usize;
@@ -468,7 +468,7 @@ impl Proc {
         if self.roll(1000) >= self.faults {
             return self.net.send(method, path, headers, body, &self.ip);
         }
-        let delivery = method == "POST" && path.starts_with("/v1/inbox/") && path != yoip::net::api::INBOX_ACK;
+        let delivery = method == "POST" && path.starts_with("/v1/inbox/") && path != oyip::net::api::INBOX_ACK;
         let kind = self.roll(if delivery { 8 } else { 6 });
         self.note(format_args!("fault {kind} on {method} {path}"));
         self.stats.count(format!(

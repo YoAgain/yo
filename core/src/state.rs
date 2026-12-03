@@ -10,13 +10,13 @@ mod compact {
     use std::collections::VecDeque;
 
     fn bytes<'de, D: Deserializer<'de>>(text: String) -> Result<Vec<u8>, D::Error> {
-        yoip::unb64(&text).map_err(|_| D::Error::custom("base64"))
+        oyip::unb64(&text).map_err(|_| D::Error::custom("base64"))
     }
 
     pub mod bytes {
         use super::*;
         pub fn serialize<S: Serializer>(value: &[u8], s: S) -> Result<S::Ok, S::Error> {
-            s.serialize_str(&yoip::b64(value))
+            s.serialize_str(&oyip::b64(value))
         }
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
             super::bytes::<D>(String::deserialize(d)?)
@@ -26,7 +26,7 @@ mod compact {
     pub mod list {
         use super::*;
         pub fn serialize<S: Serializer>(value: &VecDeque<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
-            s.collect_seq(value.iter().map(|v| yoip::b64(v)))
+            s.collect_seq(value.iter().map(|v| oyip::b64(v)))
         }
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<VecDeque<Vec<u8>>, D::Error> {
             Vec::<String>::deserialize(d)?.into_iter().map(super::bytes::<D>).collect()
@@ -36,7 +36,7 @@ mod compact {
     pub mod hashes {
         use super::*;
         pub fn serialize<S: Serializer>(value: &VecDeque<[u8; 32]>, s: S) -> Result<S::Ok, S::Error> {
-            s.collect_seq(value.iter().map(|v| yoip::b64(v)))
+            s.collect_seq(value.iter().map(|v| oyip::b64(v)))
         }
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<VecDeque<[u8; 32]>, D::Error> {
             let hash = |text| super::bytes::<D>(text)?.try_into().map_err(|_| D::Error::custom("hash"));
@@ -46,7 +46,7 @@ mod compact {
 }
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use tls_codec::{TlsDeserializeBytes, TlsSerialize, TlsSize, VLBytes};
-use yoip::DeviceId;
+use oyip::DeviceId;
 use zeroize::Zeroize;
 
 /// The old blob's versions: 2 holds libsignal's keys, 1 Ed25519 ones.
@@ -388,7 +388,7 @@ impl State {
         let before = self.outbox.len();
         self.outbox.retain(|item| {
             item.device.is_some()
-                || !yoip::decode::<yoip::protocol::envelope::Plain>(&item.plain)
+                || !oyip::decode::<oyip::seal::envelope::Plain>(&item.plain)
                     .ok()
                     .and_then(|p| crate::Message::decode(p.content.as_slice()).ok())
                     .is_some_and(|m| matches!(m.content, crate::Content::Profile { .. }))
@@ -421,7 +421,7 @@ struct Plain {
 
 fn open_plain(blob: &[u8], key: &[u8; 32]) -> Result<Plain> {
     let mut bytes = crate::aead::open(key, AAD, blob).ok_or(Error::State)?;
-    let decoded: std::result::Result<Plain, _> = yoip::decode(&bytes);
+    let decoded: std::result::Result<Plain, _> = oyip::decode(&bytes);
     bytes.zeroize();
     decoded.map_err(|_| Error::State)
 }
@@ -461,7 +461,7 @@ pub(crate) fn legacy_identity(blob: &[u8], key: &[u8; 32]) -> Result<crate::migr
 pub fn seal_legacy(json: &[u8], records: &crate::signal::Entries, key: &[u8; 32]) -> Vec<u8> {
     let records = records.iter().map(|(k, v)| Entry { key: k.as_bytes().into(), value: v.as_slice().into() });
     let plain = Plain { version: STATE_VERSION, state: json.into(), records: records.collect() };
-    crate::aead::seal(key, AAD, &yoip::encode(&plain))
+    crate::aead::seal(key, AAD, &oyip::encode(&plain))
 }
 
 pub fn hex(bytes: &[u8]) -> String {

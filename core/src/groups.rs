@@ -6,10 +6,10 @@
 use crate::state::{hex, unhex, Group};
 use crate::{expect, refused, retryable, shown, user_bytes, Client, Content, Error, Event, Result};
 use libsignal_protocol::{Aci, Pni};
-use yoip::net::api::{self, status, GroupAction, GroupAnswer, NewMember};
-use yoip::net::limits::MAX_BLOB_FETCHES;
-use yoip::protocol::content::{GroupKey, GroupTag, MAX_GROUP, MAX_NAME_LEN};
-use yoip::{decode, encode};
+use oyip::net::api::{self, status, GroupAction, GroupAnswer, NewMember};
+use oyip::net::limits::MAX_BLOB_FETCHES;
+use crate::content::{GroupKey, GroupTag, MAX_GROUP, MAX_NAME_LEN};
+use oyip::{decode, encode};
 use zkgroup::auth::{AuthCredentialWithPni, AuthCredentialWithPniZkc, AuthCredentialWithPniZkcResponse};
 use zkgroup::groups::{
     GroupMasterKey, GroupSecretParams, GroupSendEndorsement, GroupSendEndorsementsResponse, UuidCiphertext,
@@ -862,7 +862,7 @@ impl Client {
         let endorsement: GroupSendEndorsement = zkgroup::deserialize(&compressed).ok()?;
         let token = endorsement.to_token(secret(&key_of(group).ok()?));
         let full = token.into_full_token(Timestamp::from_epoch_seconds(group.endorsed_until));
-        Some(yoip::b64(&zkgroup::serialize(&full)))
+        Some(oyip::b64(&zkgroup::serialize(&full)))
     }
 
     /// The hub refused a delivery's group send token: the endorsements for `user` are fetched anew before the next.
@@ -883,7 +883,7 @@ impl Client {
             }
             if !self.has_chat(member) {
                 let chat = self.state.contacts.get(member).is_some_and(|c| c.chat);
-                match self.start_chat(&yoip::net::handle::Handle::user(&user_bytes(member)?)) {
+                match self.start_chat(&oyip::net::handle::Handle::user(&user_bytes(member)?)) {
                     Ok(_) => {}
                     Err(error) if not_now(&error) => return Err(error),
                     // A verified member's new key, not confirmed yet: theirs waits in the outbox until it is.
@@ -924,19 +924,19 @@ impl Client {
         });
         let key = self.state.profile_key.filter(|_| accepted).map(|key| (key, self.state.profile_key_gen.max(1)));
         let transcript = group.is_none() && keep && users.len() == 1;
-        let message = yoip::protocol::content::Message { sent_at_ms, group, content }.encode_with_key(key)?;
+        let message = crate::content::Message { sent_at_ms, group, content }.encode_with_key(key)?;
         if transcript {
             self.queue_transcript(&users[0], message.clone())?;
         }
         for user in &users {
-            self.enqueue(user, encode(&yoip::protocol::envelope::Plain { to: None, content: message.clone().into() }));
+            self.enqueue(user, encode(&oyip::seal::envelope::Plain { to: None, content: message.clone().into() }));
             if keep {
                 if let Some(contact) = self.state.contacts.get_mut(user) {
                     contact.sent.push_back(message.clone());
                     contact.sent_devices.insert(sent_at_ms, Vec::new());
                     while contact.sent.len() > crate::KEPT_FOR_RESEND {
                         if let Some(old) =
-                            contact.sent.pop_front().and_then(|m| yoip::protocol::content::Message::decode(&m).ok())
+                            contact.sent.pop_front().and_then(|m| crate::content::Message::decode(&m).ok())
                         {
                             contact.sent_devices.remove(&old.sent_at_ms);
                         }

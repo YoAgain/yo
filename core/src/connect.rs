@@ -1,6 +1,6 @@
 use super::*;
 use crate::storage::Connection;
-use yoip::protocol::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_END, CONNECT_ENDED, CONNECT_REFUSED};
+use crate::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_END, CONNECT_ENDED, CONNECT_REFUSED};
 
 /// How long a connect link's code is good (the service's own time for it).
 const WAIT_MS: u64 = 10 * 60 * 1000;
@@ -71,7 +71,7 @@ impl Client {
             c.keep_friend(&user);
             c.set_connection(&user, |connection| {
                 connection.name = name;
-                connection.waiting = Some(yoip::b64(&code));
+                connection.waiting = Some(oyip::b64(&code));
                 connection.refused = false;
                 connection.ending = None;
             });
@@ -160,7 +160,7 @@ impl Client {
             self.start_chat(&Handle::parse(user)?)?;
         }
         self.atomic(|c| {
-            c.set_connection(user, |connection| end(connection, Some(yoip::b64(&code))));
+            c.set_connection(user, |connection| end(connection, Some(oyip::b64(&code))));
             c.queue_connect(user, CONNECT_END, code)
         })?;
         self.deliver_now()
@@ -189,7 +189,7 @@ impl Client {
             return;
         }
         let Some(connection) = self.state.storage.connections.get(user).map(|field| &field.value) else { return };
-        let code = Some(yoip::b64(&code));
+        let code = Some(oyip::b64(&code));
         let answers = match kind {
             CONNECTED | CONNECT_REFUSED => connection.waiting == code,
             CONNECT_ENDED => connection.ending == code,

@@ -367,7 +367,7 @@ mod tests {
     }
 
     fn initial() -> crate::state::State {
-        let push = yoip::net::api::Push::none();
+        let push = oyip::net::api::Push::none();
         crate::Client::registering(Arc::new(Offline), "JO", None, None, None, push, None).unwrap().saved().state
     }
 

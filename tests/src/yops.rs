@@ -19,9 +19,9 @@ use yo_core::identity::{self, Key};
 use yo_core::signal::{self, Records};
 use yo_core::state::{self, State};
 use yo_core::{sealed, Content};
-use yoip::protocol::content::Message;
-use yoip::protocol::envelope::{ForDevice, Payload, Plain};
-use yoip::{decode, encode};
+use yo_core::content::Message;
+use oyip::seal::envelope::{ForDevice, Payload, Plain};
+use oyip::{decode, encode};
 
 /// The MLS core's numbers (930e34e, one E-core of an Intel Core Ultra X7 358H): us per op, without and with saving.
 const MLS: [(f64, f64); 6] =

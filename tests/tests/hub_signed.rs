@@ -24,9 +24,9 @@ struct Between {
 impl Transport for Between {
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
         let mut response = self.http.request(method, path, headers, body)?;
-        if path != yoip::net::api::LOOKUP
+        if path != oyip::net::api::LOOKUP
             || response.status != 200
-            || !headers.iter().any(|(name, _)| name == yoip::net::hubsig::NONCE_HEADER)
+            || !headers.iter().any(|(name, _)| name == oyip::net::hubsig::NONCE_HEADER)
         {
             return Ok(response);
         }
@@ -108,7 +108,7 @@ struct DuplicateNumber {
 
 impl Transport for DuplicateNumber {
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
-        use yoip::net::api;
+        use oyip::net::api;
         let Some(account_key) = *self.account_key.lock().unwrap() else {
             return self.http.request(method, path, headers, body);
         };
@@ -117,13 +117,13 @@ impl Transport for DuplicateNumber {
         if delivery && !self.conflict.swap(true, std::sync::atomic::Ordering::Relaxed) {
             // The first delivery is not taken: a `409` naming two devices.
             let devices = api::Devices { account_key, devices: vec![other, api::Device { key: [8; 32], id: 1 }] };
-            return Ok(Response { status: 409, body: yoip::encode(&devices) });
+            return Ok(Response { status: 409, body: oyip::encode(&devices) });
         }
         let mut response = self.http.request(method, path, headers, body)?;
         if path == api::LOOKUP && response.status == 200 {
-            let mut answer: api::LookupBot = yoip::decode(&response.body).map_err(|e| e.to_string())?;
+            let mut answer: api::LookupBot = oyip::decode(&response.body).map_err(|e| e.to_string())?;
             answer.named.found.devices.insert(0, other);
-            response.body = yoip::encode(&answer);
+            response.body = oyip::encode(&answer);
         }
         Ok(response)
     }

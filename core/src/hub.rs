@@ -17,7 +17,7 @@ impl Client {
         self.last_request_ms = time;
         self.state.signed_until = time;
         let secret = self.state.auth_secret;
-        let mut headers = vec![(HEADER_DEVICE.to_owned(), yoip::b64(&self.state.device_id))];
+        let mut headers = vec![(HEADER_DEVICE.to_owned(), oyip::b64(&self.state.device_id))];
         headers.extend(signature_headers(|m| identity::sign_with(&secret, m), method, path, time, body_hash));
         (headers, time)
     }
@@ -37,7 +37,7 @@ impl Client {
     /// The answer to a request signed anew after a `401`: the time refused again though corrected by the hub's, the
     /// phone's clock is off beyond what this can mend (`Error::Clock`).
     pub(super) fn signed_again(&self, response: Response) -> Result<Response> {
-        match response.status == status::UNAUTHORIZED && yoip::net::request::clock_of(&response.body).is_some() {
+        match response.status == status::UNAUTHORIZED && oyip::net::request::clock_of(&response.body).is_some() {
             true => Err(Error::Clock),
             false => Ok(response),
         }
@@ -156,7 +156,7 @@ impl Client {
         let answer = hub_signed(&self.hub_keys, nonce.as_ref(), api::LOOKUP, &body, &response.body)?;
         let api::LookupBot { named, bot } = api::LookupBot::read(answer)?;
         crate::validate_roster(&named.found.devices)?;
-        if handle.kind == yoip::net::handle::KIND_USER && handle.value.as_slice() != named.found.user_id {
+        if handle.kind == oyip::net::handle::KIND_USER && handle.value.as_slice() != named.found.user_id {
             return Err(Error::Protocol("the hub answered for another user"));
         }
         let user = hex(&named.found.user_id);

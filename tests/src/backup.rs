@@ -24,7 +24,7 @@ pub fn pool(key: &str) -> AccountEntropyPool {
 }
 
 /// Where the recovery key alone finds its record.
-pub fn locator(key: &str) -> [u8; yoip::net::api::LOCATOR_LEN] {
+pub fn locator(key: &str) -> [u8; oyip::net::api::LOCATOR_LEN] {
     core::locator(&pool(key))
 }
 

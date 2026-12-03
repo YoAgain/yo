@@ -6,12 +6,12 @@
 
 use crate::error::{Error, Result};
 use crate::Client;
-use yoip::net::api::{self, status};
-use yoip::protocol::storage::{self, decode_key};
-pub use yoip::protocol::storage::{
+use oyip::net::api::{self, status};
+use oyip::seal::storage::{self, decode_key};
+pub use oyip::seal::storage::{
     hkdf, key, open_padded, Connection, Field, Friend, GroupEntry, Storage, MAX_FRIEND_NAME,
 };
-use yoip::{decode, encode};
+use oyip::{decode, encode};
 
 /// Pads `plain` like an envelope (spec 4.1) and seals it (nonce || ChaCha20-Poly1305 || tag) to a size class of
 /// `SEALED_SIZES`: the storage and a backup's sealed part (spec 4.3, 2.4). `Protocol("too large")` past the largest.
@@ -194,7 +194,7 @@ impl Client {
 
     /// The profile key into the storage, timed after the one there whatever the clock says, so a later key wins.
     pub(crate) fn store_own_key(&mut self) {
-        let value = self.state.profile_key.map(|key| yoip::b64(&key));
+        let value = self.state.profile_key.map(|key| oyip::b64(&key));
         let generation = self.state.profile_key_gen;
         let storage = &mut self.state.storage;
         if storage.profile_key.value != value
@@ -213,7 +213,7 @@ impl Client {
         if self.probe_service(user) {
             return;
         }
-        let value = key.map(|key| yoip::b64(&key));
+        let value = key.map(|key| oyip::b64(&key));
         let field = self.state.storage.keys.entry(user.to_owned()).or_default();
         if field.value != value || field.unset() {
             let at = crate::wall_ms().max(field.at + 1);
@@ -290,7 +290,7 @@ impl Client {
         let entry = storage.groups.entry(id.to_owned()).or_default();
         let mut changed = false;
         if entry.key.is_empty() {
-            entry.key = yoip::b64(&key);
+            entry.key = oyip::b64(&key);
             changed = true;
         }
         if entry.removed.value != left {
@@ -323,7 +323,7 @@ impl Client {
             .iter()
             .filter(|(id, g)| g.accepted.value && !g.removed.value && !self.state.groups.contains_key(*id))
             .filter_map(|(id, g)| {
-                let key: yoip::protocol::content::GroupKey = yoip::unb64(&g.key).ok()?.try_into().ok()?;
+                let key: crate::content::GroupKey = oyip::unb64(&g.key).ok()?.try_into().ok()?;
                 // Its id is the key's: a damaged entry is passed over.
                 (crate::groups::group_id_of(&key) == *id)
                     .then(|| (id.clone(), crate::state::hex(&key), g.accepted.value))
@@ -483,7 +483,7 @@ impl Client {
                     self.state.storage_saved_at = crate::wall_ms();
                     // Under this key now: the one of before opens nothing more.
                     self.state.legacy_storage_key = None;
-                    self.queue_sync(yoip::protocol::content::SyncMessage::StorageChanged)?;
+                    self.queue_sync(crate::content::SyncMessage::StorageChanged)?;
                     self.persist()?;
                 }
                 // Another writer was first: its version, merged, goes up again.

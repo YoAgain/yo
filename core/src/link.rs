@@ -5,8 +5,8 @@
 use crate::error::{Error, Result};
 use crate::{Client, Transport};
 use hpke::{Deserializable, OpModeR, OpModeS, Serializable};
-use yoip::net::api::{self, status};
-use yoip::{b64, decode, encode, unb64};
+use oyip::net::api::{self, status};
+use oyip::{b64, decode, encode, unb64};
 
 type Kem = hpke::kem::X25519HkdfSha256;
 type Kdf = hpke::kdf::HkdfSha256;
@@ -105,7 +105,7 @@ pub fn open(request: &Request, sealed: &[u8]) -> Result<Linked> {
     .map_err(|_| bad())?;
     let bundle: api::LinkBundle = decode(&plain)?;
     let username = String::from_utf8(bundle.username.as_slice().to_vec()).map_err(|_| bad())?;
-    let derived = yoip::protocol::storage::key(&bundle.account_secret);
+    let derived = oyip::seal::storage::key(&bundle.account_secret);
     let legacy_storage_key = (bundle.storage_key != derived).then_some(bundle.storage_key);
     Ok(Linked { username, account_secret: bundle.account_secret, legacy_storage_key })
 }
@@ -125,7 +125,7 @@ impl Client {
     pub fn link_approve(&mut self, offer: &Offer) -> Result<()> {
         let username = self.state.username.clone().ok_or(Error::Protocol("no username"))?;
         let storage_key =
-            self.state.legacy_storage_key.unwrap_or_else(|| yoip::protocol::storage::key(&self.state.account_secret));
+            self.state.legacy_storage_key.unwrap_or_else(|| oyip::seal::storage::key(&self.state.account_secret));
         let bundle = api::LinkBundle {
             username: username.into_bytes().into(),
             account_secret: self.state.account_secret,

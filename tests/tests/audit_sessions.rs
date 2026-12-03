@@ -30,24 +30,24 @@ fn now_ms() -> u64 {
 
 /// An identified envelope (spec 4.1: `Padded(Payload)`, first byte 1) posted by `from` (signed by its own device, as
 /// any registered account can) to `to`, as a request: its payload claims whatever the poster likes.
-fn post_identified(url: &str, from: &Client, to: &Client, payload: &yoip::protocol::envelope::Payload) -> u16 {
-    let envelope = yoip::protocol::envelope::pad(&yoip::encode(payload), &yoip::protocol::envelope::BUCKETS).unwrap();
-    let path = yoip::net::api::deliver_path(&yo_tests::user_id(to.user_id()));
+fn post_identified(url: &str, from: &Client, to: &Client, payload: &oyip::seal::envelope::Payload) -> u16 {
+    let envelope = oyip::seal::envelope::pad(&oyip::encode(payload), &oyip::seal::envelope::BUCKETS).unwrap();
+    let path = oyip::net::api::deliver_path(&yo_tests::user_id(to.user_id()));
     // The device check from public keys (a stranger learns them from a lookup or a 409).
     let to_state = to.saved().state;
-    let hash = yoip::net::devices::hash(&yo_tests::account_key(&to.account_secret()), &[to_state.device_key]);
+    let hash = oyip::net::devices::hash(&yo_tests::account_key(&to.account_secret()), &[to_state.device_key]);
     let state = from.saved().state;
     let time = now_ms();
     let signature = yo_core::identity::sign_with(
         &state.auth_secret,
-        &yoip::net::request::to_be_signed("POST", &path, time, &envelope),
+        &oyip::net::request::to_be_signed("POST", &path, time, &envelope),
     );
     reqwest::blocking::Client::new()
         .post(format!("{url}{path}"))
-        .header(yoip::net::api::HEADER_DEVICES, yoip::b64(&hash))
-        .header(yoip::net::request::HEADER_DEVICE, yoip::b64(&state.device_id))
-        .header(yoip::net::request::HEADER_TIME, time.to_string())
-        .header(yoip::net::request::HEADER_SIGNATURE, yoip::b64(&signature))
+        .header(oyip::net::api::HEADER_DEVICES, oyip::b64(&hash))
+        .header(oyip::net::request::HEADER_DEVICE, oyip::b64(&state.device_id))
+        .header(oyip::net::request::HEADER_TIME, time.to_string())
+        .header(oyip::net::request::HEADER_SIGNATURE, oyip::b64(&signature))
         .body(envelope)
         .send()
         .unwrap()
@@ -86,12 +86,12 @@ fn a_strangers_forged_sender_claim_holds_back_nothing() {
     b.set_recovery_lookups_per_day(2);
 
     let (a_state, b_state) = (a.saved().state, b.saved().state);
-    let forged = |kind: u8, message: Vec<u8>| yoip::protocol::envelope::Payload {
+    let forged = |kind: u8, message: Vec<u8>| oyip::seal::envelope::Payload {
         account_key: yo_tests::account_key(&a.account_secret()),
         device_key: [8; 32],
         device_id: a_state.device_number,
         sent_at: now_ms(),
-        copies: vec![yoip::protocol::envelope::ForDevice {
+        copies: vec![oyip::seal::envelope::ForDevice {
             device_key: b_state.device_key,
             kind,
             message: message.into(),

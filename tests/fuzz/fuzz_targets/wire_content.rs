@@ -2,7 +2,7 @@
 //! bytes where nothing was skipped (a kind of `With` this version does not know).
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use yoip::protocol::content::{Content, Message};
+use yo_core::content::{Content, Message};
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(message) = Message::decode(data) {

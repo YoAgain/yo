@@ -12,12 +12,12 @@ use libsignal_protocol::{
     Direction, IdentityChange, IdentityKey, IdentityKeyPair, IdentityKeyStore, ProtocolAddress, PublicKey,
     SenderCertificate, SignalProtocolError, Timestamp, UnidentifiedSenderMessageContent,
 };
-use yoip::protocol::envelope;
+use oyip::seal::envelope;
 #[cfg(feature = "test-support")]
-use yoip::protocol::envelope::BUCKETS;
-use yoip::protocol::sealed;
-pub use yoip::protocol::sealed::roots;
-use yoip::UserId;
+use oyip::seal::envelope::BUCKETS;
+use oyip::seal::sealed;
+pub use oyip::seal::sealed::roots;
+use oyip::UserId;
 
 /// A sender certificate is fetched anew once it has less than this left (the hub's hold a day).
 pub const REFRESH_MS: u64 = 2 * 3600 * 1000;
@@ -146,7 +146,7 @@ pub mod testing {
     /// The payload and the sender certificate of an envelope sealed to the account with `account_secret`.
     pub fn open(account_secret: &[u8; 32], sealed: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         // Identified (a request, or none in date): the payload padded, no certificate.
-        if sealed.first() == Some(&yoip::VERSION) {
+        if sealed.first() == Some(&oyip::VERSION) {
             return Ok((envelope::unpad(sealed, &BUCKETS)?.to_vec(), Vec::new()));
         }
         let own = crate::identity::account_pair(account_secret)?;

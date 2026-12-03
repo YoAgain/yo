@@ -361,7 +361,7 @@ mod tests {
         for (field, list) in [("seen", &state.seen), ("received", &state.received)] {
             rows.remove(&(whole(field), String::new(), String::new()));
             for (index, hash) in list.iter().enumerate() {
-                put(&mut rows, field, "", &ordinal(index), json(&Value::String(yoip::b64(hash))));
+                put(&mut rows, field, "", &ordinal(index), json(&Value::String(oyip::b64(hash))));
             }
         }
         for ((kind, owner, entry), value) in &rows {

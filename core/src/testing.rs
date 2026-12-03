@@ -105,7 +105,7 @@ impl Client {
 
     /// This account's access key as a delivery shows it (`Yo-Access`), once its profile key is made.
     pub fn access_key_for_tests(&self) -> Option<String> {
-        self.state.profile_key.map(|key| yoip::b64(&access_key(&key)))
+        self.state.profile_key.map(|key| oyip::b64(&access_key(&key)))
     }
 
     pub fn reset_recovery_limits_for_tests(&mut self) {

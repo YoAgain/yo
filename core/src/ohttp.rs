@@ -7,7 +7,7 @@
 use crate::net::{Response, Transport};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use yoip::net::{api, limits};
+use oyip::net::{api, limits};
 
 /// The OHTTP key configs apps pin, per hub (`yo-hub ohttp public`): the one in use first, then the spare.
 /// The hub holds the private key in use (key id 1); the spare (key id 2) stays offline until a rotation.
@@ -34,7 +34,7 @@ pub fn pinned(host: &str) -> Vec<Vec<u8>> {
     PINNED
         .iter()
         .filter(|(h, _)| *h == host)
-        .flat_map(|(_, configs)| configs.iter().filter_map(|c| yoip::unb64(c).ok()))
+        .flat_map(|(_, configs)| configs.iter().filter_map(|c| oyip::unb64(c).ok()))
         .collect()
 }
 
@@ -180,7 +180,7 @@ impl Transport for Ohttp {
         headers: &[(String, String)],
         body: &[u8],
     ) -> Result<(Response, Vec<(String, String)>), String> {
-        let signed = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(yoip::net::request::HEADER_DEVICE));
+        let signed = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(oyip::net::request::HEADER_DEVICE));
         let anonymous = !signed && api::anonymous(method, path);
         let line = if anonymous { self.anonymous.as_ref() } else { self.signed.as_ref() };
         let mut headers = std::borrow::Cow::Borrowed(headers);

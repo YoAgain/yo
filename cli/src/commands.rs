@@ -7,7 +7,7 @@ use yo_core::connect::ConnectRequest;
 use yo_core::media::{self, Media};
 use yo_core::shared::{self, Locked, Target, GROUP_PREFIX as GROUP};
 use yo_core::{Client, Content, Event};
-use yoip::protocol::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
+use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 
 /// The largest photo read for `send --photo`, as a reply picture may be.
 const MAX_PHOTO: usize = 512 * 1024;
@@ -84,12 +84,12 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
             Ok(json!({ "acked": true }))
         }
         ["echo-probe", user, token] => {
-            let token = yoip::unb64(token).ok().and_then(|t| t.try_into().ok());
+            let token = oyip::unb64(token).ok().and_then(|t| t.try_into().ok());
             let token = token.ok_or_else(|| Failure::usage("usage: yo echo-probe USER TOKEN (32 bytes)"))?;
             done(context, |c| c.echo_probe(user, token))
         }
         [word @ ("connect" | "decline"), service, code] => {
-            let code = yoip::unb64(code).ok().and_then(|c| c.try_into().ok());
+            let code = oyip::unb64(code).ok().and_then(|c| c.try_into().ok());
             let code = code.ok_or_else(|| {
                 Failure::usage("usage: yo services connect|decline SERVICE CODE (the code from its link)")
             })?;
@@ -115,7 +115,7 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
                 "ended" => CONNECT_ENDED,
                 _ => return Err(Failure::usage("usage: yo services answer USER connected|refused|ended CODE")),
             };
-            let code = yoip::unb64(code).ok().and_then(|c| c.try_into().ok());
+            let code = oyip::unb64(code).ok().and_then(|c| c.try_into().ok());
             let code = code.ok_or_else(|| Failure::usage("services answer: CODE must be 32 bytes"))?;
             done(context, |c| c.answer_connection(user, kind, code))
         }
@@ -277,7 +277,7 @@ fn view(client: &Client) -> Value {
                 .into_iter()
                 .flat_map(|c| &c.handles)
                 .chain(f.name.iter())
-                .find(|name| yoip::net::handle::check_username_form(name).is_ok());
+                .find(|name| oyip::net::handle::check_username_form(name).is_ok());
             json!({
                 "kind": "friend", "target": f.user, "user": f.user,
                 "color": f.color, "username": username,
@@ -389,7 +389,7 @@ fn groups(client: &Client) -> Value {
 /// Whether a name is this account's own.
 fn own(context: &Context, name: &str) -> bool {
     let name = name.trim_start_matches('@');
-    context.client().username().is_some_and(|me| yoip::net::handle::same_name(me, name))
+    context.client().username().is_some_and(|me| oyip::net::handle::same_name(me, name))
 }
 
 fn whois(context: &Context, name: &str) -> Result<(String, Option<String>, bool), Failure> {
@@ -465,12 +465,12 @@ pub fn connect((user, kind, code): &ConnectRequest) -> Value {
         CONNECT_DECLINED => "decline",
         _ => "disconnect",
     };
-    json!({ "type": kind, "from": user, "code": yoip::b64(code) })
+    json!({ "type": kind, "from": user, "code": oyip::b64(code) })
 }
 
 /// A probe request for an echo service: answered with `echo-probe`.
 pub fn probe(user: &str, token: &[u8; 32]) -> Value {
-    json!({ "type": "probe", "from": user, "token": yoip::b64(token) })
+    json!({ "type": "probe", "from": user, "token": oyip::b64(token) })
 }
 
 /// An event as JSON. A photo's or video's `media.ref` (with `refs`) is what `send --media` takes: its blob's id and
@@ -536,11 +536,11 @@ fn media_ref(content: &Content) -> String {
     bytes.extend_from_slice(&m.size.to_le_bytes());
     bytes.extend_from_slice(&m.width.to_le_bytes());
     bytes.extend_from_slice(&m.height.to_le_bytes());
-    yoip::b64(&bytes)
+    oyip::b64(&bytes)
 }
 
 fn content_of_ref(text: &str) -> Option<Content> {
-    let b = yoip::unb64(text).ok()?;
+    let b = oyip::unb64(text).ok()?;
     if b.len() != 93 {
         return None;
     }
@@ -597,7 +597,7 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
 /// the same bytes, never stored. Its fetch is acknowledged, so the hub may let it go.
 fn resend(context: &Context, to: &str, content: Content) -> Result<Content, Failure> {
     let (Content::Photo(m) | Content::Video { media: m, .. }) = &content else { unreachable!("media only") };
-    if m.size as usize > yoip::net::limits::MAX_BLOB_LEN {
+    if m.size as usize > oyip::net::limits::MAX_BLOB_LEN {
         return Err(Failure::new("too large to send"));
     }
     let transport = context.client().transport();

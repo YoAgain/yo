@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use yo_core::{Client, Content, Event, Store};
 use yo_hub::config::Config;
 use yo_tests::{deliver_raw, new_phone, random_u64, register, user_of, username, Fault, Http, TestHub};
-use yoip::net::api;
+use oyip::net::api;
 
 fn yos(events: &[Event]) -> usize {
     events.iter().filter(|e| matches!(e, Event::Message { content: Content::Yo, .. })).count()
@@ -63,9 +63,9 @@ fn a_full_mailbox_refuses_until_it_is_read_and_strangers_cannot_rate_limit_it() 
     // Acknowledge the setup's already-processed mail without running account maintenance;
     // this fixture deliberately tests the legacy inbox with no access check yet.
     let response = b.signed_for_tests("GET", "/v1/inbox?wait=0", &[]).unwrap();
-    let inbox: api::Inbox = yoip::decode(&response.body).unwrap();
+    let inbox: api::Inbox = oyip::decode(&response.body).unwrap();
     let ids = inbox.items.into_iter().map(|item| item.id).collect();
-    b.signed_for_tests("POST", api::INBOX_ACK, &yoip::encode(&api::Ack { ids })).unwrap();
+    b.signed_for_tests("POST", api::INBOX_ACK, &oyip::encode(&api::Ack { ids })).unwrap();
     let junk = yo_tests::junk(7);
     // A stranger fills B's inbox with well-formed junk...
     let statuses: Vec<u16> = (0..6).map(|_| deliver_raw(&hub.url(), b.user_id(), junk.clone())).collect();
@@ -127,7 +127,7 @@ fn new_chats(events: &[Event]) -> usize {
     events.iter().filter(|e| matches!(e, Event::NewChat { .. })).count()
 }
 
-const TARGET: u64 = yoip::net::limits::PREKEY_TARGET as u64;
+const TARGET: u64 = oyip::net::limits::PREKEY_TARGET as u64;
 
 /// A refill the hub took whose answer was lost is sent again as it was (the hub keeps one of each id once): the
 /// device holds the private keys of every prekey the hub hands out.
@@ -199,7 +199,7 @@ fn a_refused_rotation_is_made_anew_with_its_signed_prekey() {
         .unwrap()
         .iter()
         .filter(|(method, path, _)| method == "PUT" && path == api::PREKEYS)
-        .map(|(_, _, body)| yoip::decode(body).unwrap())
+        .map(|(_, _, body)| oyip::decode(body).unwrap())
         .collect();
     let last = uploads.last().expect("an upload made anew");
     assert!(last.signed.is_some() && last.last_resort.is_some(), "the rotation still in it");

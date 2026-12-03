@@ -5,7 +5,7 @@
 use yo_core::{identity, storage, Client, Push, Store};
 use yo_hub::config::Config;
 use yo_tests::{random_u64, Http, TestHub};
-use yoip::net::api::{self, status};
+use oyip::net::api::{self, status};
 
 const STATE: &[u8] = include_bytes!("../fixtures/state-1/jo.state");
 const SEED: &[u8] = include_bytes!("../fixtures/state-1/jo.seed");
@@ -40,7 +40,7 @@ fn ids() -> (String, String) {
 fn stored_friends(client: &mut Client, secret: &[u8; 32]) -> Option<Vec<String>> {
     let response = client.signed_for_tests("GET", api::STORAGE, &[]).unwrap();
     assert_eq!(response.status, status::OK);
-    let stored: api::Storage = yoip::decode(&response.body).unwrap();
+    let stored: api::Storage = oyip::decode(&response.body).unwrap();
     let user = yo_core::state::unhex(client.user_id()).unwrap();
     let opened = storage::open(secret, &user, stored.data.as_slice()).ok()?;
     Some(opened.friends.keys().cloned().collect())
@@ -76,7 +76,7 @@ fn an_icloud_item_of_before_brings_the_friends_back() {
     assert_eq!(stored_friends(&mut lost, &secret), None);
     let user = yo_core::state::unhex(lost.user_id()).unwrap();
     let response = lost.signed_for_tests("GET", api::STORAGE, &[]).unwrap();
-    let stored: api::Storage = yoip::decode(&response.body).unwrap();
+    let stored: api::Storage = oyip::decode(&response.body).unwrap();
     assert!(storage::open_under(&old_key, &user, stored.data.as_slice()).is_ok(), "the old storage stands");
     // With it, from the item's seed or from a converted local state with an item of now (no seed in it): the
     // friends are back, and the storage is written under the new key.

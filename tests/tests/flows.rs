@@ -179,14 +179,14 @@ fn yo_times(events: &[YoEvent], from: &str) -> Vec<u64> {
 
 /// The envelopes posted to a user's inbox, in order, whether the hub got them or not.
 fn posted(http: &Http, to: &str) -> Vec<Vec<u8>> {
-    let path = yoip::net::api::deliver_path(&yo_tests::user_id(to));
+    let path = oyip::net::api::deliver_path(&yo_tests::user_id(to));
     http.sent.lock().unwrap().iter().filter(|(m, p, _)| m == "POST" && *p == path).map(|(_, _, b)| b.clone()).collect()
 }
 
 /// What an envelope to `to` carries, opened with its account secret.
-fn payload(to: &Phone, envelope: &[u8]) -> yoip::protocol::envelope::Payload {
+fn payload(to: &Phone, envelope: &[u8]) -> oyip::seal::envelope::Payload {
     let (payload, _) = yo_core::sealed::testing::open(&to.account_secret().try_into().unwrap(), envelope).unwrap();
-    yoip::decode(&payload).unwrap()
+    oyip::decode(&payload).unwrap()
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn many_yos_fast_arrive_each_once_in_order_both_ways() {
 fn lost_duplicated_and_reordered_envelopes() {
     let hub = TestHub::start();
     let (a, b) = friends(&hub);
-    let to_b = yoip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
+    let to_b = oyip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
     // Lost: A is told the hub took it.
     a.http.fault(&to_b, Fault::Answer(202));
     a.send_yo(b.user()).unwrap();
@@ -374,7 +374,7 @@ fn a_hub_restart_in_the_middle_of_a_send_loses_and_repeats_nothing() {
     let (config, dir) = hub_on_file();
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let (a, b) = friends(&hub);
-    let to_b = yoip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
+    let to_b = oyip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
     a.http.fault(&to_b, Fault::LoseAnswer);
     a.send_yo(b.user()).unwrap();
     assert_eq!(a.waiting(), 1);
@@ -407,7 +407,7 @@ fn a_hub_restart_in_the_middle_of_a_send_loses_and_repeats_nothing() {
 fn a_crash_before_or_after_a_save_loses_nothing_and_shows_nothing_twice() {
     let hub = TestHub::start();
     let (a, b) = friends(&hub);
-    let to_b = yoip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
+    let to_b = oyip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
     // Before the save: nothing leaves, the call says so.
     a.file.full.store(true, Ordering::Relaxed);
     assert!(matches!(a.send_yo(b.user()), Err(YoError::Save { .. })));
@@ -561,7 +561,7 @@ fn a_restored_phone_keeps_friends_made_by_writing_and_by_saying_yes() {
 fn a_replaced_device_still_sending_is_not_heard() {
     let hub = TestHub::start();
     let (a, b) = friends(&hub);
-    let to_b = yoip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
+    let to_b = oyip::net::api::deliver_path(&yo_tests::user_id(&b.user()));
     // A Yo of the old phone held back, posted later by hand (it can still deliver).
     a.http.fault(&to_b, Fault::Answer(202));
     a.send_yo(b.user()).unwrap();
@@ -597,16 +597,16 @@ fn exhausted_prekeys_fall_back_to_the_last_resort() {
     let mut stranger =
         yo_core::Client::register_username(Http::new(hub.url()), &username(n + 1), None, None, yo_core::Push::none())
             .unwrap();
-    let lookup = yoip::encode(&yoip::net::api::Lookup {
-        handle: yoip::net::handle::Handle::user(&yo_tests::user_id(&b.user())),
-        flags: yoip::net::api::LOOKUP_PREKEYS,
+    let lookup = oyip::encode(&oyip::net::api::Lookup {
+        handle: oyip::net::handle::Handle::user(&yo_tests::user_id(&b.user())),
+        flags: oyip::net::api::LOOKUP_PREKEYS,
         except: Vec::new(),
     });
     let mut last = None;
-    for _ in 0..yoip::net::limits::PREKEY_TARGET + 2 {
-        let response = stranger.signed_for_tests("POST", yoip::net::api::LOOKUP, &lookup).unwrap();
+    for _ in 0..oyip::net::limits::PREKEY_TARGET + 2 {
+        let response = stranger.signed_for_tests("POST", oyip::net::api::LOOKUP, &lookup).unwrap();
         assert_eq!(response.status, 200);
-        last = Some(yoip::decode::<yoip::net::api::LookupResult>(&response.body).unwrap());
+        last = Some(oyip::decode::<oyip::net::api::LookupResult>(&response.body).unwrap());
     }
     let bundle = &last.unwrap().bundles[0];
     assert!(bundle.one_time.is_none(), "none left");
@@ -621,8 +621,8 @@ fn exhausted_prekeys_fall_back_to_the_last_resort() {
         assert_eq!(yos(&sender.drain(), &b.user()), 1);
     }
     // Refilled: the next lookup has a one-time prekey again.
-    let response = stranger.signed_for_tests("POST", yoip::net::api::LOOKUP, &lookup).unwrap();
-    let found = yoip::decode::<yoip::net::api::LookupResult>(&response.body).unwrap();
+    let response = stranger.signed_for_tests("POST", oyip::net::api::LOOKUP, &lookup).unwrap();
+    let found = oyip::decode::<oyip::net::api::LookupResult>(&response.body).unwrap();
     assert!(found.bundles[0].one_time.is_some(), "refilled");
 }
 
@@ -735,7 +735,7 @@ fn sealed_bytes_reveal_nothing() {
         ("the blob key", sealed_photo.media.key.clone()),
     ];
     for envelope in &envelopes {
-        assert_eq!(envelope[0], yoip::protocol::envelope::SEALED);
+        assert_eq!(envelope[0], oyip::seal::envelope::SEALED);
         for (what, bytes) in &secrets {
             assert!(!envelope.windows(bytes.len()).any(|w| w == bytes.as_slice()), "{what} in an envelope");
         }

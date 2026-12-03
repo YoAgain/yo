@@ -5,7 +5,7 @@ use std::sync::Arc;
 use yo_core::{Client, Error, Push, Response, Transport};
 use yo_hub::config::Config;
 use yo_tests::{random_u64, Http, TestHub};
-use yoip::net::api::{status, HEADER_APP};
+use oyip::net::api::{status, HEADER_APP};
 
 /// The platform's HTTP with the app's header on every request, as the apps send it.
 struct App(Arc<Http>, &'static str);
@@ -39,7 +39,7 @@ struct Registering(Arc<Http>);
 impl Transport for Registering {
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
         let mut headers = headers.to_vec();
-        if path == yoip::net::api::REGISTER {
+        if path == oyip::net::api::REGISTER {
             headers.push((HEADER_APP.into(), "ios/202611140619".into()));
         }
         self.0.request(method, path, &headers, body)

@@ -615,7 +615,7 @@ impl Client {
     /// A message from a contact.
     pub(super) fn received(&mut self, user: &str, device: &Key, plaintext: &[u8], message: Message) -> Result<()> {
         if matches!(message.content, Content::Unknown(_)) {
-            self.drop_one(yoip::Error::Unsupported.to_string());
+            self.drop_one(oyip::Error::Unsupported.to_string());
             return Ok(());
         }
         if let Content::Probe(token) | Content::ProbeReply(token) = message.content {

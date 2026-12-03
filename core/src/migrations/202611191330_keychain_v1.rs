@@ -277,7 +277,7 @@ mod tests {
 
     fn stored(secret: u8) -> Item {
         let mut item =
-            crate::keychain::decode(include_bytes!("../../../../tests/fixtures/keychain-v1/item-v3.json")).unwrap();
+            crate::keychain::decode(include_bytes!("../../../tests/fixtures/keychain-v1/item-v3.json")).unwrap();
         item.user_id = vec![1; 16];
         item.account_key = vec![secret; 32];
         item

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use yo_core::{media, Backup, Client, Content, Error, Event, Push, Response, Store, Transport};
 use yo_hub::config::{Config, Limits};
 use yo_tests::{Rng, TestHub};
-use yoip::net::api;
+use oyip::net::api;
 
 // ---- arguments ----
 
@@ -394,7 +394,7 @@ fn lookalikes(name: &str) -> Vec<String> {
     all.push(name.replace(['o', 'O'], "0"));
     all.push(name.replace('e', "é").replace('E', "É"));
     all.push(name.replace("🔥", "🔥\u{FE0F}"));
-    all.retain(|n| n != name && yoip::net::handle::check_username_form(n).is_ok());
+    all.retain(|n| n != name && oyip::net::handle::check_username_form(n).is_ok());
     all.dedup();
     all
 }

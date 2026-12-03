@@ -3,17 +3,17 @@
 
 use crate::{Client, Error, Response, Result, Transport};
 use std::sync::Arc;
-use yoip::net::api::{self, status, HEADER_BODY_HASH};
-use yoip::net::limits::MAX_BLOB_FETCHES;
-use yoip::sha256;
+use oyip::net::api::{self, status, HEADER_BODY_HASH};
+use oyip::net::limits::MAX_BLOB_FETCHES;
+use oyip::sha256;
 
-use yoip::protocol::media;
-pub use yoip::protocol::media::{without_key, Media, MAX_MEDIA_LEN};
+use oyip::seal::media;
+pub use oyip::seal::media::{without_key, Media, MAX_MEDIA_LEN};
 
 /// Seals a photo or video under a new key, with a new id: what the Yo carries, and the ciphertext to upload.
 pub fn seal(plain: &[u8], width: u16, height: u16) -> Result<(Media, Vec<u8>)> {
     media::seal(plain, width, height, crate::identity::random, crate::identity::random).map_err(|error| match error {
-        yoip::Error::Size => Error::Protocol("media size"),
+        oyip::Error::Size => Error::Protocol("media size"),
         _ => Error::Internal("seal"),
     })
 }
@@ -38,7 +38,7 @@ pub fn fetch(transport: &dyn Transport, media: &Media) -> Result<Option<Vec<u8>>
 }
 
 /// Acknowledges a durably stored blob anonymously. A lost answer can consume another fetch on retry.
-pub fn ack(transport: &dyn Transport, id: &yoip::protocol::content::BlobId) -> Result<()> {
+pub fn ack(transport: &dyn Transport, id: &crate::content::BlobId) -> Result<()> {
     let response = transport.request("DELETE", &api::blob_path(id), &[], &[]).map_err(Error::Network)?;
     match response.status {
         status::NO_CONTENT | status::NOT_FOUND => Ok(()),
@@ -47,7 +47,7 @@ pub fn ack(transport: &dyn Transport, id: &yoip::protocol::content::BlobId) -> R
 }
 
 /// The path of a blob, for a fetch by other means.
-pub fn blob_path(id: &yoip::protocol::content::BlobId) -> String {
+pub fn blob_path(id: &crate::content::BlobId) -> String {
     api::blob_path(id)
 }
 
@@ -86,7 +86,7 @@ impl Client {
     pub fn upload(&mut self, media: &Media, fetches: u32) -> Result<Upload> {
         let path = api::blob_put_path(&media.id, fetches.clamp(1, MAX_BLOB_FETCHES));
         let (mut headers, _) = self.sign_hash("PUT", &path, &media.sha256);
-        headers.push((HEADER_BODY_HASH.to_owned(), yoip::b64(&media.sha256)));
+        headers.push((HEADER_BODY_HASH.to_owned(), oyip::b64(&media.sha256)));
         self.persist()?;
         Ok(Upload { transport: self.transport.clone(), path, headers })
     }
@@ -118,7 +118,7 @@ impl Client {
         if let Some(fetches) = self.media_fetches(to) {
             return Ok(fetches);
         }
-        let handle = yoip::net::handle::Handle::parse(to)?;
+        let handle = oyip::net::handle::Handle::parse(to)?;
         if self.is_me(&handle) {
             return Err(Error::Protocol("sending to oneself"));
         }
@@ -138,7 +138,7 @@ impl Client {
 
     /// The fetch count once this device can send media to the recipient.
     pub fn media_fetches(&self, to: &str) -> Option<u32> {
-        let handle = yoip::net::handle::Handle::parse(to).ok()?;
+        let handle = oyip::net::handle::Handle::parse(to).ok()?;
         self.fetches_for(&self.known_user(&handle)?)
     }
 

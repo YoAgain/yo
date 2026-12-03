@@ -82,7 +82,7 @@ impl Client {
         &self,
         user: &str,
         id: &[u8; 16],
-        group: Option<&yoip::protocol::content::GroupKey>,
+        group: Option<&crate::content::GroupKey>,
     ) -> bool {
         self.state.contacts.get(user).is_some_and(|c| {
             c.sent.iter().any(|plaintext| {
@@ -122,7 +122,7 @@ impl Client {
 
     /// Whether a queued message may still go: one of a group only while this account and its user are in the group.
     pub(super) fn still_in_group(&self, item: &Outgoing) -> bool {
-        let tag = decode::<yoip::protocol::envelope::Plain>(&item.plain)
+        let tag = decode::<oyip::seal::envelope::Plain>(&item.plain)
             .ok()
             .and_then(|plain| Message::decode(plain.content.as_slice()).ok())
             .and_then(|m| m.group);
@@ -301,10 +301,10 @@ impl Client {
                 continue;
             };
             let Ok(user) = user_bytes(&item.user) else { continue };
-            let hash = yoip::net::devices::hash(&account_key, &item.made_for);
+            let hash = oyip::net::devices::hash(&account_key, &item.made_for);
             let nonce = self.hub_nonce();
             let mut headers = vec![
-                (api::HEADER_DEVICES.to_owned(), yoip::b64(&hash)),
+                (api::HEADER_DEVICES.to_owned(), oyip::b64(&hash)),
                 (api::HEADER_COPIES.to_owned(), "1".to_owned()),
                 (
                     api::HEADER_URGENT.to_owned(),
@@ -312,7 +312,7 @@ impl Client {
                 ),
             ];
             if let Some(key) = access {
-                headers.push((api::HEADER_ACCESS.to_owned(), yoip::b64(&access_key(&key))));
+                headers.push((api::HEADER_ACCESS.to_owned(), oyip::b64(&access_key(&key))));
             }
             // Without their key, a fellow member's group send token (spec 3.4): sealed all the same.
             let endorsement = match (access, &certificate) {
@@ -343,7 +343,7 @@ impl Client {
                         Some(certificate) => {
                             sealed::seal(certificate, &own, &identity, &p.payload, self.small_envelopes)?
                         }
-                        None => yoip::protocol::envelope::pad(&p.payload, &yoip::protocol::envelope::BUCKETS)?,
+                        None => oyip::seal::envelope::pad(&p.payload, &oyip::seal::envelope::BUCKETS)?,
                     };
                     Ok(api::CopyFor { device: p.device, envelope: envelope.into() })
                 })
@@ -351,7 +351,7 @@ impl Client {
             // Too large for an envelope (or a delivery): dropped, it can never go.
             let body = copies.map(|copies| encode(&api::Copies { copies }));
             let body = match body {
-                Ok(body) if body.len() <= yoip::net::limits::MAX_DELIVERY_BODY => body,
+                Ok(body) if body.len() <= oyip::net::limits::MAX_DELIVERY_BODY => body,
                 _ => {
                     too_large.push(item.seq);
                     continue;

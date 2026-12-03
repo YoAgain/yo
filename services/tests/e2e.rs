@@ -85,10 +85,10 @@ impl Bot {
         command
             .env("YO_STATE", self.dir.join("state"))
             .env("YO_HUB", &self.hub)
-            .env("YO_HUB_KEYS", yoip::b64(&yo_tests::hub_key()))
-            .env("YO_TRUST_ROOTS", yoip::b64(&yo_tests::trust_root()))
-            .env("YO_ZK_PARAMS", yoip::b64(&yo_tests::zk_params()))
-            .env("YO_OHTTP_KEYS", yoip::b64(&yo_tests::ohttp_config()))
+            .env("YO_HUB_KEYS", oyip::b64(&yo_tests::hub_key()))
+            .env("YO_TRUST_ROOTS", oyip::b64(&yo_tests::trust_root()))
+            .env("YO_ZK_PARAMS", oyip::b64(&yo_tests::zk_params()))
+            .env("YO_OHTTP_KEYS", oyip::b64(&yo_tests::ohttp_config()))
             .env("YO_BIN", yo())
             .env("SCRIPT_SOCKET", self.dir.join("script.sock"))
             .env("SERVICES_DB", self.dir.join("book.sqlite"))
@@ -359,7 +359,7 @@ fn a_connection_both_ways() {
         let told = to.split_once('#').unwrap();
         assert_eq!(told.0, format!("https://justyo.co/services/{}", bot.name.to_lowercase()));
         let (code, poll) = told.1.strip_prefix("code=").unwrap().split_once("&poll=").unwrap();
-        (code.to_owned(), yoip::unb64(code).unwrap(), poll.to_owned())
+        (code.to_owned(), oyip::unb64(code).unwrap(), poll.to_owned())
     };
     let (mut alice, mut bob) = (someone(&hub), someone(&hub));
     let (link, code, poll) = begin("a%26b");

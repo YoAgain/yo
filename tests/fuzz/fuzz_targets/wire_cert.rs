@@ -2,7 +2,7 @@
 //! for the device key it was made for. Input: 32 bytes of device key, then the certificate.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use yoip::net::cert::DeviceCertificate;
+use oyip::net::cert::DeviceCertificate;
 
 fuzz_target!(|data: &[u8]| {
     let Some((device_key, bytes)) = data.split_first_chunk::<32>() else { return };

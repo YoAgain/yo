@@ -54,7 +54,7 @@ pub fn default_state() -> Option<String> {
 }
 
 fn key32(what: &str, text: &str) -> Result<[u8; 32], Failure> {
-    yoip::unb64(text.trim())
+    oyip::unb64(text.trim())
         .ok()
         .and_then(|k| k.try_into().ok())
         .ok_or_else(|| Failure::usage(format!("{what}: 32 bytes, base64url")))
@@ -100,7 +100,7 @@ impl Config {
         let (mut keys_given, mut roots_given) = (false, false);
         let mut i = 0;
         let (mut direct, mut ohttp_keys) = (false, Vec::new());
-        let config = |text: &str| yoip::unb64(text.trim()).map_err(|_| Failure::usage("--ohttp-key: base64url"));
+        let config = |text: &str| oyip::unb64(text.trim()).map_err(|_| Failure::usage("--ohttp-key: base64url"));
         while let Some(flag) = args.get(i).filter(|a| a.starts_with("--")) {
             if flag == "--direct" {
                 (direct, i) = (true, i + 1);
@@ -141,7 +141,7 @@ impl Config {
             }
         }
         let zk_params = match zk {
-            Some(p) => Some(yoip::unb64(p.trim()).map_err(|_| Failure::usage("--zk-params: base64url"))?),
+            Some(p) => Some(oyip::unb64(p.trim()).map_err(|_| Failure::usage("--zk-params: base64url"))?),
             None => None,
         };
         if ohttp_keys.is_empty() {
@@ -254,7 +254,7 @@ impl Transport for Line {
     /// The connection, and one request naming nobody (the hub's key, as the apps' checks): the front answers the
     /// first request on a connection slower, so the first Yo pays neither that nor the handshake.
     fn warm(&self) {
-        let _ = self.send(false, "GET", yoip::net::hubsig::KEY_PATH, &[], &[]);
+        let _ = self.send(false, "GET", oyip::net::hubsig::KEY_PATH, &[], &[]);
     }
 }
 
@@ -262,7 +262,7 @@ impl Transport for Http {
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
         // Only what names nobody goes anonymously; a registration or a backup's fetch names the account (spec 1).
         let signed = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("yo-device"));
-        let anonymous = !signed && yoip::net::api::anonymous(method, path);
+        let anonymous = !signed && oyip::net::api::anonymous(method, path);
         let line = if anonymous { &self.anonymous } else { &self.signed };
         line.send(signed, method, path, headers, body)
     }
@@ -288,7 +288,7 @@ impl Line {
         let mut headers = headers.to_vec();
         // Its build, as an app names its own (spec 4.1), on what names the account anyway: never on an anonymous one.
         if signed {
-            headers.push((yoip::net::api::HEADER_APP.to_owned(), format!("yogpt/{BUILD}")));
+            headers.push((oyip::net::api::HEADER_APP.to_owned(), format!("yogpt/{BUILD}")));
         }
         let quic = self.quic.get_or_init(|| line_tls().ok().and_then(|tls| crate::quic::Quic::new(&self.base, tls)));
         if let Some(quic) = quic {
@@ -399,7 +399,7 @@ impl Transport for Named {
     ) -> Result<(Response, Vec<(String, String)>), String> {
         let mut headers = headers.to_vec();
         if headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("yo-device")) {
-            headers.push((yoip::net::api::HEADER_APP.to_owned(), format!("yogpt/{BUILD}")));
+            headers.push((oyip::net::api::HEADER_APP.to_owned(), format!("yogpt/{BUILD}")));
         }
         self.0.request_headers(method, path, &headers, body)
     }

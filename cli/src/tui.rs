@@ -2200,7 +2200,7 @@ impl App {
                 return;
             }
             "about" => vec![
-                format!("yo {} · core {} · protocol {}", crate::VERSION, yo_core::VERSION, yoip::VERSION),
+                format!("yo {} · core {} · protocol {}", crate::VERSION, yo_core::VERSION, oyip::VERSION),
                 String::new(),
                 format!("Terms    {}", settings::TERMS_URL),
                 format!("Privacy  {}", settings::PRIVACY_URL),

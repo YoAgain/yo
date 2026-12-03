@@ -214,8 +214,8 @@ impl Transport for Http {
         if self.record {
             // A delivery of one copy per device is kept as its envelopes, each as a body of its own (the
             // single-envelope body the hub still takes), so tests look at and post again what one device got.
-            let copies = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(yoip::net::api::HEADER_COPIES));
-            let bodies = match copies.then(|| yoip::decode::<yoip::net::api::Copies>(body).ok()).flatten() {
+            let copies = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(oyip::net::api::HEADER_COPIES));
+            let bodies = match copies.then(|| oyip::decode::<oyip::net::api::Copies>(body).ok()).flatten() {
                 Some(c) => c.copies.into_iter().map(|c| c.envelope.as_slice().to_vec()).collect(),
                 None => vec![body.to_vec()],
             };
@@ -265,7 +265,7 @@ pub fn hub_key() -> [u8; 32] {
     yo_hub::config::hub_public_key(&yo_hub::config::TEST_HUB_KEY)
 }
 
-/// The public key of the test hubs' trust root (`yoip::protocol::envelope::TEST_TRUST_ROOT`), as an app pins its hub's.
+/// The public key of the test hubs' trust root (`oyip::seal::envelope::TEST_TRUST_ROOT`), as an app pins its hub's.
 pub fn trust_root() -> [u8; 32] {
     yo_hub::certificate::Signer::from_bytes(&TEST_SIGNER).unwrap().root()
 }
@@ -340,14 +340,14 @@ impl Rng {
 }
 
 /// A user's id from its hex form.
-pub fn user_id(user: &str) -> yoip::UserId {
+pub fn user_id(user: &str) -> oyip::UserId {
     (0..16).map(|i| u8::from_str_radix(&user[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>().try_into().unwrap()
 }
 
 /// A well-formed envelope as a stranger can make one: a bucket, sealed to nobody (spec 4.1).
 pub fn junk(fill: u8) -> Vec<u8> {
-    let mut envelope = vec![fill; yoip::protocol::envelope::BUCKETS[0]];
-    envelope[0] = yoip::protocol::envelope::SEALED;
+    let mut envelope = vec![fill; oyip::seal::envelope::BUCKETS[0]];
+    envelope[0] = oyip::seal::envelope::SEALED;
     envelope
 }
 
@@ -360,17 +360,17 @@ pub fn devices_hash(url: &str, user: &str) -> Option<[u8; 32]> {
 /// `devices_hash` showing a profile key (`Yo-Access`, as sent).
 pub fn devices_hash_with(url: &str, user: &str, access: Option<&str>) -> Option<[u8; 32]> {
     let mut probe = reqwest::blocking::Client::new()
-        .post(format!("{url}{}", yoip::net::api::deliver_path(&user_id(user))))
-        .header(yoip::net::api::HEADER_DEVICES, yoip::b64(&[0; 32]));
+        .post(format!("{url}{}", oyip::net::api::deliver_path(&user_id(user))))
+        .header(oyip::net::api::HEADER_DEVICES, oyip::b64(&[0; 32]));
     if let Some(access) = access {
-        probe = probe.header(yoip::net::api::HEADER_ACCESS, access);
+        probe = probe.header(oyip::net::api::HEADER_ACCESS, access);
     }
     let probe = probe.body(junk(0)).send().unwrap();
     if probe.status().as_u16() != 409 {
         return None;
     }
-    let devices: yoip::net::api::Devices = yoip::decode(&probe.bytes().unwrap()).unwrap();
-    Some(yoip::net::devices::hash(&devices.account_key, &devices.keys()))
+    let devices: oyip::net::api::Devices = oyip::decode(&probe.bytes().unwrap()).unwrap();
+    Some(oyip::net::devices::hash(&devices.account_key, &devices.keys()))
 }
 
 /// Delivers raw bytes to a user as any stranger could (sealed sender), with the device check learned from the hub.
@@ -383,10 +383,10 @@ pub fn deliver_raw(url: &str, user: &str, body: Vec<u8>) -> u16 {
 pub fn deliver_raw_with(url: &str, user: &str, access: Option<&str>, body: Vec<u8>) -> u16 {
     let Some(hash) = devices_hash_with(url, user, access) else { return 404 };
     let mut request = reqwest::blocking::Client::new()
-        .post(format!("{url}{}", yoip::net::api::deliver_path(&user_id(user))))
-        .header(yoip::net::api::HEADER_DEVICES, yoip::b64(&hash));
+        .post(format!("{url}{}", oyip::net::api::deliver_path(&user_id(user))))
+        .header(oyip::net::api::HEADER_DEVICES, oyip::b64(&hash));
     if let Some(access) = access {
-        request = request.header(yoip::net::api::HEADER_ACCESS, access);
+        request = request.header(oyip::net::api::HEADER_ACCESS, access);
     }
     request.body(body).send().unwrap().status().as_u16()
 }
@@ -405,10 +405,10 @@ pub fn deliver_held(url: &str, http: &Http, path: &str) -> u16 {
 
 /// The profile key `http`'s client showed in its last delivery to `to` (`Yo-Access`), if it did.
 pub fn access_shown(http: &Http, to: &str) -> Option<String> {
-    let path = yoip::net::api::deliver_path(&user_id(to));
+    let path = oyip::net::api::deliver_path(&user_id(to));
     let recorded = http.recorded.lock().unwrap();
     recorded.iter().rev().filter(|(_, p, _, _)| *p == path).find_map(|(_, _, headers, _)| {
-        headers.iter().find(|(n, _)| n == yoip::net::api::HEADER_ACCESS).map(|(_, v)| v.clone())
+        headers.iter().find(|(n, _)| n == oyip::net::api::HEADER_ACCESS).map(|(_, v)| v.clone())
     })
 }
 
@@ -421,9 +421,9 @@ pub struct Lying {
 }
 
 struct Lie {
-    user: yoip::UserId,
+    user: oyip::UserId,
     name: String,
-    stand_in: yoip::UserId,
+    stand_in: oyip::UserId,
     stand_in_name: String,
     /// The stand-in's profile key, if it made one: the hub takes what goes to it as a contact's.
     stand_in_key: Option<String>,
@@ -470,36 +470,36 @@ impl Transport for Lying {
         let mut lie = self.lie.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(lie) = lie.as_mut() else { return self.http.request(method, path, headers, body) };
         let lookup =
-            (path == yoip::net::api::LOOKUP).then(|| yoip::decode::<yoip::net::api::Lookup>(body).ok()).flatten();
+            (path == oyip::net::api::LOOKUP).then(|| oyip::decode::<oyip::net::api::Lookup>(body).ok()).flatten();
         let response = match lookup {
             Some(mut lookup)
                 if lookup.handle.user_id() == Some(lie.user)
-                    || (lookup.handle.kind == yoip::net::handle::KIND_USERNAME
-                        && yoip::net::handle::same_name(&lookup.handle.display(), &lie.name)) =>
+                    || (lookup.handle.kind == oyip::net::handle::KIND_USERNAME
+                        && oyip::net::handle::same_name(&lookup.handle.display(), &lie.name)) =>
             {
-                lookup.handle = yoip::net::handle::Handle::user(&lie.stand_in);
-                let body = yoip::encode(&lookup);
-                lie.asker.signed_for_tests("POST", yoip::net::api::LOOKUP, &body).map_err(|e| e.to_string())?
+                lookup.handle = oyip::net::handle::Handle::user(&lie.stand_in);
+                let body = oyip::encode(&lookup);
+                lie.asker.signed_for_tests("POST", oyip::net::api::LOOKUP, &body).map_err(|e| e.to_string())?
             }
             // The hub itself hands it on: a request's signature (over the user's path) and a key are no check of it.
-            _ if path == yoip::net::api::deliver_path(&lie.user) => {
+            _ if path == oyip::net::api::deliver_path(&lie.user) => {
                 let mut headers: Vec<_> = headers
                     .iter()
                     .filter(|(n, _)| {
                         ![
-                            yoip::net::request::HEADER_DEVICE,
-                            yoip::net::request::HEADER_TIME,
-                            yoip::net::request::HEADER_SIGNATURE,
-                            yoip::net::api::HEADER_ACCESS,
+                            oyip::net::request::HEADER_DEVICE,
+                            oyip::net::request::HEADER_TIME,
+                            oyip::net::request::HEADER_SIGNATURE,
+                            oyip::net::api::HEADER_ACCESS,
                         ]
                         .contains(&n.as_str())
                     })
                     .cloned()
                     .collect();
                 if let Some(key) = &lie.stand_in_key {
-                    headers.push((yoip::net::api::HEADER_ACCESS.to_owned(), key.clone()));
+                    headers.push((oyip::net::api::HEADER_ACCESS.to_owned(), key.clone()));
                 }
-                self.http.request(method, &yoip::net::api::deliver_path(&lie.stand_in), &headers, body)?
+                self.http.request(method, &oyip::net::api::deliver_path(&lie.stand_in), &headers, body)?
             }
             _ => self.http.request(method, path, headers, body)?,
         };

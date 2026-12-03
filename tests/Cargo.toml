@@ -42,11 +42,11 @@ name = "speed"
 path = "tests/speed.rs"
 
 [dependencies]
-yoip = { path = "../yoip" }
-yo-core = { path = "../app/core", features = ["test-support"] }
-yo-ui = { path = "../app/core/ui" }
-yo-hub = { path = "../server/hub" }
-yo-bindings = { path = "../app/core/bindings", features = ["test-support"] }
+oyip = { workspace = true }
+yo-core = { path = "../core", features = ["test-support"] }
+yo-ui = { path = "../core/ui" }
+oy-hub = { workspace = true }
+yo-bindings = { path = "../core/bindings", features = ["test-support"] }
 tokio = { workspace = true }
 reqwest = { workspace = true, features = ["blocking"] }
 serde_json = { workspace = true }
