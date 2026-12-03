@@ -9,12 +9,30 @@ extension FriendList {
     }
   }
 
-  func beginAdding() {
+  /// `showCode`: Yodentity's Add Friends also opens the own code with the share sheet on top (the code shared, or a
+  /// name typed after); the field takes the keyboard once the code is closed, not behind it.
+  func beginAdding(showCode: Bool = false) {
     submitted += 1
     hint = nil
     newName = ""
     swiped = nil
     adding = true
+    revealAddBlock()
+    if showCode, let account = accounts.account {
+      typing = false
+      YourCodePage.prepare(name: account.username)
+      codeFromAdd = true
+      invite = true
+    } else {
+      typing = true
+    }
+  }
+
+  /// The own code closed: from "+", the name field it left open gets the keyboard.
+  func inviteClosed() {
+    guard codeFromAdd else { return }
+    codeFromAdd = false
+    guard adding else { return }
     typing = true
     revealAddBlock()
   }
@@ -43,7 +61,7 @@ extension FriendList {
           }
           .frame(height: rowMetrics.height)
           .background { addBackground(Color.row(friends.nextColor)) }
-          .onAppear { typing = true }
+          .onAppear { if !invite { typing = true } }
       } else {
         RowButton("+", color: Color.row(friends.nextColor), cameraOn: cameraOn) { _ in
           beginAdding()
@@ -83,7 +101,8 @@ extension FriendList {
       HitchScene.event("add block", then: "list")
       // Return ends the editing too: while a submitted name's hint shows ("Name…", "No Such User") the field stays,
       // its answer closes it (or brings the keyboard back for another try).
-      if !active && hint == nil { adding = false }
+      // Not while the own code is on top of the field ("+" opens both): it gets the keyboard when the code closes.
+      if !active && hint == nil && !invite { adding = false }
     }
   }
 

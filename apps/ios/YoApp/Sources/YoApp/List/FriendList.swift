@@ -61,6 +61,8 @@ struct FriendList: View {
   @State var adding = false
   @State var newGroup = false
   @State var invite = false
+  /// The own code opened by Yodentity's Add Friends (the name field gets the keyboard once it closes), not Invite.
+  @State var codeFromAdd = false
   @State var newName = ""
   /// Shown in the empty field for a moment instead of "Name": the lookup, "No Such User", "That’s You".
   @State var hint: String?
@@ -311,7 +313,7 @@ struct FriendList: View {
           settingsAction = nil
           switch action {
           case .addContact:
-            beginAdding()
+            beginAdding(showCode: true)
           case nil:
             break
           }
@@ -324,8 +326,10 @@ struct FriendList: View {
           .appObjects()
         }
         .sheet(isPresented: $newGroup) { NewGroupSheet().systemAppearance().appObjects() }
-        .sheet(isPresented: $invite) {
+        .sheet(isPresented: $invite, onDismiss: inviteClosed) {
           if let account = accounts.account {
+            // Invite and Yodentity's Add Friends alike: the share sheet on top (from Add Friends the name field waits
+            // under the code).
             YourCodeSheet(name: account.username, shareOnAppear: true).systemAppearance().appObjects()
           }
         }

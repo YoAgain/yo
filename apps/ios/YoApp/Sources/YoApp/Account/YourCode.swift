@@ -59,8 +59,8 @@ private struct ContactCodeExport {
   let code: InviteCode
   private static var cached: (name: String, export: Self)?
 
-  static func cachedCode(name: String) -> InviteCode? {
-    cached.flatMap { $0.name == name ? $0.export.code : nil }
+  static func cachedImage(name: String) -> UIImage? {
+    cached.flatMap { $0.name == name ? $0.export.image : nil }
   }
 
   /// The render under way, shared by another request for the same name.
@@ -86,7 +86,7 @@ private struct ContactCodeExport {
     for cleared in [true, false] {
       let code = InviteCode(matrix: matrix, cleared: cleared)
       let renderer = ImageRenderer(content: InvitePicture(name: name, code: code))
-      renderer.scale = 3
+      renderer.scale = 4  // sharp on the page at a Pro Max's width too
       renderer.isOpaque = true
       guard let image = renderer.uiImage else { continue }
       if await Task.detached(priority: .utility, operation: { RecoveryQR.read(image) == url }).value {
@@ -208,7 +208,8 @@ struct QRCard: View {
   }
 }
 
-/// The shared picture: the page without its buttons, on amethyst with a little margin; 843 × 1200 at 3×.
+/// The shared picture, and the page shows this very bitmap above its buttons: the name's row, "wants to Yo", the code,
+/// the address, on amethyst; 1124 × 1600 at 4×.
 @MainActor
 private struct InvitePicture: View {
   let name: String
@@ -234,7 +235,8 @@ struct YourCodePage: View {
   /// The list's Invite: the share sheet once on top of the page, the code left behind it for scanning.
   var shareOnAppear = false
   @State private var autoShared = false
-  @State private var code: InviteCode?
+  /// The shared picture itself: what the page shows is what Share sends.
+  @State private var picture: UIImage?
   @State private var loaded = false
   @State private var sharing = false
   @State private var copyCount = 0
@@ -243,7 +245,7 @@ struct YourCodePage: View {
   init(name: String, shareOnAppear: Bool = false) {
     self.name = name
     self.shareOnAppear = shareOnAppear
-    _code = State(initialValue: ContactCodeExport.cachedCode(name: name))
+    _picture = State(initialValue: ContactCodeExport.cachedImage(name: name))
   }
 
   static func prepare(name: String) {
@@ -260,43 +262,33 @@ struct YourCodePage: View {
     GeometryReader { proxy in
       let width = proxy.size.width
       let height = proxy.size.height
-      // Everything on one screen, the iPhone SE's too: the name as a bar of the list, the code what is left.
-      let gap = min(36, max(14, height * 0.04))
-      let nameSize = InviteLayout.nameSize(name, width: width - 32, max: RowMetrics.base.font)
-      let wantsSize = InviteLayout.wantsSize(nameSize: nameSize)
-      let around = RowMetrics.base.height + gap * 0.5 + wantsSize * 1.22 + gap * 0.8 + gap * 0.5 + 22 + gap * 0.7 + 50 + 16
-      let side = max(120, min(260, (width - 40) * 260 / 296, (height - around) * 260 / 296))
-      let cardWidth = side + 2 * InviteLayout.padding(side: side)
-      // The buttons at the bottom, the rest free-standing above them: centred from the sheet's top edge, not from below
-      // its bar, as far as the bar's button leaves room.
-      let spare = max(0, (height - around - cardWidth) / 2)
-      let lift = min(spare, proxy.safeAreaInsets.top / 2)
+      // The shared picture (281 × 400) edge to edge, its name's row touching both sides; its own amethyst runs into the
+      // page's. Short of height (an iPhone SE) the space around goes first, the width only when even that is not enough.
+      let fullHeight = width * 400 / 281
+      let gap = max(4, min(28, (height - 50 - 16 - fullHeight) / 2))
+      let pictureWidth = min(width, max(160, height - 50 - gap - 16) * 281 / 400)
       VStack(spacing: 0) {
-        VStack(spacing: 0) {
-          InviteNameRow(name: name, size: nameSize, height: RowMetrics.base.height)
-          InviteWants(size: wantsSize).padding(.top, gap * 0.5)
-          Group {
-            if let code {
-              Button(action: share) {
-                QRCard(code: code, side: side)
-              }
-              .buttonStyle(QRPressStyle())
-              .disabled(sharing)
-              .accessibilityLabel("Share QR code as picture")
-            } else if !loaded {
-              ProgressView().tint(.white).frame(width: cardWidth, height: cardWidth)
-            } else {
-              ContentUnavailableView(
-                "Unable to Create Code", systemImage: "qrcode",
-                description: Text("Go back and try again."))
-              .frame(height: cardWidth)
+        Group {
+          if let picture {
+            Button(action: share) {
+              Image(uiImage: picture)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(281.0 / 400.0, contentMode: .fit)
+                .frame(width: pictureWidth)
             }
+            .buttonStyle(QRPressStyle())
+            .disabled(sharing)
+            .accessibilityLabel("\(name) wants to Yo. Share QR code as picture")
+          } else if !loaded {
+            ProgressView().tint(.white)
+          } else {
+            ContentUnavailableView(
+              "Unable to Create Code", systemImage: "qrcode",
+              description: Text("Go back and try again."))
           }
-          .padding(.top, gap * 0.8)
-          InviteAddress(name: name, size: 18).frame(width: cardWidth, height: 22).padding(.top, gap * 0.5)
         }
         .frame(maxHeight: .infinity)
-        .offset(y: -lift)
         HStack {
           Button {
             let url = Invite.link(for: name)
@@ -317,8 +309,8 @@ struct YourCodePage: View {
         .foregroundStyle(.black)
         .fontWeight(.semibold)
         .controlSize(.large)
-        .frame(width: cardWidth)
-        .padding(.top, gap * 0.7)
+        .frame(width: min(width - 32, max(pictureWidth, 260)))
+        .padding(.top, gap)
       }
       .foregroundStyle(.white)
       .padding(.vertical, 8)
@@ -340,7 +332,7 @@ struct YourCodePage: View {
     }
     .tint(.white)
     .task(id: name) {
-      code = await ContactCodeExport.render(name: name)?.code
+      picture = await ContactCodeExport.render(name: name)?.image
       loaded = true
     }
     .onAppear {
@@ -351,7 +343,8 @@ struct YourCodePage: View {
   }
 }
 
-/// The own code as its own half-height card with a close button, as Settings opens it.
+/// The own code as its own full-height sheet with a close button, as Settings and Invite open it: the picture and both
+/// buttons above the home indicator on every iPhone.
 struct YourCodeSheet: View {
   let name: String
   var shareOnAppear = false
@@ -366,7 +359,7 @@ struct YourCodeSheet: View {
           }
         }
     }
-    .presentationDetents([.medium])
+    .presentationDetents([.large])
     .presentationBackground(Color(.systemGroupedBackground))
   }
 }

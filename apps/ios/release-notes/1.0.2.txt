@@ -1,0 +1,9 @@
+Yo 1.0.2
+
+• Privacy: every request goes through Oblivious HTTP, so Yo's server never sees your IP address
+• Faster Yos: the connection stays warm and friends you know are not looked up again
+• Bots show a "/" before their name, as groups show "#"
+• Your code opens full height and shows exactly the picture you share
+• Invite and Add Friends open your code with the share sheet on top
+• Settings: Security and Devices, one scanner for every code
+• Fixes and polish throughout
