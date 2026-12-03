@@ -41,3 +41,4 @@ enabled = false
 # play_verify_key_file = "yo/play-verify.key"
 play_package = "app.justyo.android"
 # apple_app_ids = ["TEAMID.app.justyo.ios"]   # passkeys for the server's domain, App Attest
+# apple_development = true   # the dev hub only (Yo Dev attests in App Attest's development environment); never live
