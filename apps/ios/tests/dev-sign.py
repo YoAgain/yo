@@ -37,9 +37,11 @@ assert info["YoKeychainAccessGroup"] == expected
 assert ent.get("com.apple.developer.devicecheck.appattest-environment") == (os.environ["TEST_ATTEST_ENV"] or None)
 ''')
     mock.chmod(0o755)
-    for environment in ("", "development", "production"):
-        if environment:
-            profile["Entitlements"]["com.apple.developer.devicecheck.appattest-environment"] = environment
+    # (granted by the profile, signed): none, one environment, both as a list (profiles since App Attest is on)
+    for granted, environment in (("", ""), ("development", "development"), ("production", "production"),
+                                 (["development", "production"], "development")):
+        if granted:
+            profile["Entitlements"]["com.apple.developer.devicecheck.appattest-environment"] = granted
         (root / (bundle + ".mobileprovision")).write_bytes(plistlib.dumps(profile))
         subprocess.run(["bash", str(script), str(app), str(root / "out.ipa"), str(root)],
                        env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "TEST_ATTEST_ENV": environment},

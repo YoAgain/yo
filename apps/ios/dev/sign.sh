@@ -51,6 +51,12 @@ for key, value in own.items():
         sys.exit(f"the profile does not allow {key}: enable it for the app id and make the profile again")
     if key != "com.apple.developer.devicecheck.appattest-environment":
         entitlements[key] = value
+# A profile made since App Attest is on the app id grants both environments as a list; a signature names one, and a
+# development build attests against Apple's development environment.
+attest = entitlements.get("com.apple.developer.devicecheck.appattest-environment")
+if isinstance(attest, list):
+    entitlements["com.apple.developer.devicecheck.appattest-environment"] = (
+        "development" if "development" in attest else attest[0])
 # A development build reads its domains' association files straight from the domain, not through Apple's CDN (which
 # keeps an old one up to a day): "?mode=developer", honoured with Settings > Developer > Associated Domains Development.
 domains = entitlements.get("com.apple.developer.associated-domains")

@@ -283,8 +283,12 @@ jobs:
               "                        print(f'::warning::profile for {ident} does not grant {key}: signed without it')\n"
               "            key = 'com.apple.developer.devicecheck.appattest-environment'\n"
               "            if key in own:\n"
-              "                if granted.get(key) in ('development', 'production'):\n"
-              "                    entitlements[key] = granted[key]\n"
+              "                allowed = granted.get(key)\n"
+              "                allowed = [allowed] if isinstance(allowed, str) else list(allowed or [])\n"
+              "                if own[key] in allowed:\n"
+              "                    entitlements[key] = own[key]\n"
+              "                elif 'production' in allowed:\n"
+              "                    entitlements[key] = 'production'\n"
               "                else:\n"
               "                    entitlements.pop(key, None)\n"
               "                    print(f'::warning::profile for {ident} does not grant {key}: signed without it')\n")
@@ -574,6 +578,12 @@ jobs:
           print("signed: " + ", ".join(f"{k}={signed.get(k)}" for k in keys))
           if missing:
               print(f"::error::YoApp.app: signed without {missing} (not on the app id or its profile)")
+              sys.exit(1)
+          # App Attest (Attestation.swift): without it no iPhone attests and every sign-up gets the longer name minimum.
+          key = "com.apple.developer.devicecheck.appattest-environment"
+          print(f"signed: {key}={signed.get(key)}")
+          if signed.get(key) != "production":
+              print(f"::error::YoApp.app: signed without {key}=production (App Attest on the app id in the portal)")
               sys.exit(1)
           EOF
 
