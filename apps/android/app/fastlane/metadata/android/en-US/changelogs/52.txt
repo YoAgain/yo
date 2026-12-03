@@ -1,0 +1,9 @@
+Yo 1.0.2
+
+• Yo on more than one device: link another phone to your account in Yodentity › Devices
+• More private: Yo's server never sees your IP address
+• Faster Yos: Yo stays connected, so your Yos go out quicker
+• Your code opens full screen and looks exactly like the picture you share
+• Invite opens your code with the share sheet ready (and on iOS, Add Friends too)
+• Bots show a "/" before their name, as groups show "#"
+• Settings: Security and Devices in one place, one scanne
