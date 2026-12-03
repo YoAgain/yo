@@ -111,6 +111,10 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          # App Review information in full (contact, demo account and its recovery key, sign-in notes) and the key as
+          # a QR code: environment secrets, never in the repo or the log.
+          YO_APP_REVIEW: ${{ secrets.YO_APP_REVIEW }}
+          YO_APP_REVIEW_QR_B64: ${{ secrets.YO_APP_REVIEW_QR_B64 }}
           VERSION: ${{ needs.channel.outputs.version }}
           BUILD: ${{ needs.channel.outputs.build }}
           DRY: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload && '--dry-run' || '' }}

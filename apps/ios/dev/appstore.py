@@ -9,11 +9,18 @@ VERSION: 1.0.1 (CFBundleShortVersionString); BUILD: the build number ship.sh gav
 NOTES_DIR/VERSION.txt is "What's New" for every localization of the version; NOTES_DIR/VERSION.<locale>.txt
 (VERSION.de-DE.txt) replaces it for that one. The version is made when App Store Connect has none of that number
 (its localizations, as App Store Connect copies them, from the version before); one already in review or released is
-an error. App Review information (contact, demo account) comes from the version before when the new one has none.
+an error. App Review information is written in full every time from YO_APP_REVIEW (JSON: contactFirstName,
+contactLastName, contactPhone, contactEmail, demoAccountName, demoAccountPassword, notes), sign-in required, with
+YO_APP_REVIEW_QR_B64 (the demo account's recovery key as a QR code, PNG) attached; read back before submitting.
 --dry-run: only reads, and says what it would do; a build not uploaded is no error then."""
+import base64
+import hashlib
+import json
+import os
 import pathlib
 import sys
 import time
+import urllib.request
 
 args = sys.argv[1:]
 dry = args[:1] == ["--dry-run"]
@@ -140,21 +147,103 @@ def review_detail(version_id):
         raise
 
 
-# App Review information: the version before's when this one has none.
+REVIEW_QR_NAME = "recovery-key-qr.png"
+
+
+def review_info():
+    """YO_APP_REVIEW: every field App Review needs, or an error naming what is missing (values never printed)."""
+    raw = os.environ.get("YO_APP_REVIEW", "")
+    if not raw:
+        if dry:
+            print("dry run: YO_APP_REVIEW is not set: a real run stops here")
+            return {k: "?" for k in REVIEW_FIELDS if k != "demoAccountRequired"}
+        sys.exit("::error::YO_APP_REVIEW (App Review information) is not set: nothing submitted")
+    review = json.loads(raw)
+    missing = [k for k in REVIEW_FIELDS if k != "demoAccountRequired" and not str(review.get(k) or "").strip()]
+    if missing:
+        sys.exit(f"::error::YO_APP_REVIEW lacks {', '.join(missing)}: nothing submitted")
+    if "Sign In" not in review["notes"] or review["demoAccountName"] not in review["notes"]:
+        sys.exit("::error::YO_APP_REVIEW's notes do not say how to sign in to the demo account: nothing submitted")
+    if len(review["notes"]) > 4000:
+        sys.exit(f"::error::App Review notes are {len(review['notes'])} characters, App Store Connect takes 4000")
+    return review
+
+
+def review_qr():
+    raw = os.environ.get("YO_APP_REVIEW_QR_B64", "")
+    if not raw:
+        if dry:
+            print("dry run: YO_APP_REVIEW_QR_B64 is not set: a real run stops here")
+            return b""
+        sys.exit("::error::YO_APP_REVIEW_QR_B64 (the demo account's recovery key as a QR code) is not set")
+    return base64.b64decode(raw)
+
+
+def attach_qr(detail_id, png):
+    """The recovery key's QR code attached to the review information, once (same name and checksum: kept)."""
+    checksum = hashlib.md5(png).hexdigest()
+    if detail_id:
+        have = get(f"/v1/appStoreReviewDetails/{detail_id}/appStoreReviewAttachments"
+                   "?fields[appStoreReviewAttachments]=fileName,sourceFileChecksum,assetDeliveryState")["data"]
+        if any(a["attributes"]["fileName"] == REVIEW_QR_NAME and a["attributes"].get("sourceFileChecksum") == checksum
+               for a in have):
+            print(f"App Review attachment {REVIEW_QR_NAME}: there already")
+            return
+    if dry or not detail_id:
+        print(f"dry run: would attach {REVIEW_QR_NAME} ({len(png)} bytes) to the App Review information")
+        return
+    made = asc.call("POST", "/v1/appStoreReviewAttachments",
+                    {"data": {"type": "appStoreReviewAttachments",
+                              "attributes": {"fileName": REVIEW_QR_NAME, "fileSize": len(png)},
+                              "relationships": {"appStoreReviewDetail": asc.rel("appStoreReviewDetails", detail_id)}}})
+    attachment = made["data"]["id"]
+    for op in made["data"]["attributes"]["uploadOperations"]:
+        part = png[op["offset"]:op["offset"] + op["length"]]
+        headers = {h["name"]: h["value"] for h in op.get("requestHeaders") or []}
+        urllib.request.urlopen(urllib.request.Request(op["url"], data=part, method=op["method"], headers=headers))
+    asc.call("PATCH", f"/v1/appStoreReviewAttachments/{attachment}",
+             {"data": {"type": "appStoreReviewAttachments", "id": attachment,
+                       "attributes": {"uploaded": True, "sourceFileChecksum": checksum}}})
+    print(f"App Review attachment {REVIEW_QR_NAME}: uploaded")
+
+
+def check_review(detail_id, attributes):
+    """Read back: every field as written and the QR code attached, or no submission."""
+    now = get(f"/v1/appStoreReviewDetails/{detail_id}")["data"]["attributes"]
+    def same(a, b):
+        return a == b or (isinstance(a, str) and isinstance(b, str)
+                          and a.replace("\r\n", "\n").strip() == b.replace("\r\n", "\n").strip())
+    wrong = [k for k, v in attributes.items() if not same(now.get(k), v)]
+    if wrong:
+        sys.exit(f"::error::App Review information not as written: {', '.join(wrong)}: nothing submitted")
+    names = [a["attributes"]["fileName"] for a in get(
+        f"/v1/appStoreReviewDetails/{detail_id}/appStoreReviewAttachments?fields[appStoreReviewAttachments]=fileName")["data"]]
+    if REVIEW_QR_NAME not in names:
+        sys.exit(f"::error::{REVIEW_QR_NAME} is not attached to the App Review information: nothing submitted")
+    print("App Review information checked: all fields as written, sign-in required, QR code attached")
+
+
+# App Review information, complete on every submission so App Review can sign in at once: written in full from
+# YO_APP_REVIEW (JSON: contact, demo account AppleReviewYo with its recovery key as the password, the notes with the
+# sign-in steps and what to test; a secret, never in the repo or the log), sign-in required, and the recovery key as
+# a QR code attached (YO_APP_REVIEW_QR_B64, a PNG). Without them nothing is submitted.
+review = review_info()
 detail = review_detail(version) if version else None
+attributes = {**{k: review[k] for k in REVIEW_FIELDS if k in review}, "demoAccountRequired": True}
 if detail:
-    print(f"App Review information: demo account {detail['attributes'].get('demoAccountName')}")
+    write("PATCH", f"/v1/appStoreReviewDetails/{detail['id']}",
+          {"data": {"type": "appStoreReviewDetails", "id": detail["id"], "attributes": attributes}},
+          "write the App Review information in full")
 else:
-    old = review_detail(before["id"]) if before else None
-    if not old:
-        sys.exit("::error::no App Review information on this version or the one before: fill it in App Store Connect")
-    attributes = {k: old["attributes"].get(k) for k in REVIEW_FIELDS if old["attributes"].get(k) is not None}
-    print(f"App Review information from {before['attributes']['versionString']}: "
-          f"demo account {attributes.get('demoAccountName')}")
-    write("POST", "/v1/appStoreReviewDetails",
-          {"data": {"type": "appStoreReviewDetails", "attributes": attributes,
-                    "relationships": {"appStoreVersion": asc.rel("appStoreVersions", version)}}},
-          "copy the App Review information")
+    detail = write("POST", "/v1/appStoreReviewDetails",
+                   {"data": {"type": "appStoreReviewDetails", "attributes": attributes,
+                             "relationships": {"appStoreVersion": asc.rel("appStoreVersions", version)}}},
+                   "write the App Review information in full").get("data")
+print(f"App Review information: demo account {review['demoAccountName']}, sign-in required, notes "
+      f"{len(review['notes'])} characters")
+attach_qr(detail["id"] if detail else None, review_qr())
+if detail and not dry:
+    check_review(detail["id"], attributes)
 
 # The build on the version, then the review submission.
 write("PATCH", f"/v1/appStoreVersions/{version}/relationships/build", {"data": {"type": "builds", "id": build}},
