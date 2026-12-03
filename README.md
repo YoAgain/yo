@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **PSA: this repo is being restructured right now.** Yo's server and protocol moved to [Oy](https://github.com/chriopter/Oy), which runs on [Murmur](https://github.com/chriopter/murmur). The documentation here will reflect this shortly.
+
 <p align="center">
   <img src="dev/readme-banner.png" alt="Yo. It's that simple." width="200">
 </p>
@@ -5,7 +8,7 @@
 <p align="center">The 2014 one-tap app is back.<br>
 Tap a name to send an encrypted Yo, photo or video.</p>
 
-<p align="center"><a href="https://justyo.co">Web</a> · <a href="https://testflight.apple.com/join/V3wa1DeX">TestFlight</a> · <a href="https://play.google.com/apps/testing/app.justyo.android">Play Store</a></p>
+<p align="center"><a href="https://justyo.co">Web</a> · <a href="https://apps.apple.com/app/id6834493649">App Store</a> · <a href="https://testflight.apple.com/join/V3wa1DeX">TestFlight</a> · <a href="https://play.google.com/apps/testing/app.justyo.android">Play Store</a></p>
 
 ## Under the hood
 
