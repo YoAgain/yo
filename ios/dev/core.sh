@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Builds the Rust core (app/core/bindings) for the iPhone and its Swift bindings, into YoApp/build/core (ignored):
-#   yoFFI.xcframework   libyo.a for arm64 iOS with yoFFI.h and its module map (Package.swift: binary target yoFFI)
-#   swift/yo.swift      UniFFI's Swift side (Package.swift: target YoCore)
+# Builds the Rust core (core/bindings) for the iPhone and its Swift bindings, into YoApp/build/core (ignored):
+#   yoFFI.xcframework   libyo.a for arm64 iOS with the C headers and one module map (Package.swift: binary target yoFFI)
+#   swift/*.swift       UniFFI's Swift side (Package.swift: target YoCore)
+# libyo exports one UniFFI namespace per crate with an interface (yo: yo-bindings; oy: oy-client). Each gets its
+# <name>.swift, <name>FFI.h and Clang module <name>FFI; whatever bindgen writes is packaged.
 # Runs with the host's rustup (the toolchain of rust-toolchain.toml, plus `rustup target add aarch64-apple-ios`):
 # on Linux against the darwin Swift SDK of omarchy-apple-dev, on macOS (CI) against Xcode's iPhoneOS SDK. No C
 # compiler is needed: the core has no C dependencies (its SQLite is the SDK's libsqlite3, linked by Package.swift).
@@ -10,8 +12,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/local.env" ] && . "$here/local.env"
-root=$(cd "$here/../../.." && pwd)
-app="$root/app/ios/YoApp"
+root=$(cd "$here/../.." && pwd)
+app="$root/ios/YoApp"
 out="$app/build/core"
 target=${YO_CORE_TARGET:-aarch64-apple-ios}
 PATH="$HOME/.cargo/bin:$PATH"
@@ -33,17 +35,17 @@ cd "$root"
 SDKROOT="$sdk" IPHONEOS_DEPLOYMENT_TARGET=26.0 \
   CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
   CARGO_PROFILE_RELEASE_DEBUG=false \
-  cargo rustc -j 4 -q -p yo-bindings --lib --release --target "$target" --crate-type staticlib
+  cargo rustc --locked -j 4 -q -p yo-bindings --lib --release --target "$target" --crate-type staticlib
 lib="$CARGO_TARGET_DIR/$target/release/libyo.a"
 
 # UniFFI reads the interface from the library itself (library mode).
 rm -rf "$out"
 mkdir -p "$out/swift" "$out/gen"
-cargo run -j 4 -q -p yo-bindings --bin uniffi-bindgen -- \
+cargo run --locked -j 4 -q -p yo-bindings --bin uniffi-bindgen -- \
   generate --library "$lib" --language swift --out-dir "$out/gen" >/dev/null
-mv "$out/gen/yo.swift" "$out/swift/"
+mv "$out/gen/"*.swift "$out/swift/"
 
-# The xcframework by hand (no xcodebuild here): one static library for arm64 iOS, its header and module map.
+# The xcframework by hand (no xcodebuild here): one static library for arm64 iOS, its headers and module map.
 fw="$out/yoFFI.xcframework"
 slice=ios-arm64
 [ "$target" = aarch64-apple-ios-sim ] && slice=ios-arm64-simulator
@@ -71,9 +73,10 @@ if [ "$(uname)" != Darwin ]; then
   done < <(llvm-ar t "$lib_dir/libyo.a" | grep -v '\.rcgu\.o$')   # Rust's own members are never C
   llvm-ranlib "$lib_dir/libyo.a"
 fi
-cp "$out/gen/yoFFI.h" "$lib_dir/Headers/"
-# SwiftPM looks for module.modulemap; UniFFI names it after the module.
-cp "$out/gen/yoFFI.modulemap" "$lib_dir/Headers/module.modulemap"
+cp "$out/gen/"*FFI.h "$lib_dir/Headers/"
+# SwiftPM looks for one module.modulemap; UniFFI writes one per namespace, so they are joined (awk ends each file's
+# last line, which UniFFI leaves open).
+awk 1 "$out/gen/"*FFI.modulemap > "$lib_dir/Headers/module.modulemap"
 rm -r "$out/gen"
 variant=
 [ "$slice" = ios-arm64-simulator ] && variant='<key>SupportedPlatformVariant</key><string>simulator</string>'

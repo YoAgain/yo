@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build YoApp, sign it for development and install it on an iPhone without a cable (Tailscale or Wi-Fi).
-#   app/ios/dev/push.sh PHONE        PHONE: the phone's IP address or tailnet name (or set YO_PHONE)
+#   ios/dev/push.sh PHONE        PHONE: the phone's IP address or tailnet name (or set YO_PHONE)
 # Once before, with omarchy-apple-dev (OAD, default ../omarchy-apple-dev next to this repo or set OAD):
 # pair the phone over USB (tools/tailnet-tunnel.py pair) and make the development identity
 # (tools/provision-dev.py --bundle-id app.justyo.ios.dev). Both stay outside the repository. No sudo: dev/wireless.py
@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/local.env" ] && . "$here/local.env"
 PHONE=${1:-${YO_PHONE:?usage: push.sh PHONE (IP address or tailnet name), or set YO_PHONE}}
 app=$(cd "$here/../YoApp" && pwd)
-OAD=${OAD:-$(cd "$app/../../../.." && pwd)/omarchy-apple-dev}
+OAD=${OAD:-$(cd "$app/../../.." && pwd)/omarchy-apple-dev}
 [ -x "$OAD/device-run.sh" ] || { echo "omarchy-apple-dev not found at $OAD (set OAD)" >&2; exit 2; }
 [[ $PHONE =~ ^[0-9.]+$ ]] || PHONE=$(tailscale ip -4 "$PHONE" 2>/dev/null)
 PATH="$(dirname "$(readlink -f "$(command -v swift)")"):$HOME/.local/bin:$PATH"
