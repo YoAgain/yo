@@ -212,7 +212,7 @@ fn the_bots_state_file_of_before_goes_on_as_the_same_device() {
     let device = bot.device_id();
     drop(bot);
 
-    // The dry run (app/cli/dev/dry-run.sh) on a copy: the same user and device, offline; the directory untouched.
+    // The dry run (cli/dev/dry-run.sh) on a copy: the same user and device, offline; the directory untouched.
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dev/dry-run.sh");
     let dry = std::process::Command::new(script)
         .arg(&yo.state)

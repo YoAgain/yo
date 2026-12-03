@@ -14,7 +14,7 @@ import threading
 import time
 
 YO = os.environ.get("YO_BIN", "yo")
-# `yo`'s exit codes (app/cli/src/main.rs). 5 (`401`: a clock off, a hub restarting) is retryable, never a stop.
+# `yo`'s exit codes (cli/src/main.rs). 5 (`401`: a clock off, a hub restarting) is retryable, never a stop.
 GONE, NOT_REGISTERED = 3, 4
 
 

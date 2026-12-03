@@ -2,7 +2,7 @@
 # Dry run of `yo` on a copy of a live state directory: the copy is opened offline,
 # never the directory itself, and nothing reaches a hub, so nothing registers and no session moves on.
 #
-#   app/cli/dev/dry-run.sh DIR [YO_BINARY]     (as root on the server: DIR under /var/lib/private/)
+#   cli/dev/dry-run.sh DIR [YO_BINARY]     (as root on the server: DIR under /var/lib/private/)
 #
 # Prints the account (user, username, device) and its counts as `yo status` sees them, and whether the state file of
 # the build before (`state`) was taken in (`state.v2`). Compare user and device with the live values: they must be

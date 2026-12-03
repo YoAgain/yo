@@ -1,5 +1,5 @@
 //! `yo version`: the release it was built for. `YO_VERSION` (the CLI workflow sets it from the release tag), else
-//! the last release in app/android/version.properties (`versionName`), which dev/release.sh bumps.
+//! the last release in android/version.properties (`versionName`), which dev/release.sh bumps.
 fn main() {
     const PROPERTIES: &str = "../android/version.properties";
     println!("cargo:rerun-if-env-changed=YO_VERSION");
