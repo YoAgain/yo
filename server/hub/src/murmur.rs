@@ -235,6 +235,7 @@ impl Store {
             false => sql_err(e),
         })?;
         let data_dir = cfg.node.data_dir.clone();
+        let has_data = data_dir.join("synchronized.db").exists();
         let name = cfg.node.id.clone();
         let node_tag = Self::node_tag(&name)?;
         let raft_db = cfg.node.data_dir.join("synchronized.db");
@@ -243,6 +244,16 @@ impl Store {
             s.spawn(|| {
                 rt.block_on(async {
                     let started = match join {
+                        // A hub that joined already and starts again with its invite still set (the unit's join
+                        // environment not dropped yet): the invite is spent, which Murmur refuses for good. Its data
+                        // dir holds a member's state, so it starts as that member; the start asks the leader.
+                        Some(token) if has_data => match Node::join(cfg.clone(), token).await {
+                            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                                eprintln!("yo-hub: join refused ({e}); this data dir is a member's: starting it");
+                                Node::start(cfg).await
+                            }
+                            joined => joined,
+                        },
                         Some(token) => Node::join(cfg, token).await,
                         None if new_mesh => Node::found(cfg).await,
                         None => Node::start(cfg).await,

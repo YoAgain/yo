@@ -112,7 +112,17 @@ impl Admin {
             // they name the voters that do not answer and what to do first.
             let result = match cmd.as_slice() {
                 ["invite"] => store.handle.invite().await,
-                ["leave"] => store.handle.leave().await.map(|_| "ok".into()),
+                ["leave"] => store.handle.leave().await.map(|_| "ok".into()).map_err(|e| {
+                    // The node keeps running: perhaps retired already (a voter whose last count could not be made
+                    // and whom the leader does not call removed). It answers 503 meanwhile; it is not gone.
+                    io::Error::new(
+                        e.kind(),
+                        format!(
+                            "leave did not finish: {e}. This hub keeps running and is still counted until it leaves                              (it may already be retired and answer 503): run `yo-hub leave` again once the other                              voters and the leader answer, or remove it on another member with `yo-hub remove {}`",
+                            store.node_id()
+                        ),
+                    )
+                }),
                 ["remove", name] => store.handle.remove(name).await.map(|_| "ok".into()),
                 ["status"] => self.status(store).map(|v| v.to_string()),
                 _ => Err(io::Error::other("invalid admin command")),

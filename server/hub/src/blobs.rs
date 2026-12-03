@@ -699,24 +699,40 @@ impl crate::murmur::Store {
         }
     }
 
+    /// Releases this holder's expired copies. One Murmur holds back for now ("handover pending" while this node hands
+    /// over its rows, a delivery still owed: `WouldBlock`) stays for the next prune; the rest go on past it.
     pub(crate) fn prune_files(&self, cutoff: u64) -> rusqlite::Result<()> {
         let db = self.read()?;
         for table in ["message_blob", "blob_done"] {
-            let mut expired = db.prepare(&format!("SELECT id FROM stray.{table} WHERE created_at<? LIMIT 1024"))?;
+            let mut expired =
+                db.prepare(&format!("SELECT id FROM stray.{table} WHERE created_at<? AND id>? ORDER BY id LIMIT 1024"))?;
+            let (mut after, mut held) = (String::new(), 0usize);
             loop {
-                let ids =
-                    expired.query_map([cutoff], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                if ids.is_empty() {
-                    break;
-                }
+                let ids = expired
+                    .query_map(rusqlite::params![cutoff, after], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let Some(last) = ids.last().cloned() else { break };
                 for id in ids {
-                    self.handle.forget_local(table, &id).map_err(crate::murmur::sql_err)?;
+                    match self.handle.forget_local(table, &id) {
+                        Ok(()) => {}
+                        Err(error) if held_back(&error) => held += 1,
+                        Err(error) => return Err(crate::murmur::sql_err(error)),
+                    }
                 }
+                after = last;
+            }
+            if held > 0 {
+                eprintln!("yo-hub: {held} expired {table} copies held back by Murmur (a handover): the next prune");
             }
         }
         Ok(())
     }
 }
+/// Murmur's "not now" for releasing a local copy (`forget_local`): a handover or a delivery still pending.
+fn held_back(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock
+}
+
 fn reconcile_acks(db: &mut rusqlite::Connection, node: &murmur::Node) -> rusqlite::Result<()> {
     let mut cursor = String::new();
     loop {
@@ -742,7 +758,11 @@ fn finish_blob(db: &mut rusqlite::Connection, node: &murmur::Node, key: &str) ->
         )?
         .exists([key])?;
     if complete {
-        node.forget_local("message_blob", key).map_err(crate::murmur::sql_err)?;
+        match node.forget_local("message_blob", key) {
+            // Held back while this node hands over its rows: its file goes with the handover or its time.
+            Err(error) if held_back(&error) => {}
+            result => result.map_err(crate::murmur::sql_err)?,
+        }
     }
     // A first-copy ACK can still be queued for parity here. Keep markers until retention
     // so a slower holder can receive them even after this node released its file.

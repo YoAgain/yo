@@ -63,6 +63,11 @@ A node's Murmur state (its data dir, `node.key` in it) is its own and is never r
 Per node, one after the other: upload the binary beside the old one, swap it in, `yo-hub leave` (hands over
 leadership and stray copies), restart, wait until healthy and caught up. `--skip-leave` for a node that is down.
 
+A `yo-hub leave` that cannot finish (a voter whose last count of the voters fails while the leader does not call it
+removed) is an error: the plan stops there, and the node keeps running, still counted and perhaps already retired
+(it answers 503). Run `yo-hub leave` again once the other voters and the leader answer, or `yo-hub remove NAME` on
+another node. Never restart it as if it had left.
+
 ## status
 
 Per node: ping from here, reachable over SSH, hub healthy (HTTP), Raft role, lag, sync progress. Exit status 1

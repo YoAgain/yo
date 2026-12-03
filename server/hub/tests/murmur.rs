@@ -1638,3 +1638,42 @@ async fn a_storage_write_sent_again_after_it_was_stored_is_done() {
     assert_eq!(put(write(b"first")).await, 204, "the same write again: done");
     assert_eq!(put(write(b"other")).await, 409, "another write at the old version");
 }
+
+
+/// A hub that joined already and starts again with an invite Murmur refuses for good (spent, or another mesh's, as
+/// here): its data dir holds a member's state, so it starts as that member instead of exiting 78 for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_started_again_with_a_refused_invite_starts_as_the_member() {
+    let mut cluster = MurmCluster::start(false).await;
+    let other = MurmCluster::start(false).await;
+    let foreign = other.command(0, &["invite"]).trim().to_owned();
+    let follower = (cluster.leader().await + 1) % 3;
+    cluster.kill(follower);
+    let (hub, url) = cluster.spawn(follower, Launch::Join(foreign)).await;
+    cluster.hubs[follower] = hub;
+    cluster.urls[follower] = url;
+    cluster.wait_serving(follower).await;
+    let st = cluster.status(follower);
+    assert_eq!(st["id"], format!("hub-{follower}"), "{st}");
+}
+
+/// A leave that cannot finish (here: the other voters do not answer) is an error, and the hub keeps running: the
+/// operator is told that it is still counted and what to do, never "ok".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leave_that_cannot_finish_says_what_to_do_and_the_hub_keeps_running() {
+    let mut cluster = MurmCluster::start(false).await;
+    cluster.three_voters().await;
+    let leader = cluster.leader().await;
+    let leaving = (leader + 1) % 3;
+    let others: Vec<usize> = (0..3).filter(|&i| i != leaving).collect();
+    for &i in &others {
+        cluster.signal(i, "-STOP");
+    }
+    let (code, out, err) = cluster.try_command(leaving, &["leave"]);
+    for &i in &others {
+        cluster.signal(i, "-CONT");
+    }
+    assert_ne!(code, Some(0), "{out}");
+    assert!(err.contains("leave did not finish") && err.contains("yo-hub remove"), "{err}");
+    assert!(cluster.hubs[leaving].try_wait().unwrap().is_none(), "the hub keeps running");
+}
