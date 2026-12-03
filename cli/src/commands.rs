@@ -4,10 +4,10 @@ use crate::{jpeg, Failure};
 use serde_json::{json, Value};
 use std::sync::{Mutex, MutexGuard};
 use yo_core::connect::ConnectRequest;
+use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 use yo_core::media::{self, Media};
 use yo_core::shared::{self, Locked, Target, GROUP_PREFIX as GROUP};
 use yo_core::{Client, Content, Event};
-use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 
 /// The largest photo read for `send --photo`, as a reply picture may be.
 const MAX_PHOTO: usize = 512 * 1024;

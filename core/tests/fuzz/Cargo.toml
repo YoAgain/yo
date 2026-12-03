@@ -32,8 +32,3 @@ path = "fuzz_targets/core_receive.rs"
 test = false
 doc = false
 bench = false
-
-# TEMPORARY (wip-flat), as the main workspace's: the sibling Oy checkout until Oy is tagged.
-[patch."https://github.com/chriopter/Oy"]
-oyip = { path = "../../../../oy/protocol" }
-oy-client = { path = "../../../../oy/client" }

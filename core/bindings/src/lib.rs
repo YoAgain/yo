@@ -1,5 +1,7 @@
 //! The Swift and Kotlin API: a thin UniFFI layer over `yo_core`. Client operations may block on HTTP or SQLite.
 
+/// The transport, the keychain item and the generic helpers are the client core's (namespace `oy`).
+pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use yo_core::backup::{Door, PasskeyDoor};
@@ -10,8 +12,6 @@ use yo_core::shared;
 use yo_core::statedb::{DbStore, Loaded};
 use yo_core::storage::FriendInfo;
 use yo_core::{Client, ContactInfo, Content, Event, SessionInfo};
-/// The transport, the keychain item and the generic helpers are the client core's (namespace `oy`).
-pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
 
 uniffi::setup_scaffolding!();
 

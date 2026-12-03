@@ -12,11 +12,7 @@ license = "MIT"
 [workspace.dependencies]
 # Dependencies are pinned exactly: an upgrade is a deliberate change of this file.
 tls_codec = { version = "=0.5.0", features = ["derive"] }
-# The one migration from the Ed25519 keys of before (an Edwards point to its Montgomery form): libsignal's version.
-curve25519-dalek = "=5.0.0"
 sha2 = "=0.11.2"
-chacha20poly1305 = "=0.11.0"
-zeroize = "=1.9.2"
 getrandom = { version = "=0.4.3", features = ["std"] }
 base64 = "=0.23.1"
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -31,8 +27,6 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["rustls",
 # The CLI shares reqwest's platform verifier across lines, each with its own TLS session cache.
 rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-platform-verifier = "=0.7.1"
-# Its crypto from aws-lc-rs, which reqwest's rustls already links.
-jsonwebtoken = { version = "=12.0.0", features = ["aws_lc_rs"] }
 uniffi = "=0.33.0"
 proptest = "=1.12.0"
 # libsignal (AGPL-3.0) for the sessions: PQXDH, the Double Ratchet with SPQR. Its tag here, its commit in Cargo.lock (--locked).
@@ -40,17 +34,12 @@ proptest = "=1.12.0"
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
 # Its profile key and the access key derived from it (spec 3.3), from the same tag (AGPL-3.0 too).
 zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
-# Its curve (Curve25519 keys, XEdDSA signatures) for the account key: what oyip checks (spec 2.1, 4.2).
-libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
-# Its account entropy pool, the recovery key, and the backup key derived from it (spec 2.4).
-libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
 # Oy (AGPL-3.0, github.com/chriopter/Oy): the protocol (oyip), the client core (oy-client) and, for the tests only,
 # the server (oy-hub). By tag; the commit in Cargo.lock (--locked), as libsignal's. dev/oy-local.sh points them at a
 # sibling checkout for work across both (a git-ignored patch).
-oyip = { git = "https://github.com/chriopter/Oy", branch = "main" }
-oy-client = { git = "https://github.com/chriopter/Oy", branch = "main" }
-oy-hub = { git = "https://github.com/chriopter/Oy", branch = "main" }
-async-trait = "=0.1.92"
+oyip = { git = "https://github.com/chriopter/Oy", tag = "client-v0.1.0" }
+oy-client = { git = "https://github.com/chriopter/Oy", tag = "client-v0.1.0" }
+oy-hub = { git = "https://github.com/chriopter/Oy", tag = "client-v0.1.0" }
 # Pinned to 0.9: libsignal (v0.108.5) takes rand 0.9 RNGs; rand 0.10's rng() does not fit its CryptoRng bound.
 rand = "=0.9.5"
 
@@ -68,9 +57,3 @@ debug = "line-tables-only"
 opt-level = 2
 debug-assertions = false
 debug = false
-
-# TEMPORARY (wip-flat): the sibling Oy checkout until wip-client is pushed and tagged.
-[patch."https://github.com/chriopter/Oy"]
-oyip = { path = "../oy/protocol" }
-oy-client = { path = "../oy/client" }
-oy-hub = { path = "../oy/server" }

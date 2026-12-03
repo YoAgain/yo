@@ -3,14 +3,14 @@
 //! (`With` 4) or a video (`With` 5), and a service's connection (type 14) are Yo's; a name, a receipt, a group's
 //! change, a profile key, a probe and a sync are OyIP's control messages, here under the names Yo has always used.
 
+use oy_client::AppContent;
+use oyip::seal::control::{self, Control, Frame};
 pub use oyip::seal::control::{
     BlobId, GroupKey, GroupTag, KeyedBy, Read, SyncMessage, BLOB_ID_LEN, GROUP_KEY_LEN, MAX_GROUP, MAX_NAME_LEN,
     MAX_READ, TYPE_GROUP, TYPE_PROBE, TYPE_PROBE_REPLY, TYPE_PROFILE, TYPE_PROFILE_KEY, TYPE_RECEIPT, TYPE_SYNC,
     WITH_GROUP, WITH_PROFILE_KEY,
 };
 pub use oyip::seal::media::Media;
-use oy_client::AppContent;
-use oyip::seal::control::{self, Control, Frame};
 use oyip::Error;
 use serde::{Deserialize, Serialize};
 use tls_codec::{TlsDeserializeBytes, TlsSerialize, TlsSize};

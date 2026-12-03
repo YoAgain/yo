@@ -3124,6 +3124,7 @@ dependencies = [
 [[package]]
 name = "oy-client"
 version = "0.1.0"
+source = "git+https://github.com/chriopter/Oy?tag=client-v0.1.0#46c8f5cf0a1845b3e61bf2f964e683eabd1cc465"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3149,6 +3150,7 @@ dependencies = [
 [[package]]
 name = "oy-hub"
 version = "0.1.0"
+source = "git+https://github.com/chriopter/Oy?tag=client-v0.1.0#46c8f5cf0a1845b3e61bf2f964e683eabd1cc465"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3191,6 +3193,7 @@ dependencies = [
 [[package]]
 name = "oyip"
 version = "0.1.0"
+source = "git+https://github.com/chriopter/Oy?tag=client-v0.1.0#46c8f5cf0a1845b3e61bf2f964e683eabd1cc465"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
