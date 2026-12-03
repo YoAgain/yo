@@ -8,7 +8,7 @@
 	<!-- The version people see, set by hand for each App Store release (1.0.0, 1.0.1, 1.1.0 …); the build number is the
 	     build's timestamp (CI), which YO_MIN_APP compares. -->
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.0.1</string>
 	<!-- English, and German for Siri and Shortcuts: de.lproj/AppShortcuts.strings has the App Shortcuts' phrases in
 	     German (YoShortcuts.swift). -->
 	<key>CFBundleLocalizations</key>
