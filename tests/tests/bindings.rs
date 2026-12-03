@@ -1467,8 +1467,8 @@ impl HttpTransport for Headed {
 fn the_name_field_takes_the_hubs_minimum_by_attestation() {
     use yo::{YoNameField, YoNamePhase, YoSignUp};
     let mut config = yo_hub::config::Config::for_tests();
-    config.name_attest = true;
-    config.attest = true;
+    config.yo_mut().name_attest = true;
+    config.yo_mut().attest = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let field = YoNameField::new(Arc::new(Headed(hub.url())));
     assert!(field.start_device_check().is_some(), "an unsigned challenge");
@@ -1495,7 +1495,7 @@ fn the_name_field_takes_the_hubs_minimum_by_attestation() {
 #[test]
 fn the_app_layer_registers_past_the_device_limit_in_place_of_a_chosen_device() {
     let hub = TestHub::start_with(
-        yo_hub::config::Config { add_devices: true, ..yo_hub::config::Config::for_tests() },
+        { let mut c = yo_hub::config::Config::for_tests(); c.yo_mut().add_devices = true; c },
         "127.0.0.1:0",
     );
     let app = || Arc::new(App(Http::new(hub.url())));
@@ -1544,7 +1544,7 @@ fn the_app_layer_links_a_new_device_by_its_text() {
     let refused = yo::link_start(Arc::new(App(Http::new(off.url()))));
     assert!(matches!(refused, Err(yo::YoError::Refused { status: 404 })), "only on a hub that adds devices");
 
-    let config = yo_hub::config::Config { add_devices: true, ..yo_hub::config::Config::for_tests() };
+    let config = { let mut c = yo_hub::config::Config::for_tests(); c.yo_mut().add_devices = true; c };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
     let name = username(random_u64() % 1_000_000_000);

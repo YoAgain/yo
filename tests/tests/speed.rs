@@ -78,7 +78,7 @@ impl yo::StateLock for File {
 
 fn hub() -> TestHub {
     let mut config = Config::for_tests();
-    config.apns = Some(ApnsConfig {
+    config.yo_mut().apns = Some(ApnsConfig {
         key_pem: include_str!("../fixtures/test-apns.p8").into(),
         key_id: "KEYID12345".into(),
         team_id: "TEAMID1234".into(),

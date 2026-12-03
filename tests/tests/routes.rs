@@ -393,14 +393,14 @@ fn the_least_name_length_is_the_hubs_switch() {
     for (least, expected) in [(None, (bad, bad, free)), (Some(1), (free, free, free))] {
         let mut config = Config::for_tests();
         if let Some(least) = least {
-            config.name_min = least;
+            config.yo_mut().name_min = least;
         }
         let hub = TestHub::start_with(config, "127.0.0.1:0");
         let check = |name: &str| raw(&hub, "GET", &api::username_path(name), &[], Vec::new()).0;
         assert_eq!((check("O"), check("Or"), check("🦄Mi")), expected, "least {least:?}");
     }
     let mut config = Config::for_tests();
-    config.name_min = 3;
+    config.yo_mut().name_min = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let new = Client::register_username(Http::new(hub.url()), "Xy", None, None, yo_core::Push::none());
     assert_eq!(new.err(), Some(Error::Refused(status::BAD_REQUEST)), "a new two-letter name");
@@ -426,8 +426,8 @@ fn short_names_need_attestation_when_switched_on() {
     assert_eq!(min_of(&off, &[]), (status::NO_CONTENT, "3".into()));
 
     let mut config = Config::for_tests();
-    config.name_attest = true;
-    config.attest = true;
+    config.yo_mut().name_attest = true;
+    config.yo_mut().attest = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     assert_eq!(min_of(&hub, &[]), (status::BAD_REQUEST, "12".into()));
     let (code, body) = raw(&hub, "GET", api::ATTEST_CHALLENGE, &[], Vec::new());
@@ -448,12 +448,12 @@ fn a_short_name_from_before_stays() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut config = Config::for_tests();
     config.db_path = dir.join("hub.sqlite").to_string_lossy().into_owned();
-    config.name_min = 2;
+    config.yo_mut().name_min = 2;
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let ya = register(Http::new(hub.url()), "Ya", None);
     hub.stop();
 
-    config.name_min = 3;
+    config.yo_mut().name_min = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let check = |name: &str| raw(&hub, "GET", &api::username_path(name), &[], Vec::new()).0;
     assert_eq!(check("YA"), status::CONFLICT, "taken, not too short");
@@ -1005,15 +1005,13 @@ fn a_body_too_large_is_refused_before_it_is_read() {
 
 #[test]
 fn delivery_urgency_selects_alert_or_background_and_defaults_to_alert() {
-    let config = Config {
-        apns: Some(yo_hub::config::ApnsConfig {
-            key_pem: include_str!("../fixtures/test-apns.p8").into(),
-            key_id: "KEYID12345".into(),
-            team_id: "TEAMID1234".into(),
-            topic: "co.justyo.app".into(),
-        }),
-        ..Config::for_tests()
-    };
+    let mut config = Config::for_tests();
+    config.yo_mut().apns = Some(yo_hub::config::ApnsConfig {
+        key_pem: include_str!("../fixtures/test-apns.p8").into(),
+        key_id: "KEYID12345".into(),
+        team_id: "TEAMID1234".into(),
+        topic: "co.justyo.app".into(),
+    });
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let name = username(random_u64() % 1_000_000_000);
     let client = Client::register_username(
@@ -1240,7 +1238,7 @@ fn a_stopping_hub_ends_its_long_polls() {
 #[test]
 fn features_say_whether_devices_link() {
     for on in [false, true] {
-        let hub = TestHub::start_with(Config { add_devices: on, ..Config::for_tests() }, "127.0.0.1:0");
+        let hub = TestHub::start_with({ let mut c = Config { ..Config::for_tests() }; c.yo_mut().add_devices = on; c }, "127.0.0.1:0");
         let (code, body) = raw(&hub, "GET", api::FEATURES_PATH, &[], Vec::new());
         assert_eq!(code, 200);
         let features: serde_json::Value = serde_json::from_slice(&body).unwrap();

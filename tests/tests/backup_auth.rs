@@ -111,7 +111,7 @@ fn a_record_without_auth_keys_is_never_served_and_the_app_makes_a_new_one() {
     let mut t = register(&hub);
     let (user, secret) = (yo_tests::user_id(t.user_id()), t.account_secret());
     let old = yoip::encode(&backup::make(&old_k, b"{}", &code, PasskeyDoor::New(&prf)).unwrap());
-    db.put_backup(&t.device_id(), Some(&backup::locator(&code)), &old, &BackupAuth::default(), 0).unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(db.put_backup(&t.device_id(), Some(&backup::locator(&code)), &old, &BackupAuth::default(), 0)).unwrap();
     // To no one: unsigned, or signed by either door.
     let http = Http::new(hub.url());
     assert_eq!(get(&hub, &user, None).0, 404);

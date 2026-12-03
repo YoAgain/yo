@@ -9,7 +9,7 @@ use yoip::net::api::{PUSH_APNS, PUSH_FCM};
 
 fn hub() -> TestHub {
     let mut config = Config::for_tests();
-    config.apns = Some(ApnsConfig {
+    config.yo_mut().apns = Some(ApnsConfig {
         key_pem: include_str!("../fixtures/test-apns.p8").into(),
         key_id: "KEYID12345".into(),
         team_id: "TEAMID1234".into(),
@@ -21,7 +21,7 @@ fn hub() -> TestHub {
         "token_uri": "https://oauth2.googleapis.com/token",
         "private_key": include_str!("../fixtures/test-fcm.pem"),
     });
-    config.fcm = Some(FcmConfig { service_account_json: account.to_string() });
+    config.yo_mut().fcm = Some(FcmConfig { service_account_json: account.to_string() });
     TestHub::start_with(config, "127.0.0.1:0")
 }
 

@@ -5,7 +5,7 @@ use yo_tests::{Http, TestHub};
 use yoip::net::api::Push;
 
 fn config() -> Config {
-    Config { add_devices: true, ..Config::for_tests() }
+    { let mut c = Config { ..Config::for_tests() }; c.yo_mut().add_devices = true; c }
 }
 
 fn exercise(http: Arc<dyn Transport>) {

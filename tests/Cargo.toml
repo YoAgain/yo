@@ -42,10 +42,11 @@ name = "speed"
 path = "tests/speed.rs"
 
 [dependencies]
+toml = { workspace = true }
 yoip = { path = "../yoip" }
 yo-core = { path = "../app/core", features = ["test-support"] }
 yo-ui = { path = "../app/core/ui" }
-yo-hub = { path = "../server/hub" }
+yo-hub = { package = "oy-hub", git = "https://github.com/chriopter/Oy", rev = "21b3430da6055dc73df9af0e1cb40b781b550f5f" }
 yo-bindings = { path = "../app/core/bindings", features = ["test-support"] }
 tokio = { workspace = true }
 reqwest = { workspace = true, features = ["blocking"] }

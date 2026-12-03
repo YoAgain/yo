@@ -33,4 +33,4 @@ tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sy
 [dev-dependencies]
 yo-core = { path = "../core", features = ["test-support"] }
 yo-tests = { path = "../../tests" }
-yo-hub = { path = "../../server/hub" }
+yo-hub = { package = "oy-hub", git = "https://github.com/chriopter/Oy", rev = "21b3430da6055dc73df9af0e1cb40b781b550f5f" }

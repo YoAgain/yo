@@ -74,7 +74,12 @@ impl TestHub {
 
     /// `YO_HUB_CPU=n` (a measurement): every thread of the hub (its runtime and its database writer) runs on CPU n
     /// alone, and the calling thread (the load) on all the others, so the hub's throughput on one core shows.
-    pub fn start_with(config: Config, addr: &str) -> Self {
+    pub fn start_with(mut config: Config, addr: &str) -> Self {
+        // Oy's server: a server from before apps serves the one app yo with the server's limits (as oy's legacy
+        // configuration does); the tests here set those.
+        for app in &mut config.apps {
+            app.limits = config.limits.clone();
+        }
         let pinned = std::env::var("YO_HUB_CPU").ok().and_then(|cpu| cpu.parse::<usize>().ok());
         let others = pinned.map(|cpu| {
             let all = affinity();
@@ -92,7 +97,23 @@ impl TestHub {
             .build()
             .unwrap();
         let push = Arc::new(push::Recorder::default());
-        let hub = Hub::new(config, push.clone()).unwrap();
+        // `OY_TEST_MURMUR=PATH` (PATH: Oy's server/murmur.toml): every test hub on a one-node Murmur mesh of its
+        // own, as the live servers run, instead of a standalone SQLite file.
+        if let (Some(template), None) = (std::env::var_os("OY_TEST_MURMUR"), &config.murmur) {
+            let dir = std::env::temp_dir().join(format!("oy-test-mesh-{}-{}", std::process::id(), random_u64()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut cfg: toml::Table = toml::from_str(&std::fs::read_to_string(template).unwrap()).unwrap();
+            let node = cfg["node"].as_table_mut().unwrap();
+            node.insert("id".into(), "hub-0".into());
+            node.insert("listen".into(), "127.0.0.1:0".into());
+            node.insert("data_dir".into(), dir.join("data").to_str().unwrap().into());
+            let path = dir.join("murmur.toml");
+            std::fs::write(&path, toml::to_string(&cfg).unwrap()).unwrap();
+            config.murmur = Some(yo_hub::config::MurmurConfig { config: path, join: None, new_mesh: true });
+        }
+        let hub = runtime
+            .block_on(async { tokio::task::block_in_place(|| Hub::new(config, push.clone())) })
+            .unwrap();
         let listener = runtime.block_on(tokio::net::TcpListener::bind(addr)).unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
