@@ -47,8 +47,8 @@ run dev/cargo update
 run env YO_CWD=core/tests/fuzz dev/cargo update
 run dev/cargo clippy --workspace --all-targets -- -D warnings
 run dev/cargo test --workspace
-run ios/dev/core.sh
-run sh -c 'cd ios/YoApp && xtool dev build --configuration release'
+run apps/ios/dev/core.sh
+run sh -c 'cd apps/ios/YoApp && xtool dev build --configuration release'
 
 names=$(echo "$changes" | sed -E 's/^[^:]*: ([^ ]+) [^ ]+ -> ([^ ]+).*/\1 \2/' | sort -u | paste -sd, - | sed 's/,/, /g')
 git add -u

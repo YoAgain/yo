@@ -133,7 +133,7 @@ def unb64(text):
 
 
 def media_ref(ref):
-    """`send --media`'s reference (cli/src/commands.rs media_ref): kind, duration, id, key, sha256, size, w, h."""
+    """`send --media`'s reference (apps/cli/src/commands.rs media_ref): kind, duration, id, key, sha256, size, w, h."""
     b = unb64(ref)
     if len(b) != 93:
         return None

@@ -2,13 +2,13 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/env.sh"
-root=$(cd "$here/../.." && pwd)
+root=$(cd "$here/../../.." && pwd)
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
 export CARGO_TARGET_DIR="$root/target/android"
 # Keep build concurrency bounded: libsignal and its post-quantum dependencies are large.
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 cd "$root"
-out="$root/android/app/build"
+out="$root/apps/android/app/build"
 # Bindgen writes one file per UniFFI namespace: none of an earlier build's may stay.
 rm -rf "$out/generated/yo"
 mkdir -p "$out/generated/yo" "$out/rustJniLibs"

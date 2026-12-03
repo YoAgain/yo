@@ -7,7 +7,7 @@ name: CLI
 on:
   push:
     branches: ['**']  # not tags: a release runs once, by its release event
-    paths: ['cli/**', 'core/**', '!core/tests/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/cli.yml']
+    paths: ['apps/cli/**', 'core/**', '!core/tests/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/cli.yml']
   release:
     types: [published]
 permissions:
@@ -39,7 +39,7 @@ jobs:
             target
           key: cargo-cli-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       # YO_BUILD: the build's UTC minute, sent as the CLI's Yo-App (README.md, CLI). YO_VERSION: `yo version`, the
-      # release tag; on a push cli/build.rs takes the last release from version.properties.
+      # release tag; on a push apps/cli/build.rs takes the last release from version.properties.
       - name: Build
         env:
           YO_VERSION: ${{ github.event.release.tag_name }}

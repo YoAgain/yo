@@ -93,7 +93,7 @@ def history():
 
 
 # Today's client by app, tests not counted.
-APPS = (("Core", "core/"), ("iOS", "ios/"), ("Android", "android/"), ("CLI", "cli/"))
+APPS = (("Core", "core/"), ("iOS", "apps/ios/"), ("Android", "apps/android/"), ("CLI", "apps/cli/"))
 
 
 def app_counts():

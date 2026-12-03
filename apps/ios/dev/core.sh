@@ -12,8 +12,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/local.env" ] && . "$here/local.env"
-root=$(cd "$here/../.." && pwd)
-app="$root/ios/YoApp"
+root=$(cd "$here/../../.." && pwd)
+app="$root/apps/ios/YoApp"
 out="$app/build/core"
 target=${YO_CORE_TARGET:-aarch64-apple-ios}
 PATH="$HOME/.cargo/bin:$PATH"

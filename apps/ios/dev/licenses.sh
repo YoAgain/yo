@@ -5,14 +5,14 @@
 # app (dev/push.sh, dev/sim.sh, CI): the commit changes with each one.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
+root=$(cd "$here/../../.." && pwd)
 PATH="$HOME/.cargo/bin:$PATH"
 commit=$(git -C "$root" rev-parse HEAD)
 dirty=$(git -C "$root" status --porcelain --untracked-files=no | sed -n 1p)
 cd "$root"
 cargo metadata --format-version 1 --locked --filter-platform aarch64-apple-ios >"${TMPDIR:-/tmp}/yo-metadata.json"
 python3 -I - "${TMPDIR:-/tmp}/yo-metadata.json" "$commit" "${dirty:+ (with local changes)}" "$root" \
-  >"$root/ios/YoApp/Resources/Licenses.txt" <<'PY'
+  >"$root/apps/ios/YoApp/Resources/Licenses.txt" <<'PY'
 import json, pathlib, sys
 meta, commit, dirty, root = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4])
 packages = {p["id"]: p for p in meta["packages"]}
@@ -69,4 +69,4 @@ for text, n in texts.items():
 out += ["", "GNU Affero General Public License, version 3", "=" * 44, (root / "core/LICENSE-AGPL.md").read_text()]
 print("\n".join(out))
 PY
-echo "licenses: $(wc -c <"$root/ios/YoApp/Resources/Licenses.txt") bytes, $commit"
+echo "licenses: $(wc -c <"$root/apps/ios/YoApp/Resources/Licenses.txt") bytes, $commit"

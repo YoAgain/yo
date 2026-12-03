@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/local.env" ] && . "$here/local.env"
 PHONE=${1:-${YO_PHONE:?usage: push.sh PHONE (IP address or tailnet name), or set YO_PHONE}}
 app=$(cd "$here/../YoApp" && pwd)
-OAD=${OAD:-$(cd "$app/../../.." && pwd)/omarchy-apple-dev}
+OAD=${OAD:-$(cd "$app/../../../.." && pwd)/omarchy-apple-dev}
 [ -x "$OAD/device-run.sh" ] || { echo "omarchy-apple-dev not found at $OAD (set OAD)" >&2; exit 2; }
 [[ $PHONE =~ ^[0-9.]+$ ]] || PHONE=$(tailscale ip -4 "$PHONE" 2>/dev/null)
 PATH="$(dirname "$(readlink -f "$(command -v swift)")"):$HOME/.local/bin:$PATH"

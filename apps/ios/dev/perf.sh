@@ -3,7 +3,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$here/local.env" ] || source "$here/local.env"
-cd "$here/../.."
+cd "$here/../../.."
 export PATH="$HOME/.cargo/bin:$PATH"
 mkdir -p target/perf target/perf-state
 exec 9>target/perf/runner.lock

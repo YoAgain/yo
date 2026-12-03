@@ -35,13 +35,13 @@ All apps share one [Rust core](core). The server is [Oy](https://github.com/chri
 #### iOS
 
 - SwiftUI, iOS 26; share sheet, stickers, widgets, Apple Watch.
-- Built on Linux with [xtool](https://github.com/xtool-org/xtool), no Mac: `ios/dev/core.sh`, then `ios/dev/push.sh`.
+- Built on Linux with [xtool](https://github.com/xtool-org/xtool), no Mac: `apps/ios/dev/core.sh`, then `apps/ios/dev/push.sh`.
 
 <a id="android"></a>
 #### Android
 
 - Kotlin, Jetpack Compose; flavors `play` (FCM, Google backup) and `floss` (F-Droid).
-- `android/dev/bootstrap.sh`, then `./gradlew assemblePlayDebug`.
+- `apps/android/dev/bootstrap.sh`, then `./gradlew assemblePlayDebug`.
 
 <a id="cli"></a>
 #### CLI
@@ -119,7 +119,7 @@ Its hub, mesh, admin page and deploy tool live there.
 ```text
 core/, core/{ui,bindings}           the Rust core: Yo over Oy, YoIP spec (SPEC.md)
 core/tests, core/tests/fuzz         tests and fuzz targets
-ios/, android/, cli/                the apps (cli: `yo`)
+apps/ios/, apps/android/, apps/cli/                the apps (cli: `yo`)
 services/                           services (bots)
 dev/                                scripts
 ```

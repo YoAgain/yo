@@ -11,17 +11,17 @@
 # its own, and every 3-7 minutes a long-name bot Yos OWNER directly, 1-3 times in a row. Groups (see GROUP_SPECS):
 #   #FAMILIE, #FUSSBALL (7 members), #WG, #LANGENAMEN (long names only); #BOTS has the echo bots.
 #
-#   cli/dev/echo-bots.sh setup OWNER      register the bots (once) and send OWNER friend requests
-#   cli/dev/echo-bots.sh group OWNER      create the groups with OWNER in them (once), the bots accept
-#   cli/dev/echo-bots.sh start OWNER      the supervisor in the background (one `yo listen` per bot)
-#   cli/dev/echo-bots.sh stop             stop it (also $DIR/stop.sh)
+#   apps/cli/dev/echo-bots.sh setup OWNER      register the bots (once) and send OWNER friend requests
+#   apps/cli/dev/echo-bots.sh group OWNER      create the groups with OWNER in them (once), the bots accept
+#   apps/cli/dev/echo-bots.sh start OWNER      the supervisor in the background (one `yo listen` per bot)
+#   apps/cli/dev/echo-bots.sh stop             stop it (also $DIR/stop.sh)
 #
 # Only OWNER's Yos are answered (direct or in a group), so the bots never answer each other. State, logs and a copy of
 # the binary live in $YO_DEVBOTS (default ~/.local/share/yo-devbots), never in the repository. Build first:
 # cargo build --release --locked -p yo-cli. The hub pins are read from the iOS app's Hub.swift.
 set -euo pipefail
 
-REPO=$(cd "$(dirname "$0")/../.." && pwd)
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 DIR=${YO_DEVBOTS:-$HOME/.local/share/yo-devbots}
 ECHOS=(ECHO1S ECHO3S ECHO10S ECHOBURST ECHOPIC)
 LONG=(MAXIMILIAN_MUELL ALEXANDRAWINTERS KONSTANTIN_BERG CHRISTOPHERJONES)
@@ -42,7 +42,7 @@ mkdir -p -m 700 "$DIR" "$DIR/bin"
 
 pins() {
   # The dev hub's keys, trust roots and zk params, as the app pins them.
-  python3 -I - "$REPO/ios/YoApp/Sources/YoApp/Shared/Hub.swift" <<'EOF'
+  python3 -I - "$REPO/apps/ios/YoApp/Sources/YoApp/Shared/Hub.swift" <<'EOF'
 import re, sys
 s = open(sys.argv[1]).read()
 def dev(name):
@@ -147,7 +147,7 @@ start)
   "$0" stop >/dev/null 2>&1 || true
   cat >"$DIR/stop.sh" <<EOF
 #!/usr/bin/env bash
-exec "$REPO/cli/dev/echo-bots.sh" stop
+exec "$REPO/apps/cli/dev/echo-bots.sh" stop
 EOF
   chmod 700 "$DIR/stop.sh"
   setsid nohup "$0" supervise "$owner" >>"$DIR/supervisor.log" 2>&1 </dev/null &
@@ -161,7 +161,7 @@ supervise)
     [[ -e $DIR/$bot/state.sqlite ]] || continue
     (
       env_for "$bot"
-      export DEV=$REPO/cli/dev
+      export DEV=$REPO/apps/cli/dev
       while :; do
         echo "$(date -Is) start"
         code=0

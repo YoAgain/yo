@@ -2,7 +2,7 @@
 # Exercise the production ack journal on Linux, including a failed ack across the NSE/app file handoff.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
+root=$(cd "$here/../../.." && pwd)
 out="$root/target/blob-ack-swift"
 mkdir -p "$out"
 python3 - "$here/../YoApp/Sources/YoApp/Shared/Prefetch.swift" "$out/main.swift" <<'PY'

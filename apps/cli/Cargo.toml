@@ -11,8 +11,8 @@ name = "yo"
 path = "src/main.rs"
 
 [dependencies]
-yo-ui = { path = "../core/ui" }
-yo-core = { path = "../core" }
+yo-ui = { path = "../../core/ui" }
+yo-core = { path = "../../core" }
 oyip = { workspace = true }
 reqwest = { workspace = true, features = ["blocking"] }
 rustls = { workspace = true }
@@ -31,6 +31,6 @@ bytes = "=1.12.2"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync"] }
 
 [dev-dependencies]
-yo-core = { path = "../core", features = ["test-support"] }
-yo-tests = { path = "../core/tests" }
+yo-core = { path = "../../core", features = ["test-support"] }
+yo-tests = { path = "../../core/tests" }
 oy-hub = { workspace = true }

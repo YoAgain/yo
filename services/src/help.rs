@@ -6,7 +6,7 @@ use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use image::{codecs::jpeg::JpegEncoder, imageops, Rgb, RgbImage};
 use std::io::Cursor;
 
-const FONT: &[u8] = include_bytes!("../../ios/YoApp/Resources/Montserrat-Bold.ttf");
+const FONT: &[u8] = include_bytes!("../../apps/ios/YoApp/Resources/Montserrat-Bold.ttf");
 const WIDTH: u32 = 1080;
 const HEIGHT: u32 = 1920;
 const AMETHYST: Rgb<u8> = Rgb([0x9B, 0x59, 0xB6]);

@@ -25,6 +25,6 @@ yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
 set -o pipefail
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
   'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;30.0.16248370' 'platform-tools' 'emulator'
-cd "$here/../.."
+cd "$here/../../.."
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk --version 4.1.2 --locked
