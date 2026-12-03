@@ -379,9 +379,44 @@ async fn shutdown_signal() {
     eprintln!("yo-hub: stopping");
 }
 
+/// What `yo-hub --version` prints: the hub's version, and the git revisions of yo and of the Murmur it was built with
+/// (build.rs; "-dirty" for a tree with changes).
+fn version() -> String {
+    format!(
+        "yo-hub {} (yo {}) murmur {}",
+        env!("CARGO_PKG_VERSION"),
+        env!("YO_HUB_REV"),
+        env!("YO_MURMUR_REV")
+    )
+}
+
+/// Murmur's and openraft's own log lines (leader changes, elections) to stderr, as `RUST_LOG` asks (default `warn`:
+/// the output stays as it was). Timestamped unless `YO_LOG_TIME=0` (journald stamps lines itself).
+fn tracing() {
+    use tracing_subscriber::EnvFilter;
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
+    let fmt = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()));
+    let installed = if var("YO_LOG_TIME").as_deref() == Some("0") {
+        fmt.without_time().try_init()
+    } else {
+        fmt.try_init()
+    };
+    if let Err(error) = installed {
+        eprintln!("yo-hub: no log subscriber: {error}");
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--version" || s == "version") {
+        println!("{}", version());
+        return;
+    }
+    tracing();
     if args.first().is_some_and(|s| s == "migrate") {
         let [_, flag, path] = args.as_slice() else {
             return or_exit(Err("usage: yo-hub migrate --from old.db".into()));

@@ -1677,3 +1677,28 @@ async fn a_leave_that_cannot_finish_says_what_to_do_and_the_hub_keeps_running() 
     assert!(err.contains("leave did not finish") && err.contains("yo-hub remove"), "{err}");
     assert!(cluster.hubs[leaving].try_wait().unwrap().is_none(), "the hub keeps running");
 }
+
+
+/// RUST_LOG brings Murmur's and openraft's own lines (leader changes, elections) to stderr; without it the output
+/// stays as before (warnings only).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rust_log_shows_murmur_and_openraft_lines_and_none_without_it() {
+    let mut cluster = MurmCluster::start(false).await;
+    let follower = (cluster.leader().await + 1) % 3;
+    let mut said = Vec::new();
+    for env in [&[("RUST_LOG", "info")][..], &[][..]] {
+        cluster.kill(follower);
+        let log = cluster.root.join(format!("log-{}", said.len()));
+        let mut env = env.to_vec();
+        env.push(("TEST_STDERR", log.to_str().unwrap()));
+        let (hub, url) = cluster.spawn_with(follower, Launch::Again, &env).await;
+        cluster.hubs[follower] = hub;
+        cluster.urls[follower] = url;
+        cluster.wait_serving(follower).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        said.push(fs::read_to_string(&log).unwrap());
+    }
+    let traced = |text: &str| text.lines().any(|l| l.contains(" INFO ") && (l.contains("murmur") || l.contains("openraft")));
+    assert!(traced(&said[0]), "with RUST_LOG=info: {}", said[0]);
+    assert!(!said[1].lines().any(|l| l.contains(" INFO ")), "without it: {}", said[1]);
+}

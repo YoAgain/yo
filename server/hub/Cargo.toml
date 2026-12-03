@@ -37,6 +37,8 @@ jsonwebtoken = { workspace = true }
 rand = { workspace = true }
 libsignal-protocol = { workspace = true }
 zkgroup = { workspace = true }
+# RUST_LOG for Murmur's and openraft's own lines (main.rs); Murmur depends on it already.
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
 
 ohttp = { version = "=0.8.0", default-features = false, features = ["server", "rust-hpke"] }
 bhttp = "=0.8.0"
