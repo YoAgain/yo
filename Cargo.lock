@@ -3122,6 +3122,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "oy-client"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bhttp",
+ "hpke",
+ "httpdate",
+ "libsignal-protocol",
+ "ohttp",
+ "oyip",
+ "rand 0.9.5",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "thiserror 2.0.21",
+ "tls_codec",
+ "unicode-segmentation",
+ "uniffi",
+ "zeroize",
+ "zkgroup",
+]
+
+[[package]]
 name = "oy-hub"
 version = "0.1.0"
 dependencies = [
@@ -6301,6 +6326,7 @@ dependencies = [
 name = "yo-bindings"
 version = "0.1.0"
 dependencies = [
+ "oy-client",
  "thiserror 2.0.21",
  "uniffi",
  "yo-core",
@@ -6336,26 +6362,11 @@ dependencies = [
 name = "yo-core"
 version = "0.1.0"
 dependencies = [
- "async-trait",
- "base64 0.23.1",
- "bhttp",
- "curve25519-dalek",
- "hpke",
- "httpdate",
- "libsignal-protocol",
- "ohttp",
+ "oy-client",
  "oyip",
  "proptest",
- "rand 0.9.5",
- "rusqlite",
  "serde",
- "serde_json",
- "sha2 0.11.2",
- "thiserror 2.0.21",
  "tls_codec",
- "unicode-segmentation",
- "zeroize",
- "zkgroup",
 ]
 
 [[package]]

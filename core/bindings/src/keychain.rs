@@ -1,44 +1,10 @@
 //! The iCloud Keychain's account item and the one-time sign-in of an old install (Migrations/KeychainV1.swift).
 
 use yo_core::keychain::Item;
+// The item itself (`SyncedItem`) and its encoding are the client core's (namespace `oy`).
+use oy_client::SyncedItem;
+uniffi::use_remote_type!(oy_client::SyncedItem);
 use yo_core::migrations::keychain_v1::{self as legacy, Found, Shown, Source};
-
-#[uniffi::remote(Record)]
-#[uniffi(name = "SyncedItem")]
-pub struct Item {
-    pub username: String,
-    pub user_id: Vec<u8>,
-    pub account_key: Vec<u8>,
-    pub by_passkey: bool,
-    pub by_code: Option<bool>,
-    pub code_auth: Option<bool>,
-    pub passkey_auth: Option<bool>,
-    pub recovery_key: Option<String>,
-    pub signed_out: Option<bool>,
-    pub version: Option<i64>,
-    pub legacy_seed: Option<Vec<u8>>,
-}
-
-#[uniffi::export]
-pub fn synced_item_version() -> i64 {
-    yo_core::keychain::ITEM_VERSION
-}
-
-#[uniffi::export]
-pub fn synced_item_decode(json: Vec<u8>) -> Option<Item> {
-    yo_core::keychain::decode(&json)
-}
-
-#[uniffi::export]
-pub fn synced_item_encode(item: Item) -> Vec<u8> {
-    yo_core::keychain::encode(&item)
-}
-
-/// The item in today's format (a v1 item converted), none when it is no item of Yo's.
-#[uniffi::export]
-pub fn synced_item_upgraded(item: Item) -> Option<Item> {
-    yo_core::keychain::upgraded(&item)
-}
 
 /// An old install's state file and the state keys read for its place (`keys_unavailable`: the keychain did not answer).
 #[derive(uniffi::Record)]

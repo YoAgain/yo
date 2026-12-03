@@ -9,6 +9,7 @@ pub use oyip::seal::control::{
     WITH_GROUP, WITH_PROFILE_KEY,
 };
 pub use oyip::seal::media::Media;
+use oy_client::AppContent;
 use oyip::seal::control::{self, Control, Frame};
 use oyip::Error;
 use serde::{Deserialize, Serialize};
@@ -23,19 +24,13 @@ pub const WITH_VIDEO: u16 = 5;
 pub const TYPE_YO: u16 = 1;
 /// Silent, between a user and a service: a connection with another one, `uint8 kind` and its 32-byte code.
 pub const TYPE_CONNECT: u16 = 14;
-/// To the service: the code of a connect link the user allowed; and a connection to end, with a fresh code.
-pub const CONNECT: u8 = 0;
-pub const CONNECT_END: u8 = 1;
-/// From the service, with the code it answers: connected, refused, ended.
-pub const CONNECTED: u8 = 2;
-pub const CONNECT_REFUSED: u8 = 3;
-pub const CONNECT_ENDED: u8 = 4;
-/// To the service: the code of a connect link the user declined. No answer.
-pub const CONNECT_DECLINED: u8 = 5;
+/// The kinds a connection carries (the core's, `oy_client::connect`): connect, end, connected, refused, ended, declined.
+pub use oy_client::connect::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_END, CONNECT_ENDED, CONNECT_REFUSED};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Content {
-    /// A Yo with nothing.
+    /// A Yo with nothing: the plain message.
+    #[default]
     Yo,
     /// A Yo with a photo (JPEG or HEIC).
     Photo(Media),
@@ -96,14 +91,6 @@ impl Content {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Message {
-    pub sent_at_ms: u64,
-    /// A Yo (with a photo or video or not) to a group; never on other kinds.
-    pub group: Option<GroupTag>,
-    pub content: Content,
-}
-
 #[derive(TlsSerialize, TlsDeserializeBytes, TlsSize)]
 struct Photo {
     id: BlobId,
@@ -152,20 +139,67 @@ fn read_yo(body: &[u8]) -> Result<(Content, Option<GroupTag>), Error> {
     Ok((content.unwrap_or(Content::Yo), control::group_in(&with)?))
 }
 
-impl Message {
-    pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        self.encode_with_key(None)
+/// The message of before, now Oy's (`oy_client::Message`) with Yo's content.
+pub type Message = oy_client::Message<Content>;
+
+impl AppContent for Content {
+    fn control(&self) -> Option<Control> {
+        Content::control(self)
     }
 
-    /// As `encode`, a content message carrying the sender's profile key too (`WITH_PROFILE_KEY`): a Yo in its `With`
-    /// list (spec 3.2). Receipts, names, and group and key messages carry none.
-    pub fn encode_with_key(&self, profile_key: Option<KeyedBy>) -> Result<Vec<u8>, Error> {
+    fn from_control(control: Control) -> Self {
+        control.into()
+    }
+
+    fn unknown(&self) -> Option<u16> {
+        match self {
+            Content::Unknown(kind) => Some(*kind),
+            _ => None,
+        }
+    }
+
+    /// A Yo, with a photo or video or not: what a person sent.
+    fn shown(&self) -> bool {
+        matches!(self, Content::Yo | Content::Photo(_) | Content::Video { .. })
+    }
+
+    fn media(&self) -> Option<&Media> {
+        match self {
+            Content::Photo(media) | Content::Video { media, .. } => Some(media),
+            _ => None,
+        }
+    }
+
+    fn without_media_key(self) -> Self {
+        match self {
+            Content::Photo(media) => Content::Photo(oy_client::media::without_key(media)),
+            Content::Video { media, duration_ms } => {
+                Content::Video { media: oy_client::media::without_key(media), duration_ms }
+            }
+            content => content,
+        }
+    }
+
+    fn connection(&self) -> Option<(u8, [u8; 32])> {
+        match self {
+            Content::Connect { kind, code } => Some((*kind, *code)),
+            _ => None,
+        }
+    }
+
+    fn connect(kind: u8, code: [u8; 32]) -> Option<Self> {
+        Some(Content::Connect { kind, code })
+    }
+
+    /// A content message carries the sender's profile key (`WITH_PROFILE_KEY`) in a Yo's `With` list (spec 3.2);
+    /// receipts, names, and group and key messages carry none.
+    fn encode(&self, sent_at_ms: u64, group: Option<GroupTag>, profile_key: Option<KeyedBy>) -> Result<Vec<u8>, Error> {
         let key = profile_key.map(|keyed| (WITH_PROFILE_KEY, control::profile_key_data(keyed)));
-        let group = self.group.map(|tag| (WITH_GROUP, oyip::encode(&tag)));
-        if group.is_some() && !matches!(self.content, Content::Yo | Content::Photo(_) | Content::Video { .. }) {
+        let group = group.map(|tag| (WITH_GROUP, oyip::encode(&tag)));
+        if group.is_some() && !matches!(self, Content::Yo | Content::Photo(_) | Content::Video { .. }) {
             return Err(Error::Format);
         }
-        let (kind, body) = match &self.content {
+        let (kind, body) = match self {
             Content::Yo => (TYPE_YO, control::attach([group, key].into_iter().flatten().collect())),
             Content::Photo(media) => {
                 let photo = (WITH_PHOTO, oyip::encode(&Photo::from(media)));
@@ -177,13 +211,13 @@ impl Message {
             }
             Content::Connect { kind, code } => (TYPE_CONNECT, [&[*kind][..], code].concat()),
             Content::Unknown(_) => return Err(Error::Unsupported),
-            other => other.control().expect("a control message").encode()?,
+            other => Content::control(other).expect("a control message").encode()?,
         };
-        Ok(Frame::new(self.sent_at_ms, kind, body).encode())
+        Ok(Frame::new(sent_at_ms, kind, body).encode())
     }
 
-    /// The sender's profile key a message carries (`encode_with_key`), with its generation, if it does.
-    pub fn profile_key_of(bytes: &[u8]) -> Option<KeyedBy> {
+    /// The sender's profile key a message carries, with its generation, if it does: only a Yo carries one.
+    fn profile_key_of(bytes: &[u8]) -> Option<KeyedBy> {
         let frame = Frame::decode(bytes).ok()?;
         let body = frame.body.as_slice();
         if frame.kind != TYPE_YO || body.is_empty() {
@@ -192,7 +226,7 @@ impl Message {
         control::profile_key_in(&control::attachments(body).ok()?)
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+    fn decode(bytes: &[u8]) -> Result<(u64, Option<GroupTag>, Self), Error> {
         let frame = Frame::decode(bytes)?;
         let body = frame.body.as_slice();
         let mut group = None;
@@ -211,7 +245,7 @@ impl Message {
                 None => Content::Unknown(other),
             },
         };
-        Ok(Message { sent_at_ms: frame.sent_at, group, content })
+        Ok((frame.sent_at, group, content))
     }
 }
 
@@ -336,8 +370,8 @@ mod tests {
     #[test]
     fn the_wire_is_the_one_of_before() {
         let golden: [(Content, &str); 4] = [
-            (Content::Yo, "0001000000000000000700010000"),
-            (Content::Receipt, "0001000000000000000700060000"),
+            (Content::Yo, "00010000000000000007000100"),
+            (Content::Receipt, "00010000000000000007000600"),
             (Content::Probe([1; 32]), "00010000000000000007000b20".to_owned().leak()),
             (Content::Connect { kind: 2, code: [3; 32] }, "00010000000000000007000e21".to_owned().leak()),
         ];

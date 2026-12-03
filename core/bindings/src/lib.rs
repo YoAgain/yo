@@ -10,6 +10,8 @@ use yo_core::shared;
 use yo_core::statedb::{DbStore, Loaded};
 use yo_core::storage::FriendInfo;
 use yo_core::{Client, ContactInfo, Content, Event, SessionInfo};
+/// The transport, the keychain item and the generic helpers are the client core's (namespace `oy`).
+pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
 
 uniffi::setup_scaffolding!();
 
@@ -75,7 +77,7 @@ impl From<yo_core::Error> for YoError {
             E::Network(message) => YoError::Network { message },
             E::Clock => YoError::Clock,
             E::Refused(status) => YoError::Refused { status },
-            E::NotOnYo => YoError::NotOnYo,
+            E::NoSuchAccount => YoError::NotOnYo,
             E::Blocked => YoError::Blocked,
             E::GroupEmpty => YoError::GroupEmpty,
             E::Outdated => YoError::Outdated,
@@ -138,33 +140,6 @@ impl From<yo_core::OwnDevice> for YoDevice {
 pub struct SupportThread {
     pub messages: Vec<SupportMessage>,
     pub unread: u32,
-}
-
-#[derive(uniffi::Record)]
-pub struct Header {
-    pub name: String,
-    pub value: String,
-}
-
-/// An HTTP answer, or `error` when there was none.
-#[derive(uniffi::Record)]
-pub struct HttpResult {
-    pub status: u16,
-    pub body: Vec<u8>,
-    /// No answer: why. `clock: …` (`yo_core::net::CLOCK_FAILURE`) when TLS refused the hub's certificate for its
-    /// dates, so the app can say to check the phone's date and time.
-    pub error: Option<String>,
-    /// The answer's headers; only the name check reads one (`Yo-Name-Min`). Empty from an app that passes none.
-    #[uniffi(default = [])]
-    pub headers: Vec<Header>,
-}
-
-/// HTTP to the hub, implemented by the app (URLSession, OkHttp). `path` is relative to the hub's base URL.
-#[uniffi::export(with_foreign)]
-pub trait HttpTransport: Send + Sync {
-    fn request(&self, method: String, path: String, headers: Vec<Header>, body: Vec<u8>) -> HttpResult;
-    /// The status of the hub's answer to a request that went wrapped (`use_hub`): the app sees only `200` outside.
-    fn opened(&self, method: String, path: String, status: u16);
 }
 
 /// The turn for writing the shared `StateDb` between an app and its extensions, implemented by the app (iOS: a
@@ -259,7 +234,7 @@ impl StateDb {
 
     /// Whether the state signed in (its registration answered): an old install's migration is done only then.
     pub fn registered(&self) -> Result<bool, YoError> {
-        Ok(self.0.registered()?)
+        Ok(self.0.registered::<Content>()?)
     }
 
     /// Signed out: the state goes. Every client on it is closed at its next step.
@@ -766,18 +741,6 @@ fn recovery_key(key: &str) -> Result<yo_core::backup::AccountEntropyPool, YoErro
     yo_core::backup::parse_recovery_key(key).ok_or(YoError::State)
 }
 
-/// A new recovery key (spec 2.4): libsignal's account entropy pool, 64 characters a–z and 0–9.
-#[uniffi::export]
-pub fn new_recovery_key() -> String {
-    yo_core::backup::new_recovery_key().to_string()
-}
-
-/// The recovery key in what was pasted, typed or scanned, as its 64 characters; `None` when it is none.
-#[uniffi::export]
-pub fn recovery_key_parse(typed: String) -> Option<String> {
-    yo_core::backup::parse_recovery_key(&typed).map(|key| key.to_string())
-}
-
 /// A backup opened by a door: K, what K sealed (the app's JSON), and the record as the hub has it.
 #[derive(uniffi::Record)]
 pub struct YoOpenedBackup {
@@ -818,12 +781,6 @@ pub fn open_backup(
     };
     let opened = Client::open_backup(&*wire(transport), user_id.as_deref(), &door, &hub_keys)?;
     Ok(opened.map(|o| YoOpenedBackup { k: o.k.to_vec(), sealed: o.plain, record: o.record.into() }))
-}
-
-/// Whether a request goes without a signature (spec 4.1), by the core's rule.
-#[uniffi::export]
-pub fn anonymous_request(method: String, path: String) -> bool {
-    yo_core::anonymous_request(&method, &path)
 }
 
 /// Whether a username (NFC) is free, also in other spellings and look-alikes. `Refused` 400: no username; 429:
@@ -1089,13 +1046,6 @@ impl YoNameField {
     }
 }
 
-/// A new install id (128 random bits, 32 hex digits) for help: the support thread, reports, crash and error reports
-/// (spec 4). The app keeps it on the phone alone and sends it with nothing else; Send Crashes off deletes it.
-#[uniffi::export]
-pub fn new_install_id() -> String {
-    yo_core::help::new_install_id()
-}
-
 /// A message to the Yo team by the install id. `Refused` 429: the day's are used up, or the thread is full.
 #[uniffi::export]
 pub fn help_send(
@@ -1248,6 +1198,7 @@ impl YoClient {
 
 /// The bindings' steps: the turn, then the client on the database's current state.
 impl yo_core::shared::Locked for YoClient {
+    type Content = Content;
     type Error = YoError;
 
     fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
@@ -1667,7 +1618,7 @@ impl YoClient {
                 self.with(|c| c.note_bot(&user, bot))??;
                 Ok(Some(YoWhois { user, username, bot }))
             }
-            Err(yo_core::Error::NotOnYo) => Ok(None),
+            Err(yo_core::Error::NoSuchAccount) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }

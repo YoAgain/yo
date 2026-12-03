@@ -72,5 +72,5 @@ debug = false
 # TEMPORARY (wip-flat): the sibling Oy checkout until wip-client is pushed and tagged.
 [patch."https://github.com/chriopter/Oy"]
 oyip = { path = "../oy/protocol" }
-# oy-client = { path = "../oy/client" }
+oy-client = { path = "../oy/client" }
 oy-hub = { path = "../oy/server" }

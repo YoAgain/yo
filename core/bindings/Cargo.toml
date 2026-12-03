@@ -16,10 +16,12 @@ path = "bindgen.rs"
 
 [features]
 # Test hooks: the core client under the binding (its clock, its counters).
-test-support = ["yo-core/test-support"]
+test-support = ["yo-core/test-support", "oy-client/test-support"]
 
 [dependencies]
 yo-ui = { path = "../ui" }
 yo-core = { path = ".." }
+# The client core's own surface (namespace "oy"), linked into this one library.
+oy-client = { workspace = true, features = ["ffi"] }
 uniffi = { workspace = true, features = ["cli"] }
 thiserror = { workspace = true }

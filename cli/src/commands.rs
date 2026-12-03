@@ -28,6 +28,7 @@ impl Context<'_> {
 
 /// The core's steps that give the client back while a request travels: a listener goes on receiving.
 impl Locked for Context<'_> {
+    type Content = yo_core::Content;
     type Error = Failure;
 
     fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> Result<T, Failure> {

@@ -533,7 +533,7 @@ fn take_old_state(db: &Arc<StateDb>, old: &Path, key: [u8; 32]) -> Result<(), St
     }
     if db.word().map_err(|e| e.to_string())?.is_none() {
         let blob = std::fs::read(old).map_err(|e| e.to_string())?;
-        let (state, records) = yo_core::migrations::keychain_v1::read_state(&blob, &key).map_err(|e| e.to_string())?;
+        let (state, records) = yo_core::migrations::keychain_v1::read_state::<yo_core::Content>(&blob, &key).map_err(|e| e.to_string())?;
         yo_core::Store::save_state(&DbStore::new(db.clone(), None, None), &state, records)?;
     }
     std::fs::rename(old, old.with_extension("v2")).map_err(|e| e.to_string())
