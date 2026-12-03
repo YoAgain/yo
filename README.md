@@ -9,15 +9,16 @@ Tap a name to send an encrypted Yo, photo or video.</p>
 
 ## Under the hood
 
-Yo is based on Signal encryption, see the [YoIP spec](yoip/SPEC.md).<br>
-All apps share one [Rust core](app/core). Services are defined in [yo-services](https://github.com/YoAgain/yo-services).
+Yo is based on Signal encryption, see the [YoIP spec](core/SPEC.md) (Yo over [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md)).<br>
+All apps share one [Rust core](core). The server is [Oy](https://github.com/chriopter/Oy). Services are defined in [yo-services](https://github.com/YoAgain/yo-services).
 
 <details>
 <summary><b>App</b></summary>
 
 #### Core
 
-- **One core** for iOS, Android and CLI: account, sessions, groups, local database.
+- **One core** for iOS, Android and CLI: account, sessions, groups, local database. It is Oy's client core
+  (`oy-client`) with Yo's layer on top ([core](core)).
 - **Apps add** UI, push and the keystore.
 - **New phone:** friends, groups and settings come back via encrypted Account Sync; messages don't.
 - **Crash reports:** on by default, off in Settings › Status; random install id, no content.
@@ -34,13 +35,13 @@ All apps share one [Rust core](app/core). Services are defined in [yo-services](
 #### iOS
 
 - SwiftUI, iOS 26; share sheet, stickers, widgets, Apple Watch.
-- Built on Linux with [xtool](https://github.com/xtool-org/xtool), no Mac: `app/ios/dev/core.sh`, then `app/ios/dev/push.sh`.
+- Built on Linux with [xtool](https://github.com/xtool-org/xtool), no Mac: `ios/dev/core.sh`, then `ios/dev/push.sh`.
 
 <a id="android"></a>
 #### Android
 
 - Kotlin, Jetpack Compose; flavors `play` (FCM, Google backup) and `floss` (F-Droid).
-- `app/android/dev/bootstrap.sh`, then `./gradlew assemblePlayDebug`.
+- `android/dev/bootstrap.sh`, then `./gradlew assemblePlayDebug`.
 
 <a id="cli"></a>
 #### CLI
@@ -73,8 +74,8 @@ protocol        envelope      decrypts
 
 - **Account key:** the identity; iCloud Keychain or Google Block Store; restore with passkey or recovery key.
 - **Device keys:** local database, sealed by the keystore.
-- Code: `yoip/net` (client ↔ hub) and `yoip/protocol` (end to end).
-- Details: [spec §2](yoip/SPEC.md#2-identity), [§2.4](yoip/SPEC.md#24-recovery), [SECURITY.md](SECURITY.md).
+- Code: [Oy](https://github.com/chriopter/Oy) (`protocol/`, `client/`); what a Yo carries: [core/src/content.rs](core/src/content.rs).
+- Details: [OyIP §2](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#2-identity), [§2.4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#24-recovery), [YoIP](core/SPEC.md), [SECURITY.md](SECURITY.md).
 
 </details>
 
@@ -84,7 +85,7 @@ protocol        envelope      decrypts
 <a id="services"></a>
 
 - Bots (PING, YoGPT) and bridges (IFTTT), one folder each in [yo-services](https://github.com/YoAgain/yo-services).
-- The [executor](server/services) runs a service with its own Yo account; the [entrance](server/services/src/entrance.rs) at `api.justyo.app` handles the catalog, OAuth and bridge requests.
+- The [executor](services) runs a service with its own Yo account; the [entrance](services/src/entrance.rs) at `api.justyo.app` handles the catalog, OAuth and bridge requests.
 - **Not end-to-end** with the service: it decrypts what you send it.
 
 ```text
@@ -98,15 +99,11 @@ Bridge    IFTTT ──► api.justyo.app/ifttt/… ──► entrance ──► 
 <summary><b>Server</b></summary>
 
 <a id="routes"></a>
-#### Hub
+The server is [Oy](https://github.com/chriopter/Oy): one Rust server on SQLite, behind a Cloudflare Tunnel; it cannot read Yos.
+Its hub, mesh, admin page and deploy tool live there.
 
-- One Rust server on SQLite, behind a Cloudflare Tunnel; cannot read Yos.
-- Routes, auth and limits: [spec §4](yoip/SPEC.md#4-net). Code: `server/hub`.
-
-#### Admin
-
-- Read-only operator page in plain Python, behind Cloudflare Access.
-- Demo with made-up data: `python3 server/admin/dev/demo.py --demo`.
+- Routes, auth and limits: [OyIP §4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#4-net).
+- Yo is one app on it, set apart by configuration only: [oy-app.yo.toml](oy-app.yo.toml).
 
 </details>
 
@@ -120,13 +117,15 @@ Bridge    IFTTT ──► api.justyo.app/ifttt/… ──► entrance ──► 
 #### Layout
 
 ```text
-app/ios, app/android, app/cli       the apps
-app/core, app/core/{ui,bindings}    the core
-yoip/                               YoIP spec, net/ and protocol/
-server/{hub,admin,services}         the server
-tests/, tests/fuzz/                 tests and fuzz targets
+core/, core/{ui,bindings}           the Rust core: Yo over Oy, YoIP spec (SPEC.md)
+core/tests, core/tests/fuzz         tests and fuzz targets
+ios/, android/, cli/                the apps (cli: `yo`)
+services/                           services (bots)
 dev/                                scripts
 ```
+
+Protocol, client core and server come from [Oy](https://github.com/chriopter/Oy) by tag. To work on both, check Oy out beside this repository:
+`dev/oy-local.sh on` (`OY_DIR` for another place), `off` before committing.
 
 #### Release
 
@@ -148,9 +147,9 @@ dev/                                scripts
 <a id="tests"></a>
 #### Tests
 
-- **End-to-end:** every flow, route and restore against a real hub.
+- **End-to-end:** every flow, route and restore against a real Oy server.
 - **Simulation:** seeded random runs; a failure names its seed.
-- **Fuzz:** wire formats, hub routes, receive path never panic.
+- **Fuzz:** Yo's content and the receive path never panic (wire formats and routes: in Oy).
 - **Chaos:** thousands of accounts through crashes; every message once, in order.
 - **Load:** throughput of one hub.
 
@@ -160,4 +159,5 @@ dev/                                scripts
 
 ## License
 
-[MIT](LICENSE.md). libsignal: [AGPL-3.0](app/core/LICENSE-AGPL.md), in the app under Settings › Licenses.
+Yo's sources are [MIT](LICENSE.md). The apps and the CLI as built include libsignal and Oy's client core
+([AGPL-3.0](core/LICENSE-AGPL.md)) and are distributed under AGPL-3.0; in the app under Settings › Licenses.
