@@ -126,9 +126,9 @@ impl Admin {
                     )
                 }),
                 ["remove", name] => remove_named(store, name).await,
-                ["remove-id", id] => match id.parse::<u64>() {
-                    Ok(id) => remove_id(store, id, None).await,
-                    Err(_) => Err(io::Error::new(ErrorKind::InvalidInput, format!("not a member id: {id}"))),
+                ["remove-id", id, generation] => match (id.parse::<u64>(), generation.parse::<u64>()) {
+                    (Ok(id), Ok(generation)) => remove_id(store, id, generation, None).await,
+                    _ => Err(io::Error::new(ErrorKind::InvalidInput, format!("not a member id and generation: {id} {generation}"))),
                 },
                 ["status"] => self.status(store).await.map(|v| v.to_string()),
                 _ => Err(io::Error::other("invalid admin command")),
@@ -151,9 +151,9 @@ impl Admin {
         let node = &store.handle;
         let members = node.members();
         // A node removed from the mesh is in no member list of its own any more: its own name, while it hands over.
-        let (my_name, my_zone) = match members.iter().find(|m| m.id == node.id()) {
-            Some(me) => (me.name.clone(), me.zone.clone()),
-            None => (store.node_id().to_owned(), String::new()),
+        let (my_name, my_zone, my_generation) = match members.iter().find(|m| m.id == node.id()) {
+            Some(me) => (me.name.clone(), me.zone.clone(), Some(me.generation.to_string())),
+            None => (store.node_id().to_owned(), String::new(), None),
         };
         // Rows a removed or leaving node still has to hand over (none: no handover under way).
         let handover_pending = node.handover_pending().await;
@@ -201,10 +201,13 @@ impl Admin {
             .map_err(io::Error::other)?;
         let members: Vec<_> = members
             .iter()
-            .map(|m| json!({"id": m.name, "member_id": m.id.to_string(), "zone": m.zone, "reachable": m.live}))
+            .map(|m| {
+                json!({"id": m.name, "member_id": m.id.to_string(), "generation": m.generation.to_string(),
+                    "zone": m.zone, "reachable": m.live})
+            })
             .collect();
         Ok(json!({
-            "id": my_name, "member_id": node.id().to_string(), "zone": my_zone, "role": role, "members": members,
+            "id": my_name, "member_id": node.id().to_string(), "generation": my_generation, "zone": my_zone, "role": role, "members": members,
             "leaving": node.leaving(), "handover_pending": handover_pending,
             "lag": committed.saturating_sub(done), "sync": {"done": done, "total": committed.max(done)},
             "pending_parity_copies": pending,
@@ -213,8 +216,9 @@ impl Admin {
     }
 }
 
-/// `yo-hub remove NAME`: the member this node knows by that name, removed by its id (`remove_id`), so that a repeat
-/// after an unknown outcome can never hit another node that took the name meanwhile.
+/// `yo-hub remove NAME`: the member this node knows by that name, removed by its id and generation (`remove_id`): a
+/// repeat after an unknown outcome acts on that admission only, never on another node that took the name meanwhile,
+/// nor on the same id admitted again.
 async fn remove_named(store: &crate::murmur::Store, name: &str) -> io::Result<String> {
     let Some(member) = store.handle.members().into_iter().find(|m| m.name == name) else {
         return Err(io::Error::new(
@@ -222,25 +226,27 @@ async fn remove_named(store: &crate::murmur::Store, name: &str) -> io::Result<St
             format!("no member named {name} (removed already, or never one): `yo-hub status --json` lists them"),
         ));
     };
-    remove_id(store, member.id, Some(name)).await
+    remove_id(store, member.id, member.generation, Some(name)).await
 }
 
-/// `yo-hub remove --id ID`, and `remove_named`'s step: Murmur's `remove_id`, the safe repeat. Its answer names the
-/// member id; an unknown outcome (`TimedOut`: it may have been removed) says to repeat with that id.
-async fn remove_id(store: &crate::murmur::Store, id: u64, name: Option<&str>) -> io::Result<String> {
+/// `yo-hub remove --id ID --generation G`, and `remove_named`'s step: Murmur's `remove_id`, the safe repeat. Its answer
+/// names the member id and generation; an unknown outcome (`TimedOut`: it may have been removed) says to repeat with
+/// them. A repeat for an admission that is no member any more (Murmur refuses a remove that names no member) is done.
+async fn remove_id(store: &crate::murmur::Store, id: u64, generation: u64, name: Option<&str>) -> io::Result<String> {
     let what = match name {
-        Some(name) => format!("{name} (member id {id})"),
-        None => format!("member id {id}"),
+        Some(name) => format!("{name} (member id {id}, generation {generation})"),
+        None => format!("member id {id}, generation {generation}"),
     };
-    match store.handle.remove_id(id).await {
+    let listed = || store.handle.members().iter().any(|m| m.id == id && m.generation == generation);
+    match store.handle.remove_id(id, generation).await {
         Ok(()) => Ok(format!("ok: removed {what}")),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(format!("ok: {what} is no member any more ({e})")),
         Err(e) if e.kind() == ErrorKind::TimedOut => Err(io::Error::new(
             e.kind(),
             format!(
-                "removing {what}: the outcome is unknown ({e}); repeat with `yo-hub remove --id {id}`, which is safe                  (a name may belong to another node by then)"
+                "removing {what}: the outcome is unknown ({e}); check `yo-hub status --json`, then repeat only with                  `yo-hub remove --id {id} --generation {generation}`, which is safe (a name may belong to another node                  by then)"
             ),
         )),
+        Err(e) if !listed() => Ok(format!("ok: {what} is no member any more ({e})")),
         Err(e) => Err(io::Error::new(e.kind(), format!("removing {what}: {e}"))),
     }
 }

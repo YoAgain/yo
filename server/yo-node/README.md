@@ -56,6 +56,25 @@ A node's Murmur state (its data dir, `node.key` in it) is its own and is never r
 - **Not caught** by those checks: a whole-machine or whole-volume snapshot (the data dir and its ledger restored
   together) and a copy younger than the ledger's last write (at most a minute). The rule covers them: never restore.
 
+## Operating rules (Murmur's pilot rules, for the operator)
+
+These keep the mesh inside what Murmur guarantees; each avoids a known gap (Murmur's SPEC, "Pilot operating rules").
+
+- **A removed or lost node rejoins with a new key and an empty data dir**, never from an old data dir (a backup, a VM
+  snapshot, a removed node's): see above.
+- **One membership change at a time:** one `add` (join), `yo-hub leave` or `yo-hub remove`, and wait for its result
+  before the next. After an unknown outcome ("the outcome is unknown", Murmur's TimedOut) look at `yo-node status` /
+  `yo-hub status --json` first, and repeat a removal only by `--id` and `--generation`, as the message says.
+- **No name reuse during recovery:** a replacement node gets a new id (`--id hub-5`, not the lost node's `hub-3`)
+  until the old member's removal is done.
+- **Clocks on NTP** on every node (Ubuntu's systemd-timesyncd is on by default; keep it on). A large correction
+  (minutes or more) is an incident: note the time, check every node's clock, and check that deletes and removals still
+  behave.
+- **Updates stop every node:** all at once, and only when no node joined in the last 5 minutes. Then update all of them
+  and start them again. There are no rolling updates (`yo-node update` stays blocked).
+- **Limits:** an election takes about 6 s (synced writes and reads wait for it), up to about 100 nodes, clock skew well
+  under 25 hours, and a lost or restored disk never returns.
+
 ## update
 
 **Blocked:** only `--dry-run` works. `leave` is final, so `--all` could take every hub out of the mesh.
@@ -79,11 +98,12 @@ yo-node talks to the running hub as user `yo` with `YO_CONFIG` and `MURMUR_CONFI
 
 - `yo-hub invite`: prints a join token (Murmur's admin socket in `data_dir`)
 - `yo-hub leave`: hands over, then the hub stops
-- `yo-hub remove NAME` (on another node): removes the member of that name by its member id and names it; after an
-  unknown outcome repeat with `yo-hub remove --id ID`, never by name (the name may be another node's by then)
+- `yo-hub remove NAME` (on another node): removes the member of that name by its member id and generation and names
+  both; after an unknown outcome check `yo-hub status --json`, then repeat only with
+  `yo-hub remove --id ID --generation G`, never by name (the name may be another node's by then)
 - `yo-hub status --json`: one line, e.g.
   `{"role":"leader","lag":0,"sync":{"done":120,"total":120},"media":{"starts_in":0,"done":7,"total":9}}`
-  (also `member_id`, `leaving`, and `handover_pending`: rows a leaving or removed node still hands over, null if none);
+  (also `member_id`, `generation`, `leaving`, and `handover_pending`: rows a leaving or removed node still hands over, null if none);
   a missing field is shown as `?` and a wait without it falls back to `lag` (sync) or is skipped (media)
 - `YO_MURMUR_JOIN=<token>` at start (exists today)
 

@@ -1704,15 +1704,16 @@ async fn rust_log_shows_murmur_and_openraft_lines_and_none_without_it() {
 }
 
 
-/// `yo-hub remove NAME` resolves the name to the member id, removes by that id and names it. Repeating by id is
-/// safe (the member is gone already, which is no error); the name is no member any more.
+/// `yo-hub remove NAME` resolves the name to the member id and generation, removes by both and names them. Repeating
+/// with them is safe (that admission is gone already, which is no error); the name is no member any more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn operator_remove_names_the_member_id_and_a_repeat_by_id_is_safe() {
     let mut cluster = MurmCluster::start(false).await;
     cluster.three_voters().await;
     let leader = cluster.leader().await;
     let gone = (leader + 1) % 3;
-    let id = cluster.status(gone)["member_id"].as_str().unwrap().to_owned();
+    let st = cluster.status(gone);
+    let (id, generation) = (st["member_id"].as_str().unwrap().to_owned(), st["generation"].as_str().unwrap().to_owned());
     cluster.kill(gone);
     let name = format!("hub-{gone}");
     let mut removed = cluster.try_command(leader, &["remove", &name]);
@@ -1723,9 +1724,9 @@ async fn operator_remove_names_the_member_id_and_a_repeat_by_id_is_safe() {
         tokio::time::sleep(Duration::from_millis(500)).await;
         removed = cluster.try_command(leader, &["remove", &name]);
     }
-    assert_eq!(removed.1.trim(), format!("ok: removed {name} (member id {id})"), "{removed:?}");
-    let again = cluster.try_command(leader, &["remove", "--id", &id]);
-    assert!(again.0 == Some(0) && again.1.contains(&format!("member id {id}")), "{again:?}");
+    assert_eq!(removed.1.trim(), format!("ok: removed {name} (member id {id}, generation {generation})"), "{removed:?}");
+    let again = cluster.try_command(leader, &["remove", "--id", &id, "--generation", &generation]);
+    assert!(again.0 == Some(0) && again.1.contains("is no member any more"), "{again:?}");
     let by_name = cluster.try_command(leader, &["remove", &name]);
     assert!(by_name.0 != Some(0) && by_name.2.contains("no member named"), "{by_name:?}");
 }
@@ -1737,6 +1738,8 @@ async fn status_names_the_member_id_and_the_handover_left() {
     let cluster = MurmCluster::start(false).await;
     let st = cluster.status(0);
     assert!(st["member_id"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()), "{st}");
+    assert!(st["generation"].as_str().is_some_and(|g| g.parse::<u64>().is_ok()), "{st}");
+    assert!(st["members"].as_array().unwrap().iter().all(|m| m["generation"].is_string()), "{st}");
     assert_eq!((st["leaving"].clone(), st["handover_pending"].clone()), (serde_json::json!(false), serde_json::Value::Null));
     assert!(st["members"].as_array().unwrap().iter().all(|m| m["member_id"].is_string()), "{st}");
 }
