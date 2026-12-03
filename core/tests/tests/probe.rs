@@ -1,5 +1,6 @@
 //! Probes stay silent; ordinary echo Yos remain visible.
 use std::time::Duration;
+use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Push};
 use yo_tests::{register, Http, TestHub};
 
@@ -273,7 +274,7 @@ fn empty_inbox_passes_do_not_save_full_state() {
         Arc,
     };
     struct Saves(AtomicUsize);
-    impl yo_core::Store for Saves {
+    impl yo_core::Store<yo_core::Content> for Saves {
         fn save_state(&self, _: &yo_core::state::State, _: yo_core::signal::Entries) -> Result<(), String> {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(())

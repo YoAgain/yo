@@ -1,10 +1,11 @@
 //! Scenarios: a real hub, real clients over HTTP, the protocol end to end (oyip/SPEC.md).
 
+use oyip::net::api;
 use std::sync::Arc;
 use yo_core::backup::Door;
+use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Push};
 use yo_tests::{deliver_raw, random_u64, register, user_of, username, Http, Lying, TestHub};
-use oyip::net::api;
 
 fn pair(hub: &TestHub) -> (Client, Client, String, String) {
     let n = random_u64() % 1_000_000_000;
@@ -79,7 +80,7 @@ fn long_poll_wakes_on_delivery() {
 fn names_not_on_yo_and_sending_to_oneself() {
     let hub = TestHub::start();
     let (mut a, _, pa, _) = pair(&hub);
-    assert_eq!(a.send_yo(&username(999_999_999)), Err(Error::NotOnYo));
+    assert_eq!(a.send_yo(&username(999_999_999)), Err(Error::NoSuchAccount));
     assert!(a.send_yo(&pa).is_err());
     // No valid username, a phone number neither.
     for bad in ["+0170 123", "0170 123"] {
@@ -96,7 +97,7 @@ fn a_working_session_sends_without_inbox_freshness() {
     b.sync(0).unwrap();
     // By user id, as the app sends: a name is asked of the hub first (spec 3.1).
     let b_id = b.user_id().to_owned();
-    let now = Arc::new(AtomicU64::new(yo_hub::now_ms()));
+    let now = Arc::new(AtomicU64::new(oy_hub::now_ms()));
     a.set_clock(Arc::new({
         let now = now.clone();
         move || now.load(Ordering::Relaxed)
@@ -404,7 +405,7 @@ fn a_deleted_account_is_gone_with_its_name() {
     assert_eq!(fetch(&http, &user), Ok(None));
     assert_eq!(fetch(&http, &[6; 16]), Ok(None));
     let mut c = register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None);
-    assert_eq!(c.send_yo(&name), Err(Error::NotOnYo));
+    assert_eq!(c.send_yo(&name), Err(Error::NoSuchAccount));
     // The name is free for anyone, and so is the key: a new account, not the old one.
     assert_eq!(Client::username_free(http.as_ref(), &name), Ok(true));
     let mut again = by_name(&hub, &name, Some(t.account_secret())).unwrap();
@@ -432,7 +433,7 @@ fn a_blocked_friend_is_not_heard_until_unblocked() {
     assert!(b.contacts().iter().any(|c| c.user == pest.user_id() && c.blocked && c.handles == [name.clone()]));
     pest.send_yo(&pb).unwrap();
     assert!(b.sync(0).unwrap().is_empty());
-    assert_eq!(b.set_blocked(&format!("NOBODY{}", random_u64() % 100_000), true), Err(Error::NotOnYo));
+    assert_eq!(b.set_blocked(&format!("NOBODY{}", random_u64() % 100_000), true), Err(Error::NoSuchAccount));
     assert!(b.set_blocked(&pb, true).is_err(), "not oneself");
 }
 
@@ -444,7 +445,10 @@ fn a_report_reaches_the_operator() {
     let phone = yo_core::help::new_install_id();
     a.report(&pb, api::REPORT_SPAM, &phone).unwrap();
     a.report(b.user_id(), api::REPORT_ABUSE, &phone).unwrap();
-    assert_eq!(a.report(&format!("NOBODY{}", random_u64() % 100_000), api::REPORT_OTHER, &phone), Err(Error::NotOnYo));
+    assert_eq!(
+        a.report(&format!("NOBODY{}", random_u64() % 100_000), api::REPORT_OTHER, &phone),
+        Err(Error::NoSuchAccount)
+    );
     let me = a.user_id().to_owned();
     assert!(a.report(&me, api::REPORT_SPAM, &phone).is_err(), "not oneself");
     assert!(a.report(&pb, api::REPORT_SPAM, "not an install id").is_err());
@@ -494,7 +498,7 @@ fn feedback_reaches_the_operator() {
 
 #[test]
 fn registration_and_backups_share_the_expensive_limit_per_address() {
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     config.limits.expensive_per_ip_hour = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let n = random_u64() % 100_000;
@@ -508,7 +512,7 @@ fn registration_and_backups_share_the_expensive_limit_per_address() {
 
 #[test]
 fn only_failed_backup_fetches_spend_the_address_limit() {
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     // The registration takes one, three failed fetches the rest.
     config.limits.expensive_per_ip_hour = 4;
     let hub = TestHub::start_with(config, "127.0.0.1:0");

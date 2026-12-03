@@ -2,6 +2,7 @@
 //! members change it one revision on (the hub's compare and swap settles two at once), Yos go over the members'
 //! sessions, sealed with group send endorsements where the sender lacks a member's profile key.
 
+use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
 use yo_tests::{random_u64, register, username, Http, TestHub};
 
@@ -422,7 +423,7 @@ fn a_non_contact_group_sender_name_is_learned() {
 fn hub_on_disk() -> (TestHub, rusqlite::Connection, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("yo-groups-commitment-{}", random_u64()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     config.db_path = dir.join("hub.sqlite").to_string_lossy().into_owned();
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let db = rusqlite::Connection::open(&config.db_path).unwrap();

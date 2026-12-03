@@ -13,15 +13,15 @@ use libsignal_protocol::{
     kem, message_decrypt, message_encrypt, process_prekey_bundle, CiphertextMessage, CiphertextMessageType, DeviceId,
     PreKeyBundle, PreKeySignalMessage, ProtocolAddress, PublicKey, SignalMessage,
 };
+use oyip::seal::envelope::{ForDevice, Payload, Plain};
+use oyip::{decode, encode};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
+use yo_core::content::Message;
 use yo_core::identity::{self, Key};
 use yo_core::signal::{self, Records};
 use yo_core::state::{self, State};
 use yo_core::{sealed, Content};
-use yo_core::content::Message;
-use oyip::seal::envelope::{ForDevice, Payload, Plain};
-use oyip::{decode, encode};
 
 /// The MLS core's numbers (930e34e, one E-core of an Intel Core Ultra X7 358H): us per op, without and with saving.
 const MLS: [(f64, f64); 6] =

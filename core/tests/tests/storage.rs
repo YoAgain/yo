@@ -1,10 +1,11 @@
 //! The account's storage at the hub (spec 4.3): friends, blocks and the app's icon, sealed under a key from the
 //! account key; back on a new phone before the first message, merged when two writers meet, unreadable to the hub.
 
+use oyip::net::api::{self, status};
 use yo_core::storage::{self, Storage};
+use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Push};
 use yo_tests::{random_u64, Http, TestHub};
-use oyip::net::api::{self, status};
 
 fn by_name(hub: &TestHub, name: &str, secret: Option<[u8; 32]>) -> Client {
     Client::register_username(Http::new(hub.url()), name, secret, None, Push::none()).unwrap()
@@ -112,7 +113,7 @@ fn two_writers_merge_and_converge() {
     // hub's version: a friend of its own, Leo renamed, the icon back to the default.
     let user = yo_core::state::unhex(a.user_id()).unwrap();
     let mut theirs = storage::open(&a.account_secret(), &user, stored(&mut a).data.as_slice()).unwrap();
-    let later = yo_hub::now_ms() + 1000;
+    let later = oy_hub::now_ms() + 1000;
     theirs.friends.entry("22".repeat(16)).or_default().name = storage::Field { value: Some("Mia".into()), at: later };
     theirs.friends.get_mut(&"11".repeat(16)).unwrap().name = storage::Field { value: Some("Leon".into()), at: later };
     theirs.icon = storage::Field { value: None, at: later };
@@ -214,7 +215,7 @@ fn a_storage_that_does_not_open_is_left_standing() {
 fn a_hub_restored_from_a_backup_takes_the_storage_again() {
     let dir = std::env::temp_dir().join(format!("yo-storage-restore-{}", random_u64()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     config.db_path = dir.join("hub.sqlite").to_string_lossy().into_owned();
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let db = rusqlite::Connection::open(&config.db_path).unwrap();

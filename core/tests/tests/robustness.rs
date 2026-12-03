@@ -1,10 +1,11 @@
 //! What goes wrong on the way: lost answers, crashes between steps, passing refusals, hostile senders.
 
-use std::sync::{Arc, Mutex};
-use yo_core::{Client, Content, Event, Store};
-use yo_hub::config::Config;
-use yo_tests::{deliver_raw, new_phone, random_u64, register, user_of, username, Fault, Http, TestHub};
+use oy_hub::config::Config;
 use oyip::net::api;
+use std::sync::{Arc, Mutex};
+use yo_core::SendYo;
+use yo_core::{Client, Content, Event, Store};
+use yo_tests::{deliver_raw, new_phone, random_u64, register, user_of, username, Fault, Http, TestHub};
 
 fn yos(events: &[Event]) -> usize {
     events.iter().filter(|e| matches!(e, Event::Message { content: Content::Yo, .. })).count()
@@ -27,7 +28,7 @@ fn chat(hub: &TestHub) -> (Client, Client, Arc<Http>, Arc<Http>, String, String)
 #[derive(Default)]
 struct Saved(Mutex<Vec<u8>>);
 
-impl Store for Saved {
+impl Store<yo_core::Content> for Saved {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
         let blob = yo_tests::saved_bytes(state, records);
         *self.0.lock().unwrap() = blob;
@@ -187,7 +188,7 @@ fn a_refused_rotation_is_made_anew_with_its_signed_prekey() {
     let base = random_u64() % 1_000_000_000;
     let hc = Http::new(hub.url());
     let mut c = register(hc.clone(), &username(base), None);
-    let at = yo_hub::now_ms() + 8 * 24 * 3600 * 1000;
+    let at = oy_hub::now_ms() + 8 * 24 * 3600 * 1000;
     c.set_clock(Arc::new(move || at));
     hc.fault(api::PREKEYS, Fault::Answer(400));
     let _ = c.maintenance();
@@ -213,7 +214,7 @@ fn signed_prekeys_rotate_weekly_and_sessions_still_start() {
     let base = random_u64() % 1_000_000_000;
     let target = username(base);
     let mut c = register(Http::new(hub.url()), &target, None);
-    let start = yo_hub::now_ms();
+    let start = oy_hub::now_ms();
     for week in 1..=8u64 {
         let at = start + week * 8 * 24 * 3600 * 1000;
         c.set_clock(Arc::new(move || at));
@@ -382,7 +383,7 @@ fn an_unacknowledged_send_is_retried_after_restart() {
 #[test]
 fn a_save_failing_after_the_message_was_saved_does_not_make_it_unsent() {
     struct Filling(Mutex<Vec<u8>>, std::sync::atomic::AtomicU32);
-    impl Store for Filling {
+    impl Store<yo_core::Content> for Filling {
         fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
             let blob = yo_tests::saved_bytes(state, records);
             if self.1.load(std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -410,7 +411,7 @@ fn a_save_failing_after_the_message_was_saved_does_not_make_it_unsent() {
 #[test]
 fn a_split_send_whose_later_saves_fail_is_still_sent() {
     struct Filling(Mutex<Vec<u8>>, std::sync::atomic::AtomicU32);
-    impl Store for Filling {
+    impl Store<yo_core::Content> for Filling {
         fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
             let blob = yo_tests::saved_bytes(state, records);
             if self.1.load(std::sync::atomic::Ordering::SeqCst) == 0 {

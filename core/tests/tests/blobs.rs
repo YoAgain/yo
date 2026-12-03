@@ -1,14 +1,14 @@
 //! Photos and videos at the hub (spec 4.3): blobs uploaded signed, fetched by id, gone after their last fetch or their
 //! time; quotas, the budget and the disk's free space; over HTTP against a real hub.
 
+use oy_hub::config::Config;
+use oyip::net::api;
+use oyip::net::limits::MAX_BLOB_LEN;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use yo_core::media::{self, Media};
 use yo_core::{Client, Error};
-use yo_hub::config::Config;
 use yo_tests::{random_u64, register, username, Http, TestHub};
-use oyip::net::api;
-use oyip::net::limits::MAX_BLOB_LEN;
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 
@@ -247,7 +247,7 @@ fn a_blob_lives_thirty_days_at_most() {
     sent.unwrap();
     let http = Http::new(hub.url());
     media::fetch(http.as_ref(), &media).unwrap().unwrap();
-    let now = yo_hub::now_ms();
+    let now = oy_hub::now_ms();
     hub.hub.prune(now + 29 * DAY_MS).unwrap();
     assert!(media::fetch(http.as_ref(), &media).unwrap().is_some(), "within its time");
     hub.hub.prune(now + 31 * DAY_MS).unwrap();
@@ -275,7 +275,7 @@ fn a_deleted_account_takes_its_blobs_and_strays_are_swept() {
     left.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600)).unwrap();
     std::fs::write(dir.join("tmp").join("under-way"), b"").unwrap();
     assert_eq!(files(&dir), (2, 2));
-    hub.hub.prune(yo_hub::now_ms()).unwrap();
+    hub.hub.prune(oy_hub::now_ms()).unwrap();
     assert_eq!(files(&dir), (1, 1), "the recent upload stays");
     assert!(media::fetch(http.as_ref(), &kept).unwrap().is_some());
 }
@@ -325,6 +325,6 @@ fn raw_gets_never_consume_fetches_and_unacknowledged_blobs_expire() {
     }
     assert_eq!(status(reqwest::blocking::Client::new().get(&url)), 404);
     assert_eq!(files(&dir), (1, 0));
-    hub.hub.prune(yo_hub::now_ms() + 31 * 24 * 60 * 60 * 1000).unwrap();
+    hub.hub.prune(oy_hub::now_ms() + 31 * 24 * 60 * 60 * 1000).unwrap();
     all_gone(&dir);
 }

@@ -67,7 +67,7 @@ fn assert_sealed(http: &Http, to: &Client) {
 #[derive(Default)]
 struct Saved(Mutex<Vec<u8>>);
 
-impl Store for Saved {
+impl Store<yo_core::Content> for Saved {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
         let blob = yo_tests::saved_bytes(state, records);
         *self.0.lock().unwrap() = blob;
@@ -180,7 +180,7 @@ fn a_first_message_opens_after_four_weeks_away() {
     ha.fault(&oyip::net::api::deliver_path(&yo_tests::user_id(b.user_id())), Fault::Answer(202));
     a.send(b.user_id(), text("waiting")).unwrap();
     let first = posted(&ha, b.user_id()).pop().unwrap();
-    let start = yo_hub::now_ms();
+    let start = oy_hub::now_ms();
     for week in 1..=4u64 {
         let at = start + week * 8 * 24 * 3600 * 1000;
         b.set_clock(Arc::new(move || at));
@@ -465,7 +465,7 @@ fn messages_parked_for_a_roster_come_in_order_none_dropped() {
     let mut receiver = by_name(Http::new(hub.url()), &format!("Re{n}"));
     original.send(receiver.user_id(), text("original phone")).unwrap();
     assert_eq!(texts(&receiver.sync(0).unwrap()), ["original phone"]);
-    let clock = Arc::new(AtomicU64::new(yo_hub::now_ms()));
+    let clock = Arc::new(AtomicU64::new(oy_hub::now_ms()));
     let read = clock.clone();
     receiver.set_clock(Arc::new(move || read.load(Ordering::Relaxed)));
 

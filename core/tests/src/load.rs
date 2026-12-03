@@ -12,12 +12,13 @@
 //! then saves to its own state file, and the ring's first Yos (prekey fetch, PQXDH) are sent from CPU n too.
 //! The hub runs in-process on a SQLite file (WAL), as in production. Results are printed and written as JSON.
 
+use oy_hub::config::{Config, Limits};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use yo_core::statedb::{DbStore, StateDb};
+use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Push, Response, Transport};
-use yo_hub::config::{Config, Limits};
 use yo_tests::{affinity, hub_key, random_u64, set_affinity, username, Http, TestHub};
 
 /// The state files' key: a measurement's own, thrown away with them.

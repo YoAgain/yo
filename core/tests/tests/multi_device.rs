@@ -1,11 +1,16 @@
-use std::{net::SocketAddr, sync::Arc};
-use yo_core::{media, Client, Content, Event, Response, Transport};
-use yo_hub::{config::Config, Hub};
-use yo_tests::{Http, TestHub};
+use oy_hub::{config::Config, Hub};
 use oyip::net::api::Push;
+use std::{net::SocketAddr, sync::Arc};
+use yo_core::SendYo;
+use yo_core::{media, Client, Content, Event, Response, Transport};
+use yo_tests::{Http, TestHub};
 
 fn config() -> Config {
-    Config { add_devices: true, ..Config::for_tests() }
+    {
+        let mut c = Config { ..Config::for_tests() };
+        c.yo_mut().add_devices = true;
+        c
+    }
 }
 
 fn exercise(http: Arc<dyn Transport>) {
@@ -103,7 +108,7 @@ fn exercise(http: Arc<dyn Transport>) {
     let mut a3 = register("First", Some(a1.account_secret()));
     a3.maintenance().unwrap();
     for a in [&mut a1, &mut a2] {
-        a.set_clock(Arc::new(|| yo_hub::now_ms() + 2 * 60 * 1000));
+        a.set_clock(Arc::new(|| oy_hub::now_ms() + 2 * 60 * 1000));
         let events = a.sync(0).unwrap();
         assert_eq!(added(&events), 1, "{events:?}");
         assert_eq!(a.saved().state.siblings.len(), 2);
@@ -166,7 +171,7 @@ fn siblings_at_the_hub_router() {
             })
         }
     }
-    let hub = Hub::new(config(), Arc::new(yo_hub::push::Recorder::default())).unwrap();
+    let hub = Hub::new(config(), Arc::new(oy_hub::push::Recorder::default())).unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     exercise(Arc::new(Local(hub.router(), runtime)));
 }
@@ -207,7 +212,7 @@ fn transcripts_reach_every_own_device() {
     saved.state.outbox.clear();
     d.reload(&saved).unwrap();
     d.sync(0).unwrap();
-    a.set_clock(Arc::new(|| yo_hub::now_ms() + 25 * 3600 * 1000));
+    a.set_clock(Arc::new(|| oy_hub::now_ms() + 25 * 3600 * 1000));
     a.sync(0).unwrap();
     assert_eq!(a.saved().state.siblings.len(), 2);
     a.send_yo(&to).unwrap();
@@ -216,7 +221,7 @@ fn transcripts_reach_every_own_device() {
 
     // (c) B and D both joined after A: transcripts go between them both ways.
     for x in [&mut b, &mut d] {
-        x.set_clock(Arc::new(|| yo_hub::now_ms() + 25 * 3600 * 1000));
+        x.set_clock(Arc::new(|| oy_hub::now_ms() + 25 * 3600 * 1000));
         x.sync(0).unwrap();
         assert_eq!(x.saved().state.siblings.len(), 2);
     }

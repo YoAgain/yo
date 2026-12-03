@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use std::time::Duration;
+use yo_core::SendYo;
 use yo_core::{Client, Content, Push};
 
 #[test]

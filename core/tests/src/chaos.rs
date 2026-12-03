@@ -15,14 +15,14 @@
 //! lose (a recipient replaced or deleted, a block, a send that crashed) is marked as such when it happens; the rest
 //! must arrive. Failures are printed as `VIOLATION` and make the exit status 1.
 
+use oy_hub::config::{Config, Limits};
+use oyip::net::api;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use yo_core::{media, Backup, Client, Content, Error, Event, Push, Response, Store, Transport};
-use yo_hub::config::{Config, Limits};
 use yo_tests::{Rng, TestHub};
-use oyip::net::api;
 
 // ---- arguments ----
 
@@ -254,7 +254,7 @@ impl Transport for Proc {
     }
 }
 
-impl Store for Proc {
+impl Store<yo_core::Content> for Proc {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
         let blob = yo_tests::saved_bytes(state, records);
         if !self.crashed.load(Relaxed) {
@@ -330,7 +330,7 @@ impl World {
     fn trace(&self, user: &str, what: String) {
         let mut traces = self.traces.lock().unwrap_or_else(PoisonError::into_inner);
         let trace = traces.entry(user.to_owned()).or_default();
-        trace.push_back(format!("{} {what}", yo_hub::now_ms() % 1_000_000));
+        trace.push_back(format!("{} {what}", oy_hub::now_ms() % 1_000_000));
         if trace.len() > 60 {
             trace.pop_front();
         }
@@ -661,7 +661,7 @@ fn after_send(w: &World, a: &mut Acct, tag: &str, result: Result<Vec<Event>, Err
             let gone_now = to.is_some_and(|to| {
                 idx_of(w, &to).is_none_or(|i| !w.dir.read().unwrap_or_else(PoisonError::into_inner)[i].alive)
             });
-            let expected = matches!(error, Error::NotOnYo) && (!alive || gone_now)
+            let expected = matches!(error, Error::NoSuchAccount) && (!alive || gone_now)
                 || matches!(error, Error::Blocked) && blocked
                 || matches!(error, Error::Network(_))
                 || a.proc_.crashed.load(Relaxed);
@@ -750,7 +750,7 @@ fn whois(w: &World, a: &mut Acct, peer: &Entry) -> bool {
             false
         }
         // The selected entry may have been deleted while the lookup was in flight.
-        Err(Error::NotOnYo)
+        Err(Error::NoSuchAccount)
             if !w.dir.read().unwrap_or_else(PoisonError::into_inner).iter().any(|e| e.user == peer.user && e.alive) =>
         {
             false
@@ -902,7 +902,7 @@ fn op_block(w: &World, a: &mut Acct, rng: &mut Rng) {
     if block {
         match a.client.as_mut().unwrap().send(&who, yo_tests::tagged("never".into())) {
             Err(Error::Blocked) => w.stats.count("send to blocked refused"),
-            Err(Error::NotOnYo) => w.stats.count("send to a blocked contact: gone"),
+            Err(Error::NoSuchAccount) => w.stats.count("send to a blocked contact: gone"),
             other => w.stats.violation(format!("send to a blocked contact: {:?}", other.map(|_| ()))),
         }
     }
@@ -924,7 +924,7 @@ fn op_misc(w: &World, a: &mut Acct, rng: &mut Rng) {
             let install = a.install.clone();
             match a.client.as_mut().unwrap().report(&peer.user, 1 + rng.below(3) as u8, &install) {
                 Ok(()) => w.stats.count("reported"),
-                Err(Error::NotOnYo) if !peer.alive => w.stats.count("report: not on Yo"),
+                Err(Error::NoSuchAccount) if !peer.alive => w.stats.count("report: not on Yo"),
                 Err(error) => note_error(w, a, "report", &error),
             }
         }
@@ -1181,7 +1181,7 @@ fn hub_config(args: &Args, db: &str) -> Config {
     if args.limits {
         config.limits = Limits { expensive_per_ip_hour: u32::MAX, ..Limits::default() };
     }
-    config.reserved = yo_hub::config::parse_reserved(&RESERVED.join("\n"));
+    config.reserved = oy_hub::config::parse_reserved(&RESERVED.join("\n"));
     config
 }
 
@@ -1211,7 +1211,7 @@ fn worker(w: Arc<World>, t: usize, mut accts: Vec<Acct>, deadline: Instant) -> V
     while Instant::now() < deadline && !w.stop.load(Relaxed) {
         let i = rng.below(accts.len() as u64) as usize;
         step(&w, &mut accts[i], &mut rng);
-        w.progress[t].store(yo_hub::now_ms(), Relaxed);
+        w.progress[t].store(oy_hub::now_ms(), Relaxed);
     }
     accts
 }
@@ -1313,7 +1313,7 @@ fn main() {
         config,
         addr,
         stop: AtomicBool::new(false),
-        progress: (0..threads).map(|_| AtomicU64::new(yo_hub::now_ms())).collect(),
+        progress: (0..threads).map(|_| AtomicU64::new(oy_hub::now_ms())).collect(),
         run,
         args,
         traces: Mutex::default(),
@@ -1372,7 +1372,7 @@ fn main() {
         let w = w.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(10));
-            let now = yo_hub::now_ms();
+            let now = oy_hub::now_ms();
             for (t, p) in w.progress.iter().enumerate() {
                 let idle = now.saturating_sub(p.load(Relaxed));
                 if idle > 300_000 && !w.stop.load(Relaxed) {
@@ -1523,7 +1523,7 @@ fn check_names_retained(w: &World, all: &[Vec<Acct>]) {
     let hub = w.hub.lock().unwrap();
     let Some(hub) = hub.as_ref() else { return };
     let year = 366 * 24 * 3600 * 1000;
-    hub.hub.prune(yo_hub::now_ms() + year).unwrap();
+    hub.hub.prune(oy_hub::now_ms() + year).unwrap();
     let probe = Proc::new(&w.net, 0, &w.stats, 0, w.args.seed ^ 0x365);
     let mut kept = 0;
     for a in all.iter().flatten().filter(|a| a.client.is_some()) {
@@ -1539,7 +1539,7 @@ fn audit(w: &World) {
     let hub = w.hub.lock().unwrap();
     let Some(hub) = hub.as_ref() else { return };
     // Strays from deleted accounts go with the sweep; then nothing may be left over.
-    hub.hub.prune(yo_hub::now_ms()).unwrap();
+    hub.hub.prune(oy_hub::now_ms()).unwrap();
     match hub.hub.audit() {
         Ok(failed) if failed.is_empty() => println!("audit: the hub's database is consistent"),
         Ok(failed) => {

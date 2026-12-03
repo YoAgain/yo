@@ -359,10 +359,10 @@ fn lost_duplicated_and_reordered_envelopes() {
     assert_eq!(yos(&b.drain(), &a.user()), 1);
 }
 
-fn hub_on_file() -> (yo_hub::config::Config, std::path::PathBuf) {
+fn hub_on_file() -> (oy_hub::config::Config, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("yo-flows-{}", random_u64()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     config.db_path = dir.join("hub.sqlite").to_string_lossy().into_owned();
     (config, dir)
 }
@@ -757,7 +757,7 @@ fn sealed_bytes_reveal_nothing() {
 
 /// The client's clock moved on by `ms` (the hub's and libsignal's stay).
 fn later(phone: &Phone, ms: u64) {
-    let at = yo_hub::now_ms() + ms;
+    let at = oy_hub::now_ms() + ms;
     phone.core_for_tests(|c| c.set_clock(Arc::new(move || at)));
 }
 
@@ -766,7 +766,7 @@ const DAY: u64 = 24 * HOUR;
 
 /// B's device as an app from before sessions has it at the hub: without prekeys. The closure brings them back, as
 /// the update uploads them.
-fn old_app(config: &yo_hub::config::Config, b: &Phone) -> impl FnOnce() {
+fn old_app(config: &oy_hub::config::Config, b: &Phone) -> impl FnOnce() {
     let db = rusqlite::Connection::open(&config.db_path).unwrap();
     db.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
     let device: Vec<u8> = db
@@ -840,7 +840,7 @@ fn thirty_days_offline_then_everything_arrives() {
     assert_eq!(yos(&events, &a.user()), 1, "the first one, while B was still about");
     a.send_yo(b.user()).unwrap();
     a.send_yo(b.user()).unwrap();
-    hub.hub.prune(yo_hub::now_ms() + 29 * DAY).unwrap();
+    hub.hub.prune(oy_hub::now_ms() + 29 * DAY).unwrap();
     later(&b, 4 * 7 * DAY + HOUR + 30 * DAY);
     let events = b.drain();
     assert_eq!(yos(&events, &a.user()), 2, "{}", describe(&events));

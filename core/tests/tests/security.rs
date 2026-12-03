@@ -1,12 +1,12 @@
 //! What a stranger tries at the hub: spending someone else's requests, filling the disk without an identity
 //! (SECURITY.md, Hub).
 
-use yo_hub::config::Config;
-use yo_tests::{devices_hash, random_u64, register, user_id, username, Http, TestHub};
+use oy_hub::config::Config;
 use oyip::net::api;
+use yo_tests::{devices_hash, random_u64, register, user_id, username, Http, TestHub};
 
 fn now_ms() -> u64 {
-    yo_hub::now_ms()
+    oy_hub::now_ms()
 }
 
 /// Posts an envelope to a user as a stranger, with the device check and any extra headers; the status.

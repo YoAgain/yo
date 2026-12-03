@@ -96,9 +96,9 @@ fn a_friend_who_deleted_the_account_is_gone_and_the_name_free() {
     b.sync(0).unwrap();
     let old = b.user_id().to_owned();
     b.delete_account().unwrap();
-    assert_eq!(a.send(&old, yo_tests::tagged("are you there".into())), Err(Error::NotOnYo));
+    assert_eq!(a.send(&old, yo_tests::tagged("are you there".into())), Err(Error::NoSuchAccount));
     assert!(a.contacts().iter().any(|c| c.user == old && c.gone && c.handles.is_empty()));
-    assert_eq!(a.send(&old, Content::Yo), Err(Error::NotOnYo), "known gone: no try");
+    assert_eq!(a.send(&old, Content::Yo), Err(Error::NoSuchAccount), "known gone: no try");
     assert!(a.sessions_with(&old).is_empty(), "its sessions went with it");
     // A stranger takes the name: by the name, it is the stranger now, in a chat of its own.
     let mut c = by_name(Http::new(hub.url()), &name, None).unwrap();
@@ -180,7 +180,7 @@ fn a_clock_set_right_again_reaches_the_hub_at_once() {
             Event::Message { sent_at_ms, .. } => Some(sent_at_ms),
             _ => None,
         });
-        let now = yo_hub::now_ms();
+        let now = oy_hub::now_ms();
         assert!(sent_at.is_some_and(|at| at.abs_diff(now) < 10_000), "{skew}: dated by the hub's time: {sent_at:?}");
         b.acknowledge_events();
     }
@@ -214,7 +214,7 @@ fn a_clock_set_right_again_reaches_the_hub_at_once() {
 #[derive(Default)]
 struct Disk(std::sync::atomic::AtomicBool);
 
-impl yo_core::Store for Disk {
+impl yo_core::Store<yo_core::Content> for Disk {
     fn save_state(&self, _: &yo_core::state::State, _: yo_core::signal::Entries) -> Result<(), String> {
         if self.0.load(std::sync::atomic::Ordering::Relaxed) {
             Err("no space left on device".into())

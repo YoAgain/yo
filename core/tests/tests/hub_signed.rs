@@ -2,6 +2,7 @@
 //! ships; a client that pins it takes no keys the hub did not sign for its very question.
 
 use std::sync::{Arc, Mutex};
+use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Push, Response, Transport};
 use yo_tests::{hub_key, random_u64, Http, TestHub};
 
@@ -74,7 +75,7 @@ fn a_pinned_client_takes_keys_the_hub_signed() {
 #[test]
 fn keys_signed_by_another_key_or_not_at_all_are_not_taken() {
     let hub = TestHub::start();
-    let stranger = yo_hub::config::hub_public_key(&[9; 32]);
+    let stranger = oy_hub::config::hub_public_key(&[9; 32]);
     let b = client(&hub, "SigB", Tamper::None, None);
     for (tamper, key) in [(Tamper::None, stranger), (Tamper::Unsigned, hub_key())] {
         let mut a = client(&hub, "SigA", tamper, Some(key));

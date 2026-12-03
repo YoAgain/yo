@@ -42,6 +42,7 @@ name = "speed"
 path = "tests/speed.rs"
 
 [dependencies]
+toml = { workspace = true }
 oyip = { workspace = true }
 yo-core = { path = "..", features = ["test-support"] }
 yo-ui = { path = "../ui" }

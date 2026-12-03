@@ -91,11 +91,7 @@ fn a_strangers_forged_sender_claim_holds_back_nothing() {
         device_key: [8; 32],
         device_id: a_state.device_number,
         sent_at: now_ms(),
-        copies: vec![oyip::seal::envelope::ForDevice {
-            device_key: b_state.device_key,
-            kind,
-            message: message.into(),
-        }],
+        copies: vec![oyip::seal::envelope::ForDevice { device_key: b_state.device_key, kind, message: message.into() }],
     };
     // Garbage, and a well-formed session message between A's and B's identities that no device of A's made (it does
     // not decrypt): twenty of each, a minute apart. The well-formed ones may spend B's lookups on a decryption error's

@@ -11,13 +11,13 @@
 //! by locator, a replaced locator finding nothing; malformed bodies refused with 400. Every check that fails is
 //! printed and makes the exit status 1.
 
+use oy_hub::config::{Config, Limits};
+use oyip::net::api::{self, status};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Instant;
 use yo_core::{Backup, Client, Error, Push};
-use yo_hub::config::{Config, Limits};
 use yo_tests::{random_u64, user_id, Http, TestHub};
-use oyip::net::api::{self, status};
 
 struct Args {
     accounts: usize,

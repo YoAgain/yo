@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
 use yo_tests::{new_phone, random_u64, register, user_of, username, Http, Rng, TestHub};
 
@@ -21,7 +22,7 @@ fn device(hub: &TestHub, name: &str, old: Option<&Client>) -> Device {
         Some(old) => new_phone(Http::new(hub.url()), name, old),
         None => register(Http::new(hub.url()), name, Some("SIM")),
     };
-    let clock = Arc::new(AtomicU64::new(yo_hub::now_ms()));
+    let clock = Arc::new(AtomicU64::new(oy_hub::now_ms()));
     let read = clock.clone();
     client.set_clock(Arc::new(move || read.load(Ordering::Relaxed)));
     // Kept by user id: what events name, and the same after a new phone.

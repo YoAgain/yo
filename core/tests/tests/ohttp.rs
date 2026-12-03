@@ -2,12 +2,13 @@
 //! own connection; what the proxy sees is a bucket. The key-handing answers are taken unsigned (the wrapping is the
 //! hub's word), and a delivery of one Yo fills the smallest bucket with small envelopes.
 
+use oyip::net::{api, limits};
 use std::sync::{Arc, Mutex};
 use yo_core::media;
 use yo_core::ohttp::Ohttp;
+use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Push, Response, Transport};
 use yo_tests::{ohttp_config, random_u64, username, Http, TestHub};
-use oyip::net::{api, limits};
 
 /// A line that notes what goes out on it: path and size.
 struct Seen(Arc<Http>, Mutex<Vec<(String, String, usize, usize)>>);

@@ -1,17 +1,18 @@
-//! Writes the fuzzers' seeds: a device's state before anyone wrote to it, and the payloads of what arrives (a
-//! session's first message, a profile, Yos), framed as the core_receive target reads them. Run when the
-//! formats change:
-//!   dev/cargo test -p yo-tests --test fuzz_corpus -- --ignored
+//! Writes the seeds of Yo's fuzzers (core_receive, wire_content): a device's state before anyone wrote to it, and
+//! the payloads of what arrives (a session's first message, a profile, Yos), framed as the core_receive target reads
+//! them. Run when the formats change:
+//!   dev/cargo test -p yo-tests --test e2e fuzz_corpus -- --ignored
 
+use oyip::net::api;
 use std::sync::{Arc, Mutex};
+use yo_core::SendYo;
 use yo_core::Store;
 use yo_tests::{random_u64, register, username, Http, TestHub};
-use oyip::net::api;
 
 #[derive(Default)]
 struct Saved(Mutex<Vec<u8>>);
 
-impl Store for Saved {
+impl Store<yo_core::Content> for Saved {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
         let blob = yo_tests::saved_bytes(state, records);
         *self.0.lock().unwrap() = blob;
@@ -97,61 +98,9 @@ fn write_fuzz_corpus() {
         framed.extend_from_slice(&payload);
     }
     write("corpus/core_receive", "chat", &framed);
-    for (i, envelope) in envelopes.iter().enumerate() {
-        write("corpus/wire_envelope", &format!("envelope-{i}"), envelope);
-    }
-    // The other targets: requests as sent, certificates, contents.
-    for (i, (_, path, body)) in ha.sent.lock().unwrap().iter().enumerate().filter(|(_, (_, _, b))| !b.is_empty()) {
-        if path == api::REGISTER {
-            let device = oyip::decode::<api::Register>(body).unwrap().device;
-            let mut cert_input = device.device_key.to_vec();
-            cert_input.extend_from_slice(device.certificate.as_slice());
-            write("corpus/wire_cert", "certificate", &cert_input);
-        }
-        write("corpus/wire_api", &format!("request-{i}"), body);
-        write("corpus/hub_routes", &format!("request-{i}"), &route_input(path, body));
-    }
+    // wire_content: Yo contents as they go into the seal.
     for content in [yo_core::Content::Yo, yo_tests::tagged("hi".into())] {
         let bytes = yo_core::content::Message { sent_at_ms: 1, group: None, content }.encode().unwrap();
         write("corpus/wire_content", &format!("content-{}", bytes.len()), &bytes);
     }
-}
-
-/// hub_routes input: route index (1 byte, the route's place in its `ROUTES`), then the body. Only requests with a
-/// body come here; the first pattern the path contains names the route.
-fn route_input(path: &str, body: &[u8]) -> Vec<u8> {
-    let index = [
-        (api::INBOX_ACK, 5),
-        ("/v1/inbox/", 6),
-        (api::PREKEYS, 9),
-        (api::LOOKUP, 1),
-        (api::PUSH, 2),
-        (api::USERNAME, 3),
-        (api::REGISTER, 10),
-        (api::BACKUP, 13),
-        ("/v1/blobs/", 17),
-        (api::HELP_REPORT, 19),
-        (api::HELP_MESSAGES, 20),
-        (api::STORAGE, 26),
-    ]
-    .iter()
-    .find(|(p, _)| path.contains(p))
-    .map_or(0, |(_, i)| *i);
-    let mut out = vec![index];
-    out.extend_from_slice(body);
-    out
-}
-
-/// A backup record, for wire_api, and as the body of `PUT /v1/backup` and the signed `GET`, for
-/// hub_routes. Run when the formats change, as the one above.
-#[test]
-#[ignore]
-fn write_backup_seeds() {
-    use yo_core::backup::{self, PasskeyDoor};
-    let code = yo_tests::backup::recovery_key([1; 16]);
-    let record = backup::make(&[2; 32], b"{}", &yo_tests::backup::pool(&code), PasskeyDoor::New(&[3; 32])).unwrap();
-    write("corpus/wire_api", "backup-2", &oyip::encode(&record));
-    // Route 13 is `PUT /v1/backup`, 27 the signed `GET /v1/backup/{id}` (fuzz_targets/hub_routes.rs).
-    write("corpus/hub_routes", "backup-put", &[&[13u8][..], &oyip::encode(&record)].concat());
-    write("corpus/hub_routes", "backup-get", &[27]);
 }

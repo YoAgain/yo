@@ -1,13 +1,14 @@
 //! Every route of the hub as spec 4.1 lists it: what it answers to a good request, to a missing or bad signature, to
 //! a malformed or oversized body, to a repeat, past its limit; and the prekeys (3.1, 4.2) as the hub hands them out.
 
-use std::sync::Arc;
-use yo_core::{help, Client, Error, Event};
-use yo_hub::config::Config;
-use yo_tests::{junk, new_phone, random_u64, register, user_id, username, Http, TestHub};
+use oy_hub::config::Config;
 use oyip::net::api::{self, status};
 use oyip::net::handle::Handle;
 use oyip::{decode, encode};
+use std::sync::Arc;
+use yo_core::SendYo;
+use yo_core::{help, Client, Error, Event};
+use yo_tests::{junk, new_phone, random_u64, register, user_id, username, Http, TestHub};
 
 /// A request as anyone can send it: method, path, headers, body; the status and the body of the answer.
 fn raw(hub: &TestHub, method: &str, path: &str, headers: &[(&str, String)], body: Vec<u8>) -> (u16, Vec<u8>) {
@@ -37,7 +38,7 @@ fn install(n: u8) -> [(&'static str, String); 1] {
     [(api::HEADER_INSTALL, format!("{n:02x}").repeat(16))]
 }
 
-fn hub_with(limits: impl FnOnce(&mut yo_hub::config::Limits)) -> TestHub {
+fn hub_with(limits: impl FnOnce(&mut oy_hub::config::Limits)) -> TestHub {
     let mut config = Config::for_tests();
     limits(&mut config.limits);
     TestHub::start_with(config, "127.0.0.1:0")
@@ -109,7 +110,7 @@ fn every_signed_route_wants_its_devices_signature() {
     let borrowed: Vec<(&str, String)> = borrowed.iter().map(|(n, v)| (n.as_str(), v.clone())).collect();
     let stranger = [
         ("yo-device", oyip::b64(&[7; 16])),
-        ("yo-time", yo_hub::now_ms().to_string()),
+        ("yo-time", oy_hub::now_ms().to_string()),
         ("yo-signature", oyip::b64(&[1; 64])),
     ];
     for (method, path, body) in signed_routes(&me) {
@@ -157,13 +158,13 @@ fn a_time_outside_the_window_is_told_the_hubs_time() {
         headers.iter().map(|(n, v)| (n.as_str(), if n == "yo-time" { time.to_string() } else { v.clone() })).collect()
     };
     for off in [-3_600_000i64, 6 * 60 * 1000, 3_600_000] {
-        let (code, body) = raw(&hub, "GET", &path, &with_time(yo_hub::now_ms().saturating_add_signed(off)), Vec::new());
+        let (code, body) = raw(&hub, "GET", &path, &with_time(oy_hub::now_ms().saturating_add_signed(off)), Vec::new());
         assert_eq!(code, status::UNAUTHORIZED);
         let told = oyip::net::request::clock_of(&body).expect("the hub's time");
-        assert!(told.abs_diff(yo_hub::now_ms()) < 10_000, "{off}: {told}");
+        assert!(told.abs_diff(oy_hub::now_ms()) < 10_000, "{off}: {told}");
     }
     // Within the window but signed for another time (a bad signature), or a replay: no time.
-    let (code, body) = raw(&hub, "GET", &path, &with_time(yo_hub::now_ms()), Vec::new());
+    let (code, body) = raw(&hub, "GET", &path, &with_time(oy_hub::now_ms()), Vec::new());
     assert_eq!((code, body.len()), (status::UNAUTHORIZED, 0));
 }
 
@@ -393,14 +394,14 @@ fn the_least_name_length_is_the_hubs_switch() {
     for (least, expected) in [(None, (bad, bad, free)), (Some(1), (free, free, free))] {
         let mut config = Config::for_tests();
         if let Some(least) = least {
-            config.name_min = least;
+            config.yo_mut().name_min = least;
         }
         let hub = TestHub::start_with(config, "127.0.0.1:0");
         let check = |name: &str| raw(&hub, "GET", &api::username_path(name), &[], Vec::new()).0;
         assert_eq!((check("O"), check("Or"), check("🦄Mi")), expected, "least {least:?}");
     }
     let mut config = Config::for_tests();
-    config.name_min = 3;
+    config.yo_mut().name_min = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let new = Client::register_username(Http::new(hub.url()), "Xy", None, None, yo_core::Push::none());
     assert_eq!(new.err(), Some(Error::Refused(status::BAD_REQUEST)), "a new two-letter name");
@@ -426,8 +427,10 @@ fn short_names_need_attestation_when_switched_on() {
     assert_eq!(min_of(&off, &[]), (status::NO_CONTENT, "3".into()));
 
     let mut config = Config::for_tests();
-    config.name_attest = true;
-    config.attest = true;
+    config.yo_mut().name_attest = true;
+    config.yo_mut().attest = true;
+    // Yo's minimum without attestation (Oy's default is 8).
+    config.yo_mut().name_min_unattested = 12;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     assert_eq!(min_of(&hub, &[]), (status::BAD_REQUEST, "12".into()));
     let (code, body) = raw(&hub, "GET", api::ATTEST_CHALLENGE, &[], Vec::new());
@@ -448,12 +451,12 @@ fn a_short_name_from_before_stays() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut config = Config::for_tests();
     config.db_path = dir.join("hub.sqlite").to_string_lossy().into_owned();
-    config.name_min = 2;
+    config.yo_mut().name_min = 2;
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let ya = register(Http::new(hub.url()), "Ya", None);
     hub.stop();
 
-    config.name_min = 3;
+    config.yo_mut().name_min = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let check = |name: &str| raw(&hub, "GET", &api::username_path(name), &[], Vec::new()).0;
     assert_eq!(check("YA"), status::CONFLICT, "taken, not too short");
@@ -473,7 +476,7 @@ fn a_short_name_from_before_stays() {
 #[test]
 fn whether_a_username_is_free() {
     let mut config = Config::for_tests();
-    config.reserved = yo_hub::config::parse_reserved("Admin\n");
+    config.reserved = oy_hub::config::parse_reserved("Admin\n");
     config.limits.anonymous_per_ip_minute = 8;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let (_, _, name) = account(&hub);
@@ -523,7 +526,7 @@ fn signed_self_delivery_rejects_sealed_envelopes() {
         ],
     };
     for (i, body) in [junk(1), encode(&copies)].into_iter().enumerate() {
-        let time = yo_hub::now_ms().max(state.signed_until + 1) + i as u64;
+        let time = oy_hub::now_ms().max(state.signed_until + 1) + i as u64;
         let signature = yo_core::identity::sign_with(&state.auth_secret, &to_be_signed("POST", &path, time, &body));
         let mut headers = vec![
             (HEADER_DEVICE, oyip::b64(&state.device_id)),
@@ -790,7 +793,8 @@ fn the_inbox_answers_and_takes_acks() {
 }
 
 /// Spec 4.1, 4.3: the storage is `404` until written; a `PUT` names the version it replaces, else `409` with the
-/// current one; the same write twice is the second's `409`; both directions count as signed requests.
+/// current one; the same write twice is done twice (Oy: its answer may have been lost; Yo's hub said `409`); both
+/// directions count as signed requests.
 #[test]
 fn storage_is_versioned_and_limited() {
     // The registration's sender certificate takes one of the 7.
@@ -799,8 +803,9 @@ fn storage_is_versioned_and_limited() {
     assert_eq!(signed(&mut a, "GET", api::STORAGE, &[]).0, status::NOT_FOUND);
     let put = |version: u64, fill: u8| encode(&api::Storage { version, data: vec![fill; 1024].into() });
     assert_eq!(signed(&mut a, "PUT", api::STORAGE, &put(0, 1)).0, status::NO_CONTENT);
-    let (code, body) = signed(&mut a, "PUT", api::STORAGE, &put(0, 1));
-    assert_eq!(code, status::CONFLICT, "a repeat of a write that was taken");
+    assert_eq!(signed(&mut a, "PUT", api::STORAGE, &put(0, 1)).0, status::NO_CONTENT, "a repeat of a write taken");
+    let (code, body) = signed(&mut a, "PUT", api::STORAGE, &put(0, 3));
+    assert_eq!(code, status::CONFLICT, "another write over the version replaced");
     let current: api::Storage = decode(&body).unwrap();
     assert_eq!(current.data.as_slice(), vec![1; 1024]);
     assert_eq!(signed(&mut a, "PUT", api::STORAGE, &put(current.version, 2)).0, status::NO_CONTENT);
@@ -809,7 +814,7 @@ fn storage_is_versioned_and_limited() {
     let stored: api::Storage = decode(&body).unwrap();
     assert!(stored.version > current.version);
     assert_eq!(stored.data.as_slice(), vec![2; 1024]);
-    assert_eq!(signed(&mut a, "GET", api::STORAGE, &[]).0, status::OK);
+    // (The second GET of Yo's version is the PUT that conflicts above, after the repeat Oy takes.)
     assert_eq!(signed(&mut a, "GET", api::STORAGE, &[]).0, status::RATE_LIMITED, "the eighth signed this minute");
     assert_eq!(signed(&mut a, "PUT", api::STORAGE, &put(stored.version, 3)).0, status::RATE_LIMITED);
 }
@@ -840,7 +845,7 @@ fn backups_are_stored_once_per_locator() {
     // A fetch unsigned, signed by the wrong key, or of nothing: 404 alike.
     assert_eq!(raw(&hub, "GET", &api::backup_path(&[4; 16]), &[], Vec::new()).0, status::NOT_FOUND);
     assert_eq!(raw(&hub, "GET", "/v1/backup/!!", &[], Vec::new()).0, status::NOT_FOUND);
-    let time = yo_hub::now_ms();
+    let time = oy_hub::now_ms();
     let path = api::backup_path(&[4; 16]);
     let sign = |seed: [u8; 32], time: u64| {
         let key = libsignal_protocol::PrivateKey::deserialize(&seed).unwrap();
@@ -886,7 +891,7 @@ fn signed_requests_are_limited_per_device() {
     for _ in 0..10 {
         let headers = [
             ("yo-device", device.clone()),
-            ("yo-time", yo_hub::now_ms().to_string()),
+            ("yo-time", oy_hub::now_ms().to_string()),
             ("yo-signature", oyip::b64(&[1; 64])),
         ];
         assert_eq!(raw(&hub, "GET", &api::inbox_path(0), &headers, Vec::new()).0, status::UNAUTHORIZED);
@@ -933,7 +938,7 @@ fn a_yo_to_an_account_without_prekeys_is_outdated_and_waits() {
     assert_eq!(a.waiting(), 2, "the Yo, and now the profile key behind it");
     // The app updated: the account registers again with its key, a new device with prekeys.
     let mut phone = new_phone(Http::new(hub.url()), &b_name, &b);
-    let later = yo_hub::now_ms() + 3600 * 1000 + 1;
+    let later = oy_hub::now_ms() + 3600 * 1000 + 1;
     a.set_clock(Arc::new(move || later));
     a.maintenance().unwrap();
     assert_eq!(a.waiting(), 0);
@@ -975,7 +980,7 @@ fn a_replaced_device_is_gone_for_good() {
     let (mut old, _, name) = account(&hub);
     let mut phone = new_phone(Http::new(hub.url()), &name, &old);
     phone.put_backup(&backup_record(Vec::new())).unwrap();
-    let now = yo_hub::now_ms();
+    let now = oy_hub::now_ms();
     // A year, and years later: still `410` (its id kept, so an old registration played back stays refused, R1).
     for days in [364, 366, 5 * 365] {
         hub.hub.prune(now + days * DAY).unwrap();
@@ -1005,15 +1010,13 @@ fn a_body_too_large_is_refused_before_it_is_read() {
 
 #[test]
 fn delivery_urgency_selects_alert_or_background_and_defaults_to_alert() {
-    let config = Config {
-        apns: Some(yo_hub::config::ApnsConfig {
-            key_pem: include_str!("../fixtures/test-apns.p8").into(),
-            key_id: "KEYID12345".into(),
-            team_id: "TEAMID1234".into(),
-            topic: "co.justyo.app".into(),
-        }),
-        ..Config::for_tests()
-    };
+    let mut config = Config::for_tests();
+    config.yo_mut().apns = Some(oy_hub::config::ApnsConfig {
+        key_pem: include_str!("../fixtures/test-apns.p8").into(),
+        key_id: "KEYID12345".into(),
+        team_id: "TEAMID1234".into(),
+        topic: "co.justyo.app".into(),
+    });
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let name = username(random_u64() % 1_000_000_000);
     let client = Client::register_username(
@@ -1240,7 +1243,14 @@ fn a_stopping_hub_ends_its_long_polls() {
 #[test]
 fn features_say_whether_devices_link() {
     for on in [false, true] {
-        let hub = TestHub::start_with(Config { add_devices: on, ..Config::for_tests() }, "127.0.0.1:0");
+        let hub = TestHub::start_with(
+            {
+                let mut c = Config { ..Config::for_tests() };
+                c.yo_mut().add_devices = on;
+                c
+            },
+            "127.0.0.1:0",
+        );
         let (code, body) = raw(&hub, "GET", api::FEATURES_PATH, &[], Vec::new());
         assert_eq!(code, 200);
         let features: serde_json::Value = serde_json::from_slice(&body).unwrap();

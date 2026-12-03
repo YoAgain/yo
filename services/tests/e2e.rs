@@ -7,6 +7,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+use yo_core::SendYo;
 use yo_core::{media, Client, Content, Event};
 use yo_tests::{random_u64, register, username, Http, TestHub};
 
@@ -291,8 +292,7 @@ fn a_connection_both_ways() {
                 print(json.dumps(a))\n";
     let mut bot = Bot::new(&hub, code, false);
     let toml = std::fs::read_to_string(bot.file("toml")).unwrap();
-    let connect =
-        "[bridge]\nclient_id = \"other-client\"\nreturn_url = \"https://other.invalid/back\"\ncall_urls = [\"https://localhost.invalid/\"]\n\
+    let connect = "[bridge]\nclient_id = \"other-client\"\nreturn_url = \"https://other.invalid/back\"\ncall_urls = [\"https://localhost.invalid/\"]\n\
                    key_header = \"X-Partner-Key\"\nhelp_url = \"https://other.invalid/help\"\n";
     std::fs::write(bot.file("toml"), toml + connect).unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();

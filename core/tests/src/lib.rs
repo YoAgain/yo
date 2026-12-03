@@ -2,10 +2,10 @@
 
 pub mod backup;
 
+use oy_hub::config::Config;
+use oy_hub::{push, Hub};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use yo_core::{Client, Push, Response, Transport};
-use yo_hub::config::Config;
-use yo_hub::{push, Hub};
 
 /// Pins the calling thread to these CPUs (Linux; elsewhere it stays as it is).
 #[cfg(not(target_os = "linux"))]
@@ -74,7 +74,12 @@ impl TestHub {
 
     /// `YO_HUB_CPU=n` (a measurement): every thread of the hub (its runtime and its database writer) runs on CPU n
     /// alone, and the calling thread (the load) on all the others, so the hub's throughput on one core shows.
-    pub fn start_with(config: Config, addr: &str) -> Self {
+    pub fn start_with(mut config: Config, addr: &str) -> Self {
+        // Oy's server keeps the limits per app: the tests set the server's, and the one app yo serves with them (as
+        // Oy's configuration from before apps does).
+        for app in &mut config.apps {
+            app.limits = config.limits.clone();
+        }
         let pinned = std::env::var("YO_HUB_CPU").ok().and_then(|cpu| cpu.parse::<usize>().ok());
         let others = pinned.map(|cpu| {
             let all = affinity();
@@ -92,7 +97,22 @@ impl TestHub {
             .build()
             .unwrap();
         let push = Arc::new(push::Recorder::default());
-        let hub = Hub::new(config, push.clone()).unwrap();
+        // `OY_TEST_MURMUR=PATH` (PATH: Oy's server/murmur.toml): every test hub on a one-node Murmur mesh of its
+        // own, as the live servers run, instead of a standalone SQLite file.
+        if let (Some(template), None) = (std::env::var_os("OY_TEST_MURMUR"), &config.murmur) {
+            let dir = std::env::temp_dir().join(format!("oy-test-mesh-{}-{}", std::process::id(), random_u64()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut cfg: toml::Table = toml::from_str(&std::fs::read_to_string(template).unwrap()).unwrap();
+            let node = cfg["node"].as_table_mut().unwrap();
+            node.insert("id".into(), "hub-0".into());
+            node.insert("listen".into(), "127.0.0.1:0".into());
+            node.insert("data_dir".into(), dir.join("data").to_str().unwrap().into());
+            let path = dir.join("murmur.toml");
+            std::fs::write(&path, toml::to_string(&cfg).unwrap()).unwrap();
+            config.murmur = Some(oy_hub::config::MurmurConfig { config: path, join: None, new_mesh: true });
+        }
+        // Inside the runtime: a hub on Murmur starts its node there.
+        let hub = runtime.block_on(async { tokio::task::block_in_place(|| Hub::new(config, push.clone())) }).unwrap();
         let listener = runtime.block_on(tokio::net::TcpListener::bind(addr)).unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -262,29 +282,29 @@ pub fn account_key(secret: &[u8; 32]) -> [u8; 32] {
 
 /// The public key of the test hubs' signing key (`Config::for_tests`), as an app ships its hub's (spec 4.1).
 pub fn hub_key() -> [u8; 32] {
-    yo_hub::config::hub_public_key(&yo_hub::config::TEST_HUB_KEY)
+    oy_hub::config::hub_public_key(&oy_hub::config::TEST_HUB_KEY)
 }
 
 /// The public key of the test hubs' trust root (`oyip::seal::envelope::TEST_TRUST_ROOT`), as an app pins its hub's.
 pub fn trust_root() -> [u8; 32] {
-    yo_hub::certificate::Signer::from_bytes(&TEST_SIGNER).unwrap().root()
+    oy_hub::certificate::Signer::from_bytes(&TEST_SIGNER).unwrap().root()
 }
 
 /// The test hubs' zkgroup public params (spec 3.4), as an app pins them.
 /// The test hubs' OHTTP key config (`Config::for_tests`), as apps pin it.
 pub fn ohttp_config() -> Vec<u8> {
-    yo_hub::ohttp::key_config(yo_hub::config::TEST_OHTTP_KEY_ID, &yo_hub::config::TEST_OHTTP_KEY).unwrap()
+    oy_hub::ohttp::key_config(oy_hub::config::TEST_OHTTP_KEY_ID, &oy_hub::config::TEST_OHTTP_KEY).unwrap()
 }
 
 pub fn zk_params() -> Vec<u8> {
-    yo_hub::groups::Zk::from_bytes(&yo_hub::groups::test_params()).expect("params").public().to_vec()
+    oy_hub::groups::Zk::from_bytes(&oy_hub::groups::test_params()).expect("params").public().to_vec()
 }
 
-static TEST_SIGNER: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(yo_hub::certificate::test_file);
+static TEST_SIGNER: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(oy_hub::certificate::test_file);
 
 /// A sender certificate as a test hub issues it, for a device of a user, good for a day from `now_ms`.
 pub fn sender_certificate(user: &[u8; 16], device: u8, account_key: &[u8; 32], now_ms: u64) -> Vec<u8> {
-    let signer = yo_hub::certificate::Signer::from_bytes(&TEST_SIGNER).unwrap();
+    let signer = oy_hub::certificate::Signer::from_bytes(&TEST_SIGNER).unwrap();
     signer.issue(user, device, account_key, now_ms).unwrap()
 }
 

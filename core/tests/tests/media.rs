@@ -1,9 +1,10 @@
 //! Photos and videos end to end (spec 3.2, 4.3): a Yo that carries one, its blob uploaded first, fetched and opened by
 //! the receiver once, then gone at the hub; a hub that says "not now" holds the upload until there is room.
 
+use oy_hub::config::Config;
 use yo_core::media::{self, Media};
+use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event};
-use yo_hub::config::Config;
 use yo_tests::{random_u64, register, username, Http, TestHub};
 
 fn pair(hub: &TestHub) -> (Client, Client, String, String) {

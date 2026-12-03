@@ -2,10 +2,11 @@
 //! then): an iCloud Keychain item of then (the seed) signs in again, and the storage (spec 4.3), sealed under the
 //! Ed25519 seed's key, is taken in and written again under the new one.
 
-use yo_core::{identity, storage, Client, Push, Store};
-use yo_hub::config::Config;
-use yo_tests::{random_u64, Http, TestHub};
+use oy_hub::config::Config;
 use oyip::net::api::{self, status};
+use yo_core::SendYo;
+use yo_core::{identity, storage, Client, Push, Store};
+use yo_tests::{random_u64, Http, TestHub};
 
 const STATE: &[u8] = include_bytes!("../fixtures/state-1/jo.state");
 const SEED: &[u8] = include_bytes!("../fixtures/state-1/jo.seed");
@@ -16,7 +17,7 @@ const KEY: [u8; 32] = [7; 32];
 /// A phone's disk.
 struct Nowhere;
 
-impl Store for Nowhere {
+impl Store<yo_core::Content> for Nowhere {
     fn save_state(&self, _: &yo_core::state::State, _: yo_core::signal::Entries) -> Result<(), String> {
         Ok(())
     }
@@ -243,7 +244,7 @@ fn a_bot_state_file_goes_on_as_the_same_device() {
     let blob = yo_core::state::seal_legacy(&serde_json::to_vec(&json).unwrap(), &saved.records, &KEY);
     drop(bot);
 
-    let (state, records) = yo_core::migrations::keychain_v1::read_state(&blob, &KEY).unwrap();
+    let (state, records) = yo_core::migrations::keychain_v1::read_state::<yo_core::Content>(&blob, &KEY).unwrap();
     let path = std::env::temp_dir().join(format!("yo-bot-{}.sqlite", random_u64()));
     let db = Arc::new(StateDb::open_fresh(&path, KEY, Arc::new(|_| {})).unwrap());
     DbStore::new(db.clone(), None, None).save_state(&state, records).unwrap();

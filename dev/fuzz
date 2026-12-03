@@ -1,7 +1,8 @@
 #!/bin/sh
 # Fuzzing in the pinned nightly image: dev/fuzz <target> [seconds]   or   dev/fuzz all [seconds per target]
-# Seeds in core/tests/fuzz/seeds/<target> (written by core/tests/tests/fuzz_corpus.rs), the growing corpus in core/tests/fuzz/corpus/<target>,
-# crashes in core/tests/fuzz/artifacts/<target>.
+# Yo's targets (wire_content, core_receive); the protocol's and the server's are Oy's.
+# Seeds in core/tests/fuzz/seeds/<target> (written by core/tests/tests/fuzz_corpus.rs), the growing corpus in
+# core/tests/fuzz/corpus/<target>, crashes in core/tests/fuzz/artifacts/<target>.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 image=yo-fuzz:2026-10-20

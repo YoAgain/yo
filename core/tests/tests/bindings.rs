@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, YoClient, YoEvent};
+use yo_core::SendYo;
 use yo_tests::{random_u64, register_on, reopen, username, AppClient, Disk, Http, Process, TestHub};
 
 struct App(Arc<Http>);
@@ -524,7 +525,7 @@ fn the_app_layer_asks_who_a_typed_name_is_before_the_first_yo() {
 fn the_app_layer_sends_a_burst_over_the_hubs_limit_later_in_order() {
     use std::time::{Duration, Instant};
     // Yos until the hub refuses one (at any machine's pace), then a few more: they wait, and go at a Yo a second.
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     config.limits.anonymous_per_ip_minute = 60;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let n = random_u64() % 1_000_000_000;
@@ -1257,11 +1258,11 @@ fn roundtrip_binding_serializes_runs_and_leaves_no_contact_or_app_event() {
 #[test]
 fn the_app_layer_reads_and_marks_support_replies() {
     let config =
-        yo_hub::config::Config { admin_token: Some("test-token".into()), ..yo_hub::config::Config::for_tests() };
+        oy_hub::config::Config { admin_token: Some("test-token".into()), ..oy_hub::config::Config::for_tests() };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     // Help goes by the install id, without an account (spec 4).
     let app = Arc::new(App(Http::new(hub.url())));
-    let install = yo::new_install_id();
+    let install = yo_core::help::new_install_id();
     assert!(yo::help_thread(app.clone(), install.clone()).unwrap().messages.is_empty());
     yo::help_send(app.clone(), install.clone(), "hello 🎨".into(), "1".into()).unwrap();
     let http = reqwest::blocking::Client::new();
@@ -1385,7 +1386,7 @@ fn a_registration_tried_again_after_a_lost_answer_keeps_its_device() {
 /// the notification service took the key in while the app slept.
 #[test]
 fn the_app_layer_holds_yos_past_a_requests_bucket_until_the_yes() {
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     config.limits.requests_per_pair = 10;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let n = random_u64() % 1_000_000_000;
@@ -1466,9 +1467,11 @@ impl HttpTransport for Headed {
 #[test]
 fn the_name_field_takes_the_hubs_minimum_by_attestation() {
     use yo::{YoNameField, YoNamePhase, YoSignUp};
-    let mut config = yo_hub::config::Config::for_tests();
-    config.name_attest = true;
-    config.attest = true;
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().name_attest = true;
+    config.yo_mut().attest = true;
+    // Yo's minimum without attestation (Oy's default is 8).
+    config.yo_mut().name_min_unattested = 12;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let field = YoNameField::new(Arc::new(Headed(hub.url())));
     assert!(field.start_device_check().is_some(), "an unsigned challenge");
@@ -1495,7 +1498,11 @@ fn the_name_field_takes_the_hubs_minimum_by_attestation() {
 #[test]
 fn the_app_layer_registers_past_the_device_limit_in_place_of_a_chosen_device() {
     let hub = TestHub::start_with(
-        yo_hub::config::Config { add_devices: true, ..yo_hub::config::Config::for_tests() },
+        {
+            let mut c = oy_hub::config::Config::for_tests();
+            c.yo_mut().add_devices = true;
+            c
+        },
         "127.0.0.1:0",
     );
     let app = || Arc::new(App(Http::new(hub.url())));
@@ -1544,7 +1551,11 @@ fn the_app_layer_links_a_new_device_by_its_text() {
     let refused = yo::link_start(Arc::new(App(Http::new(off.url()))));
     assert!(matches!(refused, Err(yo::YoError::Refused { status: 404 })), "only on a hub that adds devices");
 
-    let config = yo_hub::config::Config { add_devices: true, ..yo_hub::config::Config::for_tests() };
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c
+    };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
     let name = username(random_u64() % 1_000_000_000);

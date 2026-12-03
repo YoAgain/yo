@@ -3,13 +3,13 @@
 //! service), and what the notification service does for one push (requests, time). Prints its numbers; the bounds
 //! are loose (a shared CI machine), the numbers are what the tests/README table shows.
 
+use oy_hub::config::{ApnsConfig, Config};
+use oyip::net::api::PUSH_APNS;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use yo::{HttpResult, HttpTransport, YoClient, YoError};
-use yo_hub::config::{ApnsConfig, Config};
 use yo_tests::{random_u64, username, AppClient, Disk, Http, TestHub};
-use oyip::net::api::PUSH_APNS;
 
 /// The app's HTTP: counts the requests and remembers their routes; with `rtt`, each takes that much longer (half
 /// on the way there, half back), as a phone's.
@@ -78,7 +78,7 @@ impl yo::StateLock for File {
 
 fn hub() -> TestHub {
     let mut config = Config::for_tests();
-    config.apns = Some(ApnsConfig {
+    config.yo_mut().apns = Some(ApnsConfig {
         key_pem: include_str!("../fixtures/test-apns.p8").into(),
         key_id: "KEYID12345".into(),
         team_id: "TEAMID1234".into(),

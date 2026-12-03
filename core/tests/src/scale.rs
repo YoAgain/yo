@@ -34,13 +34,13 @@
 //! arrive did; nothing from someone blocked. At the end: empty outboxes, a message each way between friends (no
 //! session wedged), every saved state opens, the hub's database is consistent, its memory and disk stayed bounded.
 
+use oy_hub::config::{BlobConfig, Config, Limits};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use yo_core::{media, Backup, Client, Content, Error, Event, OutboxReason, Push, Response, Store, Transport};
-use yo_hub::config::{BlobConfig, Config, Limits};
 use yo_tests::{Rng, TestHub};
 
 const MIB: u64 = 1024 * 1024;
@@ -511,7 +511,7 @@ impl Proc {
     }
 }
 
-impl Store for Proc {
+impl Store<yo_core::Content> for Proc {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
         let blob = yo_tests::saved_bytes(state, records);
         if self.crashed.load(Relaxed) {
@@ -857,7 +857,7 @@ fn hub_config(args: &Args) -> Config {
         budget_bytes: args.blob_budget_mb * MIB,
         min_free_bytes: 4096 * MIB,
     };
-    config.reserved = yo_hub::config::parse_reserved("YoGPT\nSupport\n");
+    config.reserved = oy_hub::config::parse_reserved("YoGPT\nSupport\n");
     config
 }
 
@@ -873,7 +873,7 @@ fn serve(args: &Args, addr: &str) -> ! {
         }
     });
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let hub = yo_hub::Hub::new(hub_config(args), Arc::new(yo_hub::push::Recorder::default())).unwrap();
+    let hub = oy_hub::Hub::new(hub_config(args), Arc::new(oy_hub::push::Recorder::default())).unwrap();
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
         println!("ready {addr}");
@@ -1470,7 +1470,7 @@ fn after_send(
             }
             let blocked = a.blocked.contains(to)
                 || a.client.as_ref().is_some_and(|c| c.contacts().iter().any(|k| k.user == to && k.blocked));
-            let expected = matches!(error, Error::NotOnYo) && (!alive || !w.alive(to))
+            let expected = matches!(error, Error::NoSuchAccount) && (!alive || !w.alive(to))
                 || matches!(error, Error::Blocked) && blocked
                 || matches!(error, Error::Network(_))
                 || a.proc_.crashed.load(Relaxed);
@@ -1506,7 +1506,7 @@ fn whois(w: &World, a: &mut Acct, peer: &Entry) -> bool {
             }
             false
         }
-        Err(Error::NotOnYo) if !w.alive(&peer.user) => false,
+        Err(Error::NoSuchAccount) if !w.alive(&peer.user) => false,
         Err(error) => {
             note_error(w, a, "whois", &error);
             false
@@ -1738,7 +1738,7 @@ fn op_block(w: &World, a: &mut Acct, rng: &mut Rng) {
     let Some(client) = a.client.as_mut().filter(|_| block) else { return };
     match client.send(&who, yo_tests::tagged("never".into())) {
         Err(Error::Blocked) => w.stats.count("send to blocked refused"),
-        Err(Error::NotOnYo) => {}
+        Err(Error::NoSuchAccount) => {}
         Err(error) if a.disk_full > 0 || a.wrong_clock > 0 || a.proc_.crashed.load(Relaxed) => {
             note_error(w, a, "send blocked", &error)
         }
@@ -2037,7 +2037,7 @@ fn worker(w: Arc<World>, t: usize, mut accts: Vec<Acct>) -> Vec<Acct> {
             let h = hot.remove(k);
             evict(&w, &mut accts[h]);
         }
-        w.progress[t].store(yo_hub::now_ms(), Relaxed);
+        w.progress[t].store(oy_hub::now_ms(), Relaxed);
     }
     for h in hot {
         evict(&w, &mut accts[h]);
@@ -2317,7 +2317,7 @@ fn audit(w: &World) -> serde_json::Value {
     );
     // A blob uploaded now and never fetched: a month later it is gone.
     let probe = blob_probe(w);
-    hub.hub.prune(yo_hub::now_ms() + 31 * 24 * 3600 * 1000).unwrap();
+    hub.hub.prune(oy_hub::now_ms() + 31 * 24 * 3600 * 1000).unwrap();
     if let Some(id) = probe {
         let status = reqwest::blocking::Client::new()
             .get(format!("http://{addr}{}", media::blob_path(&id)))
@@ -2478,7 +2478,7 @@ fn main() {
         trace_file: args.trace_file.as_ref().map(|path| {
             Arc::new(Mutex::new(std::io::BufWriter::new(std::fs::File::create(path).expect("trace file"))))
         }),
-        progress: (0..threads).map(|_| AtomicU64::new(yo_hub::now_ms())).collect(),
+        progress: (0..threads).map(|_| AtomicU64::new(oy_hub::now_ms())).collect(),
         states,
         hub: Mutex::new(HubProc {
             child: Some(child),
@@ -2566,7 +2566,7 @@ fn main() {
                     println!("LOW MEMORY: {} MB free, the chaos ends at {sent} sent", free_mb());
                 }
                 last = (Instant::now(), sent, received);
-                let now = yo_hub::now_ms();
+                let now = oy_hub::now_ms();
                 for (t, p) in w.progress.iter().enumerate() {
                     let idle = now.saturating_sub(p.load(Relaxed));
                     if idle > 600_000 && !w.done() {

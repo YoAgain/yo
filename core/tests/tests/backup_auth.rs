@@ -3,13 +3,13 @@
 //! anew. What K and the storage key seal lands on the sizes the hub may see.
 
 use libsignal_protocol::PrivateKey;
-use yo_core::backup::{self, AccountEntropyPool, Door, PasskeyDoor};
-use yo_core::{Backup, Client, Push};
-use yo_hub::db::{BackupAuth, Db};
-use yo_tests::{random_u64, Http, TestHub};
+use oy_hub::db::{BackupAuth, Db};
 use oyip::net::api;
 use oyip::net::limits::SEALED_SIZES;
 use oyip::net::request::{to_be_signed, HEADER_SIGNATURE, HEADER_TIME};
+use yo_core::backup::{self, AccountEntropyPool, Door, PasskeyDoor};
+use yo_core::{Backup, Client, Push};
+use yo_tests::{random_u64, Http, TestHub};
 
 fn register(hub: &TestHub) -> Client {
     let name = format!("Safe{}", random_u64() % 1_000_000);
@@ -50,7 +50,7 @@ fn only_a_door_fetches_a_record() {
     let (k, prf, code) = ([1; 32], [2; 32], words(3));
     let record = backup::make(&k, b"{}", &code, PasskeyDoor::New(&prf)).unwrap();
     t.put_backup(&record).unwrap();
-    let now = yo_hub::now_ms();
+    let now = oy_hub::now_ms();
     let (by_code, by_passkey) = (Door::Code(&code).auth_key(), Door::Passkey(&prf).auth_key());
     let not_found = (404, Vec::new());
     let locator = backup::locator(&code);
@@ -97,7 +97,7 @@ fn only_a_door_fetches_a_record() {
 /// without the auth keys.
 fn hub_on_file() -> (TestHub, Db) {
     let path = std::env::temp_dir().join(format!("yo-keyless-{}-{}.sqlite", std::process::id(), random_u64()));
-    let mut config = yo_hub::config::Config::for_tests();
+    let mut config = oy_hub::config::Config::for_tests();
     config.db_path = path.to_str().unwrap().to_owned();
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let db = Db::open(path.to_str().unwrap()).unwrap();
@@ -111,7 +111,10 @@ fn a_record_without_auth_keys_is_never_served_and_the_app_makes_a_new_one() {
     let mut t = register(&hub);
     let (user, secret) = (yo_tests::user_id(t.user_id()), t.account_secret());
     let old = oyip::encode(&backup::make(&old_k, b"{}", &code, PasskeyDoor::New(&prf)).unwrap());
-    db.put_backup(&t.device_id(), Some(&backup::locator(&code)), &old, &BackupAuth::default(), 0).unwrap();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(db.put_backup(&t.device_id(), Some(&backup::locator(&code)), &old, &BackupAuth::default(), 0))
+        .unwrap();
     // To no one: unsigned, or signed by either door.
     let http = Http::new(hub.url());
     assert_eq!(get(&hub, &user, None).0, 404);
@@ -186,7 +189,7 @@ fn a_signature_written_another_way_is_still_a_replay() {
     let code = words(9);
     t.put_backup(&backup::make(&[1; 32], b"{}", &code, PasskeyDoor::None).unwrap()).unwrap();
     let key = Door::Code(&code).auth_key();
-    let now = yo_hub::now_ms();
+    let now = oy_hub::now_ms();
     let (first, other) = (0..64)
         .find_map(|n| {
             let first = sign(&key, &to_be_signed("GET", &api::backup_path(&user), now + n, b""));
@@ -298,7 +301,7 @@ fn the_hub_signs_a_fetch_asked_with_a_nonce() {
         let response = request.send().unwrap();
         (response.status().as_u16(), response.bytes().unwrap().to_vec())
     };
-    let now = yo_hub::now_ms();
+    let now = oy_hub::now_ms();
     assert_eq!(fetch(None, now), (200, record.clone()), "no nonce: as before");
     let (status, signed) = fetch(Some([7; 16]), now + 1);
     assert_eq!(status, 200);

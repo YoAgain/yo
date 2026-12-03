@@ -170,9 +170,9 @@ fn an_expired_certificate_is_refused() {
 fn a_certificate_of_another_trust_root_is_refused() {
     let hub = TestHub::start();
     let (mut a, mut b, _, _) = pair(&hub, "Root");
-    let (other, other_public) = yo_hub::certificate::new_root();
+    let (other, other_public) = oy_hub::certificate::new_root();
     let signer =
-        yo_hub::certificate::Signer::from_bytes(&yo_hub::certificate::server_file(&other, 1).unwrap()).unwrap();
+        oy_hub::certificate::Signer::from_bytes(&oy_hub::certificate::server_file(&other, 1).unwrap()).unwrap();
     let foreign = signer.issue(&yo_tests::user_id(a.user_id()), 1, &account_key(&a), wall()).unwrap();
     refused_with(&mut a, &mut b, foreign);
     // A device pinning another root takes no certificate of this hub's: none in date, its Yos go identified.

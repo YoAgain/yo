@@ -2,11 +2,12 @@
 //! ack and the work after it (receipts, prekeys, the outbox, the storage) come with `after_sync` or the
 //! next `sync`. A crash in between loses nothing and shows nothing twice; a guest only reads and acknowledges.
 
+use oyip::net::api::deliver_path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Store};
 use yo_tests::{random_u64, register, user_id, username, Fault, Http, TestHub};
-use oyip::net::api::deliver_path;
 
 const KEY: [u8; 32] = [3; 32];
 
@@ -17,7 +18,7 @@ struct Disk {
     full: AtomicBool,
 }
 
-impl Store for Disk {
+impl Store<yo_core::Content> for Disk {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
         let blob = Some(yo_core::Saved::of(state, &records));
         if self.full.load(Ordering::Relaxed) {

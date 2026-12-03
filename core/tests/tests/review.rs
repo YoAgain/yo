@@ -35,7 +35,7 @@ struct Disk {
     full: AtomicBool,
 }
 
-impl Store for Disk {
+impl Store<yo_core::Content> for Disk {
     fn save_state(&self, state: &yo_core::state::State, records: yo_core::signal::Entries) -> Result<(), String> {
         let blob = yo_tests::saved_bytes(state, records);
         if self.full.load(Ordering::Relaxed) {

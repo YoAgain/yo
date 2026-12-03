@@ -207,7 +207,7 @@ fn accounts_restored_forty_times_by_every_way_lose_nothing() {
     let stranger = register(&hub, &p.name, None).unwrap();
     assert_ne!(stranger.user_id(), p.user);
     assert_eq!(register(&hub, &p.name, Some(p.secret)).map(|_| ()), Err(Error::Refused(409)));
-    assert_eq!(friend.send(&p.user, Content::Yo).map(|_| ()), Err(Error::NotOnYo));
+    assert_eq!(friend.send(&p.user, Content::Yo).map(|_| ()), Err(Error::NoSuchAccount));
     assert_eq!(hub.hub.audit().unwrap(), []);
     assert!(sent >= 240);
 }

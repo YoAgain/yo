@@ -1,15 +1,16 @@
 //! Push (spec 4.2): the hub wakes a device through APNs or FCM, with nothing in the push but "there is mail".
 
-use std::time::{Duration, Instant};
-use yo_core::{Client, Push};
-use yo_hub::config::{ApnsConfig, Config, FcmConfig};
-use yo_hub::push::Request;
-use yo_tests::{random_u64, register, username, Http, TestHub};
+use oy_hub::config::{ApnsConfig, Config, FcmConfig};
+use oy_hub::push::Request;
 use oyip::net::api::{PUSH_APNS, PUSH_FCM};
+use std::time::{Duration, Instant};
+use yo_core::SendYo;
+use yo_core::{Client, Push};
+use yo_tests::{random_u64, register, username, Http, TestHub};
 
 fn hub() -> TestHub {
     let mut config = Config::for_tests();
-    config.apns = Some(ApnsConfig {
+    config.yo_mut().apns = Some(ApnsConfig {
         key_pem: include_str!("../fixtures/test-apns.p8").into(),
         key_id: "KEYID12345".into(),
         team_id: "TEAMID1234".into(),
@@ -21,7 +22,7 @@ fn hub() -> TestHub {
         "token_uri": "https://oauth2.googleapis.com/token",
         "private_key": include_str!("../fixtures/test-fcm.pem"),
     });
-    config.fcm = Some(FcmConfig { service_account_json: account.to_string() });
+    config.yo_mut().fcm = Some(FcmConfig { service_account_json: account.to_string() });
     TestHub::start_with(config, "127.0.0.1:0")
 }
 

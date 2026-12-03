@@ -2,11 +2,12 @@
 //! a contact shows the account's profile key to the hub instead (sealed sender). The hub takes requests only as the
 //! account allows and only so many per sender, in buckets that refill evenly.
 
-use std::sync::Arc;
-use yo_core::{Client, Content, Event};
-use yo_hub::config::Config;
-use yo_tests::{random_u64, register, user_id, username, Fault, Http, TestHub};
+use oy_hub::config::Config;
 use oyip::net::api;
+use std::sync::Arc;
+use yo_core::SendYo;
+use yo_core::{Client, Content, Event};
+use yo_tests::{random_u64, register, user_id, username, Fault, Http, TestHub};
 
 /// An account: its client, its transport, its username.
 type Account = (Client, Arc<Http>, String);
