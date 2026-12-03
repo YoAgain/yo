@@ -11,7 +11,7 @@ on:
       upload:
         # Off: build and sign only; the AAB is kept as the run's artifact (yo-aab) and nothing reaches Play (its
         # internal track goes to testers), e.g. to try a release candidate the night before.
-        description: Upload to Play internal testing (off: build only, the AAB as artifact)
+        description: "Upload to Play internal testing (off: build only, the AAB as artifact)"
         type: boolean
         default: true
 
