@@ -7,6 +7,13 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      upload:
+        # Off: build and sign only; the AAB is kept as the run's artifact (yo-aab) and nothing reaches Play (its
+        # internal track goes to testers), e.g. to try a release candidate the night before.
+        description: Upload to Play internal testing (off: build only, the AAB as artifact)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -125,7 +132,14 @@ jobs:
           "$JAVA_HOME/bin/jarsigner" -verify "$aab" | grep -q "jar verified" || { echo "::error::$aab is not signed"; exit 1; }
 
       # Closed testing (alpha) gets only released builds, as TestFlight's outside testers; one upload for both tracks.
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload == false
+        with:
+          name: yo-aab
+          path: apps/android/app/build/outputs/bundle/playRelease/app-play-release.aab
+          retention-days: 14
       - name: Upload
+        if: inputs.upload != false
         run: |
           tracks=internal
           [ "${{ github.event_name }}" = release ] && tracks=internal,alpha

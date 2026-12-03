@@ -8,6 +8,13 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      upload:
+        # Off: build, sign and check only; the IPA is kept as the run's artifact (yo-ipa) and nothing reaches App Store
+        # Connect (its internal group gets every upload), e.g. to try a release candidate the night before.
+        description: Upload to TestFlight (off: build and check only, the IPA as artifact)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -485,7 +492,15 @@ jobs:
           PY
           codesign --verify --deep --strict xtool/YoApp.app
 
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload == false
+        with:
+          name: yo-ipa
+          path: apps/ios/YoApp/xtool/YoApp.ipa
+          retention-days: 14
+
       - name: Upload
+        if: inputs.upload != false
         working-directory: apps/ios/YoApp
         timeout-minutes: 20
         env:
