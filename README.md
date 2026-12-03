@@ -114,6 +114,8 @@ Its hub, mesh, admin page and deploy tool live there.
 ![Lines of code: per day, by part and by app](dev/loc-chart.png)
 <!-- /loc -->
 
+The drop on day 23: the server and the protocol left for [Oy](https://github.com/chriopter/Oy); from there the line counts what is still in Yo. Redraw: `python3 -I dev/loc-chart.py`
+
 #### Layout
 
 ```text
