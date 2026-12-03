@@ -79,8 +79,11 @@ yo-node talks to the running hub as user `yo` with `YO_CONFIG` and `MURMUR_CONFI
 
 - `yo-hub invite`: prints a join token (Murmur's admin socket in `data_dir`)
 - `yo-hub leave`: hands over, then the hub stops
+- `yo-hub remove NAME` (on another node): removes the member of that name by its member id and names it; after an
+  unknown outcome repeat with `yo-hub remove --id ID`, never by name (the name may be another node's by then)
 - `yo-hub status --json`: one line, e.g.
-  `{"role":"leader","lag":0,"sync":{"done":120,"total":120},"media":{"starts_in":0,"done":7,"total":9}}`;
+  `{"role":"leader","lag":0,"sync":{"done":120,"total":120},"media":{"starts_in":0,"done":7,"total":9}}`
+  (also `member_id`, `leaving`, and `handover_pending`: rows a leaving or removed node still hands over, null if none);
   a missing field is shown as `?` and a wait without it falls back to `lag` (sync) or is skipped (media)
 - `YO_MURMUR_JOIN=<token>` at start (exists today)
 

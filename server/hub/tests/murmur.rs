@@ -1345,7 +1345,7 @@ async fn operator_remove_keeps_the_majority_and_a_removed_hub_exits_78() {
         tokio::time::sleep(Duration::from_millis(500)).await;
         removed = cluster.try_command(leader, &["remove", &gone_name]);
     }
-    assert_eq!((removed.0, removed.1.trim()), (Some(0), "ok"), "{}", removed.2);
+    assert!(removed.0 == Some(0) && removed.1.starts_with("ok: removed"), "{removed:?}");
     let members = cluster.status(leader)["members"].clone();
     assert!(members.as_array().unwrap().iter().all(|m| m["id"] != gone_name.as_str()), "{members}");
 
@@ -1404,7 +1404,7 @@ async fn a_hub_whose_node_stops_on_its_own_answers_503_and_exits_78() {
     let gone = (leader + 1) % 3;
     let phone = Phone::register_with_prekeys(&cluster.urls[leader], "kira", [83; 16], 1).await;
     let (code, out, err) = cluster.try_command(leader, &["remove", &format!("hub-{gone}")]);
-    assert_eq!((code, out.trim()), (Some(0), "ok"), "{err}");
+    assert!(code == Some(0) && out.starts_with("ok: removed"), "{code:?} {out} {err}");
     let url = cluster.urls[gone].clone();
     let mut last = None;
     let status = tokio::time::timeout(Duration::from_secs(60), async {
@@ -1701,4 +1701,42 @@ async fn rust_log_shows_murmur_and_openraft_lines_and_none_without_it() {
     let traced = |text: &str| text.lines().any(|l| l.contains(" INFO ") && (l.contains("murmur") || l.contains("openraft")));
     assert!(traced(&said[0]), "with RUST_LOG=info: {}", said[0]);
     assert!(!said[1].lines().any(|l| l.contains(" INFO ")), "without it: {}", said[1]);
+}
+
+
+/// `yo-hub remove NAME` resolves the name to the member id, removes by that id and names it. Repeating by id is
+/// safe (the member is gone already, which is no error); the name is no member any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn operator_remove_names_the_member_id_and_a_repeat_by_id_is_safe() {
+    let mut cluster = MurmCluster::start(false).await;
+    cluster.three_voters().await;
+    let leader = cluster.leader().await;
+    let gone = (leader + 1) % 3;
+    let id = cluster.status(gone)["member_id"].as_str().unwrap().to_owned();
+    cluster.kill(gone);
+    let name = format!("hub-{gone}");
+    let mut removed = cluster.try_command(leader, &["remove", &name]);
+    for _ in 0..40 {
+        if removed.0 == Some(0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        removed = cluster.try_command(leader, &["remove", &name]);
+    }
+    assert_eq!(removed.1.trim(), format!("ok: removed {name} (member id {id})"), "{removed:?}");
+    let again = cluster.try_command(leader, &["remove", "--id", &id]);
+    assert!(again.0 == Some(0) && again.1.contains(&format!("member id {id}")), "{again:?}");
+    let by_name = cluster.try_command(leader, &["remove", &name]);
+    assert!(by_name.0 != Some(0) && by_name.2.contains("no member named"), "{by_name:?}");
+}
+
+/// `yo-hub status --json` names this node's member id, whether it is leaving, and the rows it still has to hand
+/// over (null: no handover under way).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn status_names_the_member_id_and_the_handover_left() {
+    let cluster = MurmCluster::start(false).await;
+    let st = cluster.status(0);
+    assert!(st["member_id"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()), "{st}");
+    assert_eq!((st["leaving"].clone(), st["handover_pending"].clone()), (serde_json::json!(false), serde_json::Value::Null));
+    assert!(st["members"].as_array().unwrap().iter().all(|m| m["member_id"].is_string()), "{st}");
 }

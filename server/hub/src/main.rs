@@ -438,11 +438,12 @@ async fn main() {
     if let Some((command, args)) =
         args.split_first().filter(|(cmd, _)| matches!(cmd.as_str(), "invite" | "leave" | "remove" | "status"))
     {
-        const USAGE: &str = "usage: yo-hub {invite|leave|remove NODE|status --json} [--config DIR]";
+        const USAGE: &str = "usage: yo-hub {invite|leave|remove NODE|remove --id ID|status --json} [--config DIR]";
         // The command as the running hub takes it, and what is left for `--config`.
         let (sent, args): (Vec<&str>, Option<&[String]>) = match (command.as_str(), args) {
             ("status", [flag, rest @ ..]) if flag == "--json" => (vec!["status"], Some(rest)),
             ("status", _) => (vec![], None),
+            ("remove", [flag, id, rest @ ..]) if flag == "--id" => (vec!["remove-id", id.as_str()], Some(rest)),
             ("remove", [node, rest @ ..]) if !node.starts_with("--") => (vec!["remove", node.as_str()], Some(rest)),
             ("remove", _) => (vec![], None),
             (command, args) => (vec![command], Some(args)),

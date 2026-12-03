@@ -118,13 +118,19 @@ impl Admin {
                     io::Error::new(
                         e.kind(),
                         format!(
-                            "leave did not finish: {e}. This hub keeps running and is still counted until it leaves                              (it may already be retired and answer 503): run `yo-hub leave` again once the other                              voters and the leader answer, or remove it on another member with `yo-hub remove {}`",
+                            "leave did not finish: {e}. This hub keeps running and is still counted until it leaves \
+                             (it may already be retired and answer 503): run `yo-hub leave` again once the other \
+                             voters and the leader answer, or remove it on another member with `yo-hub remove {}`",
                             store.node_id()
                         ),
                     )
                 }),
-                ["remove", name] => store.handle.remove(name).await.map(|_| "ok".into()),
-                ["status"] => self.status(store).map(|v| v.to_string()),
+                ["remove", name] => remove_named(store, name).await,
+                ["remove-id", id] => match id.parse::<u64>() {
+                    Ok(id) => remove_id(store, id, None).await,
+                    Err(_) => Err(io::Error::new(ErrorKind::InvalidInput, format!("not a member id: {id}"))),
+                },
+                ["status"] => self.status(store).await.map(|v| v.to_string()),
                 _ => Err(io::Error::other("invalid admin command")),
             };
             let quit = cmd == ["leave"] && result.is_ok();
@@ -141,11 +147,16 @@ impl Admin {
         }
     }
 
-    fn status(&self, store: &crate::murmur::Store) -> io::Result<Value> {
+    async fn status(&self, store: &crate::murmur::Store) -> io::Result<Value> {
         let node = &store.handle;
         let members = node.members();
-        let me =
-            members.iter().find(|m| m.id == node.id()).ok_or_else(|| io::Error::other("node missing from roster"))?;
+        // A node removed from the mesh is in no member list of its own any more: its own name, while it hands over.
+        let (my_name, my_zone) = match members.iter().find(|m| m.id == node.id()) {
+            Some(me) => (me.name.clone(), me.zone.clone()),
+            None => (store.node_id().to_owned(), String::new()),
+        };
+        // Rows a removed or leaving node still has to hand over (none: no handover under way).
+        let handover_pending = node.handover_pending().await;
         let dir = self.dir();
         let read_db = |name| {
             let db = Connection::open_with_flags(dir.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -188,13 +199,48 @@ impl Admin {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(io::Error::other)?;
-        let members: Vec<_> =
-            members.iter().map(|m| json!({"id": m.name, "zone": m.zone, "reachable": m.live})).collect();
+        let members: Vec<_> = members
+            .iter()
+            .map(|m| json!({"id": m.name, "member_id": m.id.to_string(), "zone": m.zone, "reachable": m.live}))
+            .collect();
         Ok(json!({
-            "id": me.name, "zone": me.zone, "role": role, "members": members,
+            "id": my_name, "member_id": node.id().to_string(), "zone": my_zone, "role": role, "members": members,
+            "leaving": node.leaving(), "handover_pending": handover_pending,
             "lag": committed.saturating_sub(done), "sync": {"done": done, "total": committed.max(done)},
             "pending_parity_copies": pending,
             "media": {"starts_in": 0, "done": media - distributing, "total": media}
         }))
+    }
+}
+
+/// `yo-hub remove NAME`: the member this node knows by that name, removed by its id (`remove_id`), so that a repeat
+/// after an unknown outcome can never hit another node that took the name meanwhile.
+async fn remove_named(store: &crate::murmur::Store, name: &str) -> io::Result<String> {
+    let Some(member) = store.handle.members().into_iter().find(|m| m.name == name) else {
+        return Err(io::Error::new(
+            ErrorKind::NotFound,
+            format!("no member named {name} (removed already, or never one): `yo-hub status --json` lists them"),
+        ));
+    };
+    remove_id(store, member.id, Some(name)).await
+}
+
+/// `yo-hub remove --id ID`, and `remove_named`'s step: Murmur's `remove_id`, the safe repeat. Its answer names the
+/// member id; an unknown outcome (`TimedOut`: it may have been removed) says to repeat with that id.
+async fn remove_id(store: &crate::murmur::Store, id: u64, name: Option<&str>) -> io::Result<String> {
+    let what = match name {
+        Some(name) => format!("{name} (member id {id})"),
+        None => format!("member id {id}"),
+    };
+    match store.handle.remove_id(id).await {
+        Ok(()) => Ok(format!("ok: removed {what}")),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(format!("ok: {what} is no member any more ({e})")),
+        Err(e) if e.kind() == ErrorKind::TimedOut => Err(io::Error::new(
+            e.kind(),
+            format!(
+                "removing {what}: the outcome is unknown ({e}); repeat with `yo-hub remove --id {id}`, which is safe                  (a name may belong to another node by then)"
+            ),
+        )),
+        Err(e) => Err(io::Error::new(e.kind(), format!("removing {what}: {e}"))),
     }
 }
