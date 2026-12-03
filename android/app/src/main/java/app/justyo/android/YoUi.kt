@@ -389,9 +389,9 @@ private fun SignInOptionIcon(icon: androidx.compose.ui.graphics.vector.ImageVect
 }
 
 private fun parsedRecoveryKey(text: String): String? =
-    uniffi.yo.recoveryKeyParse(text)
+    uniffi.oy.recoveryKeyParse(text)
         ?: text.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.takeIf { it.length >= 64 }
-            ?.let { uniffi.yo.recoveryKeyParse(it.takeLast(64)) }
+            ?.let { uniffi.oy.recoveryKeyParse(it.takeLast(64)) }
 
 private enum class SignInWay { SAVED, PASSKEY, KEY }
 
@@ -406,7 +406,7 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
     val uiResources = androidx.compose.ui.platform.LocalResources.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    var saved by remember { mutableStateOf<uniffi.yo.SyncedItem?>(null) }
+    var saved by remember { mutableStateOf<uniffi.oy.SyncedItem?>(null) }
     var looked by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { saved = repo.savedAccount(); looked = true }
     var opened by rememberSaveable { mutableStateOf<Boolean?>(null) }

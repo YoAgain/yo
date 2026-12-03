@@ -21,11 +21,12 @@ out = [
     "",
     "The name Yo, its logo and its sound are not covered by this licence.",
     "",
-    "libsignal",
-    "=========",
-    "The app links libsignal (https://github.com/signalapp/libsignal), Copyright Signal Messenger, LLC, under the GNU",
-    "Affero General Public License version 3 (below). The app as a whole is distributed under the AGPL-3.0; its",
-    "complete corresponding source is the repository at the commit above.",
+    "libsignal and Oy",
+    "================",
+    "The app links libsignal (https://github.com/signalapp/libsignal), Copyright Signal Messenger, LLC, and Oy's",
+    "client core (https://github.com/chriopter/Oy), both under the GNU Affero General Public License version 3 (below).",
+    "The app as a whole is distributed under the AGPL-3.0; its complete corresponding source is the repository at the",
+    "commit above, with Oy and libsignal at the commits its Cargo.lock names.",
     "",
     "Montserrat",
     "==========",
@@ -51,5 +52,5 @@ for p in crates:
     out.append(f"{p['name']} {p['version']}: {p.get('license') or 'see its texts'} {shown} {p.get('repository') or ''}".rstrip())
 for text, n in texts.items():
     out += ["", f"[{n}]", text]
-out += ["", "GNU Affero General Public License, version 3", "=" * 44, (root / "app/core/LICENSE-AGPL.md").read_text()]
+out += ["", "GNU Affero General Public License, version 3", "=" * 44, (root / "core/LICENSE-AGPL.md").read_text()]
 print("\n".join(out))

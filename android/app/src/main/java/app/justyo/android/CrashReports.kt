@@ -7,7 +7,7 @@ import android.os.Build
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
-import uniffi.yo.HttpTransport
+import uniffi.oy.HttpTransport
 import uniffi.yo.helpDiagnostic
 import java.util.UUID
 

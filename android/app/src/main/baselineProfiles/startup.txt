@@ -8,5 +8,7 @@ Lapp/justyo/android/**;
 HSPLapp/justyo/android/**->**(**)**
 Luniffi/yo/**;
 HSPLuniffi/yo/**->**(**)**
+Luniffi/oy/**;
+HSPLuniffi/oy/**->**(**)**
 Lcom/sun/jna/**;
 HSPLcom/sun/jna/**->**(**)**

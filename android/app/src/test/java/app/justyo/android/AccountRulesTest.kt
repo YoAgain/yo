@@ -4,6 +4,11 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.ResultMetadataType
 import org.junit.Assert.*
 import org.junit.Test
+import uniffi.oy.SyncedItem
+import uniffi.oy.syncedItemVersion
+import uniffi.oy.syncedItemDecode
+import uniffi.oy.syncedItemEncode
+import uniffi.oy.syncedItemUpgraded
 import uniffi.yo.*
 
 /** The account's rules on Android: the one-time sign-in, Block Store and the safety code's QR bytes. */

@@ -17,6 +17,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.oy.SyncedItem
+import uniffi.oy.syncedItemVersion
+import uniffi.oy.syncedItemDecode
+import uniffi.oy.syncedItemEncode
+import uniffi.oy.syncedItemUpgraded
+import uniffi.oy.newRecoveryKey
+import uniffi.oy.recoveryKeyParse
 import uniffi.yo.*
 
 /** One client in one application process; share intents use this same repository, never a second writer. */

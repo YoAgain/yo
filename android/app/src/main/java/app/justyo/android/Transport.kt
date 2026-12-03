@@ -6,6 +6,10 @@ import kotlin.concurrent.thread
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import uniffi.oy.HttpTransport
+import uniffi.oy.Header
+import uniffi.oy.HttpResult
+import uniffi.oy.anonymousRequest
 import uniffi.yo.*
 
 class HubTransport(

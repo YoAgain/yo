@@ -76,7 +76,7 @@ class Vault(private val context: Context) {
 object InstallId {
     const val NAME = "install-id"
     @Synchronized fun current(context: Context): String =
-        existing(context) ?: uniffi.yo.newInstallId().also { Vault(context).write(NAME, it.toByteArray()) }
+        existing(context) ?: uniffi.oy.newInstallId().also { Vault(context).write(NAME, it.toByteArray()) }
     /** The id if one was made, without making one (reading a thread that cannot exist yet). */
     @Synchronized fun existing(context: Context): String? = Vault(context).read(NAME)?.toString(Charsets.UTF_8)
     @Synchronized fun forget(context: Context) { Vault(context).delete(NAME) }

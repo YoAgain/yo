@@ -3,6 +3,7 @@ package app.justyo.android
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import uniffi.oy.newRecoveryKey
 import uniffi.yo.*
 import java.io.File
 import java.util.UUID

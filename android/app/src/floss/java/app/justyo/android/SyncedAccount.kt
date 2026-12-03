@@ -1,7 +1,7 @@
 package app.justyo.android
 
 import android.content.Context
-import uniffi.yo.SyncedItem
+import uniffi.oy.SyncedItem
 
 @Suppress("UNUSED_PARAMETER")
 internal class SyncedAccount(context: Context) {

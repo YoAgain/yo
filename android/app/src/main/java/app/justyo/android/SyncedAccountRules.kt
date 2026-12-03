@@ -1,6 +1,6 @@
 package app.justyo.android
 
-import uniffi.yo.SyncedItem
+import uniffi.oy.SyncedItem
 
 /** Why Google's cloud gets no copy of the account item: no screen lock, else Google's device backup is off. */
 enum class CloudMissing { SCREEN_LOCK, DEVICE_BACKUP }

@@ -2,6 +2,10 @@ package app.justyo.android
 
 import org.junit.Assert.*
 import org.junit.Test
+import uniffi.oy.syncedItemVersion
+import uniffi.oy.syncedItemDecode
+import uniffi.oy.syncedItemEncode
+import uniffi.oy.syncedItemUpgraded
 import uniffi.yo.*
 
 /** The Block Store item is the iOS iCloud Keychain item: the same JSON goes both ways through the core. */

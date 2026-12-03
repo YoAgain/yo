@@ -2,6 +2,9 @@ package app.justyo.android
 
 import org.junit.Assert.*
 import org.junit.Test
+import uniffi.oy.HttpTransport
+import uniffi.oy.Header
+import uniffi.oy.HttpResult
 import uniffi.yo.*
 
 /** The app's own rules and the binding itself; the core's rules are tested in Rust. */

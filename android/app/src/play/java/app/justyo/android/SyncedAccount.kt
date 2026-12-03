@@ -11,15 +11,15 @@ import com.google.android.gms.auth.blockstore.StoreBytesData
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import java.util.concurrent.TimeUnit
-import uniffi.yo.SyncedItem
-import uniffi.yo.syncedItemDecode
-import uniffi.yo.syncedItemEncode
-import uniffi.yo.syncedItemUpgraded
+import uniffi.oy.SyncedItem
+import uniffi.oy.syncedItemDecode
+import uniffi.oy.syncedItemEncode
+import uniffi.oy.syncedItemUpgraded
 
 /**
  * The account item in Google Block Store, as iOS keeps it in the iCloud Keychain (format and parsing: the core's
  * `keychain` module): a new phone with the same Google account signs in by itself. Key material goes to Google's cloud
- * only end-to-end encrypted (yoip/SPEC.md, "Key material only in an end-to-end encrypted cloud"): without that
+ * only end-to-end encrypted (Oy's protocol/SPEC.md on the platform keychain): without that
  * assurance the item stays on the phone for a device-to-device transfer only. Callers run on IO.
  *
  * Block Store's cloud copy travels in Google's device backup: `isEndToEndEncryptionAvailable()` is false both without

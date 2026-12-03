@@ -109,7 +109,7 @@ android {
 val buildCore = tasks.register<Exec>("buildCore") {
     workingDir(rootDir)
     commandLine("bash", "dev/core.sh")
-    inputs.files(fileTree(rootProject.file("../core")), fileTree(rootProject.file("../../yoip")), rootProject.file("../../Cargo.lock"), rootProject.file("../../Cargo.toml"), rootProject.file("dev/core.sh"), rootProject.file("dev/uniffi.toml"), rootProject.file("dev/fix-bindings.py"))
+    inputs.files(fileTree(rootProject.file("../core")) { exclude("tests/**") }, rootProject.file("../Cargo.lock"), rootProject.file("../Cargo.toml"), rootProject.file("dev/core.sh"), rootProject.file("dev/uniffi.toml"), rootProject.file("dev/fix-bindings.py"))
     outputs.dirs(file("build/generated/yo"), file("build/rustJniLibs"))
     // CI builds (or restores) the core once in a step before Gradle and passes -PyoCorePrebuilt; plain Gradle, as
     // F-Droid runs it, builds the core here.
@@ -175,7 +175,7 @@ androidComponents {
     }
 }
 tasks.withType<Test>().configureEach {
-    systemProperty("jna.library.path", rootProject.file("../../target/android/debug").absolutePath)
+    systemProperty("jna.library.path", rootProject.file("../target/android/debug").absolutePath)
     val smoke = providers.environmentVariable("YO_DEV_SMOKE").orElse("0")
     inputs.property("devHubSmoke", smoke)
     environment("YO_DEV_SMOKE", smoke.get())
@@ -183,7 +183,7 @@ tasks.withType<Test>().configureEach {
 val licenseAssets = tasks.register<Exec>("licenseAssets") {
     workingDir(rootDir)
     commandLine("bash", "dev/licenses.sh")
-    inputs.files(rootProject.file("../../Cargo.lock"), rootProject.file("dev/licenses.sh"), rootProject.file("dev/rust-licenses.py"))
+    inputs.files(rootProject.file("../Cargo.lock"), rootProject.file("dev/licenses.sh"), rootProject.file("dev/rust-licenses.py"))
     outputs.dir(file("build/license-assets"))
 }
 android.sourceSets["main"].assets.directories.add("build/license-assets")
