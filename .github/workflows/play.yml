@@ -27,6 +27,9 @@ concurrency:
 
 jobs:
   play:
+    # A stable release (v1.0.1, no pre-release) is the App Store's for now (testflight.yml); Play's production stays by
+    # hand (promote the release candidate's build in the Play Console).
+    if: github.event_name != 'release' || github.event.release.prerelease
     runs-on: ubuntu-latest
     environment: play
     timeout-minutes: 90

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""After the upload of a stable build (x.y.z, no -RC): the App Store version x.y.z with that build, "What's New" from
-the repo, released automatically after approval, submitted for App Review.
+"""A stable release (x.y.z, no -RC): the App Store version x.y.z with a TestFlight build of its release candidate,
+"What's New" from the repo, released automatically after approval, submitted for App Review.
 
 usage: appstore.py [--dry-run] OAD_TOOLS_DIR VERSION BUILD NOTES_DIR    (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH)
 
-VERSION: 1.0.1 (CFBundleShortVersionString); BUILD: the build number ship.sh gave the upload (CFBundleVersion).
+VERSION: 1.0.1 (CFBundleShortVersionString); BUILD: the build number ship.sh gave the upload (CFBundleVersion), or
+"latest" for App Store Connect's newest processed, unexpired build of VERSION.
 NOTES_DIR/VERSION.txt is "What's New" for every localization of the version; NOTES_DIR/VERSION.<locale>.txt
 (VERSION.de-DE.txt) replaces it for that one. The version is made when App Store Connect has none of that number
 (its localizations, as App Store Connect copies them, from the version before); one already in review or released is
@@ -61,13 +62,22 @@ app = get(f"/v1/apps?filter[bundleId]={BUNDLE}")["data"][0]["id"]
 # The build, once App Store Connect has processed it.
 deadline = time.time() + WAIT_S
 while True:
-    builds = get(f"/v1/builds?filter[app]={app}&filter[version]={BUILD}"
-                 f"&filter[preReleaseVersion.version]={VERSION}&limit=1")["data"]
+    if BUILD == "latest":
+        builds = [b for b in get(f"/v1/builds?filter[app]={app}&filter[preReleaseVersion.version]={VERSION}"
+                                 f"&filter[processingState]=VALID&filter[expired]=false&sort=-uploadedDate&limit=1")["data"]]
+        if builds:
+            BUILD = builds[0]["attributes"]["version"]
+            print(f"newest build of {VERSION}: {BUILD}")
+    else:
+        builds = get(f"/v1/builds?filter[app]={app}&filter[version]={BUILD}"
+                     f"&filter[preReleaseVersion.version]={VERSION}&limit=1")["data"]
     state = builds[0]["attributes"]["processingState"] if builds else "not uploaded"
     print(f"build {VERSION} ({BUILD}): {state}", flush=True)
     if state == "VALID":
         build = builds[0]["id"]
         break
+    if BUILD == "latest":
+        sys.exit(f"::error::no processed TestFlight build of {VERSION}: release a candidate first")
     if dry:
         build = None
         break

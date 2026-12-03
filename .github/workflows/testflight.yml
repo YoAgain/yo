@@ -4,14 +4,16 @@
 # environment `testflight` (main and tags v*); never run this on pull requests.
 #
 # Two channels, by the release's version:
-# - a release candidate (v1.0.1-RC1, a pre-release): TestFlight, the internal group and the outside testers (Public beta);
-# - a stable release (v1.0.1): the App Store. Uploaded as any build (so the internal group has it too, no outside
-#   testers), then dev/appstore.py puts it on the App Store version 1.0.1 (made when missing), sets "What's New" from
-#   apps/ios/release-notes/1.0.1.txt (required, checked before the build; 1.0.1.de-DE.txt for one language), copies the
-#   App Review information from the version before when missing, submits it for App Review and has it released
-#   automatically after approval.
-# By hand (Actions → TestFlight → Run workflow): a version as the tag without the v; the App Store only with "submit"
-# ticked, and with "upload" off only a dry run (the IPA as artifact, dev/appstore.py --dry-run says what it would do).
+# - a release candidate (v1.0.1-RC1, a pre-release): built, uploaded to TestFlight, the internal group and the outside
+#   testers (Public beta); its release notes get the line "TestFlight build N".
+# - a stable release (v1.0.1): nothing is built. The newest release candidate's TestFlight build (v1.0.1-RC2's
+#   "TestFlight build N", else App Store Connect's newest build of 1.0.1) goes to the App Store: dev/appstore.py puts it
+#   on the App Store version 1.0.1 (made when missing), sets "What's New" from apps/ios/release-notes/1.0.1.txt
+#   (required; 1.0.1.de-DE.txt for one language), copies the App Review information from the version before when
+#   missing, submits it for App Review and has it released automatically after approval.
+# By hand (Actions → TestFlight → Run workflow): a version as the tag without the v builds that version for TestFlight
+# (no outside testers); with "submit" ticked a stable version goes to the App Store as above, and with "upload" off as
+# well only a dry run (dev/appstore.py --dry-run reads App Store Connect and says what it would do).
 name: TestFlight
 
 on:
@@ -40,42 +42,102 @@ permissions:
 concurrency:
   group: testflight
 
+env:
+  OAD_COMMIT: 9af7bca43931552fe94db32f353a5f4e77866cc5
+
 jobs:
-  testflight:
-    runs-on: macos-26
-    environment: testflight
-    timeout-minutes: 95
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      OAD_COMMIT: 9af7bca43931552fe94db32f353a5f4e77866cc5
-      XTOOL_VERSION: 1.24.0
-      APPLE_CODESIGN_VERSION: 0.29.0   # not RCODESIGN_*: rcodesign reads those as its settings
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_INSTALL_CLEANUP: 1
+  # The channel (top of this file): stable (x.y.z) or a release candidate. A stable release, or a manual run with
+  # "submit", goes to the App Store with the TestFlight build of its newest release candidate (the line "TestFlight
+  # build N" its release got from this workflow; else App Store Connect's newest build of that version). Its What's
+  # New must be in the repo and an RC of the version released; nothing is built.
+  channel:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.channel.outputs.version }}
+      stable: ${{ steps.channel.outputs.stable }}
+      appstore: ${{ steps.channel.outputs.appstore }}
+      build: ${{ steps.channel.outputs.build }}
+      rc: ${{ steps.channel.outputs.rc }}
     steps:
       - uses: actions/checkout@v7
-
-      # The channel (top of this file): stable (x.y.z) or a release candidate. A stable release, or a manual run with
-      # "submit", goes to the App Store: its What's New must be in the repo before anything is built.
       - id: channel
         name: Channel
         env:
           TAG: ${{ github.event.release.tag_name || format('v{0}', inputs.version) }}
           RELEASE: ${{ github.event_name == 'release' }}
           SUBMIT: ${{ inputs.submit == true }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           version=${TAG#v}
-          stable=false appstore=false
+          stable=false appstore=false build='' rc=''
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && stable=true
           if [ "$stable" = true ] && { [ "$RELEASE" = true ] || [ "$SUBMIT" = true ]; }; then
             appstore=true
             notes=apps/ios/release-notes/$version.txt
             [ -s "$notes" ] || { echo "::error::a stable release needs What's New in $notes"; exit 1; }
+            # The newest release candidate of this version (v1.0.1-RC2 before v1.0.1-RC1).
+            rc=$(gh release list --repo "$REPO" --limit 200 --json tagName -q '.[].tagName' \
+              | grep -E "^v${version//./\\.}-RC[0-9]+$" | sort -t C -k 2 -n | tail -1 || true)
+            [ -n "$rc" ] || { echo "::error::no release candidate v$version-RCn: release one to TestFlight first"; exit 1; }
+            build=$(gh release view "$rc" --repo "$REPO" --json body -q .body \
+              | grep -oE 'TestFlight build [0-9]+' | tail -1 | grep -oE '[0-9]+$' || true)
+            echo "release candidate $rc, TestFlight build ${build:-unknown: the newest of $version}"
+            build=${build:-latest}
           elif [ "$SUBMIT" = true ]; then
             echo "::error::submit is for a stable version (x.y.z), not '${version:-none}'"; exit 1
           fi
-          echo "version=$version stable=$stable appstore=$appstore"
-          { echo "version=$version"; echo "stable=$stable"; echo "appstore=$appstore"; } >> "$GITHUB_OUTPUT"
+          echo "version=$version stable=$stable appstore=$appstore build=$build"
+          { echo "version=$version"; echo "stable=$stable"; echo "appstore=$appstore"; echo "build=$build"; echo "rc=$rc"; } \
+            >> "$GITHUB_OUTPUT"
+
+  # A stable release: the release candidate's build on the App Store version, What's New, submitted for App Review,
+  # released after approval (dev/appstore.py). By hand with "upload" off: a dry run that only reads App Store Connect.
+  appstore:
+    needs: channel
+    if: needs.channel.outputs.appstore == 'true'
+    runs-on: ubuntu-latest
+    environment: testflight
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: joshuaswarren/omarchy-apple-dev
+          ref: ${{ env.OAD_COMMIT }}
+          path: .oad
+      - name: App Store
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          VERSION: ${{ needs.channel.outputs.version }}
+          BUILD: ${{ needs.channel.outputs.build }}
+          DRY: ${{ inputs.upload == false && '--dry-run' || '' }}
+        run: |
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q cryptography
+          ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8 "$RUNNER_TEMP/venv/bin/python" -I apps/ios/dev/appstore.py ${DRY:+"$DRY"} \
+            "$GITHUB_WORKSPACE/.oad/tools" "$VERSION" "$BUILD" apps/ios/release-notes
+
+  testflight:
+    needs: channel
+    if: needs.channel.outputs.appstore != 'true'
+    runs-on: macos-26
+    environment: testflight
+    timeout-minutes: 95
+    permissions:
+      contents: write  # the release candidate's release names its TestFlight build
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      XTOOL_VERSION: 1.24.0
+      APPLE_CODESIGN_VERSION: 0.29.0   # not RCODESIGN_*: rcodesign reads those as its settings
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v7
 
       - uses: actions/checkout@v7
         with:
@@ -551,20 +613,19 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey.p8 ~/pymobile3-venv/bin/python "$GITHUB_WORKSPACE/.oad/tools/asc.py" upload "$PWD/xtool/YoApp.ipa"
 
-      # A stable release: the App Store version with this build, What's New, submitted for App Review, released after
-      # approval (dev/appstore.py). A dry run (upload off) only reads App Store Connect and says what it would do.
-      - name: App Store
-        if: steps.channel.outputs.appstore == 'true'
-        timeout-minutes: 75
+      # A release's notes name its TestFlight build ("TestFlight build 202612032209"): the stable release of the
+      # version takes the newest release candidate's build from there (job appstore).
+      - name: TestFlight build on the release
+        if: github.event_name == 'release'
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          VERSION: ${{ steps.channel.outputs.version }}
-          DRY: ${{ inputs.upload == false && '--dry-run' || '' }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           build=$(plutil -extract CFBundleVersion raw apps/ios/YoApp/xtool/YoApp.app/Info.plist)
-          ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey.p8 ~/pymobile3-venv/bin/python -I apps/ios/dev/appstore.py ${DRY:+"$DRY"} \
-            "$GITHUB_WORKSPACE/.oad/tools" "$VERSION" "$build" apps/ios/release-notes
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+          printf '%s\n\nTestFlight build %s\n' "$body" "$build" > "$RUNNER_TEMP/notes.md"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "::notice::$TAG: TestFlight build $build"
 
       # Debug symbols of the app and its extensions, kept with the run: crash reports (MetricKit, TestFlight) name
       # "YoApp +0x1ed29c"; with these (and the UUIDs, to match the build) they can be symbolicated later.
@@ -611,7 +672,7 @@ jobs:
       # Outside testers (the public link) get only released builds: into the group "Public", submitted to Beta App
       # Review.
       - name: Public beta
-        if: github.event_name == 'release' && steps.channel.outputs.stable != 'true'
+        if: github.event_name == 'release' && needs.channel.outputs.stable != 'true'
         timeout-minutes: 35
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
