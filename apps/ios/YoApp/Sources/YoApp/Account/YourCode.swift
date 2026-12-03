@@ -343,8 +343,8 @@ struct YourCodePage: View {
   }
 }
 
-/// The own code as its own full-height sheet with a close button, as Settings and Invite open it: the picture and both
-/// buttons above the home indicator on every iPhone.
+/// The own code's one sheet, full height with a close button, wherever it opens (Yodentity's code button, Invite, Add
+/// Friends): the picture edge to edge and both buttons above the home indicator on every iPhone.
 struct YourCodeSheet: View {
   let name: String
   var shareOnAppear = false

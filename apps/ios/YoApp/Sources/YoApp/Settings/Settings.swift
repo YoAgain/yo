@@ -206,20 +206,25 @@ struct SettingsView: View {
       .navigationDestination(for: Page.self) { destination($0) }
     }
     .sheet(item: $sheet) { page in
-      NavigationStack {
-        destination(page)
-          .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-              Button(role: .close) { sheet = nil }
+      if page == .code {
+        // The one own-code sheet, as Invite and Add Friends open it (full height), here without the share sheet on top.
+        if let account = accounts.account { YourCodeSheet(name: account.username).systemAppearance().appObjects() }
+      } else {
+        NavigationStack {
+          destination(page)
+            .toolbar {
+              ToolbarItem(placement: .topBarLeading) {
+                Button(role: .close) { sheet = nil }
+              }
             }
-          }
-          .navigationDestination(for: Page.self) { destination($0) }
+            .navigationDestination(for: Page.self) { destination($0) }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // The scanner is a half-height card; every other full page at full height.
+        .presentationDetents(page == .scan ? [.medium] : [.large])
+        .presentationBackground(Color(.systemGroupedBackground))
+        .systemAppearance().appObjects()
       }
-      .scrollBounceBehavior(.basedOnSize)
-      // The scanner and the own code are half-height cards; every other full page at full height.
-      .presentationDetents(page == .scan || page == .code ? [.medium] : [.large])
-      .presentationBackground(Color(.systemGroupedBackground))
-      .systemAppearance().appObjects()
     }
     .hitchScene("settings root")
     .onChange(of: path) { _, path in
@@ -287,7 +292,7 @@ struct SettingsView: View {
       case .contacts: ContactSecurityPage()
       case .licenses: LicensesPage()
       case .code:
-        if let account = accounts.account { YourCodePage(name: account.username) }
+        EmptyView()  // its own sheet, YourCodeSheet (above)
       }
     }
     .toolbar(.visible, for: .navigationBar)
