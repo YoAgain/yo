@@ -214,8 +214,8 @@ jobs:
       - id: core
         uses: actions/cache/restore@v6
         with:
-          path: app/ios/YoApp/build/core
-          key: core-${{ env.DEVELOPER_DIR }}-${{ hashFiles('app/core/**', 'yoip/**', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'app/ios/dev/core.sh') }}
+          path: ios/YoApp/build/core
+          key: core-${{ env.DEVELOPER_DIR }}-${{ hashFiles('core/**', '!core/tests/**', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'ios/dev/core.sh') }}
       - id: cargo
         if: steps.core.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
@@ -224,18 +224,18 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/ios
-          key: cargo-ios-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ hashFiles('app/core/**', 'yoip/**') }}
+          key: cargo-ios-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ hashFiles('core/**', '!core/tests/**') }}
           restore-keys: cargo-ios-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - name: Rust core
         if: steps.core.outputs.cache-hit != 'true'
         run: |
           brew list protobuf >/dev/null 2>&1 || brew install protobuf  # libsignal builds its protobufs
           rustup target add aarch64-apple-ios
-          app/ios/dev/core.sh
+          ios/dev/core.sh
       - if: steps.core.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: app/ios/YoApp/build/core
+          path: ios/YoApp/build/core
           key: ${{ steps.core.outputs.cache-primary-key }}
       - if: steps.core.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -249,8 +249,8 @@ jobs:
       # SwiftPM's build directory, for an incremental app build.
       - uses: actions/cache@v6
         with:
-          path: app/ios/YoApp/.build
-          key: swiftpm-${{ env.DEVELOPER_DIR }}-${{ hashFiles('app/ios/YoApp/**') }}
+          path: ios/YoApp/.build
+          key: swiftpm-${{ env.DEVELOPER_DIR }}-${{ hashFiles('ios/YoApp/**') }}
           restore-keys: swiftpm-${{ env.DEVELOPER_DIR }}-
 
       - name: Credentials
@@ -278,7 +278,7 @@ jobs:
 
       # Settings › Licenses names the commit the build is made from: made for every build, never from the cache.
       - name: Licenses
-        run: app/ios/dev/licenses.sh
+        run: ios/dev/licenses.sh
 
       # The release tag is the version: v1.0.0-RC makes CFBundleShortVersionString 1.0.0 (App Store versions are
       # numbers only, the suffix stays with the tag; ship.sh copies the app's version into the extensions). Builds of
@@ -290,14 +290,14 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$ ]] \
             || { echo "::error::release tag '$TAG' is not v<x.y.z> or v<x.y.z>-<suffix> (v1.0.0, v1.0.0-RC)"; exit 1; }
-          plutil -replace CFBundleShortVersionString -string "${BASH_REMATCH[1]}" app/ios/YoApp/Info.plist
+          plutil -replace CFBundleShortVersionString -string "${BASH_REMATCH[1]}" ios/YoApp/Info.plist
           echo "version ${BASH_REMATCH[1]} from $TAG"
           # The whole tag's version (1.0.0-RC36) goes into YoVersion, which the app sends after its build in Yo-App
           # (spec 4.1), so the admin names a release's build; builds of main have no key.
-          plutil -replace YoVersion -string "${TAG#v}" app/ios/YoApp/Info.plist
+          plutil -replace YoVersion -string "${TAG#v}" ios/YoApp/Info.plist
           # The suffix (RC19) goes into YoReleaseName, which About shows as "1.0.0 RC19"; builds of main have no key.
           if [ -n "${BASH_REMATCH[2]}" ]; then
-            plutil -replace YoReleaseName -string "${BASH_REMATCH[2]#-}" app/ios/YoApp/Info.plist
+            plutil -replace YoReleaseName -string "${BASH_REMATCH[2]#-}" ios/YoApp/Info.plist
           fi
 
       # Communication Notifications and Siri (SiriKit messaging, CarPlay) on the app id, through the API with the same key:
@@ -347,11 +347,11 @@ jobs:
           if ! xcodebuild -showsdks | grep -E -- '-sdk watchos[0-9]' >/dev/null; then
             xcodebuild -downloadPlatform watchOS
           fi
-          app/ios/dev/watch.sh build
+          ios/dev/watch.sh build
 
       # Built, signed and validated here; uploaded after the checks below (ship.sh step 9, as a step of its own).
       - name: Build and sign
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         timeout-minutes: 30
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -378,7 +378,7 @@ jobs:
       # names nobody and every push says only "Yo". Fatal, before the upload: such a build does not go to testers.
       # The sticker pack (YoStickers, dev/stickers.sh) has no code and reads no state: it needs no group.
       - name: App Group
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         run: |
           ~/pymobile3-venv/bin/python -I - xtool/YoApp.app <<'EOF'
           import pathlib, plistlib, sys
@@ -401,7 +401,7 @@ jobs:
       # applinks:justyo.co, which the profile grants only with Associated Domains on the app id. Fatal, before the
       # upload, as the App Group.
       - name: Associated Domains
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         run: |
           codesign -d --entitlements :- xtool/YoApp.app > "$RUNNER_TEMP/signed.plist"
           ~/pymobile3-venv/bin/python -I - xtool/YoApp.app "$RUNNER_TEMP/signed.plist" Entitlements.plist <<'EOF'
@@ -429,7 +429,7 @@ jobs:
       # dev/watch.sh embed provisions the watch app through the App Store Connect API, signs it inside out,
       # and seals the app again over it.
       - name: Sticker pack and watch app
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -450,7 +450,7 @@ jobs:
       # Yo is no message from its sender, Siri cannot send or read Yos and CarPlay leaves Yo out. Fatal, before the
       # upload, as the App Group.
       - name: Messaging entitlements
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         run: |
           codesign -d --entitlements :- xtool/YoApp.app > "$RUNNER_TEMP/signed.plist"
           ~/pymobile3-venv/bin/python -I - "$RUNNER_TEMP/signed.plist" <<'EOF'
@@ -467,7 +467,7 @@ jobs:
 
       # Check the embedded watch profiles and the app signature before upload.
       - name: Watch app signature
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         run: |
           python3 -I - xtool/YoApp.ipa <<'PY'
           import plistlib, sys, zipfile
@@ -486,7 +486,7 @@ jobs:
           codesign --verify --deep --strict xtool/YoApp.app
 
       - name: Upload
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         timeout-minutes: 20
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -498,7 +498,7 @@ jobs:
       - name: Debug symbols
         if: always()
         continue-on-error: true
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         run: |
           mkdir -p "$RUNNER_TEMP/dsym"
           for bin in xtool/YoApp.app/YoApp xtool/YoApp.app/PlugIns/*.appex/* \
@@ -520,7 +520,7 @@ jobs:
       # The icons to choose from in Appearance: actool's partial Info.plist replaces CFBundleIcons, dev/actool.sh puts
       # Info.plist's alternates (loose PNGs at the root) back into it. Said in the run's summary, not fatal.
       - name: Alternate icons
-        working-directory: app/ios/YoApp
+        working-directory: ios/YoApp
         run: |
           ~/pymobile3-venv/bin/python -I - xtool/YoApp.app <<'EOF'
           import pathlib, plistlib, sys
@@ -544,4 +544,4 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
-          ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey.p8 ~/pymobile3-venv/bin/python -I app/ios/dev/beta.py "$GITHUB_WORKSPACE/.oad/tools"
+          ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey.p8 ~/pymobile3-venv/bin/python -I ios/dev/beta.py "$GITHUB_WORKSPACE/.oad/tools"

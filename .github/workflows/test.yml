@@ -8,11 +8,21 @@ permissions:
   contents: read
 
 jobs:
+  # What may not be committed: a [patch] (dev/oy-local.sh is for local work), an Oy commit no tag names; and Yo's
+  # app section for Oy's server.
+  deps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -I dev/check-deps.py
+      - run: python3 -I dev/check-app-section.py
+
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: protoc (libsignal builds its protobufs)
+      - name: protoc (libsignal and Murmur, in the tests' server, build their protobufs)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
       - name: Toolchain (rust-toolchain.toml) with clippy and rustfmt
         run: rustup show active-toolchain && rustup component add clippy rustfmt
@@ -28,25 +38,3 @@ jobs:
       - run: cargo test --workspace --locked
       - name: More seeds
         run: YO_SEEDS=$(seq -s, 100 130) cargo test --locked -p yo-tests --test e2e simulation::seeded
-
-  load:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: protoc (libsignal builds its protobufs)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-release-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Load test
-        run: YO_DATE=$(date +%F)-ci YO_COMMIT=${GITHUB_SHA::7} cargo run --release --locked -p yo-tests --bin yo-load -- --clients 100 --seconds 10 --threads 4 --connections 32 --out load-results
-      - uses: actions/upload-artifact@v7
-        with:
-          name: load-results
-          path: load-results/

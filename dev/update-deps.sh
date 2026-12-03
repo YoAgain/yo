@@ -7,6 +7,7 @@
 #
 # crates.io dependencies in every Cargo.toml (workspace, members, fuzz) become `=newest`; a git dependency with a
 # tag (libsignal) gets its newest release tag and that commit as `rev`, its [patch] entries too (dev/update-deps.py).
+# Oy (github.com/chriopter/Oy) is left alone: its tag is bumped by hand, with whatever of Yo has to follow.
 # The iOS app has no Swift packages but the core; it is rebuilt with it.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -43,11 +44,11 @@ if [ "$changes" = "nothing to update" ]; then
 fi
 
 run dev/cargo update
-run env YO_CWD=fuzz dev/cargo update
+run env YO_CWD=core/tests/fuzz dev/cargo update
 run dev/cargo clippy --workspace --all-targets -- -D warnings
 run dev/cargo test --workspace
-run app/ios/dev/core.sh
-run sh -c 'cd app/ios/YoApp && xtool dev build --configuration release'
+run ios/dev/core.sh
+run sh -c 'cd ios/YoApp && xtool dev build --configuration release'
 
 names=$(echo "$changes" | sed -E 's/^[^:]*: ([^ ]+) [^ ]+ -> ([^ ]+).*/\1 \2/' | sort -u | paste -sd, - | sed 's/,/, /g')
 git add -u

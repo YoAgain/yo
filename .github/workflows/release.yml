@@ -1,5 +1,5 @@
 # One button for a release (Actions → Release → Run workflow, version 1.0.0-RC37); dev/release.sh does the same from
-# a machine with signed commits. It bumps app/android/version.properties on main (versionCode +1, versionName the
+# a machine with signed commits. It bumps android/version.properties on main (versionCode +1, versionName the
 # version) in one commit made through the GitHub API, which GitHub signs (main requires signed commits), and publishes
 # the release v<version> on that commit (pre-release for -RC). That release event runs testflight.yml, play.yml,
 # android.yml and cli.yml, and F-Droid's checkupdates picks the tag up from version.properties.
@@ -49,7 +49,7 @@ jobs:
           if gh api "repos/$REPO/git/ref/tags/$tag" --silent 2>/dev/null; then
             echo "::error::$tag exists already"; exit 1
           fi
-          file=app/android/version.properties
+          file=android/version.properties
           gh api "repos/$REPO/contents/$file?ref=main" > current.json
           jq -r .content current.json | base64 -d > old.properties
           code=$(sed -n 's/^versionCode=//p' old.properties)
@@ -58,7 +58,7 @@ jobs:
           grep -v '^version\(Code\|Name\)=' old.properties > new.properties || true
           printf 'versionCode=%s\nversionName=%s\n' "$code" "$VERSION" >> new.properties
           # F-Droid's changelog for this versionCode (as dev/release.sh writes it), committed first.
-          changelog=app/android/app/fastlane/metadata/android/en-US/changelogs/$code.txt
+          changelog=android/app/fastlane/metadata/android/en-US/changelogs/$code.txt
           sed -e '/Full Changelog/d' -e 's/\*\*//g' -e 's/`//g' -e 's/\[\([^]]*\)\]([^)]*)/\1/g' -e 's/^- /• /' notes.md \
             | cat -s | head -c 500 > changelog.txt
           jq -n --arg m "Release $VERSION: F-Droid changelog" --arg c "$(base64 -w0 changelog.txt)" \

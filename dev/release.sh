@@ -3,11 +3,11 @@
 #   dev/release.sh 1.0.0-RC37 notes.md
 # notes.md: the release text (a headline line, then a few user-facing bullets, as the earlier RCs); required, so no
 # release goes out with only GitHub's generated changelog.
-# Bumps app/android/version.properties (versionCode +1, versionName the version) in one signed commit on top of
+# Bumps android/version.properties (versionCode +1, versionName the version) in one signed commit on top of
 # origin/main, pushes it to main, publishes the GitHub release v<version> on it (pre-release for -RC), which runs the
 # release workflows, and sends the release card from the sibling yo-hub checkout (release-yo) when it is there.
 # YO_GH_USER picks the gh account that pushes and releases (default: gh's active one); YO_HUB_DIR the yo-hub checkout.
-# The same commit adds the notes as F-Droid's changelog (app/android/app/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt,
+# The same commit adds the notes as F-Droid's changelog (android/app/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt,
 # plain text, at most 500 characters). Only these two files are committed; other changes in the checkout stay as they are.
 set -euo pipefail
 version=${1:?usage: dev/release.sh x.y.z[-RCn] NOTES.md}
@@ -17,7 +17,7 @@ notes=$(cd "$(dirname "$notes")" && pwd)/$(basename "$notes")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-RC[0-9]+)?$ ]] || { echo "version '$version' is not x.y.z or x.y.z-RCn" >&2; exit 1; }
 tag="v$version"
 cd "$(dirname "$0")/.."
-file=app/android/version.properties
+file=android/version.properties
 user=${YO_GH_USER:-$(gh api user -q .login)}
 token=$(gh auth token --user "$user")
 git() { command git -c credential.helper= -c "credential.helper=!f() { echo username=$user; echo password=$token; }; f" "$@"; }
@@ -32,7 +32,7 @@ git fetch -q origin main --tags
 code=$(sed -n 's/^versionCode=//p' "$file")
 code=$((code + 1))
 sed -i -e "s/^versionCode=.*/versionCode=$code/" -e "s/^versionName=.*/versionName=$version/" "$file"
-changelog=app/android/app/fastlane/metadata/android/en-US/changelogs/$code.txt
+changelog=android/app/fastlane/metadata/android/en-US/changelogs/$code.txt
 mkdir -p "$(dirname "$changelog")"
 # Markdown to plain text: no emphasis or links, "- " bullets as "• ", GitHub's changelog line left out; cut at 500.
 sed -e '/Full Changelog/d' -e 's/\*\*//g' -e 's/`//g' -e 's/\[\([^]]*\)\]([^)]*)/\1/g' -e 's/^- /• /' "$notes" \

@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - name: protoc (libsignal builds its protobufs)
+      - name: protoc (libsignal and Murmur build their protobufs)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
       - name: Toolchain (rust-toolchain.toml) with clippy and rustfmt
         run: rustup show active-toolchain && rustup component add clippy rustfmt
@@ -41,7 +41,7 @@ jobs:
           echo "names=$names" >> "$GITHUB_OUTPUT"
       - name: Lock files
         if: steps.deps.outputs.changed == 'true'
-        run: cargo update && (cd fuzz && cargo update)
+        run: cargo update && (cd core/tests/fuzz && cargo update)
       - name: Lint and test
         if: steps.deps.outputs.changed == 'true'
         run: |

@@ -1,10 +1,10 @@
 name: Android
 on:
   pull_request:
-    paths: ['app/android/**', 'app/core/**', 'yoip/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/android.yml']
+    paths: ['android/**', 'core/**', '!core/tests/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/android.yml']
   push:
     branches: ['**']  # not tags: a release runs once, by its release event
-    paths: ['app/android/**', 'app/core/**', 'yoip/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/android.yml']
+    paths: ['android/**', 'core/**', '!core/tests/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/android.yml']
   release:
     types: [published]
 permissions:
@@ -32,7 +32,7 @@ jobs:
         run: |
           unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
           export PATH="$HOME/.cargo/bin:$PATH"
-          nice -n 10 app/android/dev/bootstrap.sh
+          nice -n 10 android/dev/bootstrap.sh
       # The Rust core (libyo.so for arm64-v8a and x86_64, the host libyo.so for the unit tests, the UniFFI Kotlin) is
       # built once per run, before Gradle, and only when it changed: its outputs are kept under a hash of everything
       # they are made from, the cargo registry and target dir in case they have to be rebuilt. Gradle then skips
@@ -41,10 +41,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            app/android/app/build/rustJniLibs
-            app/android/app/build/generated/yo
+            android/app/build/rustJniLibs
+            android/app/build/generated/yo
             target/android/debug/libyo.so
-          key: core-android-${{ hashFiles('app/core/**', 'yoip/**', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'app/android/dev/core.sh', 'app/android/dev/uniffi.toml', 'app/android/dev/fix-bindings.py') }}
+          key: core-android-${{ hashFiles('core/**', '!core/tests/**', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'android/dev/core.sh', 'android/dev/uniffi.toml', 'android/dev/fix-bindings.py') }}
       - id: cargo
         if: steps.core.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
@@ -53,20 +53,20 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/android
-          key: cargo-android-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ hashFiles('app/core/**', 'yoip/**') }}
+          key: cargo-android-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ hashFiles('core/**', '!core/tests/**') }}
           restore-keys: cargo-android-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - name: Rust core
         if: steps.core.outputs.cache-hit != 'true'
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"
-          nice -n 10 app/android/dev/core.sh
+          nice -n 10 android/dev/core.sh
       - if: steps.core.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
-            app/android/app/build/rustJniLibs
-            app/android/app/build/generated/yo
+            android/app/build/rustJniLibs
+            android/app/build/generated/yo
             target/android/debug/libyo.so
           key: ${{ steps.core.outputs.cache-primary-key }}
       - if: steps.core.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
@@ -78,7 +78,7 @@ jobs:
             target/android
           key: ${{ steps.cargo.outputs.cache-primary-key }}
       # Two flavors (README.md, Android): play, the Google Play build, and floss, the F-Droid build (unsigned here:
-      # F-Droid signs its own build; a release signs a copy with Yo's own floss key for direct installs). The release tag is the version: v1.0.0-RC makes versionName 1.0.0-RC; other builds keep app/android/version.properties'.
+      # F-Droid signs its own build; a release signs a copy with Yo's own floss key for direct installs). The release tag is the version: v1.0.0-RC makes versionName 1.0.0-RC; other builds keep android/version.properties'.
       - name: Build, unit tests and lint
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -91,9 +91,9 @@ jobs:
           fi
           export PATH="$HOME/.cargo/bin:$PATH"
           export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"
-          . app/android/dev/env.sh
+          . android/dev/env.sh
           export YO_BUILD=$(date -u +%Y%m%d%H%M)  # the Yo-App build: the UTC minute, as iOS and the CLI
-          cd app/android
+          cd android
           nice -n 10 ./gradlew --max-workers=4 assemblePlayDebug assemblePlayRelease assembleFlossDebug assembleFlossRelease \
             testPlayDebugUnitTest testFlossDebugUnitTest lint -PyoCorePrebuilt "${version[@]}" \
             "-PyoVersionCode=$(( $(date +%s) / 60 ))"  # rising, as play.yml: a directly installed floss APK updates
@@ -101,7 +101,7 @@ jobs:
       - name: floss has no Google dependency
         run: |
           export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"
-          cd app/android
+          cd android
           ./gradlew --max-workers=4 -q :app:dependencies --configuration flossReleaseRuntimeClasspath > "$RUNNER_TEMP/floss-deps.txt"
           if grep -iE 'com\.google\.(firebase|android\.gms|android\.play|android\.libraries)|googleid' "$RUNNER_TEMP/floss-deps.txt"; then
             echo "::error::the floss build pulls in a Google library"; exit 1
@@ -124,7 +124,7 @@ jobs:
           apk="$RUNNER_TEMP/floss/yo-floss-$TAG.apk"
           "$HOME/Android/sdk/build-tools/37.0.0/apksigner" sign --ks "$RUNNER_TEMP/floss-key/floss.p12" \
             --ks-key-alias "$FLOSS_KEY_ALIAS" --ks-pass env:FLOSS_KEYSTORE_PASSWORD --key-pass env:FLOSS_KEYSTORE_PASSWORD \
-            --out "$apk" app/android/app/build/outputs/apk/floss/release/app-floss-release-unsigned.apk
+            --out "$apk" android/app/build/outputs/apk/floss/release/app-floss-release-unsigned.apk
           rm -rf "$RUNNER_TEMP/floss-key" "$apk.idsig"
           "$HOME/Android/sdk/build-tools/37.0.0/apksigner" verify "$apk"
           cd "$RUNNER_TEMP/floss" && sha256sum "yo-floss-$TAG.apk" > "yo-floss-$TAG.apk.sha256"
@@ -138,8 +138,8 @@ jobs:
         with:
           name: android-reports
           path: |
-            app/android/app/build/reports/
-            app/android/app/build/outputs/apk/
+            android/app/build/reports/
+            android/app/build/outputs/apk/
 
   # A published release gets the F-Droid (floss) APK, signed with the floss release key, and its checksum.
   release:

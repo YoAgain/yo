@@ -2,10 +2,10 @@
 """Draw the lines-of-code chart for README.md: python3 -I dev/loc-chart.py (stdlib and Chromium).
 
 Writes the numbers into dev/loc-chart.html and renders it with headless Chromium to dev/loc-chart.png, which the README
-shows: a line of lines per day without tests, and one bar of today's code by part, grouped under brackets (apps with their core, server), each label under its part.
+shows: a line of lines per day without tests, and one bar of today's code by part, grouped under brackets (apps with their core), each label under its part.
 
 Each day counts the tree of main's last commit that day (first parents, UTC, clock regressions clamped): lines of
-source per part (Hub, Admin, Core, Apps), blanks and comments included, binary files skipped. Test code counts apart
+source per part (Core, Apps, Services; the server while it was here), blanks and comments included, binary files skipped. Test code counts apart
 as Tests: files in test directories or named as tests, and in Rust files everything from `#[cfg(test)]` on. Only
 committed main history counts, never the working tree.
 """
@@ -15,10 +15,10 @@ import math
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-# By part of the project: the server (hub, admin page), the shared core, the apps (iOS, Android, YoGPT), tests (tests/,
-# tests/fuzz/ and test files anywhere). Development scripts (dev/ and the like) are not counted.
-KINDS = ("Hub", "Admin", "Core", "Apps", "Tests")
-COLORS = ("#bc7540", "#ad62be", "#468bc2", "#589663")
+# By part of the project: the core, the apps (iOS, Android, CLI), services, tests (core/tests/ and test files
+# anywhere) and, in the history only, the server that is Oy's now. Development scripts (dev/ and the like) are
+# not counted.
+KINDS = ("Server", "Core", "Apps", "Services", "Tests")
 EXTENSIONS = {".rs": "Rust", ".swift": "Swift", ".kt": "Kotlin", ".kts": "Kotlin"}
 OTHER = {".py", ".sh", ".bash", ".c", ".h", ".cpp", ".hpp", ".m", ".mm",
          ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".sql", ".proto"}
@@ -28,10 +28,12 @@ def part(path):
     """Which part of the project a source file belongs to, or None."""
     if is_test(path):
         return "Tests"
-    if path.startswith(("app/core/", "protocol/")):  # the core before and after its move (core/ in the history)
+    if path.startswith("server/services/"):
+        return "Services"
+    if path.startswith(("app/core/", "protocol/", "yoip/")):  # the core and protocol of before
         return "Core"
-    top = "/".join(path.split("/", 2)[:2]) if path.startswith("server/") else path.split("/", 1)[0]
-    return {"hub": "Hub", "admin": "Admin", "server/hub": "Hub", "server/admin": "Admin", "core": "Core", "app": "Apps"}.get(top)
+    return {"core": "Core", "ios": "Apps", "android": "Apps", "cli": "Apps", "app": "Apps", "services": "Services",
+            "server": "Server", "hub": "Server", "admin": "Server"}.get(path.split("/", 1)[0])
 
 
 def is_test(path):
@@ -91,7 +93,7 @@ def history():
 
 
 # Today's client by app, tests not counted.
-APPS = (("Core", "app/core/"), ("Core", "protocol/"), ("iOS", "app/ios/"), ("Android", "app/android/"), ("CLI", "app/cli/"))
+APPS = (("Core", "core/"), ("iOS", "ios/"), ("Android", "android/"), ("CLI", "cli/"))
 
 
 def app_counts():
@@ -124,9 +126,9 @@ def main():
     today = points[-1][1]
     apps = app_counts()
     data = {"days": [code(c) for _, c in points],
-            "groups": [["Apps", [["Core", today["Core"]], ["iOS", apps["iOS"]], ["Android", apps["Android"]],
+            "groups": [["Apps", [["Core", apps["Core"]], ["iOS", apps["iOS"]], ["Android", apps["Android"]],
                                  ["CLI", apps["CLI"]]]],
-                       ["Server", [["Hub", today["Hub"]], ["Admin", today["Admin"]]]],
+                       ["Services", [["Services", today["Services"]]]],
                        ["Tests", [["Tests", today["Tests"]]]]]}
     page = (ROOT / "dev" / "loc-chart.html").read_text().replace("DATA", json.dumps(data))
     browser = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("google-chrome")

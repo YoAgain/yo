@@ -10,9 +10,11 @@ docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$r
 # YO_ENV="A=1 B=2" passes variables into the container.
 env_flags=""
 for pair in $YO_ENV; do env_flags="$env_flags -e $pair"; done
+# The sibling Oy checkout, while dev/oy-local.sh is on.
+. "$root/dev/oy-mount.sh"
 exec docker run --rm -i --network host \
   -e CARGO_HOME=/cargo -e RUSTUP_AUTO_INSTALL=0 -e CARGO_TERM_COLOR=never \
   $env_flags \
   -v "$HOME/.cache/yo-cargo:/cargo" \
-  -v "$root:/yo" -w "/yo${YO_CWD:+/$YO_CWD}" \
+  -v "$root:/yo" $oy_mount -w "/yo${YO_CWD:+/$YO_CWD}" \
   "$image" cargo "$@"

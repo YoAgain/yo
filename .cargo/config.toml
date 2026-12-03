@@ -1,3 +1,6 @@
+# dev/oy-local.sh writes oy-local.toml (ignored): Oy from a sibling checkout instead of its tag.
+include = [{ path = "oy-local.toml", optional = true }]
+
 [env]
 # The OS random source seeds aws-lc instead of its CPU jitter sampler: that costs every process ~16 ms of CPU
 # before its first handshake (a `yo NAME`, an app start). The OS source is what BoringSSL and ring use.

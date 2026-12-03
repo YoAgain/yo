@@ -21,10 +21,10 @@ const last=D.days.length-1;
 D.days.forEach((v,i)=>{s+=`<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="#9b59b6"/><text x="${x(i)}" y="${H-8}" text-anchor="middle">Day ${i+1}</text>`;
  if(i==0||i==last)s+=`<text x="${x(i)}" y="${y(v)-10}" text-anchor="middle" style="fill:#e6edf3;font-weight:600;font-size:14px">${k(v)}</text>`});
 document.getElementById('line').innerHTML=s;
-const C={Core:'#9b59b6',iOS:'#e67e22',Android:'#2ecc71',CLI:'#f1c40f',Hub:'#3498db',Admin:'#7fb3e0',Tests:'#59636e'};
+const C={Core:'#9b59b6',iOS:'#e67e22',Android:'#2ecc71',CLI:'#f1c40f',Services:'#3498db',Tests:'#59636e'};
 D.parts=D.groups.flatMap(([,p])=>p);
 const t=D.parts.reduce((a,[,v])=>a+v,0);
-// A bracket above each group of more than one part (the apps with their core, the server), its total on top.
+// A bracket above each group of more than one part (the apps with their core), its total on top.
 let g0=0;document.getElementById('br').innerHTML=D.groups.map(([n,p])=>{const v=p.reduce((a,[,x])=>a+x,0),l=g0/t*836;g0+=v;
  return p.length>1?`<span style="left:${l+1}px;width:${v/t*836-4}px"><b>${n} · ${k(v)}</b></span>`:''}).join('');
 document.getElementById('h').textContent=`Today · ${k(t)}`;

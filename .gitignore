@@ -1,4 +1,5 @@
 target/
+.cargo/oy-local.toml
 node_modules/
 .DS_Store
 .env

@@ -1,13 +1,13 @@
 name: CLI
 
-# The `yo` CLI (app/cli) for Linux x86_64 (like the server it runs on) and macOS arm64: every push → workflow
+# The `yo` CLI (cli) for Linux x86_64 (like the server) and macOS arm64: every push → workflow
 # artifacts, a published release → `yo-linux-x86_64`, `yo-macos-arm64` and a `.sha256` for each attached to it,
 # signed keyless (Sigstore through GitHub's OIDC token: build provenance, `yo.sigstore.json`), and a CLI section
 # in the release notes saying how to verify them.
 on:
   push:
     branches: ['**']  # not tags: a release runs once, by its release event
-    paths: ['app/cli/**', 'app/core/**', 'yoip/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/cli.yml']
+    paths: ['cli/**', 'core/**', '!core/tests/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/cli.yml']
   release:
     types: [published]
 permissions:
@@ -39,7 +39,7 @@ jobs:
             target
           key: cargo-cli-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       # YO_BUILD: the build's UTC minute, sent as the CLI's Yo-App (README.md, CLI). YO_VERSION: `yo version`, the
-      # release tag; on a push app/cli/build.rs takes the last release from version.properties.
+      # release tag; on a push cli/build.rs takes the last release from version.properties.
       - name: Build
         env:
           YO_VERSION: ${{ github.event.release.tag_name }}
