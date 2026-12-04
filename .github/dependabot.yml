@@ -25,6 +25,15 @@ updates:
     groups:
       cargo-fuzz:
         update-types: [minor, patch]
+    # Its lock has the core's git dependencies too (yo-core by path): as above.
+    ignore:
+      - dependency-name: oyip
+      - dependency-name: oy-client
+      - dependency-name: oy-hub
+      - dependency-name: libsignal-protocol
+      - dependency-name: zkgroup
+      - dependency-name: rand
+        versions: [">=0.10"]
   - package-ecosystem: gradle
     directory: /apps/android
     schedule:
