@@ -41,7 +41,7 @@ oyip = { git = "https://github.com/chriopter/Oy", tag = "v0.2.0" }
 oy-client = { git = "https://github.com/chriopter/Oy", tag = "v0.2.0" }
 oy-hub = { git = "https://github.com/chriopter/Oy", tag = "v0.2.0" }
 # Pinned to 0.9: libsignal (v0.109.0) takes rand 0.9 RNGs; rand 0.10's rng() does not fit its CryptoRng bound.
-rand = "=0.9.5"
+rand = "=0.10.4"
 
 [profile.release]
 lto = "thin"
