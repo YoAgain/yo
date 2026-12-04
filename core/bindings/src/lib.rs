@@ -21,9 +21,11 @@ mod attestation_tests;
 mod keychain;
 mod list;
 mod product;
+mod vault;
 pub use keychain::*;
 pub use list::*;
 pub use product::*;
+pub use vault::*;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum YoError {
