@@ -1,6 +1,6 @@
 Yo 1.0.1, first release candidate.
 
-• Privacy: every request goes through Oblivious HTTP, so Yo's server never sees your IP address
+• More private: requests are sealed end to end, so the network in between can't see what you do
 • Faster Yos: the connection stays warm and friends you know are not looked up again
 • Bots show a "/" before their name, as groups show "#"
 • Invite opens your Yo code with the share sheet on top

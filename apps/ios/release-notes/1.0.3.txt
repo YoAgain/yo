@@ -1,0 +1,4 @@
+Yo 1.0.3
+
+• More private: requests are sealed end to end, so the network in between can't see what you do
+• Fixes and polish throughout

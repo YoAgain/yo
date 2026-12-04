@@ -6,7 +6,7 @@ Design and threat model: [OyIP](https://github.com/chriopter/Oy/blob/main/protoc
 
 - **Encryption:** libsignal (PQXDH, Double Ratchet), sealed sender, zkgroup groups. [§3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#3-session)
 - **Hub sees:** recipient inbox, time, padded size, IP, lookups. [§1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#1-overview)
-- **Cloudflare** (TLS proxy in front of the hub) sees what the hub sees, never content. Planned: Oblivious HTTP, so it sees only IP, time and size ([#8](https://github.com/YoAgain/yo/issues/8)).
+- **Cloudflare** (TLS proxy in front of the hub) sees only IP, time and size: every request is sealed to the hub with Oblivious HTTP. It hides what a request is from the proxy, not your IP from the hub. [§4.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 - **Key change:** sending to a verified contact stops until you confirm the new key. [§2](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#2-identity)
 
 ## App
