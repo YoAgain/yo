@@ -1,0 +1,41 @@
+# Weekly update PRs (AGENTS.md, Dependencies): minor and patch releases in one PR per ecosystem, each major on its
+# own. Oy, libsignal and the toolchains are dev/watch-pins.py's (watch-pins.yml).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: oyip
+      - dependency-name: oy-client
+      - dependency-name: oy-hub
+      - dependency-name: libsignal-protocol
+      - dependency-name: zkgroup
+      # libsignal takes rand 0.9 RNGs (Cargo.toml): rand moves with libsignal.
+      - dependency-name: rand
+        versions: [">=0.10"]
+  - package-ecosystem: cargo
+    directory: /core/tests/fuzz
+    schedule:
+      interval: weekly
+    groups:
+      cargo-fuzz:
+        update-types: [minor, patch]
+  - package-ecosystem: gradle
+    directory: /apps/android
+    schedule:
+      interval: weekly
+    groups:
+      gradle:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]

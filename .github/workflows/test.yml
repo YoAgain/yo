@@ -3,6 +3,7 @@ name: Test
 on:
   push:
   pull_request:
+  workflow_dispatch:  # watch-pins.yml starts it on its pull request's branch
 
 permissions:
   contents: read

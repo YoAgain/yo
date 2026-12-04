@@ -1,0 +1,87 @@
+name: Watch pins
+
+# Weekly (and by hand): the pins Dependabot cannot follow (dev/watch-pins.py; AGENTS.md, Dependencies, lists them).
+# Oy's tag, libsignal as Oy's release builds it, and the Rust toolchain behind: one pull request (branch pins/auto, its
+# commit signed by GitHub), with Test and Android started on it. A pin a person has to bump (Android SDK, NDK,
+# cargo-ndk, JDK, Xcode, the TestFlight tools, the fuzzing nightly): one issue "Pins behind upstream", closed again
+# once none is.
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write  # starts Test and Android on the branch: a push made with GITHUB_TOKEN starts no workflow
+
+concurrency:
+  group: watch-pins
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pins against upstream
+        id: pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          report=$(python3 -I dev/watch-pins.py --apply)
+          echo "$report"
+          {
+            echo "report<<EOF"; echo "$report"; echo "EOF"
+            echo "auto<<EOF"; echo "$report" | grep '^auto ' | sed 's/^auto //' || true; echo "EOF"
+            echo "manual<<EOF"; echo "$report" | grep '^manual ' | sed 's/^manual //' || true; echo "EOF"
+            echo "names=$(echo "$report" | grep '^auto ' | sed -E 's/^auto (.*) [^ ]+ -> ([^ ]+) .*/\1 \2/' | sort -u | paste -sd, - | sed 's/,/, /g')"
+          } >> "$GITHUB_OUTPUT"
+      - name: Cargo.lock
+        if: steps.pins.outputs.auto != ''
+        # The changed git sources only: every other locked version stays (Dependabot's part).
+        run: cargo update --workspace && (cd core/tests/fuzz && cargo update --workspace)
+      - name: Pull request
+        id: pr
+        if: steps.pins.outputs.auto != ''
+        uses: peter-evans/create-pull-request@v8.1.3
+        with:
+          branch: pins/auto
+          delete-branch: true
+          sign-commits: true
+          title: "Pins: ${{ steps.pins.outputs.names }}"
+          commit-message: |
+            Pins: ${{ steps.pins.outputs.names }}
+
+            ${{ steps.pins.outputs.auto }}
+          body: |
+            Upstream moved (dev/watch-pins.py, `.github/workflows/watch-pins.yml`); the Cargo.lock files follow for
+            these sources only. Test and Android run on this branch; merge with **Squash and merge** once both are
+            green. A new Rust also needs F-Droid's recipe (fdroiddata) bumped to it.
+
+            ```
+            ${{ steps.pins.outputs.auto }}
+            ```
+      - name: Test and Android on the pull request
+        if: contains(fromJSON('["created", "updated"]'), steps.pr.outputs.pull-request-operation)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run test.yml --ref pins/auto --repo "$GITHUB_REPOSITORY"
+          gh workflow run android.yml --ref pins/auto --repo "$GITHUB_REPOSITORY"
+      - name: Issue for the pins a person bumps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL: ${{ steps.pins.outputs.manual }}
+          REPORT: ${{ steps.pins.outputs.report }}
+        run: |
+          title="Pins behind upstream"
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number -q '.[0].number')
+          if [ -z "$MANUAL" ]; then
+            [ -n "$issue" ] && gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Every pin is current."
+            exit 0
+          fi
+          printf 'dev/watch-pins.py found pins a person bumps (AGENTS.md, Dependencies, says where each one lives):\n\n```\n%s\n```\n' "$REPORT" > body.md
+          if [ -n "$issue" ]; then gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file body.md
+          else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md; fi

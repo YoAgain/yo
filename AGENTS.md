@@ -9,6 +9,34 @@
   operator as justyo.co's imprint does ("Yo by Or Arbel, operated by Christopher Eller").
 - No AI attribution in commits.
 
+## Dependencies
+
+Every pin has a watcher. [Dependabot](.github/dependabot.yml) opens weekly PRs (one per ecosystem for minor and
+patch releases, one per major). [watch-pins.yml](.github/workflows/watch-pins.yml) runs
+[dev/watch-pins.py](dev/watch-pins.py) every Monday (and by hand): what it can bump goes into one PR `pins/auto`
+(Test and Android started on it), the rest into one issue "Pins behind upstream". Merge PRs with **Squash and
+merge**: main takes signed commits and a linear history only, and GitHub signs the squash. `dev/update-deps.sh` still
+bumps every crate at once by hand.
+
+| Pin | Where | Watched by |
+|---|---|---|
+| crates.io crates (exact `=x.y.z`) | every `Cargo.toml`, `Cargo.lock` | Dependabot `cargo` |
+| fuzz crates | `core/tests/fuzz/Cargo.toml`, its `Cargo.lock` | Dependabot `cargo` |
+| Oy (git tag: `oyip`, `oy-client`, `oy-hub`) | `Cargo.toml` | watch-pins PR: Oy's newest `vX.Y.Z` (CI takes tagged Oy commits only) |
+| libsignal (git tag: `libsignal-protocol`, `zkgroup`) | `Cargo.toml` | watch-pins PR: the tag Oy's newest release builds with |
+| Rust | `rust-toolchain.toml` (CI reads it), `dev/Dockerfile`, `dev/Dockerfile.fuzz`, `dev/cargo` | watch-pins PR; F-Droid's recipe follows by hand |
+| AGP, Kotlin, AndroidX and the other Android libraries, Gradle wrapper | `apps/android/build.gradle.kts`, `app/build.gradle.kts`, `gradle/wrapper/gradle-wrapper.properties` | Dependabot `gradle` |
+| GitHub Actions (major tags) | `.github/workflows/*.yml` | Dependabot `github-actions` |
+| Android NDK, build-tools, platform, command-line tools, JDK (Temurin 25 LTS), cargo-ndk | `apps/android/dev/bootstrap.sh` (build-tools also `android.yml`) | watch-pins issue; NDK and cargo-ndk also in F-Droid's recipe |
+| Rust nightly, cargo-fuzz | `fuzz.yml`, `dev/fuzz`, `dev/Dockerfile.fuzz` | watch-pins issue |
+| Xcode, xtool, apple-codesign, omarchy-apple-dev | `testflight.yml` | watch-pins issue (Xcode: the macos-26 image's default) |
+
+Issue, not PR: a workflow's token may not change workflow files, and these need a checksum, a build only a release
+runs (TestFlight), or F-Droid's recipe moved with them. Held on purpose: `rand` stays 0.9 while libsignal takes rand
+0.9 RNGs (Dependabot skips 0.10 and later); omarchy-apple-dev until testflight.yml's patches of it are moved over.
+No Swift packages (the iOS app links only the core's xcframework, built from this repo) and no npm. Not pinned:
+protoc and the runners' images.
+
 ## iOS (`ios`)
 
 - SwiftUI only, iOS 26, Swift 6. Use the system's own parts wherever iOS has one (NavigationStack, toolbar, its

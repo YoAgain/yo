@@ -41,10 +41,8 @@ jobs:
           submodules: recursive
       - name: Host dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler clang cmake ninja-build
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: '1.100.0'
-          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Toolchain (rust-toolchain.toml) with the Android targets
+        run: rustup show active-toolchain && rustup target add aarch64-linux-android x86_64-linux-android
       - name: Install pinned Android toolchain
         run: |
           unset JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT

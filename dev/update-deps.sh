@@ -5,9 +5,8 @@
 #   dev/update-deps.sh            # update, test, build the iOS app, commit
 #   dev/update-deps.sh --dry-run  # only list what would change, with links to the release notes
 #
-# crates.io dependencies in every Cargo.toml (workspace, members, fuzz) become `=newest`; a git dependency with a
-# tag (libsignal) gets its newest release tag and that commit as `rev`, its [patch] entries too (dev/update-deps.py).
-# Oy (github.com/chriopter/Oy) is left alone: its tag is bumped by hand, with whatever of Yo has to follow.
+# crates.io dependencies in every Cargo.toml (workspace, members, fuzz) become `=newest` (dev/update-deps.py).
+# Dependabot does the same weekly; Oy and libsignal (git) are dev/watch-pins.py's (AGENTS.md, Dependencies).
 # The iOS app has no Swift packages but the core; it is rebuilt with it.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)

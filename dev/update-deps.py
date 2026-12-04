@@ -1,9 +1,8 @@
 """Finds the newest version of every third-party dependency and, unless --dry-run, pins it in place.
 
 Used by dev/update-deps.sh. crates.io dependencies (every Cargo.toml: the workspace, its members, core/tests/fuzz) are pinned
-exactly (`=x.y.z`); git dependencies with a tag (libsignal, if the core takes it again) get the newest release tag and
-its commit as `rev`, and so do their [patch] entries; Oy is skipped. Prints one line per
-change with where its release notes are. Standard library only.
+exactly (`=x.y.z`). Git dependencies (Oy, libsignal as Oy's release builds it) are dev/watch-pins.py's. Prints one
+line per change with where its release notes are. Standard library only.
 """
 
 import json
@@ -18,7 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFESTS = [p for p in ROOT.glob("**/Cargo.toml") if "target" not in p.parts and ".claude" not in p.relative_to(ROOT).parts]
 SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
-OY = "https://github.com/chriopter/Oy"  # bumped by hand
+OY = "https://github.com/chriopter/Oy"  # dev/watch-pins.py
+LIBSIGNAL = "https://github.com/signalapp/libsignal"  # follows Oy: dev/watch-pins.py
 AGENT = "yo-update-deps (manual dependency update script)"
 _crates = {}
 
@@ -75,7 +75,7 @@ def plan():
                     continue
                 name = spec.get("package", dep)
                 if "git" in spec:
-                    if "tag" not in spec or spec["git"] == OY:
+                    if "tag" not in spec or spec["git"] in (OY, LIBSIGNAL):
                         continue
                     tag, rev = newest_tag(spec["git"])
                     if tag != spec["tag"] or rev != spec.get("rev"):
