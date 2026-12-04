@@ -103,6 +103,28 @@ fn yos_lookups_and_media_go_wrapped_and_padded() {
     assert_eq!(a.client.dropped() + b.client.dropped(), 0);
 }
 
+/// The hub's clock (or the phone's) more than the OHTTP window off (Oy#2): a Yo wrapped then was refused for good and
+/// dropped while the app said "sent". Now the hub tells its time, the Yo goes again dated by it: each one arrives,
+/// with the clock ahead, behind and right again, nothing dropped.
+#[test]
+fn a_yo_while_the_clocks_are_minutes_apart_arrives() {
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (na, nb) = (username(n), username(n + 1));
+    let mut a = phone(&hub, &na);
+    let mut b = phone(&hub, &nb);
+    a.client.send_yo(&nb).unwrap();
+    b.client.sync(0).unwrap();
+    let off = limits::OHTTP_SKEW_MS as i64 + 60_000;
+    for shift in [off, -off, 0] {
+        hub.hub.shift_clock(shift);
+        a.client.send_yo(&nb).unwrap();
+        assert_eq!((a.client.dropped(), a.client.waiting()), (0, 0), "{shift}: {:?}", a.client.drop_reasons());
+        let events = b.client.sync(0).unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::Message { content: Content::Yo, .. })), "{shift}: {events:?}");
+    }
+}
+
 #[test]
 fn a_lookup_over_ohttp_needs_no_hub_signature() {
     let hub = TestHub::start();
