@@ -217,9 +217,9 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "byteorder"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "bytes"
@@ -238,9 +238,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.11.3"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02f0e023adb368345ce0ca6cdfc0f24a06554468d0e8503e14a0841de79bfa69"
+checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -456,9 +456,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -672,9 +672,9 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.15"
+version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
+checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "fixedbitset"
@@ -957,6 +957,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "hpke"
+version = "0.15.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34d620bb85b79e01a3447fa82ac496a7b8e1c4e63d961c18593f0a80f2f4741b"
+dependencies = [
+ "aead",
+ "aes-gcm",
+ "curve25519-dalek",
+ "getrandom 0.4.3",
+ "hkdf",
+ "hybrid-array",
+ "ml-kem",
+ "rand_core 0.10.1",
+ "sha2",
+ "sha3",
+ "shake",
+ "subtle",
+ "turboshake",
+ "x-wing",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "hpke-rs"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1218,7 +1242,7 @@ dependencies = [
 [[package]]
 name = "libsignal-account-keys"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "aes",
  "argon2",
@@ -1246,7 +1270,7 @@ dependencies = [
 [[package]]
 name = "libsignal-core"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "curve25519-dalek",
  "derive_more",
@@ -1265,7 +1289,7 @@ dependencies = [
 [[package]]
 name = "libsignal-debug"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "cfg-if",
 ]
@@ -1273,7 +1297,7 @@ dependencies = [
 [[package]]
 name = "libsignal-protocol"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "aes",
  "aes-gcm-siv",
@@ -1349,6 +1373,21 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "ml-dsa"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f6d49c3f3f0e10e18ca975ffda66f8da0ec36521c1d911adcbc521bf0743f5c"
+dependencies = [
+ "crypto-common 0.2.2",
+ "ctutils",
+ "hybrid-array",
+ "module-lattice",
+ "shake",
+ "signature",
+ "zeroize",
+]
 
 [[package]]
 name = "ml-kem"
@@ -1455,7 +1494,7 @@ dependencies = [
  "chacha20poly1305",
  "hex",
  "hkdf",
- "hpke",
+ "hpke 0.14.1",
  "log",
  "rand 0.10.4",
  "serde",
@@ -1473,15 +1512,16 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oy-client"
-version = "0.1.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.1.1#6b1dd4167240bc1ae419ad6bf43ed83a52144697"
+version = "0.2.0"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.0#95cfb80b3217ddfcf7574f8bd629679f12d614b1"
 dependencies = [
  "async-trait",
  "base64",
  "bhttp",
- "hpke",
+ "hpke 0.15.2",
  "httpdate",
  "libsignal-protocol",
+ "ml-dsa",
  "ohttp",
  "oyip",
  "rand 0.9.5",
@@ -1498,16 +1538,21 @@ dependencies = [
 
 [[package]]
 name = "oyip"
-version = "0.1.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.1.1#6b1dd4167240bc1ae419ad6bf43ed83a52144697"
+version = "0.2.0"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.0#95cfb80b3217ddfcf7574f8bd629679f12d614b1"
 dependencies = [
+ "aes-gcm",
  "base64",
  "chacha20poly1305",
  "emojis",
+ "getrandom 0.4.3",
  "hkdf",
+ "hpke 0.15.2",
  "libsignal-account-keys",
  "libsignal-core",
  "libsignal-protocol",
+ "ml-dsa",
+ "ml-kem",
  "serde",
  "serde_json",
  "sha2",
@@ -1622,9 +1667,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -1635,7 +1680,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "poksho"
 version = "0.7.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "curve25519-dalek",
  "hmac",
@@ -2141,9 +2186,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -2187,7 +2232,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "signal-crypto"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "aes",
  "cbc",
@@ -2208,6 +2253,15 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "signature"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
+dependencies = [
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -2804,7 +2858,7 @@ dependencies = [
 [[package]]
 name = "zkcredential"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "cfg-if",
  "curve25519-dalek",
@@ -2822,7 +2876,7 @@ dependencies = [
 [[package]]
 name = "zkgroup"
 version = "0.9.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.108.7#68ba4f58a6c41553ac31c955d34d961b181e062b"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
 dependencies = [
  "aes",
  "aes-gcm-siv",

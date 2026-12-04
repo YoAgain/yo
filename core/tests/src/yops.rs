@@ -92,6 +92,12 @@ impl Device {
             unread: 0,
             bots: Default::default(),
             bot: false,
+            // No vault (Oy spec 2.6): Yo's hub does not turn it on.
+            vault: None,
+            mailbox_seed: None,
+            hub_password: None,
+            roster_serial: 0,
+            vault_join_due: false,
         };
         let records = Records::new(&Default::default(), &state.account_secret, registration_id).unwrap();
         Device { account: *account, user, state, records }

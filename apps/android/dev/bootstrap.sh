@@ -12,8 +12,8 @@ if [ ! -x "$HOME/Android/$jdk/bin/java" ]; then
 fi
 ln -sfn "$HOME/Android/$jdk" "$HOME/Android/jdk"
 if [ ! -x "$HOME/Android/sdk/cmdline-tools/latest/bin/sdkmanager" ]; then
-  curl -fL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip -o tools.zip
-  echo '0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8  tools.zip' | sha256sum -c -
+  curl -fL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip -o tools.zip
+  echo 'c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  tools.zip' | sha256sum -c -
   mkdir -p tools
   unzip -q tools.zip -d tools
   mv tools/cmdline-tools "$HOME/Android/sdk/cmdline-tools/latest"
