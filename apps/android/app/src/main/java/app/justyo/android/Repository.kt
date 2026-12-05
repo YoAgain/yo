@@ -114,7 +114,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** Names this device for the account's devices, kept in the vault (Oy spec 2.6). */
     fun nameThisDevice(name: String) = checkNotNull(client).setDeviceName(name)
     /** The ways back into the account (Oy spec 2.6); none without a vault. The cloud counts once its copy is written. */
-    fun waysBack(): WaysBack? = client?.takeIf { it.hasVault() }?.let { c ->
+    internal fun waysBack(): WaysBack? = client?.takeIf { it.hasVault() }?.let { c ->
         WaysBack(c.vaultDoors(), c.backupStatus(state.value.backedUp))
     }
     fun approveDevice(offer: YoLinkOffer) = checkNotNull(client).linkApprove(offer)
