@@ -680,7 +680,7 @@ struct WaysBack: Sendable, Equatable {
   let keychain: String
   let nudge: Nudge
 
-  init(_ doors: [YoDoor], _ status: YoBackupStatus) {
+  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
     recoveryKey = door(1).map { $0.confirmed ? "Saved" : "Not confirmed" } ?? "Off"
     passkey = door(2) == nil ? "Off" : "On"

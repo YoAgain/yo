@@ -46,8 +46,8 @@ private fun YoDevice.platform() = when (app.substringBefore('/').lowercase()) {
 }
 
 /** The ways back into the account (Oy spec 2.6) as the page shows them: each door's state and the nudge. */
-internal class WaysBack(doors: List<YoDoor>, status: YoBackupStatus) {
-    private fun door(doors: List<YoDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
+internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus) {
+    private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
     val passkey = if (door(doors, 2) != null) R.string.ways_on else R.string.ways_off
     val keychain = door(doors, 3)?.let { if (it.confirmed) R.string.ways_used else R.string.ways_on } ?: R.string.ways_off

@@ -37,7 +37,7 @@ pub enum YoBackupStatus {
 
 /// A door as the vault notes it. Kinds: 1 recovery key, 2 passkey, 3 synced keychain.
 #[derive(Debug, uniffi::Record)]
-pub struct YoDoor {
+pub struct YoVaultDoor {
     pub kind: u8,
     pub created_ms: u64,
     pub confirmed: bool,
@@ -97,9 +97,12 @@ impl YoClient {
     }
 
     /// The doors, for the "Ways back" list.
-    pub fn vault_doors(&self) -> Vec<YoDoor> {
+    pub fn vault_doors(&self) -> Vec<YoVaultDoor> {
         let doors = self.with(|c| c.vault_doors()).unwrap_or_default();
-        doors.into_iter().map(|d| YoDoor { kind: d.kind, created_ms: d.created_ms, confirmed: d.confirmed }).collect()
+        doors
+            .into_iter()
+            .map(|d| YoVaultDoor { kind: d.kind, created_ms: d.created_ms, confirmed: d.confirmed })
+            .collect()
     }
 
     /// The recovery key the vault keeps, to show it again.
