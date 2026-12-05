@@ -1,0 +1,5 @@
+Post-quantum privacy for every Yo
+
+• What you send now travels to Yo’s server wrapped in post-quantum encryption (ML-KEM-1024), so even a future quantum computer can’t tell what you sent.
+• Yo starts and updates more reliably, and recovers by itself if it was briefly told it’s out of date.
+• Fixes and small improvements.
