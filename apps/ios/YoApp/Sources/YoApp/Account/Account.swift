@@ -448,7 +448,7 @@ final class AccountStore {
     guard let account, client != nil else { return }
     // Nothing at all against a hub without vaults (live today): no request the app before this one did not make.
     let held = (try? await hub { $0.hasVault() }) ?? false
-    guard held || (await DeviceLinking.vaultOffered()) else { return }
+    if !held, await !DeviceLinking.vaultOffered() { return }
     let recovery = RecoveryWords.load()
     if let migrated = try? await hub({ try $0.migrateToVault(recoveryKey: recovery) }), case .made(let keychain) = migrated
     {
