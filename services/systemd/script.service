@@ -1,25 +1,29 @@
 [Unit]
 Description=Yo service script (%j)
-CollectMode=inactive-or-failed
+Requires=yo-script-%j.socket
+After=yo-script-%j.socket
 
-# Installed as yo-script-BOT@.service (install.sh), %j the bot.
-# One event in, one answer out: no network, no keys, nobody's files, no other process.
+# Installed as yo-script-BOT.service (install.sh), %j the bot.
+# One process per bot, started once: yo-services' runner.py reads the script and imports its modules once, and
+# answers every connection (one event in, one answer out) in a fork of itself, so each starts clean and dies alone.
+# No network, no keys, nobody's files, no other process.
 [Service]
 Slice=yo-scripts-%j.slice
 DynamicUser=yes
-ExecStart=/usr/bin/python3 -I -B @SCRIPT@
-StandardInput=socket
-StandardOutput=socket
-StandardError=null
-# One is started ahead and used within 30 s, an answer takes 10 s at most.
-RuntimeMaxSec=45s
-LimitCPU=5
-LimitNOFILE=32
+ExecStart=/usr/bin/python3 -I -B /opt/yo-services/runner.py @SCRIPT@
+StandardInput=null
+StandardOutput=null
+StandardError=journal
+Restart=always
+RestartSec=1
+# A fork the kernel ends for its memory ends nothing else; the runner ends one after 45 s or 5 s of the processor.
+OOMPolicy=continue
+LimitNOFILE=64
 LimitCORE=0
 LimitFSIZE=0
-MemoryMax=96M
+MemoryMax=128M
 MemorySwapMax=0
-TasksMax=4
+TasksMax=32
 UMask=0777
 PrivateNetwork=yes
 PrivateIPC=yes
@@ -51,4 +55,6 @@ ExecPaths=/usr/bin/python3 /usr/lib -/usr/lib64 -/lib -/lib64
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources @mount @debug @keyring @network-io
+# The one call of a network it makes: taking a connection on the socket systemd holds (a fork closes it first).
+SystemCallFilter=accept4
 SystemCallErrorNumber=EPERM

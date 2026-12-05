@@ -1,6 +1,7 @@
-//! The script, one process per event: systemd starts a fresh one, locked in, for every connection to its socket
-//! (`systemd/script.socket`). One JSON object in, one JSON list out, the end. One is started ahead, so nobody waits
-//! for Python to start. The script is taken as hostile: what it says is bounded in time and size.
+//! The script, one process per event: for every connection to its socket (`systemd/script.socket`) the bot's one
+//! locked-in process (yo-services' `runner.py`, `systemd/script.service`) answers in a fresh fork of itself. One JSON
+//! object in, one JSON list out, the end. One is started ahead, so nobody waits for it. The script is taken as
+//! hostile: what it says is bounded in time and size.
 
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 const TIME: Duration = Duration::from_secs(10);
 /// The most it may say: a drawn picture in base64, and some.
 const MAX_ANSWER: u64 = 1024 * 1024;
-/// One started ahead is replaced after this long (its unit ends it after 45 s, so none lingers).
+/// One started ahead is replaced after this long (the runner ends it after 45 s, so none lingers).
 const FRESH: Duration = Duration::from_secs(30);
 
 pub struct Script {

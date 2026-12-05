@@ -1,5 +1,5 @@
-//! The executor against a hub in-process, with the real `yo`: people Yo a bot as core clients. The scripts are started
-//! per connection, as systemd does.
+//! The executor against a hub in-process, with the real `yo`: people Yo a bot as core clients. A script runs per
+//! connection, as yo-services' runner.py does it (in a fork).
 
 use std::io::Write;
 use std::os::fd::OwnedFd;

@@ -4,6 +4,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$1
 shift
+# The script's process (script.service) is yo-services' runner.py.
+[ -f /opt/yo-services/runner.py ] || { echo "no /opt/yo-services/runner.py: yo-services first" >&2; exit 1; }
 install -m 644 "$here"/*.slice "$here"/yo-service@.service "$here"/yo-entrance.service "$dir"
 install -d "$dir/yo-scripts-.slice.d"
 install -m 644 "$here/one-script.conf" "$dir/yo-scripts-.slice.d"
@@ -19,7 +21,8 @@ for bot; do
     if grep -q '^\[bridge\]' "${script%.py}.toml"; then
         install -m 644 "$here/online.conf" "$dir/yo-service@$bot.service.d"
     fi
-    sed "s#@SCRIPT@#$script#" "$here/script.service" > "$dir/yo-script-$bot@.service"
+    sed "s#@SCRIPT@#$script#" "$here/script.service" > "$dir/yo-script-$bot.service"
+    rm -f "$dir/yo-script-$bot@.service"        # of one process per connection, before runner.py
 done
 # /var/lib/yo-services/accounts/BOT: its keys, its own user's alone. db: one per hub, written by all executors.
 # /etc/yo-services/hub.env: the hub; BOT.env: of a bridge, its SERVICES_KEY and SERVICES_CLIENT_SECRET. Both root's.
