@@ -1,6 +1,3 @@
-> [!IMPORTANT]
-> **PSA: this repo is being restructured right now.** Yo's server and protocol moved to [Oy](https://github.com/chriopter/Oy), which runs on [Murmur](https://github.com/chriopter/murmur). The documentation here will reflect this shortly.
-
 <p align="center">
   <img src="dev/readme-banner.png" alt="Yo. It's that simple." width="200">
 </p>
@@ -102,7 +99,7 @@ Bridge    IFTTT ──► api.justyo.app/ifttt/… ──► entrance ──► 
 <summary><b>Server</b></summary>
 
 <a id="routes"></a>
-The server is [Oy](https://github.com/chriopter/Oy): one Rust server on SQLite, behind a Cloudflare Tunnel; it cannot read Yos.
+The server is [Oy](https://github.com/chriopter/Oy), a Signal-protocol server that runs as a mesh of nodes near the users (Falkenstein, Tokyo, Chicago) on [Murmur](https://github.com/chriopter/murmur), behind Cloudflare; it cannot read Yos.
 Its hub, mesh, admin page and deploy tool live there.
 
 - Routes, auth and limits: [OyIP §4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#4-net).
