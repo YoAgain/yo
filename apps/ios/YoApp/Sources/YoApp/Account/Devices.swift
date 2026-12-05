@@ -9,9 +9,18 @@ import YoCore
 /// a failed ask (no connection) keeps the last answer and asks again next time.
 @MainActor enum DeviceLinking {
   private static let key = "devices.linking"
+  private static let vaultKey = "devices.vault"
   /// The last answer, kept for when no answer comes (no connection).
   private(set) static var on: Bool? = UserDefaults.standard.object(forKey: key) as? Bool
+  /// Whether the hub keeps vaults (`"vault": true`, Oy spec 2.6), from the same answer.
+  private(set) static var vault: Bool? = UserDefaults.standard.object(forKey: vaultKey) as? Bool
   private static var asked = false
+
+  /// Whether the hub offers the vault: only then does the app take the vault's steps at start.
+  static func vaultOffered() async -> Bool {
+    _ = await check()
+    return vault ?? false
+  }
 
   static func check() async -> Bool {
     if asked, let on { return on }
@@ -20,18 +29,20 @@ import YoCore
     if let (data, response) = try? await HubTransport.publicData(for: request),
        let status = (response as? HTTPURLResponse)?.statusCode {
       if status == 200, let features = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-        remember(features["link"] as? Bool == true)
+        remember(features["link"] as? Bool == true, vault: features["vault"] as? Bool == true)
       } else if status == 404 {
-        remember(false)  // a hub from before the flag
+        remember(false, vault: false)  // a hub from before the flag
       }
     }
     return on ?? false
   }
 
-  private static func remember(_ value: Bool) {
+  private static func remember(_ value: Bool, vault offered: Bool) {
     asked = true
     on = value
+    vault = offered
     UserDefaults.standard.set(value, forKey: key)
+    UserDefaults.standard.set(offered, forKey: vaultKey)
   }
 }
 

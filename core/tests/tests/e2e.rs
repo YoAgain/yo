@@ -29,3 +29,5 @@ mod security;
 mod sessions;
 mod simulation;
 mod storage;
+
+mod live_upgrade;

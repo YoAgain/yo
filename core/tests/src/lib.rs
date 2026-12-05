@@ -291,9 +291,9 @@ pub fn trust_root() -> [u8; 32] {
 }
 
 /// The test hubs' zkgroup public params (spec 3.4), as an app pins them.
-/// The test hubs' OHTTP key config (`Config::for_tests`), as apps pin it.
+/// The test hubs' ML-KEM-1024 OHTTP key config (`Config::for_tests`), as apps pin it.
 pub fn ohttp_config() -> Vec<u8> {
-    oy_hub::ohttp::key_config(oy_hub::config::TEST_OHTTP_KEY_ID, &oy_hub::config::TEST_OHTTP_KEY).unwrap()
+    oy_hub::ohttp::pq_key_config(oy_hub::config::TEST_OHTTP_PQ_KEY_ID, &oy_hub::config::TEST_OHTTP_PQ_KEY)
 }
 
 pub fn zk_params() -> Vec<u8> {
