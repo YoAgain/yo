@@ -53,8 +53,9 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
 
   private var platform: String { app.split(separator: "/").first.map { $0.lowercased() } ?? "" }
 
-  var name: String {
-    if let given { return given }
+  var name: String { given ?? platformName }
+
+  private var platformName: String {
     switch platform {
     case "ios": "iPhone"
     case "android": "Android"
