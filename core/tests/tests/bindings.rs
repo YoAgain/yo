@@ -1563,15 +1563,23 @@ fn the_app_layer_links_a_new_device_by_its_text() {
 
     let request = yo::link_start(app()).unwrap();
     assert!(request.text.starts_with("yo-link:"));
-    let shown =
-        yo::YoLinkRequest { id: request.id.clone(), secret: request.secret.clone(), text: request.text.clone() };
+    let shown = yo::YoLinkRequest {
+        id: request.id.clone(),
+        secret: request.secret.clone(),
+        text: request.text.clone(),
+        pq: request.pq,
+    };
     assert!(yo::link_wait(app(), shown, 0).unwrap().is_none(), "nothing before the tap");
     let offer = yo::link_offer(request.text.clone()).unwrap();
     old.link_approve(offer).unwrap();
     let again = yo::link_offer(request.text.clone()).unwrap();
     assert!(matches!(old.link_approve(again), Err(yo::YoError::Refused { status: 409 })));
-    let shown =
-        yo::YoLinkRequest { id: request.id.clone(), secret: request.secret.clone(), text: request.text.clone() };
+    let shown = yo::YoLinkRequest {
+        id: request.id.clone(),
+        secret: request.secret.clone(),
+        text: request.text.clone(),
+        pq: request.pq,
+    };
     let linked = yo::link_wait(app(), shown, 5).unwrap().expect("the bundle");
     assert!(matches!(yo::link_wait(app(), request, 0), Err(yo::YoError::Refused { status: 404 })), "taken once");
     assert_eq!(linked.username, name);

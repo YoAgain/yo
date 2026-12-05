@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import uniffi.oy.SyncedItem
 import uniffi.oy.syncedItemDecode
 import uniffi.oy.syncedItemEncode
+import uniffi.oy.syncedItemDoor
 import uniffi.oy.syncedItemUpgraded
 
 /**
@@ -36,7 +37,9 @@ internal class SyncedAccount(context: Context) {
     /** The stored item in today's format; none when there is none. Throws when Block Store did not answer. */
     fun read(): SyncedItem? {
         val response = client.retrieveBytes(RetrieveBytesRequest.Builder().setKeys(listOf(KEY)).build()).result()
-        return response.blockstoreDataMap[KEY]?.bytes?.let(::syncedItemDecode)?.let(::syncedItemUpgraded)
+        // An item of today, or the door item of an account with a vault (Oy spec 2.6).
+        val item = response.blockstoreDataMap[KEY]?.bytes?.let(::syncedItemDecode) ?: return null
+        return if (syncedItemDoor(item) != null) item else syncedItemUpgraded(item)
     }
 
     /**

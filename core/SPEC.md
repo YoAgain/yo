@@ -58,6 +58,15 @@ Groups are OyIP's (§3.4). In Yo:
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct chat.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.
 
+## Account and devices
+
+The vault, its doors and the roster are OyIP's (§2.6), on for Yo once `oy-app.yo.toml` has `vault = true` (not yet). In Yo:
+
+- **Doors.** The recovery key (64 characters, shown in blocks of 4), a passkey (optional, password manager), the synced keychain (iCloud Keychain / Google Block Store, automatic). The synced keychain item holds only the keychain door's secret (item version 4), never the account key or the recovery key.
+- **Migration.** At each start the app runs the one-time step where the hub offers the vault; the item is rewritten as a door item only after the core checked the vault at the hub. A new phone comes back through the keychain door on its own; typing the recovery key or using the passkey tries the vault's door first, then the backup of before (§2.4) for an account that has no vault yet.
+- **Backup status.** Nothing to say with a confirmed recovery key or a passkey; "add a second way back" with only the keychain door; a clear warning with no door but this phone.
+- **Devices.** Removing a device takes a new vault key it never sees (§2.6).
+
 ## Bots
 
 An account MAY declare itself a bot (OyIP §2.1). Apps SHOULD show a bot symbol.

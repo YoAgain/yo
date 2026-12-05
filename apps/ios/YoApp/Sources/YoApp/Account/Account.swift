@@ -152,7 +152,11 @@ final class AccountStore {
     didSet { UserDefaults.standard.set(wordsSaved, forKey: "recovery.saved") }
   }
 
-  func markWordsSaved(_ saved: Bool) { wordsSaved = saved }
+  func markWordsSaved(_ saved: Bool) {
+    wordsSaved = saved
+    // The vault notes the recovery key's door as confirmed: the backup status says nothing more (Oy spec 2.6).
+    if saved, let client, client.hasVault() { Task { _ = try? await Hub.run { try client.confirmDoor(kind: 1) } } }
+  }
 
   func declinePasskey() { passkeyTurnedOff = true }
 
@@ -432,6 +436,20 @@ final class AccountStore {
       }
     }
     Task { await addAuthKeys() }
+    Task { await vaultStep() }
+  }
+
+  /// The vault (Oy spec 2.6): the one-time migration where the hub offers it (`notOffered` elsewhere: nothing
+  /// changes), then keeping up with it. The iCloud Keychain item holds the keychain door's secret in place of the
+  /// account key only once the core checked the vault at the hub.
+  private func vaultStep() async {
+    guard let account, client != nil else { return }
+    let recovery = RecoveryWords.load()
+    if let migrated = try? await hub({ try $0.migrateToVault(recoveryKey: recovery) }), case .made(let keychain) = migrated
+    {
+      SyncedAccount.saveDoor(account, door: keychain)
+    }
+    _ = try? await hub { try $0.vaultSync() }
   }
 
   func recover() async {
@@ -465,7 +483,8 @@ final class AccountStore {
   /// time: a second registration would replace the first. `replacing`: the account shown during migration.
   private func register(
     _ username: String, secret: Data?, legacySeed: Data? = nil, legacyStorageKey: Data? = nil,
-    replacing: Account? = nil, attest: YoAttest? = nil, replace: UInt8? = nil
+    replacing: Account? = nil, attest: YoAttest? = nil, replace: UInt8? = nil, door: YoDoorSecret? = nil,
+    linked: YoLinked? = nil
   ) async throws -> (client: YoClient, secret: Data) {
     // A second tap while signing in: the person is told to wait.
     guard !registering, account == replacing else { throw Diagnostics.expected(AccountError.busy) }
@@ -477,6 +496,22 @@ final class AccountStore {
     do {
       return try await Hub.run {
         let make = { (db: StateDb, key: Data, lock: StateLock?) in
+          // Linked by v2 into an account with a vault: the device takes its place in the vault (Oy spec 2.5, 2.6).
+          if let linked {
+            let client = try YoClient.registerLinkedDb(
+              transport: transport, db: db, stateKey: key, lock: lock, linked: linked, pushPlatform: push.platform,
+              pushToken: push.token)
+            Hub.pin(client)
+            return client
+          }
+          // An account with a vault: through one of its doors (Oy spec 2.6).
+          if let door {
+            let client = try YoClient.registerThroughDoorDb(
+              transport: transport, db: db, stateKey: key, lock: lock, door: door, pushPlatform: push.platform,
+              pushToken: push.token)
+            Hub.pin(client)
+            return client
+          }
           // After DeviceLimit: the saved registration finishes in place of the device the owner picked.
           let client = try replace.map {
             try YoClient.registerReplacingDb(
@@ -633,6 +668,13 @@ final class AccountStore {
     } catch let error as YoError {
       throw AccountError.hub(error)
     }
+    // The vault's doors follow (Oy spec 2.6): a new recovery key's door under a new vault key, a new passkey's door.
+    if client.hasVault() {
+      _ = try? await Hub.run {
+        if client.vaultRecoveryKey() != code { try client.setRecoveryKeyDoor(recoveryKey: code) }
+        if case .new(let prf) = passkey { try client.setPasskeyDoor(prf: prf) }
+      }
+    }
     try still(client)
     do {
       try RecoveryWords.settle(code)
@@ -767,7 +809,8 @@ final class AccountStore {
   /// `replace`: after `DeviceLimit`, the device the owner chose to go for this one.
   func link(_ linked: YoLinked, replace: UInt8? = nil) async throws {
     let (client, secret) = try await register(
-      linked.username, secret: linked.accountSecret, legacyStorageKey: linked.legacyStorageKey, replace: replace)
+      linked.username, secret: linked.accountSecret, legacyStorageKey: linked.legacyStorageKey, replace: replace,
+      linked: linked.vault == nil ? nil : linked)
     use(client, secret: secret)
     let id = Hub.bytes(client.userId()) ?? Data()
     SyncedAccount.left = nil
@@ -777,12 +820,45 @@ final class AccountStore {
   func restoreWithPasskey() async throws {
     let answer = try await passkeys.ask(salt: BackupRecord.prfSalt)
     guard let prf = answer.prf else { throw Diagnostics.expected(AccountError.noPRF) }
+    if try await restoreThroughDoor(.passkey(prf: prf)) { return }
     try await restore(fetchBackup(by: .passkey(prf: prf), userID: answer.userID))
   }
 
   func restore(code: String) async throws {
+    if try await restoreThroughDoor(.recoveryKey(key: code), typed: code) {
+      wordsSaved = true
+      return
+    }
     try await restore(fetchBackup(by: .recoveryKey(key: code), userID: nil), typed: code)
     wordsSaved = RecoveryWords.load() != nil
+  }
+
+  /// A new phone through the vault's door (Oy spec 2.6); `false`: the hub has no such door (an account from before
+  /// the vault, or a hub without it), the backup of before is asked. Not through the keychain: a new keychain door,
+  /// written into this phone's iCloud Keychain.
+  private func restoreThroughDoor(
+    _ door: YoDoorSecret, typed: String? = nil, synced: SyncedAccount.Item? = nil, replacing: Account? = nil
+  ) async throws -> Bool {
+    let client: YoClient
+    let secret: Data
+    do {
+      (client, secret) = try await register(synced?.username ?? "", secret: nil, replacing: replacing, door: door)
+    } catch AccountError.hub(.NotOnYo) {
+      return false
+    }
+    use(client, secret: secret)
+    let id = Hub.bytes(client.userId()) ?? Data()
+    if let code = client.vaultRecoveryKey() ?? typed { Diagnostics.attempt({ try RecoveryWords.save(code) }) }
+    let doors = client.vaultDoors()
+    let account = Account(
+      username: client.username() ?? synced?.username ?? "", userID: id, byPasskey: doors.contains { $0.kind == 2 },
+      byCode: doors.contains { $0.kind == 1 })
+    if synced == nil, let keychain = try? await Hub.run({ try client.renewKeychainDoor() }) {
+      SyncedAccount.saveDoor(account, door: keychain)
+    }
+    SyncedAccount.left = nil
+    adopt(account, restored: true)
+    return true
   }
 
   private func fetchBackup(by door: YoDoor, userID: Data?) async throws -> YoOpenedBackup {
@@ -932,6 +1008,10 @@ final class AccountStore {
     synced item: SyncedAccount.Item, legacyStorageKey: Data? = nil, replacing previous: Account? = nil
   ) async throws -> Bool {
     guard account == previous else { return false }
+    // The item of an account with a vault holds its keychain door, never the account key (Oy spec 2.6).
+    if let door = syncedItemDoor(item: item) {
+      return try await restoreThroughDoor(.keychain(secret: door), synced: item, replacing: previous)
+    }
     let client: YoClient
     let secret: Data
     do {
@@ -1250,6 +1330,8 @@ enum SyncedAccount {
     try? KeychainV1.moveHostItem()
     pendingSignOut.remove(account.userID)
     let stored = try? raw(account.userID)
+    // A door item (Oy spec 2.6): the account key never goes back into the keychain.
+    if let stored, syncedItemDoor(item: stored) != nil { return }
     let previous = stored.flatMap { syncedItemUpgraded(item: $0) }
     // An item of before (Ed25519, the 12 words) counts as missing.
     if onlyIfMissing && previous != nil && stored?.version == syncedItemVersion() { return }
@@ -1262,6 +1344,22 @@ enum SyncedAccount {
       legacySeed: previous?.legacySeed)
     // Not taken now (locked, passing error): retried at the next opening (`needsSave`).
     if write(item, previous: previous) {
+      pendingSave.remove(account.userID)
+    } else {
+      pendingSave.insert(account.userID)
+    }
+  }
+
+  /// The account's item once it has a vault: the keychain door's secret in place of the account key and the recovery
+  /// key (Oy spec 2.6). Written over the item of before.
+  static func saveDoor(_ account: Account, door: Data) {
+    let stored = try? raw(account.userID)
+    let base = stored ?? Item(
+      username: account.username, userId: account.userID, accountKey: Data(), byPasskey: account.byPasskey,
+      byCode: account.byCode, codeAuth: account.codeAuth, passkeyAuth: account.passkeyAuth, recoveryKey: nil,
+      signedOut: false, version: syncedItemVersion(), legacySeed: nil)
+    guard let item = syncedItemWithDoor(item: base, secret: door) else { return }
+    if write(item, previous: stored) {
       pendingSave.remove(account.userID)
     } else {
       pendingSave.insert(account.userID)
@@ -1287,7 +1385,12 @@ enum SyncedAccount {
 
   static func load(_ userID: Data) -> Item? { try? read(userID) }
 
-  static func read(_ userID: Data) throws -> Item? { try raw(userID).flatMap { syncedItemUpgraded(item: $0) } }
+  static func read(_ userID: Data) throws -> Item? { try raw(userID).flatMap(usable) }
+
+  /// An account item of today, or a door item (Oy spec 2.6).
+  private static func usable(_ item: Item) -> Item? {
+    syncedItemDoor(item: item) != nil ? item : syncedItemUpgraded(item: item)
+  }
 
   private static func raw(_ userID: Data) throws -> Item? {
     try Keychain.read(query(userID)).flatMap { syncedItemDecode(json: $0) }
@@ -1315,7 +1418,7 @@ enum SyncedAccount {
     return found
       .filter { ($0[kSecAttrAccount as String] as? String)?.hasPrefix("\(host)/") == true }
       .compactMap { ($0[kSecValueData as String] as? Data).flatMap { syncedItemDecode(json: $0) } }
-      .compactMap { syncedItemUpgraded(item: $0) }
+      .compactMap(usable)
       .sorted { $0.username.localizedCaseInsensitiveCompare($1.username) == .orderedAscending }
   }
 

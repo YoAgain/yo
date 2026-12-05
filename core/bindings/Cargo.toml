@@ -23,5 +23,7 @@ yo-ui = { path = "../ui" }
 yo-core = { path = ".." }
 # The client core's own surface (namespace "oy"), linked into this one library.
 oy-client = { workspace = true, features = ["ffi"] }
+# The vault's door secrets (Oy spec 2.6).
+oyip = { workspace = true }
 uniffi = { workspace = true, features = ["cli"] }
 thiserror = { workspace = true }

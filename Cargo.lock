@@ -436,7 +436,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex 2.0.1",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1348,7 +1348,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2874,7 +2874,7 @@ checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 [[package]]
 name = "murmur"
 version = "0.1.0"
-source = "git+https://github.com/chriopter/murmur?rev=ed1d84196a9edc1a7eaa8dc21f34473ee3688022#ed1d84196a9edc1a7eaa8dc21f34473ee3688022"
+source = "git+https://github.com/chriopter/murmur?rev=de294fec626c1ac8cad29e7ac1212a48afe4f1d0#de294fec626c1ac8cad29e7ac1212a48afe4f1d0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2947,7 +2947,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3074,9 +3074,9 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openraft"
-version = "0.10.1"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d327a24b1daed791b4aaf14f6f6b5a23abf7b1952afad6f091e8fc5f71403222"
+checksum = "868351338c7502549b10057f9c356ef994142d9b7b991a2cbd1340db31f4614a"
 dependencies = [
  "anyerror",
  "backoff-series",
@@ -3101,9 +3101,9 @@ dependencies = [
 
 [[package]]
 name = "openraft-macros"
-version = "0.10.1"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3b10ab72e76b9be32669b7e650b67fe3db825b5bb41d9d47c4dc782355fcdd3"
+checksum = "bb3c655ffe10e3d2fc763e2909ed831f2fbe7288a899643a35f50449ca69b9c1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3113,9 +3113,9 @@ dependencies = [
 
 [[package]]
 name = "openraft-rt"
-version = "0.10.1"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45f10019e3c1bfc75a6270addac570d692588c3bebcd18f60a2cbd6cbd0655fc"
+checksum = "d4d7ebb71e0978be54d0fa3b9ad3e3ac95541db656c5c0bd81651b927272492a"
 dependencies = [
  "futures-channel",
  "futures-util",
@@ -3126,9 +3126,9 @@ dependencies = [
 
 [[package]]
 name = "openraft-rt-tokio"
-version = "0.10.1"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "346d0d56c907f19682088616c286a95e479af9475618c754ba902fab3fb6756c"
+checksum = "b9b59ac80d81a5cb8c48872e152a12be3e8468884e036f3f3709c91c81925eef"
 dependencies = [
  "futures-util",
  "openraft-rt",
@@ -3162,8 +3162,8 @@ dependencies = [
 
 [[package]]
 name = "oy-client"
-version = "0.2.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.2.0#95cfb80b3217ddfcf7574f8bd629679f12d614b1"
+version = "0.2.1"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.1#9d8dd130053edaa0ddf9d06b8c1c8c2b0568d5e4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3189,8 +3189,8 @@ dependencies = [
 
 [[package]]
 name = "oy-hub"
-version = "0.2.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.2.0#95cfb80b3217ddfcf7574f8bd629679f12d614b1"
+version = "0.2.1"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.1#9d8dd130053edaa0ddf9d06b8c1c8c2b0568d5e4"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3236,8 +3236,8 @@ dependencies = [
 
 [[package]]
 name = "oyip"
-version = "0.2.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.2.0#95cfb80b3217ddfcf7574f8bd629679f12d614b1"
+version = "0.2.1"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.1#9d8dd130053edaa0ddf9d06b8c1c8c2b0568d5e4"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -3793,7 +3793,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
 dependencies = [
  "heck",
- "itertools 0.13.0",
+ "itertools 0.15.0",
  "log",
  "multimap",
  "petgraph",
@@ -3814,7 +3814,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.13.0",
+ "itertools 0.15.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -3983,7 +3983,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4396,7 +4396,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4454,7 +4454,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5057,10 +5057,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6177,7 +6177,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6395,6 +6395,7 @@ name = "yo-bindings"
 version = "0.1.0"
 dependencies = [
  "oy-client",
+ "oyip",
  "thiserror 2.0.21",
  "uniffi",
  "yo-core",

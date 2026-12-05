@@ -21,7 +21,9 @@ import uniffi.oy.SyncedItem
 import uniffi.oy.syncedItemVersion
 import uniffi.oy.syncedItemDecode
 import uniffi.oy.syncedItemEncode
+import uniffi.oy.syncedItemDoor
 import uniffi.oy.syncedItemUpgraded
+import uniffi.oy.syncedItemWithDoor
 import uniffi.oy.newRecoveryKey
 import uniffi.oy.recoveryKeyParse
 import uniffi.yo.*
@@ -109,6 +111,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun ownDevices() = checkNotNull(client).ownDevices()
     fun deviceNumber() = checkNotNull(client).deviceNumber()
     fun removeDevice(number: UByte) = checkNotNull(client).removeDevice(number)
+    /** Names this device for the account's devices, kept in the vault (Oy spec 2.6). */
+    fun nameThisDevice(name: String) = checkNotNull(client).setDeviceName(name)
+    /** The ways back into the account (Oy spec 2.6); none without a vault. The cloud counts once its copy is written. */
+    internal fun waysBack(): WaysBack? = client?.takeIf { it.hasVault() }?.let { c ->
+        WaysBack(c.vaultDoors(), c.backupStatus(state.value.backedUp))
+    }
     fun approveDevice(offer: YoLinkOffer) = checkNotNull(client).linkApprove(offer)
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
 
@@ -295,7 +303,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 refreshMedia()
                 media.wake()
                 deliverLater(restored)
-                scope.launch(Dispatchers.IO) { syncItem() }
+                scope.launch(Dispatchers.IO) { vaultStep(restored); syncItem() }
             } else if (state.value.username != null) error(context.getString(R.string.ui_account_state_missing_use_your_recovery_key))
             // The automatic sign-in (iOS: from the iCloud Keychain): an old install's kept sign-in, else the synced item.
             if (restored == null && !finishMigration()) {
@@ -458,6 +466,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         try {
             val code = recoveryKeyParse(codeText) ?: recoveryKeyParse(codeText.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.takeLast(64))
                 ?: error(context.getString(R.string.ui_that_doesn_t_match_a_recovery_key_check_it_and_try_again))
+            if (restoreThroughDoor(YoDoorSecret.RecoveryKey(code), code)) return@withLock
             val opened = openBackup(transport, null, YoDoor.RecoveryKey(code), hubKeys()) ?: error(context.getString(R.string.ui_we_couldn_t_find_your_account_check_your_recovery_key))
             restoreBackup(opened, code)
         } finally { mutable.update { it.copy(busy = false) } }
@@ -467,6 +476,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         check(client == null)
         mutable.update { it.copy(busy = true) }
         try {
+            if (restoreThroughDoor(YoDoorSecret.Passkey(answer.prf), null)) return@withLock
             val opened = openBackup(transport, answer.user, YoDoor.Passkey(answer.prf), hubKeys())
                 ?: error(context.getString(R.string.no_passkey))
             restoreBackup(opened, null)
@@ -524,10 +534,27 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     suspend fun link(linked: YoLinked, replace: UByte?) {
+        // Linked by v2 into an account with a vault (Oy spec 2.5, 2.6): the device takes its place in the vault itself.
+        if (linked.vault != null) return linkIntoVault(linked)
         val item = SyncedItem(linked.username, byteArrayOf(), linked.accountSecret, false, false, false, false,
             null, null, syncedItemVersion(), null)
         signIn(item, linked.legacyStorageKey, replace)
         vault.delete("left")
+    }
+
+    private suspend fun linkIntoVault(linked: YoLinked) = accountTurn.withLock {
+        check(client == null)
+        val key = vault.secret("state-key")
+        val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
+        pin(c); client = c; sessionId++; vault.delete("left")
+        vault.write("keychain-door", c.renewKeychainDoor())
+        val code = c.vaultRecoveryKey()
+        if (code != null) vault.write("recovery", code.toByteArray())
+        passkeyBackup = c.vaultDoors().any { it.kind.toInt() == 2 }
+        mutable.update { it.copy(username = c.username() ?: linked.username, secured = code != null, recovery = code,
+            recoverySaved = true, broken = false, friends = emptyList()) }
+        persist(); refresh(); consumeInvite(); listen(); Push.register(context)
+        syncItem()
     }
 
     /**
@@ -537,6 +564,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      */
     private suspend fun signIn(item: SyncedItem, storageKey: ByteArray? = null, replace: UByte? = null) = accountTurn.withLock {
         check(client == null)
+        // The item of an account with a vault holds its keychain door, never the account key (Oy spec 2.6).
+        syncedItemDoor(item)?.let { door ->
+            vault.write("keychain-door", door)
+            if (!restoreThroughDoor(YoDoorSecret.Keychain(door), null)) {
+                error(context.getString(R.string.ui_account_state_missing_use_your_recovery_key))
+            }
+            return@withLock
+        }
         val c = registerCore(item.username, item.accountKey, replace = replace, seed = item.legacySeed, storageKey = storageKey)
         pin(c); client = c; sessionId++
         val same = item.userId.isEmpty() || c.userId().hexBytes().contentEquals(item.userId)
@@ -549,6 +584,40 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         syncItem()
     }
 
+    /**
+     * A new phone through the vault's door (Oy spec 2.6); false: the hub has no such door (an account from before the
+     * vault, or a hub without it), and the backup of before is asked. Not through the keychain: a new keychain door.
+     */
+    private suspend fun restoreThroughDoor(door: YoDoorSecret, typed: String?): Boolean {
+        val key = vault.secret("state-key")
+        val c = try {
+            YoClient.registerThroughDoorDb(transport, file.database(key), key, null, door, 0u, "")
+        } catch (_: YoException.NotOnYo) { return false }
+        pin(c); client = c; sessionId++; vault.delete("left")
+        if (door !is YoDoorSecret.Keychain) vault.write("keychain-door", c.renewKeychainDoor())
+        val code = c.vaultRecoveryKey() ?: typed
+        if (code != null) vault.write("recovery", code.toByteArray())
+        passkeyBackup = c.vaultDoors().any { it.kind.toInt() == 2 }
+        mutable.update { it.copy(username = c.username(), secured = code != null, recovery = code, recoverySaved = true,
+            broken = false, friends = emptyList()) }
+        persist(); refresh(); consumeInvite(); listen(); Push.register(context)
+        syncItem()
+        return true
+    }
+
+    /**
+     * The vault at each opening (Oy spec 2.6): the one-time migration where the hub offers it (elsewhere `NotOffered`,
+     * nothing changes), then keeping up. The synced item holds the keychain door in place of the account key only once
+     * the core checked the vault at the hub (`syncItem`).
+     */
+    private fun vaultStep(c: YoClient) {
+        runCatching {
+            val made = c.migrateToVault(vault.read("recovery")?.decodeToString())
+            if (made is YoMigrated.Made) vault.write("keychain-door", made.keychain)
+            c.vaultSync()
+        }
+    }
+
     /** The synced item for this account now: its key, the recovery key and how the backup opens. */
     private fun syncItem() {
         if (BuildConfig.FLOSS) return
@@ -556,7 +625,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val code = state.value.recovery.takeIf { state.value.secured }
         val item = SyncedItem(c.username() ?: state.value.username.orEmpty(), c.userId().hexBytes(), c.accountSecret(),
             passkeyBackup, code != null, code != null, passkeyBackup, code, null, syncedItemVersion(), null)
-        val cloud = runCatching { synced.write(item, state.value.googleBackup) }.getOrDefault(false)
+        // With the vault: the keychain door's secret in place of the account key and the recovery key (Oy spec 2.6).
+        val door = vault.read("keychain-door")?.takeIf { c.hasVault() }
+        val written = door?.let { syncedItemWithDoor(item, it) } ?: item
+        val cloud = runCatching { synced.write(written, state.value.googleBackup) }.getOrDefault(false)
         val missing = if (cloud || !state.value.googleBackup) null else synced.missing()
         if (c === client) mutable.update { it.copy(backedUp = cloud, backupMissingReason = missing) }
     }
@@ -594,6 +666,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** The new key after "Turn Off Recovery Key" saved (shared or copied): the hub has it already. */
     suspend fun markRecoverySaved() {
         mutable.update { it.copy(recoverySaved = true) }; changes.withLock { persist() }
+        // The vault notes the recovery key's door as confirmed (Oy spec 2.6).
+        client?.takeIf { it.hasVault() }?.let { c -> runCatching { c.confirmDoor(1u) } }
     }
 
     /**
@@ -622,6 +696,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val sealed = JSONObject(backup.sealed.decodeToString()).put("code", code)
         sealed.optJSONObject("account")?.put("byCode", true)?.put("codeAuth", true)
         c.putBackup(sealed.toString().toByteArray(), code, door)
+        // The vault's doors follow (Oy spec 2.6): a new recovery key's door, a new passkey's door.
+        if (c.hasVault()) runCatching {
+            if (c.vaultRecoveryKey() != code) c.setRecoveryKeyDoor(code)
+            (door as? YoPasskeyDoor.New)?.let { c.setPasskeyDoor(it.prf) }
+        }
         check(c === client)
         vault.write("recovery", code.toByteArray()); vault.delete("recovery-pending")
         val passkey = door is YoPasskeyDoor.New
@@ -658,6 +737,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .put("codeAuth", true).put("passkeyAuth", passkeyAuth).put("backupVersion", 3)
         val sealed = JSONObject().put("account", account).put("code", code).toString().toByteArray()
         c.putBackup(sealed, code, passkey)
+        // The vault's doors follow (Oy spec 2.6): a new recovery key's door, a new passkey's door.
+        if (c.hasVault()) runCatching {
+            if (c.vaultRecoveryKey() != code) c.setRecoveryKeyDoor(code)
+            (passkey as? YoPasskeyDoor.New)?.let { c.setPasskeyDoor(it.prf) }
+        }
         check(c === client)
         vault.write("recovery", code.toByteArray()); vault.delete("recovery-pending")
         passkeyBackup = byPasskey
