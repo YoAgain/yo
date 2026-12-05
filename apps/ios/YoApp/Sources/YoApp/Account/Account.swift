@@ -155,7 +155,9 @@ final class AccountStore {
   func markWordsSaved(_ saved: Bool) {
     wordsSaved = saved
     // The vault notes the recovery key's door as confirmed: the backup status says nothing more (Oy spec 2.6).
-    if saved, let client, client.hasVault() { Task { _ = try? await Hub.run { try client.confirmDoor(kind: 1) } } }
+    if saved, let client {
+      Task { _ = try? await Hub.run { if client.hasVault() { try client.confirmDoor(kind: 1) } } }
+    }
   }
 
   func declinePasskey() { passkeyTurnedOff = true }
@@ -444,6 +446,9 @@ final class AccountStore {
   /// account key only once the core checked the vault at the hub.
   private func vaultStep() async {
     guard let account, client != nil else { return }
+    // Nothing at all against a hub without vaults (live today): no request the app before this one did not make.
+    let held = (try? await hub { $0.hasVault() }) ?? false
+    if !held, await !DeviceLinking.vaultOffered() { return }
     let recovery = RecoveryWords.load()
     if let migrated = try? await hub({ try $0.migrateToVault(recoveryKey: recovery) }), case .made(let keychain) = migrated
     {
@@ -669,8 +674,8 @@ final class AccountStore {
       throw AccountError.hub(error)
     }
     // The vault's doors follow (Oy spec 2.6): a new recovery key's door under a new vault key, a new passkey's door.
-    if client.hasVault() {
-      _ = try? await Hub.run {
+    _ = try? await Hub.run {
+      if client.hasVault() {
         if client.vaultRecoveryKey() != code { try client.setRecoveryKeyDoor(recoveryKey: code) }
         if case .new(let prf) = passkey { try client.setPasskeyDoor(prf: prf) }
       }

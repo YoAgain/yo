@@ -130,6 +130,9 @@ final class AppUpdate {
   nonisolated static func tooOld() {
     Task { @MainActor in shared.needed = true }
   }
+
+  /// The hub is asked again (`HubTransport.reconnect`): the update screen goes until another 426.
+  func cleared() { needed = false }
 }
 
 /// Blocking HTTP for the core (which runs off the main actor, `Hub.run`).
@@ -197,6 +200,7 @@ final class HubTransport: HttpTransport {
     if status == 426 {
       Self.tooOld.store(true, ordering: .relaxed)
       AppUpdate.tooOld()
+      Diagnostics.record(NSError(domain: "HTTP", code: 426), place: "HubTransport.opened \(method) \(route)")
     }
     if status >= 400, route != "/v1/help/error", route != "/v1/help/crash",
       !Noise.status(status, method: method, route: route, signed: false)
@@ -216,6 +220,10 @@ final class HubTransport: HttpTransport {
   /// Back in front or on another network: the connections from before (often dead after a suspension, where a request
   /// would hang until its timeout) are not used again, and the inbox's wait from before is cut off to be asked anew.
   static func reconnect() {
+    // A 426 holds until here: asked again in front or on another network (a real one comes back at once).
+    if tooOld.exchange(false, ordering: .relaxed) {
+      Task { @MainActor in AppUpdate.shared.cleared() }
+    }
     signedSession.flush {}
     anonymousSession.flush {}
     for task in polls.withLock({ polls in defer { polls.removeAll() }; return polls }) { task.cancel() }
@@ -265,7 +273,10 @@ final class HubTransport: HttpTransport {
     {
       Self.relay.store(2, ordering: .relaxed)
     }
-    guard !Self.unsupported else { return HttpResult(status: 426, body: Data(), error: nil, headers: []) }
+    // After a 426 nothing more goes until `reconnect`, but the diagnostics that tell of it.
+    guard !Self.unsupported || outerPath.hasPrefix("/v1/help/") else {
+      return HttpResult(status: 426, body: Data(), error: nil, headers: [])
+    }
     guard let url = URL(string: outerPath, relativeTo: base) else {
       Diagnostics.record(NSError(domain: "HubTransport", code: -1000))
       return HttpResult(status: 0, body: Data(), error: "bad path", headers: [])

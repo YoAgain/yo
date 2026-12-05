@@ -3162,8 +3162,8 @@ dependencies = [
 
 [[package]]
 name = "oy-client"
-version = "0.2.2"
-source = "git+https://github.com/chriopter/Oy?tag=v0.2.2#6e60668752ba4b5f978bfa1a32b259e95e1fcebd"
+version = "0.2.3"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.3#ff73f3aa2dbbf9e58665d4418ad0379840af4b83"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3172,7 +3172,6 @@ dependencies = [
  "httpdate",
  "libsignal-protocol",
  "ml-dsa",
- "ohttp",
  "oyip",
  "rand 0.9.5",
  "rusqlite",
@@ -3189,8 +3188,8 @@ dependencies = [
 
 [[package]]
 name = "oy-hub"
-version = "0.2.2"
-source = "git+https://github.com/chriopter/Oy?tag=v0.2.2#6e60668752ba4b5f978bfa1a32b259e95e1fcebd"
+version = "0.2.3"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.3#ff73f3aa2dbbf9e58665d4418ad0379840af4b83"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3237,8 +3236,8 @@ dependencies = [
 
 [[package]]
 name = "oyip"
-version = "0.2.2"
-source = "git+https://github.com/chriopter/Oy?tag=v0.2.2#6e60668752ba4b5f978bfa1a32b259e95e1fcebd"
+version = "0.2.3"
+source = "git+https://github.com/chriopter/Oy?tag=v0.2.3#ff73f3aa2dbbf9e58665d4418ad0379840af4b83"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
