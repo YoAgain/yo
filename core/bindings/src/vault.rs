@@ -137,9 +137,51 @@ impl YoClient {
         Ok(self.with(|c| c.confirm_door(kind))??)
     }
 
+    /// Names this device for the account's devices list, in the vault (the hub never reads it); empty: none.
+    pub fn set_device_name(&self, name: String) -> Result<(), YoError> {
+        Ok(self.with(|c| c.set_device_name(&name))??)
+    }
+
     /// For linking a device into an account with a vault: a one-time admit token it registers with.
     pub fn admit_device(&self) -> Result<Vec<u8>, YoError> {
         Ok(self.with(|c| c.admit_device())??.to_vec())
+    }
+
+    /// A device linked by v2 into an account with a vault (`YoLinked::vault`): registers into `db` under the turn
+    /// with the admit token and a new hub password, then takes its place in the vault itself.
+    #[uniffi::constructor]
+    pub fn register_linked_db(
+        transport: Arc<dyn HttpTransport>,
+        db: Arc<StateDb>,
+        state_key: Vec<u8>,
+        lock: Option<Arc<dyn StateLock>>,
+        linked: crate::YoLinked,
+        push_platform: u8,
+        push_token: String,
+    ) -> Result<Arc<Self>, YoError> {
+        let key = key_of(state_key)?;
+        let vault = linked.vault.ok_or(YoError::State)?;
+        let seed: [u8; 64] =
+            vault.mailbox_seed.try_into().map_err(|_| YoError::Protocol { message: "link key".into() })?;
+        let user: [u8; 16] = vault.user_id.try_into().map_err(|_| YoError::Protocol { message: "user id".into() })?;
+        let linked = yo_core::link::Linked {
+            username: linked.username,
+            account_secret: key_of(linked.account_secret)?,
+            legacy_storage_key: linked.legacy_storage_key.map(key_of).transpose()?,
+            user_id: Some(user),
+            vault_key: Some(key_of(vault.vault_key)?),
+            admit: Some(key_of(vault.admit)?),
+            mailbox_seed: Some(seed),
+        };
+        let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
+        let mut turn = first_turn(&lock)?;
+        let shared = Shared::new(&db, db.0.word()?, lock.clone());
+        if let Some(turn) = &mut turn {
+            turn.store = Some(shared.store.clone());
+        }
+        let client = Client::register_linked(wire(transport), shared.store.clone(), key, &linked, None, push)?;
+        drop(turn);
+        Ok(Self::on(client, shared))
     }
 
     /// A new phone through a door (spec 2.6): opens the vault, registers into `db` under the turn with a new hub

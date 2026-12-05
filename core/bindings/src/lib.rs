@@ -125,6 +125,9 @@ pub struct YoDevice {
     pub created_at_ms: u64,
     pub last_seen_ms: u64,
     pub app: String,
+    /// Its name as the account's vault has it (Oy spec 2.6); the hub never sees it.
+    #[uniffi(default = None)]
+    pub name: Option<String>,
 }
 
 impl From<yo_core::OwnDevice> for YoDevice {
@@ -134,6 +137,7 @@ impl From<yo_core::OwnDevice> for YoDevice {
             created_at_ms: d.created_at,
             last_seen_ms: d.last_seen_at,
             app: String::from_utf8_lossy(d.app.as_slice()).into_owned(),
+            name: None,
         }
     }
 }
@@ -798,6 +802,9 @@ pub struct YoLinkRequest {
     pub id: String,
     pub secret: Vec<u8>,
     pub text: String,
+    /// Link v2 (ML-KEM-1024, Oy spec 2.5): the hub kept the key, the text holds its hash.
+    #[uniffi(default = false)]
+    pub pq: bool,
 }
 
 /// A link read from another device's text: nothing sent until the owner confirms (`YoClient::link_approve`).
@@ -805,6 +812,8 @@ pub struct YoLinkRequest {
 pub struct YoLinkOffer {
     pub id: String,
     pub key: Vec<u8>,
+    #[uniffi(default = false)]
+    pub pq: bool,
 }
 
 /// What the old device handed over: register with it (`register_username_db` with `username`, `account_secret`
@@ -814,13 +823,26 @@ pub struct YoLinked {
     pub username: String,
     pub account_secret: Vec<u8>,
     pub legacy_storage_key: Option<Vec<u8>>,
+    /// Link v2 into an account with a vault (Oy spec 2.6): register with `register_linked_db`, which takes the
+    /// device into the vault. None: as before.
+    #[uniffi(default = None)]
+    pub vault: Option<YoLinkedVault>,
+}
+
+/// What a v2 link hands over besides the account: the account's id, its vault key, the admit token, the link key.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct YoLinkedVault {
+    pub user_id: Vec<u8>,
+    pub vault_key: Vec<u8>,
+    pub admit: Vec<u8>,
+    pub mailbox_seed: Vec<u8>,
 }
 
 /// New device: opens a link at the hub with a one-time key (spec 2.5). `Refused` 404: the hub adds no devices.
 #[uniffi::export]
 pub fn link_start(transport: Arc<dyn HttpTransport>) -> Result<YoLinkRequest, YoError> {
     let r = yo_core::link::start(&*wire(transport))?;
-    Ok(YoLinkRequest { id: r.id, secret: r.secret.to_vec(), text: r.text })
+    Ok(YoLinkRequest { id: r.id, secret: r.secret.to_vec(), text: r.text, pq: r.pq })
 }
 
 /// New device: waits up to `wait_s` (≤ 60) for the bundle; `None` none yet, `Refused` 404 the link is over.
@@ -830,11 +852,24 @@ pub fn link_wait(
     request: YoLinkRequest,
     wait_s: u64,
 ) -> Result<Option<YoLinked>, YoError> {
-    let request = yo_core::link::Request { id: request.id, secret: key_of(request.secret)?, text: request.text };
-    Ok(yo_core::link::wait(&*wire(transport), &request, wait_s)?.map(|l| YoLinked {
-        username: l.username,
-        account_secret: l.account_secret.to_vec(),
-        legacy_storage_key: l.legacy_storage_key.map(|k| k.to_vec()),
+    let request =
+        yo_core::link::Request { id: request.id, secret: key_of(request.secret)?, text: request.text, pq: request.pq };
+    Ok(yo_core::link::wait(&*wire(transport), &request, wait_s)?.map(|l| {
+        let vault = match (l.user_id, l.vault_key, l.admit, l.mailbox_seed) {
+            (Some(user), Some(vault_key), Some(admit), Some(seed)) => Some(YoLinkedVault {
+                user_id: user.to_vec(),
+                vault_key: vault_key.to_vec(),
+                admit: admit.to_vec(),
+                mailbox_seed: seed.to_vec(),
+            }),
+            _ => None,
+        };
+        YoLinked {
+            username: l.username,
+            account_secret: l.account_secret.to_vec(),
+            legacy_storage_key: l.legacy_storage_key.map(|k| k.to_vec()),
+            vault,
+        }
     }))
 }
 
@@ -842,7 +877,7 @@ pub fn link_wait(
 #[uniffi::export]
 pub fn link_offer(text: String) -> Result<YoLinkOffer, YoError> {
     let o = yo_core::link::offer(&text)?;
-    Ok(YoLinkOffer { id: o.id, key: o.key.to_vec() })
+    Ok(YoLinkOffer { id: o.id, key: o.key.to_vec(), pq: o.pq })
 }
 
 /// A device attestation for `Register` (spec 4.2): the platform's payload (1 App Attest, 2 Play Integrity) over
@@ -1785,13 +1820,22 @@ impl YoClient {
 
     /// Old device, after the owner's tap (spec 2.5): seals this account to the new device and leaves it at the link.
     pub fn link_approve(&self, offer: YoLinkOffer) -> Result<(), YoError> {
-        let offer = yo_core::link::Offer { id: offer.id, key: key_of(offer.key)? };
+        let offer = yo_core::link::Offer { id: offer.id, key: key_of(offer.key)?, pq: offer.pq };
         Ok(self.with(|c| c.link_approve(&offer))??)
     }
 
     /// This account's devices as the hub lists them, for the owner to choose one to remove (multi-device).
     pub fn own_devices(&self) -> Result<Vec<YoDevice>, YoError> {
-        Ok(self.with(|c| c.own_devices())??.into_iter().map(YoDevice::from).collect())
+        let devices = self.with(|c| {
+            c.own_devices().map(|devices| {
+                let named = |d: yo_core::OwnDevice| {
+                    let name = c.device_name(d.number);
+                    YoDevice { name, ..YoDevice::from(d) }
+                };
+                devices.into_iter().map(named).collect::<Vec<_>>()
+            })
+        })??;
+        Ok(devices)
     }
 
     /// Removes another device of this account: it gets `Replaced` from then on and forgets what it held.

@@ -122,8 +122,9 @@ impl Transport for DuplicateNumber {
         }
         let mut response = self.http.request(method, path, headers, body)?;
         if path == api::LOOKUP && response.status == 200 {
-            let mut answer: api::LookupBot = oyip::decode(&response.body).map_err(|e| e.to_string())?;
-            answer.named.found.devices.insert(0, other);
+            // The answer to a lookup with LOOKUP_IDENTITY (Oy spec 2.6): its account part changed.
+            let mut answer = api::LookupIdentity::read(&response.body).map_err(|e| e.to_string())?;
+            answer.bot.named.found.devices.insert(0, other);
             response.body = oyip::encode(&answer);
         }
         Ok(response)

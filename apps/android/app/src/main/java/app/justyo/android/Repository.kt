@@ -111,6 +111,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun ownDevices() = checkNotNull(client).ownDevices()
     fun deviceNumber() = checkNotNull(client).deviceNumber()
     fun removeDevice(number: UByte) = checkNotNull(client).removeDevice(number)
+    /** Names this device for the account's devices, kept in the vault (Oy spec 2.6). */
+    fun nameThisDevice(name: String) = checkNotNull(client).setDeviceName(name)
+    /** The ways back into the account (Oy spec 2.6); none without a vault. The cloud counts once its copy is written. */
+    fun waysBack(): WaysBack? = client?.takeIf { it.hasVault() }?.let { c ->
+        WaysBack(c.vaultDoors(), c.backupStatus(state.value.backedUp))
+    }
     fun approveDevice(offer: YoLinkOffer) = checkNotNull(client).linkApprove(offer)
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
 
@@ -528,10 +534,27 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     suspend fun link(linked: YoLinked, replace: UByte?) {
+        // Linked by v2 into an account with a vault (Oy spec 2.5, 2.6): the device takes its place in the vault itself.
+        if (linked.vault != null) return linkIntoVault(linked)
         val item = SyncedItem(linked.username, byteArrayOf(), linked.accountSecret, false, false, false, false,
             null, null, syncedItemVersion(), null)
         signIn(item, linked.legacyStorageKey, replace)
         vault.delete("left")
+    }
+
+    private suspend fun linkIntoVault(linked: YoLinked) = accountTurn.withLock {
+        check(client == null)
+        val key = vault.secret("state-key")
+        val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
+        pin(c); client = c; sessionId++; vault.delete("left")
+        vault.write("keychain-door", c.renewKeychainDoor())
+        val code = c.vaultRecoveryKey()
+        if (code != null) vault.write("recovery", code.toByteArray())
+        passkeyBackup = c.vaultDoors().any { it.kind.toInt() == 2 }
+        mutable.update { it.copy(username = c.username() ?: linked.username, secured = code != null, recovery = code,
+            recoverySaved = true, broken = false, friends = emptyList()) }
+        persist(); refresh(); consumeInvite(); listen(); Push.register(context)
+        syncItem()
     }
 
     /**

@@ -45,13 +45,37 @@ private fun YoDevice.platform() = when (app.substringBefore('/').lowercase()) {
     }
 }
 
+/** The ways back into the account (Oy spec 2.6) as the page shows them: each door's state and the nudge. */
+internal class WaysBack(doors: List<YoDoor>, status: YoBackupStatus) {
+    private fun door(doors: List<YoDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
+    val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
+    val passkey = if (door(doors, 2) != null) R.string.ways_on else R.string.ways_off
+    val keychain = door(doors, 3)?.let { if (it.confirmed) R.string.ways_used else R.string.ways_on } ?: R.string.ways_off
+    val nudge = when (status) {
+        YoBackupStatus.KEYCHAIN_ONLY -> R.string.ways_second
+        YoBackupStatus.ONLY_THIS_DEVICE -> R.string.ways_only_this
+        else -> null
+    }
+}
+
+private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } ?: platform
+
 @Composable internal fun DevicesPage(repo: Repository, ownNumber: UByte?, devices: List<YoDevice>?, loadError: String?, refresh: () -> Unit, scan: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var removeError by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<YoDevice?>(null) }
+    var ways by remember { mutableStateOf<WaysBack?>(null) }
+    var naming by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(devices) { ways = withContext(Dispatchers.IO) { runCatching { repo.waysBack() }.getOrNull() } }
     Section(null, null, Setting(stringResource(R.string.md_add_device), Icons.Default.QrCodeScanner, onClick = scan))
+    ways?.let { w ->
+        Section(stringResource(R.string.ways_back), w.nudge?.let { stringResource(it) },
+            Setting(stringResource(R.string.ways_recovery_key), Icons.Default.Key, value = stringResource(w.recoveryKey)),
+            Setting(stringResource(R.string.ways_passkey), Icons.Default.Fingerprint, value = stringResource(w.passkey)),
+            Setting(stringResource(R.string.ways_google), Icons.Default.Cloud, value = stringResource(w.keychain)))
+    }
     if (loadError != null) {
         Text(loadError)
         TextButton(onClick = refresh) { Text(stringResource(R.string.retry)) }
@@ -63,15 +87,40 @@ private fun YoDevice.platform() = when (app.substringBefore('/').lowercase()) {
     Section(stringResource(R.string.md_devices_count, devices.size), null,
         *devices.map { device ->
             val own = ownNumber == device.number
-            Setting(stringResource(device.platform()), leading = { DeviceIcon(device) },
+            Setting(device.title(stringResource(device.platform())), leading = { DeviceIcon(device) },
                 supporting = if (own) stringResource(R.string.md_this_device) else lastSeen(device),
-                trailing = if (own || ownNumber == null) null else { {
+                trailing = if (ownNumber == null) null else if (own) {
+                    if (ways == null) null else { {
+                        TextButton(onClick = { naming = device.name.orEmpty() }) { Text(stringResource(R.string.ways_rename)) }
+                    } }
+                } else { {
                     TextButton(onClick = { removeError = null; removing = device }) { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) }
                 } })
         }.toTypedArray())
+    naming?.let { name ->
+        AlertDialog(onDismissRequest = { naming = null },
+            title = { Text(stringResource(R.string.ways_name_title)) },
+            text = {
+                Column {
+                    OutlinedTextField(name, { naming = it.take(32) }, singleLine = true)
+                    Text(stringResource(R.string.ways_name_message))
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { repo.nameThisDevice(name) }
+                        naming = null
+                        refresh()
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { removeError = friendlyError(context, e); naming = null }
+                }
+            }) { Text(stringResource(R.string.ways_save)) } },
+            dismissButton = { TextButton(onClick = { naming = null }) { Text(stringResource(R.string.ui_cancel)) } })
+    }
     removing?.let { device ->
         AlertDialog(onDismissRequest = { if (!busy) removing = null },
-            title = { Text(stringResource(R.string.md_remove_title, stringResource(device.platform()))) },
+            title = { Text(stringResource(R.string.md_remove_title, device.title(stringResource(device.platform())))) },
             text = {
                 Column {
                     Text(stringResource(R.string.md_remove_message))

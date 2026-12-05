@@ -483,7 +483,8 @@ final class AccountStore {
   /// time: a second registration would replace the first. `replacing`: the account shown during migration.
   private func register(
     _ username: String, secret: Data?, legacySeed: Data? = nil, legacyStorageKey: Data? = nil,
-    replacing: Account? = nil, attest: YoAttest? = nil, replace: UInt8? = nil, door: YoDoorSecret? = nil
+    replacing: Account? = nil, attest: YoAttest? = nil, replace: UInt8? = nil, door: YoDoorSecret? = nil,
+    linked: YoLinked? = nil
   ) async throws -> (client: YoClient, secret: Data) {
     // A second tap while signing in: the person is told to wait.
     guard !registering, account == replacing else { throw Diagnostics.expected(AccountError.busy) }
@@ -495,6 +496,14 @@ final class AccountStore {
     do {
       return try await Hub.run {
         let make = { (db: StateDb, key: Data, lock: StateLock?) in
+          // Linked by v2 into an account with a vault: the device takes its place in the vault (Oy spec 2.5, 2.6).
+          if let linked {
+            let client = try YoClient.registerLinkedDb(
+              transport: transport, db: db, stateKey: key, lock: lock, linked: linked, pushPlatform: push.platform,
+              pushToken: push.token)
+            Hub.pin(client)
+            return client
+          }
           // An account with a vault: through one of its doors (Oy spec 2.6).
           if let door {
             let client = try YoClient.registerThroughDoorDb(
@@ -800,7 +809,8 @@ final class AccountStore {
   /// `replace`: after `DeviceLimit`, the device the owner chose to go for this one.
   func link(_ linked: YoLinked, replace: UInt8? = nil) async throws {
     let (client, secret) = try await register(
-      linked.username, secret: linked.accountSecret, legacyStorageKey: linked.legacyStorageKey, replace: replace)
+      linked.username, secret: linked.accountSecret, legacyStorageKey: linked.legacyStorageKey, replace: replace,
+      linked: linked.vault == nil ? nil : linked)
     use(client, secret: secret)
     let id = Hub.bytes(client.userId()) ?? Data()
     SyncedAccount.left = nil

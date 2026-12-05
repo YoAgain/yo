@@ -98,6 +98,9 @@ impl Device {
             hub_password: None,
             roster_serial: 0,
             vault_join_due: false,
+            identities: Default::default(),
+            vault_profile_due: false,
+            backup_v3_due: false,
         };
         let records = Records::new(&Default::default(), &state.account_secret, registration_id).unwrap();
         Device { account: *account, user, state, records }

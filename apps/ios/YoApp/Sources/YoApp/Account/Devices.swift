@@ -40,17 +40,21 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
   let number: UInt8
   let lastSeen: Date
   let app: String
+  /// The name the account's vault keeps for it (Oy spec 2.6), if any.
+  let given: String?
   var id: UInt8 { number }
 
   init(_ device: YoDevice) {
     number = device.number
     lastSeen = Date(timeIntervalSince1970: Double(device.lastSeenMs) / 1000)
     app = device.app
+    given = device.name.flatMap { $0.isEmpty ? nil : $0 }
   }
 
   private var platform: String { app.split(separator: "/").first.map { $0.lowercased() } ?? "" }
 
   var name: String {
+    if let given { return given }
     switch platform {
     case "ios": "iPhone"
     case "android": "Android"
@@ -101,6 +105,22 @@ extension AccountStore {
     try await Hub.run { try client.removeDevice(number: number) }
   }
 
+  /// Names this device for the account's devices (kept in the vault, Oy spec 2.6).
+  func nameThisDevice(_ name: String) async throws {
+    guard let client else { throw AccountError.hub(.State) }
+    try await Hub.run { try client.setDeviceName(name: name) }
+  }
+
+  /// The ways back into the account (Oy spec 2.6): the vault's doors and the nudge; none without a vault.
+  func waysBack() async -> WaysBack? {
+    guard let client else { return nil }
+    let cloud = FileManager.default.ubiquityIdentityToken != nil
+    return try? await Hub.run { () -> WaysBack? in
+      guard client.hasVault() else { return nil }
+      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud))
+    }
+  }
+
   func approveLink(_ offer: YoLinkOffer) async throws {
     guard let client else { throw AccountError.hub(.State) }
     try await Hub.run { try client.linkApprove(offer: offer) }
@@ -116,9 +136,13 @@ struct DevicesPage: View {
   @State private var removing: OwnDevice?
   @State private var scanning = false
   @State private var problem: String?
+  @State private var ways: WaysBack?
+  @State private var naming = false
+  @State private var newName = ""
 
   var body: some View {
     Form {
+      if let ways { WaysBackSection(ways: ways) }
       Section {
         Button { scanning = true } label: {
           ChevronRow {
@@ -148,6 +172,12 @@ struct DevicesPage: View {
             if device.number != mine {
               Button("Remove", role: .destructive) { removing = device }
                 .buttonStyle(.borderless)
+            } else if ways != nil {
+              Button("Rename") {
+                newName = device.given ?? ""
+                naming = true
+              }
+              .buttonStyle(.borderless)
             }
           }
         }
@@ -174,11 +204,28 @@ struct DevicesPage: View {
     } message: {
       Text("It gets signed out and can’t send or get Yos until it’s linked again.")
     }
+    .alert("Name This Device", isPresented: $naming) {
+      TextField("Name", text: $newName)
+      Button("Save") { Task { await rename() } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Only your devices can read it.")
+    }
     .problemAlert($problem)
   }
 
   private func load() async {
     do { (devices, mine) = try await accounts.ownDevicesAndMine() } catch { problem = Problems.words(for: error) }
+    ways = await accounts.waysBack()
+  }
+
+  private func rename() async {
+    do {
+      try await accounts.nameThisDevice(String(newName.prefix(32)))
+      await load()
+    } catch {
+      problem = Problems.words(for: error)
+    }
   }
 
   private func remove(_ device: OwnDevice) async {
@@ -622,5 +669,58 @@ struct LinkThisDevicePage: View {
     busy = true
     defer { busy = false }
     await register(linked, replace: pick)
+  }
+}
+
+/// The ways back into the account (Oy spec 2.6), as the page shows them: each door's state and the nudge.
+struct WaysBack: Sendable, Equatable {
+  enum Nudge: Sendable { case none, secondWay, onlyThisDevice }
+  let recoveryKey: String
+  let passkey: String
+  let keychain: String
+  let nudge: Nudge
+
+  init(_ doors: [YoDoor], _ status: YoBackupStatus) {
+    let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
+    recoveryKey = door(1).map { $0.confirmed ? "Saved" : "Not confirmed" } ?? "Off"
+    passkey = door(2) == nil ? "Off" : "On"
+    keychain = door(3).map { $0.confirmed ? "Used" : "On" } ?? "Off"
+    nudge =
+      switch status {
+      case .keychainOnly: .secondWay
+      case .onlyThisDevice: .onlyThisDevice
+      default: .none
+      }
+  }
+}
+
+/// Settings › Devices, "Ways Back": the doors into the account's vault (Oy spec 2.6) and what to add.
+struct WaysBackSection: View {
+  let ways: WaysBack
+
+  var body: some View {
+    Section {
+      row("key.fill", "Recovery Key", ways.recoveryKey)
+      row("person.badge.key.fill", "Passkey", ways.passkey)
+      row("key.icloud.fill", "iCloud Keychain", ways.keychain)
+    } header: {
+      Text("Ways Back")
+    } footer: {
+      switch ways.nudge {
+      case .none: EmptyView()
+      case .secondWay: Text("Add a second way back: save your recovery key or add a passkey.")
+      case .onlyThisDevice:
+        Text("Only this device can get into your account. Save your recovery key or add a passkey now.")
+          .foregroundStyle(.red)
+      }
+    }
+  }
+
+  private func row(_ symbol: String, _ title: String, _ value: String) -> some View {
+    LabeledContent {
+      Text(value).foregroundStyle(.secondary)
+    } label: {
+      Label(title, systemImage: symbol).labelStyle(Tile(.amethyst))
+    }
   }
 }
