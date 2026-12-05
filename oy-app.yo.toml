@@ -1,14 +1,14 @@
-# Yo's section of an Oy server's oy.toml (github.com/chriopter/Oy, server/oy.example.toml): everything that sets the
-# app `yo` apart. Append it to the server's oy.toml. No secrets here: files are named relative to oy.toml, ids the
-# operator has to fill in are commented out. With any [apps.*], oy.toml's top-level [push] and [attestation] stay off.
-# `oy reload` reads it again. Check: python3 -I dev/check-app-section.py
+# Yo's app section for an Oy server (github.com/chriopter/Oy): everything that sets the app `yo` apart.
+# The defaults for any operator; an operator overrides values in its own config (oy-deploy merges both).
+# No secrets here: files are named relative to the server's config, ids the operator fills in are commented out.
+# Check: python3 -I dev/check-app-section.py
 
 [apps.yo]
 # The app's server certificate (`oy trust-root server`) and zkgroup params (`oy zk new`); these are the defaults.
 server_certificate = "yo/server.cert"
 zk_params = "yo/zk.params"
 min_build = []                # "ios/YYYYMMDDHHMM", "android/N": older builds get 426
-link = false                  # a new phone replaces the account's device
+link = true                   # more than one device per account (false: a new phone replaces the device)
 
 [apps.yo.names]
 min = 3
