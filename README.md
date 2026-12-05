@@ -9,9 +9,7 @@ Tap a name to send an encrypted Yo, photo or video.</p>
 
 ## Under the hood
 
-Every Yo is end-to-end encrypted with the Signal protocol ([libsignal](https://github.com/signalapp/libsignal)): the server never sees what you send.<br>
-The iPhone, Android and command-line apps share one [Rust core](core). They talk to [Oy](https://github.com/chriopter/Oy), an open-source Signal-protocol server that runs as a mesh of nodes near the users.<br>
-Bots like YoGPT live in [yo-services](https://github.com/YoAgain/yo-services). For the details: [Yo's spec](core/SPEC.md) (what a Yo is) builds on [Oy's spec](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md) (accounts, encryption, transport).
+Signal encryption, one [Rust core](core) for all apps, server: [Oy](https://github.com/chriopter/Oy). Bots: [yo-services](https://github.com/YoAgain/yo-services). [Spec](core/SPEC.md).
 
 <details>
 <summary><b>App</b></summary>
