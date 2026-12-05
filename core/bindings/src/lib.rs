@@ -1699,6 +1699,9 @@ impl YoClient {
     }
 
     pub fn safety_number(&self, who: String) -> Result<String, YoError> {
+        // The contact's identity looked up again first, as its side does (Oy spec 2.3, 2.6): both show the same
+        // number, v3 once both have an identity. Offline: the number as pinned here.
+        let _ = self.with(|c| c.refresh_contact_identity(&who));
         Ok(self.look(|c| c.safety_number(&who))??)
     }
 

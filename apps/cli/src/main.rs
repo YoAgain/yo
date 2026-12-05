@@ -68,6 +68,8 @@ ACCOUNT
   profiles   Accounts kept as profiles (--profile NAME)
   devices    Devices; devices remove N
   recovery   Recovery Key: show, rotate
+  vault      The account's vault (when the hub keeps one): vault, vault migrate, vault sync
+  safety     Safety number with NAME
   bot        bot on: mark the account as a bot, for good
 
 SERVICES
@@ -207,6 +209,8 @@ const VERBS: &[&str] = &[
     "unblock",
     "devices",
     "recovery",
+    "vault",
+    "safety",
     "tui",
     "doctor",
     "completion",

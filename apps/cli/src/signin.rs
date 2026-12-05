@@ -51,6 +51,29 @@ pub fn recovery(config: &Config, typed: &str) -> Result<Value, Failure> {
         .or_else(|| yo_core::backup::parse_recovery_key(&compact))
         .ok_or_else(|| Failure::usage("not a Recovery Key: 64 letters and digits"))?;
     let transport = account::transport(config)?;
+    // An account with a vault (Oy spec 2.6): through the recovery key's door; none (a hub without the vault, an account
+    // from before it): the backup of before.
+    let vault_door = oyip::seal::vault::DoorSecret::recovery_key(&code);
+    match yo_core::Client::open_door(transport.as_ref(), &vault_door) {
+        Ok(opened) => {
+            let (secret, username) = (opened.account_secret(), opened.username.clone());
+            let open = account::register_into(config, &secret, |transport, store, key| {
+                yo_core::Client::register_through_door(
+                    transport,
+                    store,
+                    key,
+                    opened,
+                    &vault_door,
+                    None,
+                    yo_core::Push::none(),
+                )
+            })?;
+            account::write_file(config, "recovery", code.to_string().as_bytes())?;
+            return signed_in(config, &username, open);
+        }
+        Err(yo_core::Error::NoSuchAccount) => {}
+        Err(error) => return Err(error.into()),
+    }
     let door = yo_core::backup::Door::Code(&code);
     let opened = yo_core::Client::open_backup(transport.as_ref(), None, &door, &config.hub_keys)?
         .ok_or_else(|| Failure::new("no account for this Recovery Key"))?;
@@ -69,7 +92,12 @@ pub fn recovery(config: &Config, typed: &str) -> Result<Value, Failure> {
 
 /// Registered as a device of the account whose secret the directory now has.
 fn registered(config: &Config, username: &str, legacy: Option<[u8; 32]>) -> Result<Value, Failure> {
-    match account::register_with(config, username, false, legacy)? {
+    signed_in(config, username, account::register_with(config, username, false, legacy)?)
+}
+
+/// What a registration opened, as `whoami` tells it.
+fn signed_in(config: &Config, username: &str, open: account::Open) -> Result<Value, Failure> {
+    match open {
         account::Open::Opened(opened) => {
             let mut client = opened.client;
             // The bot mark is the account's, for good: a device signed in again takes it from the hub's lookup.
@@ -99,6 +127,13 @@ pub fn link_start(config: &Config) -> Result<yo_core::link::Request, Failure> {
 pub fn link_step(config: &Config, request: &yo_core::link::Request, wait_s: u64) -> Result<Option<Value>, Failure> {
     let transport = account::transport(config)?;
     let Some(linked) = yo_core::link::wait(transport.as_ref(), request, wait_s)? else { return Ok(None) };
+    // A v2 link into an account with a vault (Oy spec 2.5, 2.6): the device takes its place in the vault itself.
+    if linked.vault_key.is_some() {
+        let open = account::register_into(config, &linked.account_secret, |transport, store, key| {
+            yo_core::Client::register_linked(transport, store, key, &linked, None, yo_core::Push::none())
+        })?;
+        return signed_in(config, &linked.username, open).map(Some);
+    }
     account::put_account_secret(config, &linked.account_secret)?;
     registered(config, &linked.username, linked.legacy_storage_key).map(Some)
 }

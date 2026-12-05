@@ -177,6 +177,26 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
             Ok(json!({ "removed": number }))
         }
         ["recovery", "rotate"] => rotate_recovery(context),
+        ["vault"] => Ok(vault_status(&context.client())),
+        ["vault", "migrate"] => {
+            let recovery =
+                crate::account::read_file(context.config, "recovery").map(|k| String::from_utf8_lossy(&k).into_owned());
+            let migrated = context.client().migrate_to_vault(recovery.as_deref())?;
+            let mut out = vault_status(&context.client());
+            out["migrated"] = json!(format!("{migrated:?}").split(' ').next().unwrap_or("").to_owned());
+            Ok(out)
+        }
+        ["vault", "sync"] => {
+            context.client().vault_sync()?;
+            Ok(vault_status(&context.client()))
+        }
+        ["safety", name] => {
+            let user = whois(context, name)?.0;
+            let mut client = context.client();
+            // Its identity looked up again first, as the other side does: both show the same number (Oy spec 2.3).
+            client.refresh_contact_identity(&user)?;
+            Ok(json!({ "user": user, "safety_number": client.safety_number(&user)? }))
+        }
         ["link-approve", text] => {
             let offer = yo_core::link::offer(text).map_err(|_| Failure::usage("not a Yo link"))?;
             context.client().link_approve(&offer).map_err(|e| match e {
@@ -349,9 +369,23 @@ pub fn rotate_recovery(context: &Context) -> Outcome {
     let k = yo_core::backup::new_k();
     let record = yo_core::backup::make(&k, sealed.to_string().as_bytes(), &code, yo_core::backup::PasskeyDoor::None)?;
     client.put_backup(&record)?;
+    // With the vault: the recovery key's door anew (the backup of before is not written any more, Oy spec 2.6).
+    if client.has_vault() {
+        client.set_recovery_key_door(&code.to_string())?;
+    }
     drop(client);
     crate::account::write_file(context.config, "recovery", code.to_string().as_bytes())?;
     Ok(json!({ "recovery_key": code.to_string() }))
+}
+
+/// The account's vault as this device holds it (Oy spec 2.6): its doors and the backup status.
+fn vault_status(client: &Client) -> Value {
+    let doors: Vec<Value> = client
+        .vault_doors()
+        .iter()
+        .map(|d| json!({ "kind": d.kind, "created_ms": d.created_ms, "confirmed": d.confirmed }))
+        .collect();
+    json!({ "vault": client.has_vault(), "doors": doors, "status": format!("{:?}", client.backup_status(false)) })
 }
 
 fn connections(client: &Client) -> Value {

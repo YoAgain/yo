@@ -666,6 +666,22 @@ pub fn register_with(config: &Config, username: &str, force: bool, legacy: Optio
     }
 }
 
+/// Registers this directory as a device of the account with `secret`, the client made by `make` (through a vault
+/// door, or a v2 link into a vault, Oy spec 2.5, 2.6).
+pub fn register_into(
+    config: &Config,
+    secret: &[u8; 32],
+    make: impl FnOnce(Arc<dyn Transport>, Arc<DbStore>, [u8; 32]) -> Result<Client, Error>,
+) -> Result<Open, Failure> {
+    put_account_secret(config, secret)?;
+    let Some((lock, _, key)) = lock(config, true)? else { return Ok(Open::Busy) };
+    let db = database(config, key)?;
+    let store = Arc::new(DbStore::new(db, None, None));
+    let mut client = make(transport(config)?, store, key)?;
+    configure(&mut client, config)?;
+    Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn register_new(
     config: &Config,
