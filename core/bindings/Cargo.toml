@@ -26,4 +26,5 @@ oy-client = { workspace = true, features = ["ffi"] }
 # The vault's door secrets (Oy spec 2.6).
 oyip = { workspace = true }
 uniffi = { workspace = true, features = ["cli"] }
+qrcode = { workspace = true, features = ["std"] }
 thiserror = { workspace = true }

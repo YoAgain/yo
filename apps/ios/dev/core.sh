@@ -1,29 +1,75 @@
 #!/usr/bin/env bash
-# Builds the Rust core (core/bindings) for the iPhone and its Swift bindings, into YoApp/build/core (ignored):
-#   yoFFI.xcframework   libyo.a for arm64 iOS with the C headers and one module map (Package.swift: binary target yoFFI)
+# Builds the Rust core (core/bindings) and its Swift bindings, into YoApp/build/core (iOS) or YoWatch/build/core
+# (watchOS), both ignored:
+#   yoFFI.xcframework   libyo.a for arm64 with the C headers and one module map (Package.swift: binary target yoFFI)
 #   swift/*.swift       UniFFI's Swift side (Package.swift: target YoCore)
 # libyo exports one UniFFI namespace per crate with an interface (yo: yo-bindings; oy: oy-client). Each gets its
 # <name>.swift, <name>FFI.h and Clang module <name>FFI; whatever bindgen writes is packaged.
-# Runs with the host's rustup (the toolchain of rust-toolchain.toml, plus `rustup target add aarch64-apple-ios`):
-# on Linux against the darwin Swift SDK of omarchy-apple-dev, on macOS (CI) against Xcode's iPhoneOS SDK. No C
-# compiler is needed: the core has no C dependencies (its SQLite is the SDK's libsqlite3, linked by Package.swift).
-# dev/push.sh calls it before the app's build.
-# YO_CORE_TARGET=aarch64-apple-ios-sim builds it for the Simulator on a Mac instead (dev/sim.sh).
+# Runs with the host's rustup (the toolchain of rust-toolchain.toml, plus the target via `rustup target add`):
+# on Linux against the darwin Swift SDK of omarchy-apple-dev (iOS only), on macOS against Xcode's SDK. No C
+# compiler is needed: the core has no C dependencies (its SQLite is the SDK's libsqlite3).
+# dev/push.sh calls it before the iOS app's build.
+# YO_CORE_TARGET selects the target (default: aarch64-apple-ios):
+#   aarch64-apple-ios          iPhone (YoApp/build/core)
+#   aarch64-apple-ios-sim      iPhone Simulator, macOS (YoApp/build/core; dev/sim.sh build)
+#   aarch64-apple-watchos      Apple Watch, macOS (YoWatch/build/core)
+#   aarch64-apple-watchos-sim  Apple Watch Simulator, macOS (YoWatch/build/core; dev/sim.sh watch-test)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/local.env" ] && . "$here/local.env"
 root=$(cd "$here/../../.." && pwd)
-app="$root/apps/ios/YoApp"
-out="$app/build/core"
 target=${YO_CORE_TARGET:-aarch64-apple-ios}
 PATH="$HOME/.cargo/bin:$PATH"
 
+case "$target" in
+  aarch64-apple-ios)
+    out="$root/apps/ios/YoApp/build/core"
+    sdk_name=iphoneos
+    platform=ios
+    slice=ios-arm64
+    variant=
+    deploy_var=IPHONEOS_DEPLOYMENT_TARGET
+    ;;
+  aarch64-apple-ios-sim)
+    out="$root/apps/ios/YoApp/build/core"
+    sdk_name=iphonesimulator
+    platform=ios
+    slice=ios-arm64-simulator
+    variant='<key>SupportedPlatformVariant</key><string>simulator</string>'
+    deploy_var=IPHONEOS_DEPLOYMENT_TARGET
+    ;;
+  aarch64-apple-watchos)
+    out="$root/apps/ios/YoWatch/build/core"
+    sdk_name=watchos
+    platform=watchos
+    slice=watchos-arm64
+    variant=
+    deploy_var=WATCHOS_DEPLOYMENT_TARGET
+    ;;
+  aarch64-apple-watchos-sim)
+    out="$root/apps/ios/YoWatch/build/core"
+    sdk_name=watchsimulator
+    platform=watchos
+    slice=watchos-arm64-simulator
+    variant='<key>SupportedPlatformVariant</key><string>simulator</string>'
+    deploy_var=WATCHOS_DEPLOYMENT_TARGET
+    ;;
+  *)
+    echo "unsupported YO_CORE_TARGET: $target" >&2
+    exit 2
+    ;;
+esac
+
 if [ "$(uname)" = Darwin ]; then
-  sdk=$(xcrun --sdk "$([ "$target" = aarch64-apple-ios-sim ] && echo iphonesimulator || echo iphoneos)" --show-sdk-path)
+  sdk=$(xcrun --sdk "$sdk_name" --show-sdk-path)
 else
+  if [ "$platform" = watchos ]; then
+    echo "watchOS targets require macOS with Xcode's watchOS SDK ($target)" >&2
+    exit 2
+  fi
   sdk=$(swift sdk configure --show-configuration darwin arm64-apple-ios | sed -n 's/^sdkRootPath: //p')
 fi
-[ -d "$sdk" ] || { echo "no iPhoneOS SDK (xcrun or swift sdk configure)" >&2; exit 2; }
+[ -d "$sdk" ] || { echo "no $sdk_name SDK (xcrun or swift sdk configure)" >&2; exit 2; }
 
 # A target directory of its own: dev/cargo's container builds in ./target under another path, so sharing it would
 # rebuild everything each time one of them runs.
@@ -32,7 +78,7 @@ cd "$root"
 
 # Only the staticlib: the cdylib in Cargo.toml would need Apple's ld64. Small rather than fast: the core is
 # mostly waiting for the network.
-SDKROOT="$sdk" IPHONEOS_DEPLOYMENT_TARGET=26.0 \
+env SDKROOT="$sdk" "${deploy_var}=26.0" \
   CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
   CARGO_PROFILE_RELEASE_DEBUG=false \
   cargo rustc --locked -j 4 -q -p yo-bindings --lib --release --target "$target" --crate-type staticlib
@@ -45,10 +91,8 @@ cargo run --locked -j 4 -q -p yo-bindings --bin uniffi-bindgen -- \
   generate --library "$lib" --language swift --out-dir "$out/gen" >/dev/null
 mv "$out/gen/"*.swift "$out/swift/"
 
-# The xcframework by hand (no xcodebuild here): one static library for arm64 iOS, its headers and module map.
+# The xcframework by hand (no xcodebuild here): one static library for arm64, its headers and module map.
 fw="$out/yoFFI.xcframework"
-slice=ios-arm64
-[ "$target" = aarch64-apple-ios-sim ] && slice=ios-arm64-simulator
 lib_dir="$fw/$slice"
 mkdir -p "$lib_dir/Headers"
 cp "$lib" "$lib_dir/libyo.a"
@@ -78,8 +122,6 @@ cp "$out/gen/"*FFI.h "$lib_dir/Headers/"
 # last line, which UniFFI leaves open).
 awk 1 "$out/gen/"*FFI.modulemap > "$lib_dir/Headers/module.modulemap"
 rm -r "$out/gen"
-variant=
-[ "$slice" = ios-arm64-simulator ] && variant='<key>SupportedPlatformVariant</key><string>simulator</string>'
 cat > "$fw/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -101,7 +143,7 @@ cat > "$fw/Info.plist" <<EOF
 				<string>arm64</string>
 			</array>
 			<key>SupportedPlatform</key>
-			<string>ios</string>
+			<string>$platform</string>
 			$variant
 		</dict>
 	</array>

@@ -6396,6 +6396,7 @@ version = "0.1.0"
 dependencies = [
  "oy-client",
  "oyip",
+ "qrcode",
  "thiserror 2.0.21",
  "uniffi",
  "yo-core",

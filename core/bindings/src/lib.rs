@@ -21,10 +21,12 @@ mod attestation_tests;
 mod keychain;
 mod list;
 mod product;
+mod qr;
 mod vault;
 pub use keychain::*;
 pub use list::*;
 pub use product::*;
+pub use qr::*;
 pub use vault::*;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
