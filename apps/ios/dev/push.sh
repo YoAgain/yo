@@ -15,7 +15,7 @@ OAD=${OAD:-$(cd "$app/../../../.." && pwd)/omarchy-apple-dev}
 [ -x "$OAD/device-run.sh" ] || { echo "omarchy-apple-dev not found at $OAD (set OAD)" >&2; exit 2; }
 [[ $PHONE =~ ^[0-9.]+$ ]] || PHONE=$(tailscale ip -4 "$PHONE" 2>/dev/null)
 PATH="$(dirname "$(readlink -f "$(command -v swift)")"):$HOME/.local/bin:$PATH"
-"$here/core.sh"       # the Rust core and its Swift bindings, into YoApp/build/core
+"$here/core.sh"       # the Rust core and its Swift bindings, into YoCore/build/core
 "$here/licenses.sh"   # Settings › Licenses, with this build's commit
 cd "$app"
 YO_DEV_BUILD=1 xtool dev build --configuration release   # optimised: SwiftUI in debug is noticeably slower
@@ -53,6 +53,7 @@ fi
 # would be group.app.justyo.ios.dev, ShareBridge.group), which Yo Dev's development profiles do not grant; Yo Dev finds
 # no group and keeps its state to itself, and its pushes show the hub's own text, "You may have received a Yo"
 # (push.ALERT), never the sender.
+# Frameworks/ (libYoCore.dylib) stays: the app links it dynamically.
 rm -rf xtool/YoApp.app/PlugIns
 mkdir -p build
 "$here/sign.sh" xtool/YoApp.app build/YoApp.ipa   # the app's own entitlements on top of the profile's

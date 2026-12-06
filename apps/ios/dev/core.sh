@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds the Rust core (core/bindings) and its Swift bindings, into YoApp/build/core (iOS) or YoWatch/build/core
+# Builds the Rust core (core/bindings) and its Swift bindings, into YoCore/build/core (iOS) or YoWatch/build/core
 # (watchOS), both ignored:
-#   yoFFI.xcframework   libyo.a for arm64 with the C headers and one module map (Package.swift: binary target yoFFI)
-#   swift/*.swift       UniFFI's Swift side (Package.swift: target YoCore)
+#   yoFFI.xcframework   libyo.a for arm64 with the C headers and one module map (binary target yoFFI)
+#   swift/*.swift       UniFFI's Swift side (target YoCore; on iOS YoCore/Package.swift's one shared framework)
 # libyo exports one UniFFI namespace per crate with an interface (yo: yo-bindings; oy: oy-client). Each gets its
 # <name>.swift, <name>FFI.h and Clang module <name>FFI; whatever bindgen writes is packaged.
 # Runs with the host's rustup (the toolchain of rust-toolchain.toml, plus the target via `rustup target add`):
@@ -10,8 +10,8 @@
 # compiler is needed: the core has no C dependencies (its SQLite is the SDK's libsqlite3).
 # dev/push.sh calls it before the iOS app's build.
 # YO_CORE_TARGET selects the target (default: aarch64-apple-ios):
-#   aarch64-apple-ios          iPhone (YoApp/build/core)
-#   aarch64-apple-ios-sim      iPhone Simulator, macOS (YoApp/build/core; dev/sim.sh build)
+#   aarch64-apple-ios          iPhone (YoCore/build/core)
+#   aarch64-apple-ios-sim      iPhone Simulator, macOS (YoCore/build/core; dev/sim.sh build)
 #   aarch64-apple-watchos      Apple Watch, macOS (YoWatch/build/core)
 #   aarch64-apple-watchos-sim  Apple Watch Simulator, macOS (YoWatch/build/core; dev/sim.sh watch-test)
 set -euo pipefail
@@ -23,7 +23,7 @@ PATH="$HOME/.cargo/bin:$PATH"
 
 case "$target" in
   aarch64-apple-ios)
-    out="$root/apps/ios/YoApp/build/core"
+    out="$root/apps/ios/YoCore/build/core"
     sdk_name=iphoneos
     platform=ios
     slice=ios-arm64
@@ -31,7 +31,7 @@ case "$target" in
     deploy_var=IPHONEOS_DEPLOYMENT_TARGET
     ;;
   aarch64-apple-ios-sim)
-    out="$root/apps/ios/YoApp/build/core"
+    out="$root/apps/ios/YoCore/build/core"
     sdk_name=iphonesimulator
     platform=ios
     slice=ios-arm64-simulator

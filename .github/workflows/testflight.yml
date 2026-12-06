@@ -318,6 +318,33 @@ jobs:
           EOF
           bash -n .oad/ship.sh
 
+      # xtool copies a .dynamic library dependency into every product that uses it, including PlugIns/*.appex/Frameworks/
+      # (Packer.swift/Planner.swift). App Store Connect rejects Frameworks/ inside an app extension (ITMS-90206, checked
+      # by asc.py validate), and every extension already has rpath @executable_path/../../Frameworks to load the host
+      # app's Frameworks/YoCore.framework. Drop the duplicate extension copies before wrapping Frameworks/lib*.dylib.
+      # Patched into this checkout only; fails if the tool changed.
+      - name: OAD, drop duplicate Frameworks/ from extensions
+        run: |
+          python3 -I - .oad/tools/asc.py <<'EOF'
+          import sys
+          path = sys.argv[1]
+          s = open(path).read()
+          anchor = '    renames = {}\n    for dylib in sorted(app.glob("Frameworks/lib*.dylib")):\n'
+          assert s.count(anchor) == 1, "asc.py changed: patch again"
+          patch = (
+              '    for ext_fw in sorted(app.glob("PlugIns/*.appex/Frameworks")):\n'
+              '        for p in ext_fw.iterdir():\n'
+              '            shared = app / "Frameworks" / p.name\n'
+              '            if not (p.is_file() and shared.is_file() and p.read_bytes() == shared.read_bytes()):\n'
+              '                die(f"{p.relative_to(app)} is not the same file as Frameworks/{p.name}")\n'
+              '        shutil.rmtree(ext_fw)\n'
+              '        print(f"removed {ext_fw.relative_to(app)} (shared from Frameworks/, ITMS-90206)")\n'
+          )
+          s = s.replace(anchor, patch + anchor)
+          open(path, "w").write(s)
+          EOF
+          python3 -I -m py_compile .oad/tools/asc.py
+
       # Downloaded tools, kept between runs (the versions above are the key).
       - id: tools
         uses: actions/cache@v6
@@ -350,7 +377,7 @@ jobs:
       - id: core
         uses: actions/cache/restore@v6
         with:
-          path: apps/ios/YoApp/build/core
+          path: apps/ios/YoCore/build/core
           key: core-${{ env.DEVELOPER_DIR }}-${{ hashFiles('core/**', '!core/tests/**', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'apps/ios/dev/core.sh') }}
       - id: cargo
         if: steps.core.outputs.cache-hit != 'true'
@@ -371,7 +398,7 @@ jobs:
       - if: steps.core.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: apps/ios/YoApp/build/core
+          path: apps/ios/YoCore/build/core
           key: ${{ steps.core.outputs.cache-primary-key }}
       - if: steps.core.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -386,7 +413,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: apps/ios/YoApp/.build
-          key: swiftpm-${{ env.DEVELOPER_DIR }}-${{ hashFiles('apps/ios/YoApp/**') }}
+          key: swiftpm-${{ env.DEVELOPER_DIR }}-${{ hashFiles('apps/ios/YoApp/**', 'apps/ios/YoCore/**') }}
           restore-keys: swiftpm-${{ env.DEVELOPER_DIR }}-
 
       - name: Credentials
@@ -663,9 +690,9 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
           echo "::notice::$TAG: TestFlight build $build"
 
-      # Debug symbols of the app and its extensions, made by dev/strip.sh before it stripped them (steps Watch app,
-      # Build and sign): crash reports (MetricKit, TestFlight, the admin's errors) name
-      # "YoApp +0x1ed29c"; with these (and the UUIDs, to match the build) they can be symbolicated later (AGENTS.md,
+      # Debug symbols of the app, the shared core (YoCore) and the extensions, made by dev/strip.sh before it stripped
+      # them (steps Watch app, Build and sign; a run that reaches the upload has them all, strip.sh stops without one):
+      # crash reports (MetricKit, TestFlight, the admin's errors) name "YoApp +0x1ed29c" or "YoCore +0x…"; with these (and the UUIDs, to match the build) they can be symbolicated later (AGENTS.md,
       # iOS). Named by the build number (CFBundleVersion, the "ios/<build>" of a report), kept with the run for 90 days
       # and, for a release, as yo-ios-dsym-<build>.zip on the release for good.
       - id: dsym
@@ -675,13 +702,15 @@ jobs:
         working-directory: apps/ios/YoApp
         run: |
           mkdir -p "$RUNNER_TEMP/dsym"
-          for bin in xtool/YoApp.app/YoApp xtool/YoApp.app/PlugIns/*.appex/* \
+          for bin in xtool/YoApp.app/YoApp xtool/YoApp.app/Frameworks/*.framework/* xtool/YoApp.app/Frameworks/*.dylib \
+            xtool/YoApp.app/PlugIns/*.appex/* \
             xtool/YoApp.app/Watch/*.app/* xtool/YoApp.app/Watch/*.app/PlugIns/*.appex/*; do
             [ -f "$bin" ] && file "$bin" | grep -q Mach-O || continue
             name=$(basename "$bin")
-            # Made by dev/strip.sh before it stripped the binary; here only for one it never reached (a failed run).
+            # Made by dev/strip.sh before it stripped the binary; here only for one it never reached (a failed run),
+            # as far as its debug map goes.
             [ -d "$RUNNER_TEMP/dsym/$name.dSYM" ] && continue
-            dsymutil "$bin" -o "$RUNNER_TEMP/dsym/$name.dSYM" || true
+            dsymutil "$bin" -o "$RUNNER_TEMP/dsym/$name.dSYM" || echo "::warning::no dSYM for $name"
             dwarfdump --uuid "$bin" >> "$RUNNER_TEMP/dsym/uuids.txt" || true
           done
           ls -la "$RUNNER_TEMP/dsym"

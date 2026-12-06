@@ -36,6 +36,7 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 
 - SwiftUI, iOS 26; share sheet, stickers, widgets, Apple Watch.
 - Built on Linux with [xtool](https://github.com/xtool-org/xtool), no Mac: `apps/ios/dev/core.sh`, then `apps/ios/dev/push.sh`.
+- The Rust core is one shared framework (`apps/ios/YoCore`, `YoCore.framework`), loaded by the app and its extensions.
 
 <a id="android"></a>
 #### Android

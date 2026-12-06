@@ -33,18 +33,16 @@ let package = Package(
     // The controls (Control Center, Lock Screen, Action button): Send Yo, Yo Back, Yo Camera, Open Yo.
     .library(name: "YoControls", targets: ["YoControls"]),
   ],
+  dependencies: [
+    // The Rust core and its UniFFI bindings as one dynamic library (../YoCore/Package.swift), embedded once in
+    // YoApp.app/Frameworks instead of linked into the app and each extension.
+    .package(path: "../YoCore"),
+  ],
   targets: [
-    .target(name: "YoApp", dependencies: ["YoCore"], path: "Sources/YoApp", swiftSettings: (env["YO_DEV_BUILD"] == "1" ? [.define("YO_DEV")] : []) + constValues("YoApp")),
-    .target(name: "YoShare", dependencies: ["YoCore"], path: "Sources/Extensions/YoShare", swiftSettings: constValues("YoShare")),
-    .target(name: "YoNotify", dependencies: ["YoCore"], path: "Sources/Extensions/YoNotify", swiftSettings: constValues("YoNotify")),
-    .target(name: "YoControls", dependencies: ["YoCore"], path: "Sources/Extensions/YoControls", swiftSettings: constValues("YoControls")),
-    // The Rust core (core/bindings) through UniFFI: `import YoCore`. ../dev/core.sh makes both into build/core
-    // (ignored); run it before the first build and after a change in core/ or in Oy's
-    // crates (Cargo.toml) (dev/push.sh does). The one binary target yoFFI holds the C modules of both UniFFI
-    // namespaces (yoFFI, oyFFI); their Swift files are one module, YoCore.
-    // The core keeps the state shared with the extensions in SQLite: the system's (libsqlite3 of the SDK).
-    .target(name: "YoCore", dependencies: ["yoFFI"], path: "build/core/swift", linkerSettings: [.linkedLibrary("sqlite3")]),
-    .binaryTarget(name: "yoFFI", path: "build/core/yoFFI.xcframework"),
+    .target(name: "YoApp", dependencies: [.product(name: "YoCore", package: "YoCore")], path: "Sources/YoApp", swiftSettings: (env["YO_DEV_BUILD"] == "1" ? [.define("YO_DEV")] : []) + constValues("YoApp")),
+    .target(name: "YoShare", dependencies: [.product(name: "YoCore", package: "YoCore")], path: "Sources/Extensions/YoShare", swiftSettings: constValues("YoShare")),
+    .target(name: "YoNotify", dependencies: [.product(name: "YoCore", package: "YoCore")], path: "Sources/Extensions/YoNotify", swiftSettings: constValues("YoNotify")),
+    .target(name: "YoControls", dependencies: [.product(name: "YoCore", package: "YoCore")], path: "Sources/Extensions/YoControls", swiftSettings: constValues("YoControls")),
   ],
   swiftLanguageModes: [.v6]
 )

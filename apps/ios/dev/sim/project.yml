@@ -17,11 +17,19 @@ settings:
     ARCHS: arm64
 targets:
   YoCore:
-    type: library.static
+    type: framework
     platform: iOS
-    sources: [../../YoApp/build/core/swift]
+    sources: [../../YoCore/build/core/swift]
     dependencies:
-      - {framework: ../../YoApp/build/core/yoFFI.xcframework, embed: false}
+      - {framework: ../../YoCore/build/core/yoFFI.xcframework, embed: false}
+      - sdk: libsqlite3.tbd  # the core's state (StateDb), as YoCore/Package.swift links it
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.justyo.ios.dev.YoCore
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
   YoApp:
     type: application
     platform: iOS
@@ -47,13 +55,11 @@ targets:
       - {path: ../../YoApp/Resources/IntroYoBack@3x.png, buildPhase: resources}
       - {path: ../../YoApp/Resources/IntroAdd@3x.png, buildPhase: resources}
     dependencies:
-      - target: YoCore
-      - {framework: ../../YoApp/build/core/yoFFI.xcframework, embed: false}
+      - {target: YoCore, embed: true}
       - target: YoNotify
       - target: YoShare
       - target: YoControls
       - target: YoStickers
-      - sdk: libsqlite3.tbd  # the core's state (StateDb), as Package.swift links it for YoCore
     settings:
       base:
         # Yo Dev: the dev hub (Hub.isDevApp), with its notification service and Yo Dev's App Group (the Simulator
@@ -76,9 +82,7 @@ targets:
       - ../../YoApp/Sources/Extensions/YoNotify
       - {path: ../../YoApp/Resources/Montserrat-Bold.ttf, buildPhase: resources}
     dependencies:
-      - target: YoCore
-      - {framework: ../../YoApp/build/core/yoFFI.xcframework, embed: false}
-      - sdk: libsqlite3.tbd  # the core's state (StateDb), as Package.swift links it for YoCore
+      - {target: YoCore, embed: false}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.justyo.ios.dev.notify
@@ -89,6 +93,7 @@ targets:
         INFOPLIST_FILE: ../../YoApp/YoNotify-Info.plist
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: YoNotify.entitlements
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]
   # The share sheet's "Yo" (photos from Photos to a friend) and the controls and widgets, as in xtool.yml.
   YoShare:
     type: app-extension
@@ -97,9 +102,7 @@ targets:
       - ../../YoApp/Sources/Extensions/YoShare
       - {path: ../../YoApp/Resources/Montserrat-Bold.ttf, buildPhase: resources}
     dependencies:
-      - target: YoCore
-      - {framework: ../../YoApp/build/core/yoFFI.xcframework, embed: false}
-      - sdk: libsqlite3.tbd
+      - {target: YoCore, embed: false}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.justyo.ios.dev.share
@@ -109,6 +112,7 @@ targets:
         INFOPLIST_FILE: ../../YoApp/YoShare-Info.plist
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: YoNotify.entitlements  # the same App Group
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]
   YoControls:
     type: app-extension
     platform: iOS
@@ -117,9 +121,7 @@ targets:
       - {path: ../../YoApp/Resources/Montserrat-Bold.ttf, buildPhase: resources}  # the widgets' names (UIAppFonts)
       - {path: ../../YoApp/Resources/Symbols.xcassets, buildPhase: resources}  # the controls' Yo symbols
     dependencies:
-      - target: YoCore
-      - {framework: ../../YoApp/build/core/yoFFI.xcframework, embed: false}
-      - sdk: libsqlite3.tbd
+      - {target: YoCore, embed: false}
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
     settings:
@@ -131,6 +133,7 @@ targets:
         INFOPLIST_FILE: ../../YoApp/YoControls-Info.plist
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: YoNotify.entitlements
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]
   # The iMessage sticker pack, Xcode's own target for it (dev/stickers.sh assembles the same for TestFlight).
   YoStickers:
     type: app-extension.messages-sticker-pack
@@ -154,9 +157,7 @@ targets:
       - ../../YoApp/Sources/Extensions/YoNotify
       - {path: ../../YoApp/Resources/Montserrat-Bold.ttf, buildPhase: resources}
     dependencies:
-      - target: YoCore
-      - {framework: ../../YoApp/build/core/yoFFI.xcframework, embed: false}
-      - sdk: libsqlite3.tbd  # the core's state (StateDb), as Package.swift links it for YoCore
+      - {target: YoCore, embed: true}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.justyo.ios.dev.probe

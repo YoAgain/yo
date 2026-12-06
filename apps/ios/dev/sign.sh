@@ -69,6 +69,14 @@ PY
 )
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "bad team id '$team'" >&2; exit 1; }
 cp "$prof" "$app/embedded.mobileprovision"
+# Inside-out: sign nested frameworks and dylibs (Frameworks/libYoCore.dylib) with the same team id and no entitlements
+# before the app, so the app's signature seals them and iOS Library Validation accepts them.
+shopt -s nullglob
+for f in "$app"/Frameworks/*.framework "$app"/Frameworks/*.dylib; do
+  rcodesign sign --pem-file "$dev/key.pem" --certificate-der-file "$dev/cert.der" \
+    --team-name "$team" "$f" >/dev/null
+done
+shopt -u nullglob
 rcodesign sign --pem-file "$dev/key.pem" --certificate-der-file "$dev/cert.der" \
   --team-name "$team" --entitlements-xml-file "$ent" "$app" >/dev/null
 rm -f "$ipa" "$ent"

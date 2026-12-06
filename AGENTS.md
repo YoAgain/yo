@@ -47,7 +47,10 @@ protoc and the runners' images.
 - A crash's frames (`YoApp +0x3511f8`, its build in the report's `app`, `ios/<build>`) are symbolicated with that
   build's dSYMs: `yo-ios-dsym-<build>.zip` on its release (`gh release download v… -p 'yo-ios-dsym-*'`), else the
   TestFlight run's artifact `yo-ios-dsym-<build>` (90 days). The offset is from the binary's `__TEXT` at 0x100000000;
-  an extension's frames take its own dSYM (YoNotify, YoShare, …). The shipped binaries are stripped (dev/strip.sh):
-  without the dSYMs a frame is an offset only. On Linux:
+  an extension's frames take its own dSYM (YoNotify, YoShare, …). The core (Rust and its UniFFI Swift) is one shared
+  framework, `YoCore +0x…` in the app's and every extension's frames: YoCore.dSYM, its `__TEXT` at 0 (the offset is
+  the address; Rust frames give the function, no file and line). The shipped binaries are stripped (dev/strip.sh):
+  without the dSYMs a frame is an offset only, but for YoCore's exported functions, which keep their names. On Linux:
   `printf '0x%x\n' $((0x100000000 + 0x3511f8)) | llvm-symbolizer --obj=dsym/YoApp.dSYM/Contents/Resources/DWARF/YoApp | swift demangle --simplified`;
-  on a Mac: `atos -arch arm64 -o dsym/YoApp.dSYM/Contents/Resources/DWARF/YoApp -l 0x100000000 0x1003511f8`.
+  on a Mac: `atos -arch arm64 -o dsym/YoApp.dSYM/Contents/Resources/DWARF/YoApp -l 0x100000000 0x1003511f8`
+  (YoCore: `-o dsym/YoCore.dSYM/Contents/Resources/DWARF/YoCore -l 0 0x2c0e28`).
