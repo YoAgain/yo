@@ -1,4 +1,5 @@
-Yo 1.0.3
-
-• More private: requests are sealed end to end, so the network in between can't see what you do
-• Fixes and polish throughout
+Every Yo now plays its sound.
+The camera pauses while you look at a photo or pick from your library.
+Sending several photos at once is more reliable.
+Linking another device works reliably.
+Your requests to Yo travel with post-quantum encryption.

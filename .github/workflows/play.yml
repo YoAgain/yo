@@ -27,9 +27,8 @@ concurrency:
 
 jobs:
   play:
-    # A stable release (v1.0.1, no pre-release) is the App Store's for now (testflight.yml); Play's production stays by
-    # hand (promote the release candidate's build in the Play Console).
-    if: github.event_name != 'release' || github.event.release.prerelease
+    # Every published release: a release candidate to internal and closed testing, a stable one (v1.0.1) to
+    # production for everyone, with the release's notes as its "What's new".
     runs-on: ubuntu-latest
     environment: play
     timeout-minutes: 90
@@ -145,8 +144,16 @@ jobs:
           retention-days: 14
       - name: Upload
         if: github.event_name != 'workflow_dispatch' || inputs.upload
+        env:
+          STABLE: ${{ github.event_name == 'release' && !github.event.release.prerelease }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          tracks=internal
+          tracks=internal notes=()
           [ "${{ github.event_name }}" = release ] && tracks=internal,alpha
+          if [ "$STABLE" = true ]; then
+            tracks=production
+            notes=(apps/android/release-notes/${TAG#v}.txt)
+            [ -s "${notes[0]}" ] || { echo "::error::a stable release needs Play's What's new in ${notes[0]}"; exit 1; }
+          fi
           "$RUNNER_TEMP/play/venv/bin/python" -I apps/android/dev/play.py "$RUNNER_TEMP/play/service-account.json" \
-            apps/android/app/build/outputs/bundle/playRelease/app-play-release.aab "$tracks"
+            apps/android/app/build/outputs/bundle/playRelease/app-play-release.aab "$tracks" completed "${notes[@]}"

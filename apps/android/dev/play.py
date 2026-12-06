@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Uploads an Android App Bundle to Google Play and puts it on a test track (Play Developer API, one edit).
 
-    play.py SERVICE_ACCOUNT_JSON AAB TRACKS [STATUS]
+    play.py SERVICE_ACCOUNT_JSON AAB TRACKS [STATUS [NOTES]]
 
 TRACKS, comma separated: internal (every push to main), alpha (closed testing, published releases too). STATUS is completed unless
-given; while Play still shows the app as a draft it takes only draft releases, so a refused completed release goes up as draft.
+given (completed: every user of the track, no staged rollout); while Play still shows the app as a draft it takes only
+draft releases, so a refused completed release goes up as draft. NOTES: a text file, the release's "What's new" (en-US,
+at most 500 characters); production is a stable release's track.
 Needs google-auth and requests.
 """
 import sys
@@ -17,7 +19,7 @@ API = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications
 UPLOAD = f"https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/{PACKAGE}"
 
 
-def main(key, aab, tracks, status="completed"):
+def main(key, aab, tracks, status="completed", notes=None):
     credentials = service_account.Credentials.from_service_account_file(
         key, scopes=["https://www.googleapis.com/auth/androidpublisher"])
     session = AuthorizedSession(credentials)
@@ -37,6 +39,11 @@ def main(key, aab, tracks, status="completed"):
                                         headers={"Content-Type": "application/octet-stream"}, timeout=900))
         code = bundle["versionCode"]
         release = {"versionCodes": [str(code)], "status": status}
+        if notes:
+            text = open(notes).read().strip()
+            if len(text) > 500:
+                raise Refused(f"{notes}: {len(text)} characters, Play takes 500")
+            release["releaseNotes"] = [{"language": "en-US", "text": text}]
         for track in tracks.split(","):
             check(session.put(f"{API}/edits/{edit}/tracks/{track}", json={"track": track, "releases": [release]}))
         check(session.post(f"{API}/edits/{edit}:commit"))  # Play checks the draft rule here, not at the track
@@ -57,6 +64,6 @@ def main(key, aab, tracks, status="completed"):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (4, 5):
+    if len(sys.argv) not in (4, 5, 6):
         sys.exit(__doc__)
     main(*sys.argv[1:])

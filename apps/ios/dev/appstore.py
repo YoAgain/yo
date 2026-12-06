@@ -9,7 +9,9 @@ VERSION: 1.0.1 (CFBundleShortVersionString); BUILD: the build number ship.sh gav
 NOTES_DIR/VERSION.txt is "What's New" for every localization of the version; NOTES_DIR/VERSION.<locale>.txt
 (VERSION.de-DE.txt) replaces it for that one. The version is made when App Store Connect has none of that number
 (its localizations, as App Store Connect copies them, from the version before); one already in review or released is
-an error. App Review information is written in full every time from YO_APP_REVIEW (JSON: contactFirstName,
+an error. A submission of another version still waiting for (or in) App Review is withdrawn first (developer rejected),
+and an unreleased version of another number (App Store Connect keeps one unreleased version) becomes this one. Never a
+phased release: any on the version is removed, so it goes to everyone on approval. App Review information is written in full every time from YO_APP_REVIEW (JSON: contactFirstName,
 contactLastName, contactPhone, contactEmail, demoAccountName, demoAccountPassword, notes), sign-in required, with
 YO_APP_REVIEW_QR_B64 (the demo account's recovery key as a QR code, PNG) attached; read back before submitting.
 --dry-run: only reads, and says what it would do; a build not uploaded is no error then."""
@@ -94,9 +96,47 @@ while True:
         sys.exit(f"::error::build {VERSION} ({BUILD}) still {state} after {WAIT_S // 60} min; run again by hand")
     time.sleep(EVERY_S)
 
+# A submission of another version waiting for or in App Review: withdrawn, so this version takes its place.
+def version_of(submission):
+    items = get(f"/v1/reviewSubmissions/{submission}/items?include=appStoreVersion")
+    found = [i["attributes"]["versionString"] for i in items.get("included", []) if i["type"] == "appStoreVersions"]
+    return found[0] if found else None
+
+
+waiting = get(f"/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS"
+              f"&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,READY_FOR_REVIEW")["data"]
+for submission in waiting:
+    other = version_of(submission["id"])
+    if other == VERSION:
+        continue
+    print(f"review submission {submission['id']} ({other}): {submission['attributes']['state']}")
+    write("PATCH", f"/v1/reviewSubmissions/{submission['id']}",
+          {"data": {"type": "reviewSubmissions", "id": submission["id"], "attributes": {"canceled": True}}},
+          f"withdraw {other} from App Review")
+    while not dry:
+        state = get(f"/v1/reviewSubmissions/{submission['id']}")["data"]["attributes"]["state"]
+        print(f"review submission {submission['id']}: {state}", flush=True)
+        if state in ("COMPLETE", "CANCELED"):
+            break
+        if time.time() > deadline:
+            sys.exit(f"::error::{other} still {state} after the wait; run again by hand")
+        time.sleep(EVERY_S)
+
 # The App Store version, made when missing; the latest one before it for App Review information.
 versions = get(f"/v1/apps/{app}/appStoreVersions?filter[platform]=IOS&limit=50")["data"]
 mine = [v for v in versions if v["attributes"]["versionString"] == VERSION]
+unreleased = [v for v in versions if v["attributes"]["versionString"] != VERSION
+              and v["attributes"].get("appStoreState") in EDITABLE]
+if not mine and unreleased:
+    old = unreleased[0]
+    print(f"App Store version {old['attributes']['versionString']}: {old['attributes'].get('appStoreState')}, "
+          f"becomes {VERSION}")
+    write("PATCH", f"/v1/appStoreVersions/{old['id']}",
+          {"data": {"type": "appStoreVersions", "id": old["id"], "attributes": {"versionString": VERSION}}},
+          f"renumber {old['attributes']['versionString']} as {VERSION}")
+    if not dry:
+        versions = get(f"/v1/apps/{app}/appStoreVersions?filter[platform]=IOS&limit=50")["data"]
+        mine = [v for v in versions if v["attributes"]["versionString"] == VERSION]
 before = next((v for v in versions if v["attributes"]["versionString"] != VERSION), None)
 if mine:
     version = mine[0]["id"]
@@ -115,6 +155,14 @@ else:
                            "relationships": {"app": asc.rel("apps", app)}}},
                  f"make App Store version {VERSION} (released after approval)")
     version = made.get("data", {}).get("id")
+
+# Never a phased release (the owner's rule): one on the version is removed.
+if version:
+    phased = get(f"/v1/appStoreVersions/{version}/appStoreVersionPhasedRelease").get("data")
+    if phased:
+        write("DELETE", f"/v1/appStoreVersionPhasedReleases/{phased['id']}", what="remove the phased release")
+    else:
+        print("phased release: none (everyone on approval)")
 
 # What's New, each localization.
 locales = get(f"/v1/appStoreVersions/{version}/appStoreVersionLocalizations")["data"] if version else []
