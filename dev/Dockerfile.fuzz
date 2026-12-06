@@ -1,6 +1,6 @@
 # Fuzzing needs nightly (sanitizers, libFuzzer): a pinned nightly and cargo-fuzz.
 FROM yo-rust:1.100.1
 RUN apt-get update && apt-get install -y --no-install-recommends g++ && rm -rf /var/lib/apt/lists/* \
- && rustup toolchain install nightly-2026-12-04 --profile minimal \
+ && rustup toolchain install nightly-2026-12-06 --profile minimal \
  && cargo install cargo-fuzz --version 0.13.2 --locked \
  && rm -rf /usr/local/cargo/registry
