@@ -1255,6 +1255,48 @@ fn roundtrip_binding_serializes_runs_and_leaves_no_contact_or_app_event() {
     assert!(a.sync(0).unwrap().is_empty());
 }
 
+/// Status measures every second while the app's inbox listener long-polls on the same client (Inbox.listen): the
+/// answer counts whoever of the two fetches it, so a probe is never "No answer" because the listener took its reply.
+#[test]
+fn roundtrip_answers_while_the_app_listens() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    let hub = TestHub::start();
+    let a = client(&hub, "PROBER", "", Disk::new());
+    a.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    a.set_requests_open(false).unwrap();
+    let mut ping = yo_tests::register(Http::new(hub.url()), "PING", None);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (listening, stopped) = (a.clone(), stop.clone());
+    let listener = std::thread::spawn(move || {
+        while !stopped.load(Ordering::Relaxed) {
+            let events = listening.sync(5).unwrap();
+            assert!(events.is_empty(), "a probe's reply is no app event: {} events", events.len());
+        }
+    });
+    let (answering, stopped) = (stop.clone(), stop.clone());
+    let responder = std::thread::spawn(move || {
+        while !answering.load(Ordering::Relaxed) {
+            ping.sync(1).unwrap();
+            for (user, token) in ping.take_probe_requests() {
+                ping.echo_probe(&user, token).unwrap();
+            }
+        }
+    });
+    let mut took = Vec::new();
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(300));
+        let began = Instant::now();
+        let ms = a.round_trip_probe("PING".into(), 10_000).unwrap();
+        took.push((ms, began.elapsed()));
+    }
+    stopped.store(true, Ordering::Relaxed);
+    listener.join().unwrap();
+    responder.join().unwrap();
+    eprintln!("probes while listening: {took:?}");
+    assert!(took.iter().all(|(ms, elapsed)| ms.is_some() && *elapsed < Duration::from_secs(3)), "{took:?}");
+}
+
 #[test]
 fn the_app_layer_reads_and_marks_support_replies() {
     let config =
