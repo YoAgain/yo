@@ -196,17 +196,23 @@ enum ShareBridge {
     return productText(text: .someone, lang: .english)
   }
 
-  /// One Yo notification, threaded by sender or group (iOS ignores a summary argument since iOS 15).
-  static func yo(_ content: UNMutableNotificationContent, _ yo: Yos, sounds: Bool) {
+  /// When a notification rang (ms, this device's clock), in its `userInfo`: the next Yos of its conversation ring
+  /// again only `NOTIFICATION_SOUND_GAP_MS` later (the core's `notification_sounds`).
+  static let rangKey = "rang"
+
+  /// One Yo notification, threaded by sender or group (iOS ignores a summary argument since iOS 15). Every Yo is
+  /// `.active` (it lights the screen); `rang`: when it rings, nil for a quiet one of a burst.
+  static func yo(_ content: UNMutableNotificationContent, _ yo: Yos, rang: UInt64?) {
     (content.title, content.subtitle, content.body) = (yo.title, "", yo.body)
-    content.sound = sounds ? UNNotificationSound(named: UNNotificationSoundName("yo.caf")) : nil
-    content.interruptionLevel = sounds ? .active : .passive
+    content.sound = rang != nil ? UNNotificationSound(named: UNNotificationSoundName("yo.caf")) : nil
+    content.interruptionLevel = .active
     content.categoryIdentifier = yoCategory
     content.threadIdentifier = yo.user
     // `user` for Yo Back, also to someone not on the list yet; `id` so the app shows the Yo once.
     content.userInfo = ["from": yo.bar ?? yo.name, "sender": yo.name, "user": yo.user, "id": yo.id,
       "senderUser": yo.senderUser, "senderName": yo.senderName]
     if yo.bar != nil { content.userInfo["group"] = yo.title }
+    if let rang { content.userInfo[rangKey] = NSNumber(value: rang) }
   }
 
   /// The newest of `new` goes into `content`, each other one is added as its own. Returns the identifiers of the
@@ -222,18 +228,23 @@ enum ShareBridge {
     let shown = delivered.filter { $0.request.content.categoryIdentifier == yoCategory }
     // The unread Yos; opening the app clears both (Inbox.collectDelivered, YoClient.markRead).
     let badge = NSNumber(value: unread.map(Int.init) ?? shown.count + new.count)
-    // Only the first unread of a thread sounds; the next come quietly while it is on the screen.
-    let sounds = productNotificationSounds(delivered: shown.map(\.request.content.threadIdentifier),
-      new: new.reversed().map(\.user))
+    // Every Yo rings, a burst from one conversation once per few seconds: when each conversation's notifications on
+    // the screen rang, from their `userInfo` (the app and the notification service see the same).
+    let now = UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+    let rang = shown.compactMap { shown -> NotificationRang? in
+      guard let at = (shown.request.content.userInfo[rangKey] as? NSNumber)?.uint64Value else { return nil }
+      return NotificationRang(thread: shown.request.content.threadIdentifier, atMs: at)
+    }
+    let sounds = productNotificationSounds(rang: rang, new: new.reversed().map(\.user), nowMs: now)
     // Oldest first, so this push's own lands on top.
     for (other, sound) in zip(new.dropFirst().reversed(), sounds) {
       let own = UNMutableNotificationContent()
-      yo(own, other, sounds: sound)
+      yo(own, other, rang: sound ? now : nil)
       UNUserNotificationCenter.current().add(
         UNNotificationRequest(identifier: other.notificationIdentifier,
           content: CommunicationNotification.updated(own), trigger: nil))
     }
-    yo(content, newest, sounds: sounds.last ?? false)
+    yo(content, newest, rang: sounds.last == true ? now : nil)
     badged(content, badge, set: unread != nil)
     return []
   }

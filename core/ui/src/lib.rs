@@ -1,5 +1,5 @@
 //! Pure presentation and product rules shared by the mobile apps.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub mod line;
@@ -312,10 +312,29 @@ pub fn notification_id(event_id: &str) -> String {
     format!("yo:{event_id}")
 }
 
-/// Supply the new threads in delivery order, earliest first.
-pub fn notification_sounds(delivered: &[String], new: &[String]) -> Vec<bool> {
-    let mut unread: HashSet<_> = delivered.iter().map(String::as_str).collect();
-    new.iter().map(|thread| unread.insert(thread.as_str())).collect()
+/// How long a conversation stays quiet after its notification rang: every Yo rings, a burst from one sender once
+/// in this time.
+pub const NOTIFICATION_SOUND_GAP_MS: u64 = 10_000;
+
+/// Which of the new Yos ring. `rang`: each conversation's notifications on the screen that rang, with when (ms, this
+/// device's clock); `new`: the new Yos' conversations in delivery order, earliest first; `now`: this device's clock.
+/// A Yo rings unless its conversation rang less than `NOTIFICATION_SOUND_GAP_MS` ago; a clock set back since (`now`
+/// before that ring) rings rather than staying quiet until it catches up.
+pub fn notification_sounds(rang: &[(String, u64)], new: &[String], now: u64) -> Vec<bool> {
+    let mut last: HashMap<&str, u64> = HashMap::new();
+    for (thread, at) in rang {
+        let at = last.get(thread.as_str()).map_or(*at, |seen| (*seen).max(*at));
+        last.insert(thread.as_str(), at);
+    }
+    new.iter()
+        .map(|thread| {
+            let rings = last.get(thread.as_str()).is_none_or(|&at| now < at || now - at >= NOTIFICATION_SOUND_GAP_MS);
+            if rings {
+                last.insert(thread.as_str(), now);
+            }
+            rings
+        })
+        .collect()
 }
 
 /// The Yos of one conversation that one fetch brought: all of them, and how many of those brought a photo or a
@@ -707,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn notification_copy_and_first_unread_sound() {
+    fn notification_copy_and_sound_once_per_gap() {
         assert_eq!(notification_line("Mia", Yo, false, English), "Yo from Mia");
         assert_eq!(notification_line("Mia", Photo, true, English), "Yo Request from Mia");
         assert_eq!(notification_line("Mia", Photo, false, English), "Yo from Mia 📷");
@@ -725,10 +744,31 @@ mod tests {
         assert_eq!(user, "user");
         assert_eq!(group, "group:id");
         assert_eq!(notification_id("id/user/123"), "yo:id/user/123");
-        let new = [user.clone(), group.clone(), group];
-        assert_eq!(notification_sounds(&[], &new), [true, true, false]);
-        assert_eq!(notification_sounds(&[user], &new), [false, true, false]);
-        assert!(notification_sounds(&[], &[]).is_empty());
+        let new = [user.clone(), group.clone(), group.clone()];
+        // A burst in one fetch: each conversation rings once.
+        assert_eq!(notification_sounds(&[], &new, 50_000), [true, true, false]);
+        assert!(notification_sounds(&[], &[], 50_000).is_empty());
+        // One that rang 3 s ago stays quiet; the other conversation rings.
+        assert_eq!(notification_sounds(&[(user.clone(), 47_000)], &new, 50_000), [false, true, false]);
+        // 10 s after it rang, it rings again; the newest ring of a conversation counts.
+        let rang = [(user.clone(), 30_000), (user.clone(), 40_000)];
+        assert_eq!(notification_sounds(&rang, std::slice::from_ref(&user), 49_999), [false]);
+        assert_eq!(notification_sounds(&rang, std::slice::from_ref(&user), 50_000), [true]);
+        // A clock set back (now before the last ring): rings, never quiet until it catches up.
+        assert_eq!(notification_sounds(&[(user.clone(), 90_000)], std::slice::from_ref(&user), 50_000), [true]);
+        // A Yo every 3 s from one sender: one ring per 10 s.
+        let mut on_screen: Vec<(String, u64)> = Vec::new();
+        let rings: Vec<bool> = (0..8)
+            .map(|i| {
+                let now = 100_000 + i * 3_000;
+                let ring = notification_sounds(&on_screen, std::slice::from_ref(&user), now)[0];
+                if ring {
+                    on_screen.push((user.clone(), now));
+                }
+                ring
+            })
+            .collect();
+        assert_eq!(rings, [true, false, false, false, true, false, false, false], "at 0 s and 12 s");
     }
 
     #[test]

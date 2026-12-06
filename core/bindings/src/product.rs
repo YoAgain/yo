@@ -284,9 +284,19 @@ pub fn product_notification_id(event_id: String) -> String {
     product::notification_id(&event_id)
 }
 
+/// A conversation's notification on the screen that rang, and when (ms, this device's clock).
+#[derive(uniffi::Record)]
+pub struct NotificationRang {
+    pub thread: String,
+    pub at_ms: u64,
+}
+
+/// Which of the new Yos ring (`product::notification_sounds`): every Yo, a burst from one conversation once per
+/// `NOTIFICATION_SOUND_GAP_MS`.
 #[uniffi::export]
-pub fn product_notification_sounds(delivered: Vec<String>, new: Vec<String>) -> Vec<bool> {
-    product::notification_sounds(&delivered, &new)
+pub fn product_notification_sounds(rang: Vec<NotificationRang>, new: Vec<String>, now_ms: u64) -> Vec<bool> {
+    let rang: Vec<(String, u64)> = rang.into_iter().map(|r| (r.thread, r.at_ms)).collect();
+    product::notification_sounds(&rang, &new, now_ms)
 }
 
 /// One conversation's notification for one fetch: "Yo from Leo", "5× Yo from Leo · 1 photo", "3× Yo in #CREW".

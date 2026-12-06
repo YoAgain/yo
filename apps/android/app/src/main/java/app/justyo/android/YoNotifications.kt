@@ -20,9 +20,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import uniffi.yo.ListKind
 import uniffi.yo.MessageKind
+import uniffi.yo.NotificationRang
 import uniffi.yo.ProductText
 import uniffi.yo.productAndroidNotificationLine
 import uniffi.yo.productNotificationConversationLine
+import uniffi.yo.productNotificationSounds
 
 @Composable
 internal fun contextNotificationsEnabled(): Boolean =
@@ -79,6 +81,12 @@ internal class YoNotifications(private val context: Context) {
             else -> ListKind.YO
         }
         val kinds = (shown?.extras?.getIntArray(KINDS) ?: IntArray(0)).map { ListKind.entries.getOrElse(it) { ListKind.YO } } + listKind
+        // Every Yo rings, a burst from one conversation once per few seconds (the core's rule): when this
+        // conversation's notification last rang, from its extras.
+        val now = System.currentTimeMillis()
+        val rangAt = shown?.extras?.getLong(RANG, -1L)?.takeIf { it >= 0 }
+        val rings = productNotificationSounds(listOfNotNull(rangAt?.let { NotificationRang(thread, it.toULong()) }),
+            listOf(thread), now.toULong()).first()
         // Nobody to name ("You may have received a Yo", the push's fallback among them): the line alone, not a
         // conversation with a made-up "Someone: Yo" in it.
         val group = friend?.takeIf { it.group != null }?.name
@@ -93,7 +101,7 @@ internal class YoNotifications(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)  // the first Yo of a conversation sounds, the next update it quietly
+            .setOnlyAlertOnce(!rings)  // a Yo of a burst updates it quietly
             .setNumber(kinds.size)
             .setGroup(GROUP)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -102,6 +110,7 @@ internal class YoNotifications(private val context: Context) {
                 putStringArray(IDS, (ids.toList() + id).takeLast(500).toTypedArray())
                 putIntArray(KINDS, kinds.map { it.ordinal }.toIntArray())
                 putString(LINE, line)
+                putLong(RANG, if (rings) now else rangAt ?: now)
             })
         if (!anonymous && friend != null) {
             val me = Person.Builder().setKey(account).setName(context.getString(R.string.notification_you)).build()
@@ -174,6 +183,7 @@ internal class YoNotifications(private val context: Context) {
         const val GROUP = "yo"
         const val IDS = "yo.ids"
         const val KINDS = "yo.kinds"
+        const val RANG = "yo.rang"
         const val LINE = "yo.line"
     }
 
