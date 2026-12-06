@@ -300,6 +300,22 @@ jobs:
           EOF
           python3 -I -m py_compile .oad/tools/asc.py
 
+      # The symbol tables stripped (YO_STRIP names dev/strip.sh, YO_DSYMS where the dSYMs go): after App Intents metadata
+      # (ship.sh step 5 reads each binary's symbols), before ship.sh signs (step 6). Patched into this checkout only; fails
+      # if the tool changed.
+      - name: OAD, symbols stripped before signing
+        run: |
+          python3 -I - .oad/ship.sh <<'EOF'
+          import sys
+          path = sys.argv[1]
+          s = open(path).read()
+          anchor = 'echo "== 6. Distribution identity and signature =="\n'
+          assert s.count(anchor) == 1, "ship.sh changed: patch again"
+          hook = 'if [ -n "${YO_STRIP:-}" ]; then\n  echo "== 5b. Symbols stripped =="\n  "$YO_STRIP" "$YO_DSYMS" "$app"\nfi\n'
+          open(path, "w").write(s.replace(anchor, hook + anchor))
+          EOF
+          bash -n .oad/ship.sh
+
       # Downloaded tools, kept between runs (the versions above are the key).
       - id: tools
         uses: actions/cache@v6
@@ -468,6 +484,8 @@ jobs:
             xcodebuild -downloadPlatform watchOS
           fi
           apps/ios/dev/watch.sh build
+          # Stripped here, before watch.sh embed signs it; its dSYMs go with the app's (step Debug symbols).
+          apps/ios/dev/strip.sh "$RUNNER_TEMP/dsym" apps/ios/YoWatch/build/Build/Products/Release-watchos/YoWatch.app
 
       # Built, signed and validated here; uploaded after the checks below (ship.sh step 9, as a step of its own).
       - name: Build and sign
@@ -491,6 +509,8 @@ jobs:
           # sticker pack YoStickers.appex (dev/stickers.sh; ship.sh registers app.justyo.ios.stickers and its profile).
           export REAL_ACTOOL=$(xcrun -f actool) ACTOOL=$PWD/../dev/actool.sh DARWIN_SDK=$(dirname "$DEVELOPER_DIR")
           export XCODE_VERSION=$(xcodebuild -version | sed -n 's/^Xcode //p') XCODE_BUILD=$(xcodebuild -version | sed -n 's/^Build version //p')
+          # The app and its extensions stripped before signing, their dSYMs kept (step "OAD, symbols stripped …").
+          export YO_STRIP=$PWD/../dev/strip.sh YO_DSYMS=$RUNNER_TEMP/dsym
           "$GITHUB_WORKSPACE/.oad/ship.sh"
 
       # The app and its extensions share the account's state through the App Group (SharedState.swift); without it in
@@ -641,7 +661,8 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
           echo "::notice::$TAG: TestFlight build $build"
 
-      # Debug symbols of the app and its extensions: crash reports (MetricKit, TestFlight, the admin's errors) name
+      # Debug symbols of the app and its extensions, made by dev/strip.sh before it stripped them (steps Watch app,
+      # Build and sign): crash reports (MetricKit, TestFlight, the admin's errors) name
       # "YoApp +0x1ed29c"; with these (and the UUIDs, to match the build) they can be symbolicated later (AGENTS.md,
       # iOS). Named by the build number (CFBundleVersion, the "ios/<build>" of a report), kept with the run for 90 days
       # and, for a release, as yo-ios-dsym-<build>.zip on the release for good.
@@ -656,6 +677,8 @@ jobs:
             xtool/YoApp.app/Watch/*.app/* xtool/YoApp.app/Watch/*.app/PlugIns/*.appex/*; do
             [ -f "$bin" ] && file "$bin" | grep -q Mach-O || continue
             name=$(basename "$bin")
+            # Made by dev/strip.sh before it stripped the binary; here only for one it never reached (a failed run).
+            [ -d "$RUNNER_TEMP/dsym/$name.dSYM" ] && continue
             dsymutil "$bin" -o "$RUNNER_TEMP/dsym/$name.dSYM" || true
             dwarfdump --uuid "$bin" >> "$RUNNER_TEMP/dsym/uuids.txt" || true
           done
