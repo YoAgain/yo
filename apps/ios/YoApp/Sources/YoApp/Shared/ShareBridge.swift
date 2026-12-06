@@ -259,6 +259,7 @@ enum ShareBridge {
     }
     guard let newest = yos.max(by: { $0.date < $1.date }) else {
       (content.title, content.subtitle, content.body) = ("", "", productText(text: .yo, lang: .english))
+      if let unread { badged(content, NSNumber(value: Int(unread)), set: true) }
       return []
     }
     let shown = newest.request.content
@@ -280,6 +281,31 @@ enum ShareBridge {
     _ = write(content, new, over: delivered, unread: unread)
     try? await center.add(UNNotificationRequest(identifier: newest.notificationIdentifier,
       content: CommunicationNotification.updated(content), trigger: nil))
+  }
+
+  /// Identifiers of `delivered` notifications another device of this account already showed (`marks`, Sync Read).
+  static func seen(_ delivered: [UNNotification], by marks: [SeenThread]) -> [String] {
+    delivered.filter { note in
+      let content = note.request.content
+      return covered(thread: content.threadIdentifier, id: content.userInfo["id"] as? String, by: marks)
+    }.map(\.request.identifier)
+  }
+
+  /// Whether `marks` cover the Yo of a notification thread (`Yos.user`) and id (`Yos.id`): sent up to then.
+  static func covered(thread: String, id: String?, by marks: [SeenThread]) -> Bool {
+    guard let sentAt = sentAt(id) else { return false }
+    let thread = threadID(thread)
+    return marks.contains { $0.thread.caseInsensitiveCompare(thread) == .orderedSame && sentAt <= $0.throughMs }
+  }
+
+  /// A notification thread as the core names it: a user id, or a group's id without "group:".
+  static func threadID(_ thread: String) -> String {
+    thread.hasPrefix("group:") ? String(thread.dropFirst("group:".count)) : thread
+  }
+
+  /// The sent time in a notification's id ("user/sent at", "group/user/sent at", a media id after it).
+  static func sentAt(_ id: String?) -> UInt64? {
+    id?.split(separator: "/").last { $0.count <= 15 && UInt64($0) != nil }.flatMap { UInt64($0) }
   }
 }
 

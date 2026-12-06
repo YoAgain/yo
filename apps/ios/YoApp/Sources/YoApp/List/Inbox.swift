@@ -165,6 +165,7 @@ final class Inbox {
     uncounted = [:]
     taken = []
     takenOrder = []
+    unsentSeen = []
   }
 
   /// A few players taking turns, so Yos close together sound over each other, as the original's did. Made off the
@@ -469,6 +470,10 @@ final class Inbox {
       }
       retryNow = false
       seenClient = client
+      if !unsentSeen.isEmpty {
+        markSeen(unsentSeen, client: client)
+        unsentSeen = []
+      }
       do {
         // What the notification service saved: on the bars before the hub is asked.
         // Best effort: a turn not given now (the notification service at work) never keeps the hub from being asked.
@@ -519,12 +524,14 @@ final class Inbox {
   @ObservationIgnored private var retryNow = false
   /// The account's client the inbox listens with: what `collectDelivered` tells the other devices through.
   @ObservationIgnored private weak var seenClient: YoClient?
+  /// Threads `collectDelivered` cleared before `listen` had an open client: told once it does.
+  @ObservationIgnored private var unsentSeen: Set<String> = []
 
   /// Threads shown in this app (user or group id): this account's other devices clear their notifications of them,
   /// through the newest message the core received (Sync Read, spec 3.2). The core asks nobody while it has one device.
   private func markSeen(_ threads: Set<String>, client: YoClient) {
     guard !threads.isEmpty else { return }
-    let ids = threads.map(Self.threadID)
+    let ids = threads.map(ShareBridge.threadID)
     Task.detached(priority: .utility) { try? client.markSeen(threads: ids) }
   }
 
@@ -533,25 +540,11 @@ final class Inbox {
     guard let seen = try? await Hub.run({ try client.takeSeen() }), !seen.isEmpty else { return }
     let center = UNUserNotificationCenter.current()
     let delivered = await center.deliveredNotifications()
-    let gone = delivered.filter { note in
-      let content = note.request.content
-      guard let sentAt = Self.sentAt(content.userInfo["id"] as? String) else { return false }
-      return seen.contains { mark in
-        Self.threadID(content.threadIdentifier).caseInsensitiveCompare(mark.thread) == .orderedSame
-          && sentAt <= mark.throughMs
-      }
-    }.map(\.request.identifier)
+    let gone = ShareBridge.seen(delivered, by: seen)
     if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
-  }
-
-  /// A notification thread as the core names it: a user id, or a group's id without "group:".
-  nonisolated static func threadID(_ thread: String) -> String {
-    thread.hasPrefix("group:") ? String(thread.dropFirst("group:".count)) : thread
-  }
-
-  /// The sent time in a notification's id ("user/sent at", "group/user/sent at", a media id after it).
-  nonisolated static func sentAt(_ id: String?) -> UInt64? {
-    id?.split(separator: "/").last { $0.count <= 15 && UInt64($0) != nil }.flatMap { UInt64($0) }
+    if let unread = try? await Hub.run({ client.unread() }) {
+      try? await center.setBadgeCount(Int(unread))
+    }
   }
 
   @ObservationIgnored private var napping: Task<Void, Never>?
@@ -581,6 +574,7 @@ final class Inbox {
       await take(saved, contacts: known, client: client, friends: friends)
       fetchMedia(client: client)
     }
+    await clearSeen(client: client)
     await accounts.takeStorage(into: friends)
   }
 
@@ -595,6 +589,7 @@ final class Inbox {
       let (events, contacts) = try await Hub.run(reportErrors: false) { (try client.sync(waitS: 0), client.contacts()) }
       guard client === accounts.client else { return nil }
       await take(events, contacts: contacts, client: client, friends: friends)
+      await clearSeen(client: client)
       if !events.isEmpty { fetchMedia(client: client) }
       return !events.isEmpty
     } catch YoError.Replaced {
@@ -621,6 +616,7 @@ final class Inbox {
       let (events, contacts) = try await Hub.run { (try client.maintenance(), client.contacts()) }
       guard client === accounts.client else { return false }  // signed out meanwhile: not for this account
       await take(events, contacts: contacts, client: client, friends: friends)
+      await clearSeen(client: client)
       return true
     } catch YoError.Replaced {
       accounts.replaced(client)
@@ -844,6 +840,7 @@ final class Inbox {
     }.value
     // Shown now: this account's other devices let theirs go too (Sync, spec 3.2).
     if let client = seenClient { markSeen(threads, client: client) }
+    else { unsentSeen.formUnion(threads) }
     Perf.timed("inbox.notifications.apply") {
       for (arrival, name) in waiting { received(id: arrival.id, from: arrival.from, senderName: name) }
     }

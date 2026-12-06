@@ -67,6 +67,7 @@ The vault, its doors and the roster are OyIP's (§2.6), on for Yo once `yo.oy-ap
 - **Backup status.** Nothing to say with a confirmed recovery key or a passkey; "add a second way back" with only the keychain door; a clear warning with no door but this phone.
 - **Devices.** Removing a device takes a new vault key it never sees (§2.6).
 - **Install source.** Android release builds tag the `Yo-App` version (OyIP §4.1) with build metadata: `+play`, `+fdroid` or `+github`, the store or download the build was made for (self-reported, for counts).
+- **Seen.** A Yo counts as seen for the whole account once one of its devices shows it (the list in front, or on Android a notification's Yo Back or Mark as read): the others drop its notification and badge (OyIP §3.2 Sync Read). Senders learn nothing of it.
 
 ## Bots
 

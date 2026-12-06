@@ -198,7 +198,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun resumed(on: Boolean) {
         inFront = on
         // A notification posted while Yo stood paused (a system dialog over it, a split screen) is seen on its bar.
-        if (on) notifications.clear()
+        if (on) {
+            val shown = notifications.threads()
+            notifications.clear()
+            client?.let { markSeen(it, shown) }
+        }
     }
     /** One inbox pass at a time, per session: a sign-out leaves the old client's long poll running until it ends
      *  (up to 25 s, `shutdown` does not cut it), and the next account's listener and pushes waited behind it. */
@@ -778,6 +782,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             client?.let { source ->
                 Push.register(context)
                 absorb(source.maintenance(), source)
+                if (source === client) clearSeen(source)
             }
             media.wake()
             // Back from Android Settings with a screen lock or Google's backup turned on: the cloud copy follows at once.
@@ -872,6 +877,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             syncing.withLock {
                 val c = client ?: return@withLock
                 absorb(c.sync(0u), c)
+                if (c === client) clearSeen(c)
             }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { /* The next pass sends it. */ }
         // Keep the process eligible to complete downloads started by the inbox pass.
@@ -899,6 +905,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         friend ?: return
         sendNow(friend, c)
+    }
+
+    /** A notification's "Mark as read" or "Yo Back" dealt with `thread` here: tell this account's other devices. */
+    suspend fun markSeenFromNotification(thread: String, account: String?) = withContext(Dispatchers.IO) {
+        val c = client ?: return@withContext
+        if (c.userId() != account) return@withContext
+        c.markSeen(listOf(thread.removePrefix("group:")))
     }
 
     fun widgetAccount() = client?.userId()

@@ -204,18 +204,24 @@ internal class YoNotifications(private val context: Context) {
     }
 }
 
-/** A notification's "Yo Back": a Yo to the bar it came from, sent in the background like the tile's. */
+/** A notification's "Yo Back" or "Mark as read": handled in the background, and the account's other devices told. */
 class YoBackReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val account = intent.getStringExtra("account")
         when (intent.action) {
             ACTION -> {
                 val friend = intent.getStringExtra("friend") ?: return
-                YoWork.enqueue(context, "send", friend = friend, account = intent.getStringExtra("account"), expedited = true)
+                YoWork.enqueue(context, "send", friend = friend, account = account, expedited = true)
             }
             MARK_READ -> Unit
             else -> return
         }
-        intent.getStringExtra("thread")?.let { YoNotifications(context).clear(it) }
+        intent.getStringExtra("thread")?.let { thread ->
+            YoNotifications(context).clear(thread)
+            // At once: the core reads the thread through its newest Yo when it runs, so a later run would take in
+            // Yos that came after the tap.
+            YoWork.enqueue(context, "seen", friend = thread, account = account, expedited = true)
+        }
     }
     companion object {
         const val ACTION = "app.justyo.android.YO_BACK"

@@ -76,6 +76,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 "token" -> Push.token(applicationContext)?.let { repo.registerPush(it) }
                 "inbox" -> syncWithRetries(repo)
                 "send" -> repo.sendWidgetYo(inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false))
+                "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
                 else -> return@withContext Result.failure()
             }
             Result.success()

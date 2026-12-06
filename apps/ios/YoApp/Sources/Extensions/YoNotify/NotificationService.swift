@@ -41,10 +41,23 @@ final class NotificationService: UNNotificationServiceExtension {
           group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" }, requests: ShareBridge.requests(of: client))
           ShareBridge.noteLast(senders, client: client)
           Self.rise(senders, client: client)
+          // What another device of this account showed (Sync Read): its notifications go and its Yos are not shown
+          // again (a push whose Yos all were is one with nothing new). Matched against iOS's list as it is now, not
+          // as asked at the start: another process may have posted meanwhile.
+          var delivered = listing.notifications(waiting: 0.5)
+          var fresh = senders
+          if let marks = try? client.takeSeen(), !marks.isEmpty {
+            let now = Listing()
+            UNUserNotificationCenter.current().getDeliveredNotifications { now.set($0) }
+            let listed = now.notifications(waiting: 0.5) ?? delivered ?? []
+            let gone = Set(ShareBridge.seen(listed, by: marks))
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Array(gone))
+            delivered = listed.filter { !gone.contains($0.request.identifier) }
+            fresh = senders.filter { !ShareBridge.covered(thread: $0.user, id: $0.id, by: marks) }
+          }
           // iOS shows the push whatever its content, so it carries the newest Yo; the others are added beside it.
           let replaced = pending.update {
-            ShareBridge.write(
-              $0, senders, over: listing.notifications(waiting: 0.5) ?? [], unread: client.unread())
+            ShareBridge.write($0, fresh, over: delivered ?? [], unread: client.unread())
           } ?? []
           pending.deliver(replacing: replaced)
         }
