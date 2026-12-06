@@ -103,6 +103,7 @@ def version_of(submission):
     return found[0] if found else None
 
 
+withdrawn = set()
 waiting = get(f"/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS"
               f"&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,READY_FOR_REVIEW")["data"]
 for submission in waiting:
@@ -113,6 +114,7 @@ for submission in waiting:
     write("PATCH", f"/v1/reviewSubmissions/{submission['id']}",
           {"data": {"type": "reviewSubmissions", "id": submission["id"], "attributes": {"canceled": True}}},
           f"withdraw {other} from App Review")
+    withdrawn.add(submission["id"])
     while not dry:
         state = get(f"/v1/reviewSubmissions/{submission['id']}")["data"]["attributes"]["state"]
         print(f"review submission {submission['id']}: {state}", flush=True)
@@ -298,9 +300,10 @@ write("PATCH", f"/v1/appStoreVersions/{version}/relationships/build", {"data": {
       f"put build {BUILD} on {VERSION}")
 open_ = get(f"/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS"
             f"&filter[state]=READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES")["data"]
-busy = [s for s in open_ if s["attributes"]["state"] != "READY_FOR_REVIEW"]
+busy = [s for s in open_ if s["attributes"]["state"] != "READY_FOR_REVIEW" and s["id"] not in withdrawn]
 if busy:
     sys.exit(f"::error::a review submission is {busy[0]['attributes']['state']} already: nothing submitted")
+open_ = [s for s in open_ if s["id"] not in withdrawn]
 if open_:
     submission = open_[0]["id"]
     print(f"review submission {submission}: ready, reused")
