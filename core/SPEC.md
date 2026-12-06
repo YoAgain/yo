@@ -66,6 +66,7 @@ The vault, its doors and the roster are OyIP's (§2.6), on for Yo once `yo.oy-ap
 - **Migration.** At each start the app runs the one-time step where the hub offers the vault; the item is rewritten as a door item only after the core checked the vault at the hub. A new phone comes back through the keychain door on its own; typing the recovery key or using the passkey tries the vault's door first, then the backup of before (§2.4) for an account that has no vault yet.
 - **Backup status.** Nothing to say with a confirmed recovery key or a passkey; "add a second way back" with only the keychain door; a clear warning with no door but this phone.
 - **Devices.** Removing a device takes a new vault key it never sees (§2.6).
+- **Install source.** Android release builds tag the `Yo-App` version (OyIP §4.1) with build metadata: `+play`, `+fdroid` or `+github`, the store or download the build was made for (self-reported, for counts).
 
 ## Bots
 

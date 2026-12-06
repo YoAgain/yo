@@ -125,5 +125,12 @@ internal fun refusedForDates(e: Throwable) = generateSequence(e) { it.cause }.ta
                 it.reason == java.security.cert.CertPathValidatorException.BasicReason.NOT_YET_VALID))
 }
 
-/** Yo-App on the wire (spec 4.1): the build and, for a release, its version ("android/202611241344 1.0.0-RC36"). */
-private val YO_APP_WIRE = BuildConfig.YO_APP + if (BuildConfig.YO_VERSION.isEmpty()) "" else " ${BuildConfig.YO_VERSION}"
+/** Yo-App on the wire (spec 4.1): the build and, for a release, its version with the install source as SemVer build
+ *  metadata ("android/202611241344 1.0.3+play", "+fdroid", "+github"). A build without a version sends none. */
+internal fun yoAppWire(app: String, version: String, source: String): String {
+    if (version.isEmpty()) return app
+    val tagged = if (source.isNotEmpty() && version.length + 1 + source.length <= 32) "$version+$source" else version
+    return "$app $tagged"
+}
+
+private val YO_APP_WIRE = yoAppWire(BuildConfig.YO_APP, BuildConfig.YO_VERSION, BuildConfig.SOURCE)

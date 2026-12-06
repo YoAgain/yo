@@ -78,6 +78,7 @@ jobs:
           key: ${{ steps.cargo.outputs.cache-primary-key }}
       # Two flavors (README.md, Android): play, the Google Play build, and floss, the F-Droid build (unsigned here:
       # F-Droid signs its own build; a release signs a copy with Yo's own floss key for direct installs). The release tag is the version: v1.0.0-RC makes versionName 1.0.0-RC; other builds keep apps/android/version.properties'.
+      # A release's floss build reports its source as github (Yo-App "+github"); F-Droid's plain Gradle build says fdroid.
       - name: Build, unit tests and lint
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -86,7 +87,7 @@ jobs:
           if [ -n "$TAG" ]; then
             [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
               || { echo "::error::release tag '$TAG' is not v<x.y.z> or v<x.y.z>-<suffix> (v1.0.0, v1.0.0-RC)"; exit 1; }
-            version=("-PyoVersionName=${TAG#v}")
+            version=("-PyoVersionName=${TAG#v}" "-PyoSource=github")
           fi
           export PATH="$HOME/.cargo/bin:$PATH"
           export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"

@@ -19,6 +19,10 @@ val versionFile = Properties().apply { rootProject.file("version.properties").in
 val yoVersionCode = providers.gradleProperty("yoVersionCode").map(String::toInt)
     .getOrElse(versionFile.getProperty("versionCode").toInt())
 val yoVersionName = providers.gradleProperty("yoVersionName").getOrElse(versionFile.getProperty("versionName"))
+// The install source of the floss flavor ("fdroid" for plain Gradle, as F-Droid builds; CI passes -PyoSource=github
+// for the GitHub release APK). The play flavor always reports "play".
+val yoSource = providers.gradleProperty("yoSource").getOrElse("fdroid")
+    .also { require(it == "fdroid" || it == "github") { "yoSource '$it' is not fdroid or github" } }
 // Firebase normally gets these resources from the Google Services plugin. Emit them only when google-services.json
 // (ignored: CI writes it from the secret GOOGLE_SERVICES_JSON, a dev copies it; README: Push) is present, so builds
 // without Firebase use the same variant. Each variant takes the client of its own package: release app.justyo.android,
@@ -83,11 +87,13 @@ android {
             dimension = "store"
             signingConfig = signingConfigs.findByName("upload")
             buildConfigField("boolean", "FLOSS", "false")
+            buildConfigField("String", "SOURCE", "\"play\"")
         }
         create("floss") {
             dimension = "store"
             applicationIdSuffix = ".floss"
             buildConfigField("boolean", "FLOSS", "true")
+            buildConfigField("String", "SOURCE", "\"$yoSource\"")
         }
     }
     buildTypes {

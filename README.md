@@ -40,7 +40,7 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 <a id="android"></a>
 #### Android
 
-- Kotlin, Jetpack Compose; flavors `play` (FCM, Google backup) and `floss` (F-Droid).
+- Kotlin, Jetpack Compose; flavors `play` (FCM, Google backup) and `floss` (F-Droid, GitHub APK), tagged in `Yo-App` as `+play`, `+fdroid` or `+github`.
 - `apps/android/dev/bootstrap.sh`, then `./gradlew assemblePlayDebug`.
 
 <a id="cli"></a>
