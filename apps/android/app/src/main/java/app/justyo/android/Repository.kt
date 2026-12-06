@@ -836,17 +836,26 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
     }
     private var registeredPush: Pair<Long, String>? = null
-    /** The session whose FCM token the hub has: Status says Ready for it, No Token otherwise (as iOS). */
+    /** The session whose push token the hub has: Status says Ready for it, No Token otherwise (as iOS). */
     val pushSession = MutableStateFlow<Long?>(null)
 
-    suspend fun registerPush(token: String, again: Boolean = false) = accountTurn.withLock {
-        val c = client ?: return@withLock
+    /** Whether the hub has `token` for this session (false: signed out meanwhile). */
+    suspend fun registerPush(token: String, again: Boolean = false): Boolean = accountTurn.withLock {
+        val c = client ?: return@withLock false
         val registration = sessionId to token
         if (again || registeredPush != registration) {
-            c.setPush(3u, token)
+            c.setPush(Push.PLATFORM, token)
             registeredPush = registration
         }
         pushSession.value = registration.first
+        true
+    }
+
+    suspend fun clearPush() = accountTurn.withLock {
+        val c = client ?: return@withLock
+        c.setPush(0u, "")
+        registeredPush = null
+        pushSession.value = null
     }
 
     suspend fun renewPush() = withContext(Dispatchers.IO) {
@@ -1416,10 +1425,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         notifications.clear()
         val old = client; client = null; sessionId++
-        Push.unregister(context)
+        val cleared = Push.unregister(context)
         listening?.cancel(); listening = null; retrying?.cancel(); retrying = null; syncing = Mutex()
         synchronized(unsentYos) { unsentYos.clear(); mediaUnsent.clear() }; Problems.clear()
-        if (registeredPush?.first == sessionId - 1) runCatching { old?.setPush(0u, "") }
+        if (cleared || registeredPush?.first == sessionId - 1) runCatching { old?.setPush(0u, "") }
         registeredPush = null; pushSession.value = null
         old?.shutdown()
         changes.withLock {

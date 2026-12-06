@@ -1097,7 +1097,18 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val notifications by model.notificationsEnabled.collectAsStateWithLifecycle()
     val pushSession by repo.pushSession.collectAsStateWithLifecycle()
     val relay by HubTransport.viaOhttp.collectAsStateWithLifecycle()
-    val ready = if (BuildConfig.FLOSS) s.keepConnection else pushSession == repo.sessionId
+    val pushReady = pushSession == repo.sessionId
+    // floss: the kept connection, or UnifiedPush once the hub took its endpoint (named by its distributor, "ntfy").
+    val ready = if (BuildConfig.FLOSS) pushReady || s.keepConnection else pushReady
+    val distributor = remember(pushSession, s.keepConnection) { if (BuildConfig.FLOSS) Push.distributorLabel(context) else null }
+    val notificationStatus = when {
+        !notifications -> stringResource(R.string.status_not_allowed)
+        BuildConfig.FLOSS && s.keepConnection -> stringResource(R.string.status_ready_via, stringResource(R.string.status_connection))
+        BuildConfig.FLOSS && pushReady && distributor != null -> stringResource(R.string.status_ready_via, distributor)
+        ready -> stringResource(R.string.status_ready)
+        BuildConfig.FLOSS -> stringResource(R.string.ui_waiting)
+        else -> stringResource(R.string.status_no_token)
+    }
     val top = s.byFriend.maxByOrNull { it.value }
     val mostYos = top?.let { most -> s.friends.firstOrNull { it.key == most.key }?.name } ?: "—"
     Section(stringResource(R.string.status_crashes), null,
@@ -1114,12 +1125,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     )
     Section(stringResource(R.string.status_server), null,
         Setting(stringResource(R.string.status_notifications), Icons.Default.Notifications,
-            stringResource(when {
-                !notifications -> R.string.status_not_allowed
-                ready -> R.string.status_ready
-                BuildConfig.FLOSS -> R.string.ui_waiting
-                else -> R.string.status_no_token
-            }),
+            notificationStatus,
             good = if (!notifications) false else if (ready) true else null,
             onClick = if (notifications) null else { { openNotificationSettings(context) } }),
         // As Signal's: a new token to the hub. What failed is said on the row as well: the red banner is under this sheet.

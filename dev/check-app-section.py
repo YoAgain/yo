@@ -18,7 +18,7 @@ KNOWN = {
     "totals": {"accounts", "blob_bytes"},
     "retention": {"envelope_days", "blob_days"},
     "push": {"enabled", "apns_key_file", "apns_key_id", "apns_team_id", "apns_topic", "fcm_service_account_file",
-             "alert", "sound", "category", "data_key"},
+             "unifiedpush", "alert", "sound", "category", "data_key"},
     "attestation": {"enabled", "play_decrypt_key_file", "play_verify_key_file", "play_package", "apple_app_ids",
                     "apple_development"},
 }

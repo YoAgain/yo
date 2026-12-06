@@ -13,6 +13,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 internal object Push {
+    val PLATFORM: UByte = 3u
+
     fun init(app: Application) {
         if (FirebaseOptions.fromResource(app) != null) FirebaseApp.initializeApp(app)
     }
@@ -23,7 +25,14 @@ internal object Push {
         YoWork.enqueue(context, "token")
     }
 
-    fun unregister(context: Context) {}
+    @Suppress("UNUSED_PARAMETER")
+    fun unregister(context: Context): Boolean = false
+
+    @Suppress("UNUSED_PARAMETER")
+    fun accepted(context: Context, token: String) {}
+
+    @Suppress("UNUSED_PARAMETER")
+    fun distributorLabel(context: Context): String? = null
 
     fun token(context: Context, renew: Boolean = false): String? {
         if (FirebaseApp.getApps(context).isEmpty()) {

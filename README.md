@@ -28,7 +28,7 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 |---|---|---|
 | Account key | iCloud Keychain | Google Block Store |
 | Device keys | Keychain | Keystore |
-| Push | APNs | FCM |
+| Push | APNs | FCM, or UnifiedPush / a kept connection on F-Droid |
 | UI | SwiftUI | Compose, Material 3 |
 
 <a id="ios"></a>
