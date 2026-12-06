@@ -1,0 +1,276 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+package app.justyo.android
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.CreateCredentialException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.yo.*
+
+private fun YoVaultDoor.displayName(fallback: String) = name?.takeIf { it.isNotEmpty() } ?: fallback
+
+@Composable internal fun PasskeysPage(repo: Repository, doors: List<YoVaultDoor>, refresh: () -> Unit) {
+    val context = LocalContext.current
+    val res = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val passkeys = remember(doors) { doors.filter { it.kind.toInt() == 2 } }
+    val recoveryConfirmed = remember(doors) { doors.firstOrNull { it.kind.toInt() == 1 }?.confirmed == true }
+    val limit = remember { maxPasskeys().toInt() }
+    val atLimit = passkeys.size >= limit
+
+    var busy by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<YoVaultDoor?>(null) }
+    var newName by remember { mutableStateOf("") }
+    var removing by remember { mutableStateOf<YoVaultDoor?>(null) }
+    var needsLock by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+
+    fun runAdd() {
+        if (busy || atLimit) return
+        busy = true
+        adding = true
+        scope.launch {
+            try {
+                val account = withContext(Dispatchers.IO) { repo.passkeyAccount() } ?: return@launch
+                val fresh = withContext(Dispatchers.IO) { repo.syncedVaultDoors().filter { it.kind.toInt() == 2 } }
+                val exclude = fresh.mapNotNull { it.credential?.takeIf { c -> c.isNotEmpty() } }
+                val id = try {
+                    Passkeys.create(context, account.first, account.second, exclude)
+                } catch (_: CreateCredentialCancellationException) {
+                    return@launch
+                } catch (e: CreateCredentialException) {
+                    if (Passkeys.isExcluded(e)) {
+                        problem = res.getString(R.string.passkey_already_exists)
+                    } else {
+                        android.util.Log.w("YoPasskey", "passkey create failed: ${e::class.simpleName}")
+                        problem = res.getString(R.string.passkey_create_failed)
+                    }
+                    return@launch
+                }
+                val answer = try {
+                    Passkeys.confirm(context, id, account.second)
+                } catch (_: GetCredentialCancellationException) {
+                    return@launch
+                } catch (e: IllegalArgumentException) {
+                    problem = e.message?.takeIf { it.isNotBlank() } ?: res.getString(R.string.passkey_prf_required)
+                    return@launch
+                } catch (e: GetCredentialException) {
+                    android.util.Log.w("YoPasskey", "passkey confirm failed: ${e::class.simpleName}")
+                    problem = res.getString(R.string.passkey_try_again)
+                    return@launch
+                }
+                val credential = Passkeys.decodeId(id)
+                withContext(Dispatchers.IO) {
+                    val next = repo.vaultDoors().count { it.kind.toInt() == 2 } + 1
+                    repo.addPasskeyDoor(answer.prf, credential, res.getString(R.string.passkey_default_numbered, next), account.second)
+                }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is YoException.Replaced) repo.command { throw e }
+                problem = friendlyError(context, e)
+            } finally {
+                busy = false
+                adding = false
+            }
+        }
+    }
+
+    val auth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) runAdd()
+    }
+
+    fun requestAdd() {
+        if (busy || atLimit) return
+        @Suppress("DEPRECATION")
+        val intent = context.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent(
+            res.getString(R.string.passkeys_title),
+            res.getString(R.string.ui_confirm_it_s_you),
+        )
+        if (intent != null) auth.launch(intent) else needsLock = true
+    }
+
+    Text(
+        stringResource(R.string.passkeys_header),
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).padding(bottom = 12.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Section(
+        null,
+        if (atLimit) stringResource(R.string.passkeys_limit) else null,
+        Setting(
+            stringResource(R.string.passkey_add),
+            Icons.Default.Add,
+            enabled = !busy && !atLimit,
+            trailing = if (adding) { { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) } } else null,
+            onClick = ::requestAdd,
+        ),
+    )
+    val fallbackName = copy(ProductText.PASSKEY)
+    if (passkeys.isNotEmpty()) {
+        Section(
+            null,
+            null,
+            *passkeys.map { passkey ->
+                val idHex = passkey.id.hex()
+                val added = DateUtils.formatDateTime(
+                    context,
+                    passkey.createdMs.toLong(),
+                    DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH,
+                )
+                Setting(
+                    passkey.displayName(fallbackName),
+                    Icons.Default.Fingerprint,
+                    supporting = stringResource(R.string.passkey_added_on, added),
+                    trailing = {
+                        Box(contentAlignment = Alignment.Center) {
+                            IconButton(onClick = { menuFor = idHex }, enabled = !busy) {
+                                Icon(Icons.Default.MoreVert, stringResource(R.string.passkey_actions))
+                            }
+                            DropdownMenu(menuFor == idHex, onDismissRequest = { if (menuFor == idHex) menuFor = null }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ways_rename)) },
+                                    onClick = {
+                                        menuFor = null
+                                        renaming = passkey
+                                        newName = passkey.name.orEmpty()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        menuFor = null
+                                        removing = passkey
+                                    },
+                                )
+                            }
+                        }
+                    },
+                )
+            }.toTypedArray(),
+        )
+    }
+
+    renaming?.let { passkey ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) renaming = null },
+            title = { Text(stringResource(R.string.passkey_rename_title)) },
+            text = {
+                Column {
+                    OutlinedTextField(newName, { newName = it.take(32) }, singleLine = true)
+                    Text(stringResource(R.string.ways_name_message))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    val trimmed = newName.take(32)
+                    busy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { repo.renamePasskeyDoor(passkey.id, trimmed) }
+                            renaming = null
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (e is YoException.Replaced) repo.command { throw e }
+                            problem = friendlyError(context, e)
+                            renaming = null
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text(stringResource(R.string.ways_save)) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { renaming = null }) { Text(stringResource(R.string.ui_cancel)) }
+            },
+        )
+    }
+
+    removing?.let { passkey ->
+        val messageRes = if (passkeys.size == 1 && !recoveryConfirmed) R.string.passkey_remove_last_message
+            else R.string.passkey_remove_message
+        AlertDialog(
+            onDismissRequest = { if (!busy) removing = null },
+            title = { Text(stringResource(R.string.md_remove_title, passkey.displayName(fallbackName))) },
+            text = { Text(stringResource(messageRes)) },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { repo.removePasskeyDoor(passkey.id) }
+                            removing = null
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (e is YoException.Replaced) repo.command { throw e }
+                            problem = friendlyError(context, e)
+                            removing = null
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { removing = null }) { Text(stringResource(R.string.ui_cancel)) }
+            },
+        )
+    }
+
+    if (needsLock) {
+        AlertDialog(
+            onDismissRequest = { needsLock = false },
+            title = { Text(stringResource(R.string.problem_needs_screen_lock)) },
+            text = { Text(stringResource(R.string.passkey_needs_screen_lock)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    needsLock = false
+                    openSystemSettings(context, android.provider.Settings.ACTION_SECURITY_SETTINGS)
+                }) { Text(stringResource(R.string.ui_settings)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { needsLock = false }) { Text(stringResource(R.string.ui_cancel)) }
+            },
+        )
+    }
+
+    problem?.let { message ->
+        AlertDialog(
+            onDismissRequest = { problem = null },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { problem = null }) { Text(stringResource(android.R.string.ok)) }
+            },
+        )
+    }
+}

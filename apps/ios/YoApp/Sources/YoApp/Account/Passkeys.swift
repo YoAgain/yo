@@ -19,37 +19,86 @@ final class Passkeys: NSObject {
 
   /// A new passkey; its credential id. Only checks PRF support: asking for an output here (`.inputValues`) makes
   /// some password managers fail to save the passkey. The output comes from `ask` afterwards (spec 2.4).
-  func make(name: String, userID: Data) async throws -> Data {
-    let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
-    let request = provider.createCredentialRegistrationRequest(challenge: Self.random(32), name: name, userID: userID)
-    request.displayName = name
-    request.prf = .checkForSupport
-    guard let made = try await perform(request).credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration
-    else { throw Diagnostics.failure(PasskeyError.unexpected) }
-    return made.credentialID
+  /// `securityKeys`: also offer a security key (YubiKey; PRF from iOS 26.4), for the vault's passkeys.
+  func make(name: String, userID: Data, excluding: [Data] = [], securityKeys: Bool = false) async throws -> Data {
+    let challenge = Self.random(32)
+    let platform = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
+      .createCredentialRegistrationRequest(challenge: challenge, name: name, userID: userID)
+    platform.displayName = name
+    platform.prf = .checkForSupport
+    if !excluding.isEmpty {
+      platform.excludedCredentials = excluding.map { ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: $0) }
+    }
+    var requests: [ASAuthorizationRequest] = [platform]
+    if securityKeys, #available(iOS 26.4, *) {
+      let securityKey = ASAuthorizationSecurityKeyPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
+        .createCredentialRegistrationRequest(challenge: challenge, displayName: name, name: name, userID: userID)
+      securityKey.credentialParameters = [ASAuthorizationPublicKeyCredentialParameters(algorithm: .ES256)]
+      securityKey.residentKeyPreference = .required
+      securityKey.userVerificationPreference = .required
+      securityKey.prf = .checkForSupport
+      if !excluding.isEmpty {
+        securityKey.excludedCredentials = excluding.map {
+          ASAuthorizationSecurityKeyPublicKeyCredentialDescriptor(
+            credentialID: $0, transports: ASAuthorizationSecurityKeyPublicKeyCredentialDescriptor.Transport.allSupported)
+        }
+      }
+      requests.append(securityKey)
+    }
+    let credential = try await perform(requests).credential
+    if let made = credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration {
+      return made.credentialID
+    }
+    if let made = credential as? ASAuthorizationSecurityKeyPublicKeyCredentialRegistration {
+      return made.credentialID
+    }
+    throw Diagnostics.failure(PasskeyError.unexpected)
   }
 
   /// Asks a passkey (`only` that one, or any of this domain the person picks) for its PRF output on `salt`.
-  func ask(salt: Data, only: Data? = nil) async throws -> Answer {
-    let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
-    let request = provider.createCredentialAssertionRequest(challenge: Self.random(32))
-    if let only { request.allowedCredentials = [ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: only)] }
-    request.prf = .inputValues(.init(saltInput1: salt))
-    guard let asserted = try await perform(request).credential
-      as? ASAuthorizationPlatformPublicKeyCredentialAssertion
-    else { throw Diagnostics.failure(PasskeyError.unexpected) }
-    let prf = asserted.prf?.first.withUnsafeBytes { Data($0) }
-    return Answer(credentialID: asserted.credentialID, userID: asserted.userID, prf: prf)
+  /// `securityKeys` (default: when any may answer, as signing in): a security key may answer too (iOS 26.4).
+  func ask(salt: Data, only: Data? = nil, securityKeys: Bool? = nil) async throws -> Answer {
+    let challenge = Self.random(32)
+    let platform = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
+      .createCredentialAssertionRequest(challenge: challenge)
+    if let only { platform.allowedCredentials = [ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: only)] }
+    platform.prf = .inputValues(.init(saltInput1: salt))
+    var requests: [ASAuthorizationRequest] = [platform]
+    if securityKeys ?? (only == nil), #available(iOS 26.4, *) {
+      let securityKey = ASAuthorizationSecurityKeyPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
+        .createCredentialAssertionRequest(challenge: challenge)
+      if let only {
+        securityKey.allowedCredentials = [
+          ASAuthorizationSecurityKeyPublicKeyCredentialDescriptor(
+            credentialID: only, transports: ASAuthorizationSecurityKeyPublicKeyCredentialDescriptor.Transport.allSupported)
+        ]
+      }
+      securityKey.userVerificationPreference = .required
+      securityKey.prf = .inputValues(.init(saltInput1: salt))
+      requests.append(securityKey)
+    }
+    let credential = try await perform(requests).credential
+    if let asserted = credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion {
+      let prf = asserted.prf?.first.withUnsafeBytes { Data($0) }
+      return Answer(credentialID: asserted.credentialID, userID: asserted.userID, prf: prf)
+    }
+    if #available(iOS 26.4, *),
+       let asserted = credential as? ASAuthorizationSecurityKeyPublicKeyCredentialAssertion
+    {
+      let prf = asserted.prf?.first.withUnsafeBytes { Data($0) }
+      return Answer(credentialID: asserted.credentialID, userID: asserted.userID, prf: prf)
+    }
+    throw Diagnostics.failure(PasskeyError.unexpected)
   }
 
-  private func perform(_ request: ASAuthorizationRequest) async throws -> ASAuthorization {
+  private func perform(_ requests: [ASAuthorizationRequest]) async throws -> ASAuthorization {
     if let old = pending {
       pending = nil
       old.controller.cancel()
       old.continuation.resume(throwing: CancellationError())
     }
     return try await withCheckedThrowingContinuation { continuation in
-      let controller = ASAuthorizationController(authorizationRequests: [request])
+      let controller = ASAuthorizationController(authorizationRequests: requests)
       pending = (controller, continuation)
       controller.delegate = self
       controller.presentationContextProvider = self
@@ -67,6 +116,13 @@ final class Passkeys: NSObject {
     let error = error as NSError
     return error.domain == ASAuthorizationError.errorDomain && error.code == ASAuthorizationError.Code.canceled.rawValue
   }
+
+  /// Matched one of `excludedCredentials`: that password manager or security key already holds a passkey.
+  nonisolated static func isExcluded(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == ASAuthorizationError.errorDomain
+      && error.code == ASAuthorizationError.Code.matchedExcludedCredential.rawValue
+  }
 }
 
 enum PasskeyError: Error {
@@ -82,6 +138,9 @@ extension Passkeys: ASAuthorizationControllerDelegate, ASAuthorizationController
     let nsError = error as NSError
     if Self.isCancellation(error) {
       // The sheet closed by the person (or no passkey to offer): their choice, nothing to learn from; not reported.
+    } else if Self.isExcluded(error) {
+      // Already registered in that password manager or security key: expected.
+      CountedErrors.record(domain: nsError.domain, place: "Passkeys.make", code: String(nsError.code), expected: true)
     } else if nsError.domain.contains("ASCABLE") {
       // A passkey from another device by its QR code: Bluetooth off, the phone out of reach or its side ended.
       CountedErrors.record(domain: nsError.domain, place: "Passkeys", code: String(nsError.code), expected: true)

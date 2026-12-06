@@ -239,7 +239,7 @@ private fun SettingRow(row: Setting, shapes: ListItemShapes) {
 /** The settings pages that fit at half height without scrolling. */
 private val DeviceTrail = listOf("Profile", "Devices")
 /** As iOS: Devices, the scanner and "linked" are pushed in the half sheet too. */
-private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appearance", "Devices", "Scan", "Linked")
+private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Passkeys", "Appearance", "Devices", "Scan", "Linked")
 
 @Composable private fun Settings(model: YoViewModel, s: AppState, trailState: MutableState<List<String>>, onClose: () -> Unit, onAddFriends: () -> Unit) {
     val res = LocalResources.current
@@ -313,11 +313,19 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appe
     }
     /** The recovery key's screen; a secured account's key only after the screen lock. */
     fun openKey() { if (s.secured) { afterAuth = "key"; authenticate() } else { repo.command { prepareRecovery() }; secure = true } }
-    val passkeyConfigured by produceState(false, s.secured, passkeyPage, passkeyRevision, page) {
-        if (!passkeyPage && s.secured && page in setOf("Security", "Delete Account")) {
+    var vaultDoors by remember { mutableStateOf<List<YoVaultDoor>>(emptyList()) }
+    LaunchedEffect(s.hasVault, passkeyRevision, s.secured, s.recoverySaved, page) {
+        if (s.hasVault && page in setOf("Security", "Passkeys", "Delete Account")) {
+            vaultDoors = withContext(Dispatchers.IO) { runCatching { repo.syncedVaultDoors() }.getOrDefault(emptyList()) }
+        }
+    }
+    val legacyPasskey by produceState(false, s.hasVault, s.secured, passkeyPage, passkeyRevision, page) {
+        if (!s.hasVault && !passkeyPage && s.secured && page in setOf("Security", "Delete Account")) {
             value = withContext(Dispatchers.IO) { runCatching { repo.hasRecoveryPasskey() }.getOrDefault(false) }
         }
     }
+    val passkeyDoors = remember(vaultDoors) { vaultDoors.filter { it.kind.toInt() == 2 } }
+    val passkeyConfigured = if (s.hasVault) passkeyDoors.isNotEmpty() else legacyPasskey
     val encrypted by produceState<Pair<Int, Int>?>(null, s.friends, s.lastSync) {
         value = withContext(Dispatchers.IO) {
             val good = contacts.count { friend ->
@@ -335,6 +343,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appe
         else -> stringResource(when (page) {
             "Contacts" -> R.string.ui_contacts
             "Security" -> R.string.md_security
+            "Passkeys" -> R.string.passkeys_title
             "Appearance" -> R.string.md_look
             "Scan" -> R.string.md_scan
             "Devices" -> R.string.md_devices
@@ -458,14 +467,24 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appe
                                 action = if (keyOn) Icons.Default.Visibility to copy(ProductText.SHOW_OR_SAVE_KEY) else null,
                                 onAction = ::openKey,
                                 onChecked = { on -> if (on) openKey() else turningOffKey = true }),
-                            // On opens the passkey's screen; it shows on once tried there.
-                            Setting(copy(ProductText.PASSKEY), Icons.Default.Fingerprint, checked = passkeyConfigured, onChecked = { on ->
-                                when {
-                                    !on -> turningOffPasskey = true
-                                    s.secured -> { afterAuth = "passkey"; authenticate() }
-                                    else -> { repo.command { prepareRecovery() }; secure = true }
-                                }
-                            }),
+                            if (s.hasVault) {
+                                // Vault accounts hold several passkeys on a page of their own (Oy spec 2.6).
+                                Setting(
+                                    stringResource(R.string.passkeys_title),
+                                    Icons.Default.Fingerprint,
+                                    value = if (passkeyDoors.isEmpty()) stringResource(R.string.ways_off) else passkeyDoors.size.toString(),
+                                    onClick = { open("Passkeys") },
+                                )
+                            } else {
+                                // On opens the passkey's screen; it shows on once tried there.
+                                Setting(copy(ProductText.PASSKEY), Icons.Default.Fingerprint, checked = passkeyConfigured, onChecked = { on ->
+                                    when {
+                                        !on -> turningOffPasskey = true
+                                        s.secured -> { afterAuth = "passkey"; authenticate() }
+                                        else -> { repo.command { prepareRecovery() }; secure = true }
+                                    }
+                                })
+                            },
                             // Spec "Key material only in an end-to-end encrypted cloud": on only with a screen lock and Google's backup on.
                             if (BuildConfig.FLOSS) null else Setting(stringResource(R.string.google_backup_row), Icons.Default.Cloud, checked = s.backedUp, badge = s.backupMissing,
                                 supporting = when {
@@ -488,6 +507,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appe
                             },
                         )
                     }
+                    shown == "Passkeys" -> PasskeysPage(repo, vaultDoors) { passkeyRevision++ }
                     // iOS BlockedPage: who may ask and blocking one more, then the blocked contacts.
                     shown == "Blocked" -> {
                         Section(null, null,
@@ -570,7 +590,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appe
     // Done there (the key kept) lands inside Account Security, where it now shows on; the ✕ stays where it was.
     if (secure) RecoverySheet(model, s, onClose = { secure = false },
         onDone = { secure = false; if (page != "Security") open("Security") })
-    if (passkeyPage) PasskeySheet(model, passkeyConfigured) { passkeyPage = false; passkeyRevision++ }
+    if (!s.hasVault && passkeyPage) PasskeySheet(model, passkeyConfigured) { passkeyPage = false; passkeyRevision++ }
     // Off: the backup moves to a new key at once, so the saved one stops working now; the new one is not saved yet.
     if (turningOffKey) AlertDialog(
         onDismissRequest = { turningOffKey = false },
@@ -585,7 +605,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appe
         dismissButton = { TextButton(onClick = { turningOffKey = false }) { Text(stringResource(R.string.ui_cancel)) } },
     )
     // A passkey here always rides on a saved recovery key, so only the password manager is left to clean up.
-    if (turningOffPasskey) AlertDialog(
+    if (!s.hasVault && turningOffPasskey) AlertDialog(
         onDismissRequest = { turningOffPasskey = false },
         title = { Text(stringResource(R.string.settings_turn_off_passkey)) },
         text = { Text(stringResource(R.string.turn_off_passkey_message)) },
@@ -647,7 +667,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Appe
         onDismissRequest = { logout = false },
         icon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
         title = { Text(stringResource(R.string.ui_sign_out_cd2476)) },
-        text = if (s.secured) null else { { Text(stringResource(R.string.sign_out_unsecured)) } },
+        text = if (s.secured || s.recoveryPasskey) null else { { Text(stringResource(R.string.sign_out_unsecured)) } },
         confirmButton = { TextButton(onClick = { logout = false; repo.command { signOut(byPerson = true); onClose() } },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
             Text(stringResource(R.string.ui_sign_out))
@@ -1649,7 +1669,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
 }
 
 /** A page of Android's own settings, or its first page where this phone has no such page. */
-private fun openSystemSettings(context: Context, action: String) {
+internal fun openSystemSettings(context: Context, action: String) {
     runCatching { context.startActivity(Intent(action)) }.onFailure { context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
 }
 

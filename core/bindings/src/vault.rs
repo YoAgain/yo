@@ -3,7 +3,8 @@
 //! core's (`oy_client::vault`); this is its Swift and Kotlin surface.
 
 use crate::{first_turn, key_of, wire, HttpTransport, Shared, StateDb, StateLock, YoClient, YoError};
-use oy_client::vault::{BackupStatus, Migrated};
+use oy_client::vault::{BackupStatus, Migrated, MAX_PASSKEYS};
+use oyip::net::vault::DOOR_PASSKEY;
 use oyip::seal::vault::DoorSecret;
 use std::sync::Arc;
 use yo_core::Client;
@@ -36,11 +37,15 @@ pub enum YoBackupStatus {
 }
 
 /// A door as the vault notes it. Kinds: 1 recovery key, 2 passkey, 3 synced keychain.
+/// `name` and `credential` (WebAuthn credential id, for `excludeCredentials`) are set for passkeys only.
 #[derive(Debug, uniffi::Record)]
 pub struct YoVaultDoor {
     pub kind: u8,
+    pub id: Vec<u8>,
     pub created_ms: u64,
     pub confirmed: bool,
+    pub name: Option<String>,
+    pub credential: Option<Vec<u8>>,
 }
 
 /// What opens a door on a new phone.
@@ -73,6 +78,12 @@ pub fn vault_offered(transport: Arc<dyn HttpTransport>) -> Result<bool, YoError>
     Ok(Client::vault_offered(wire(transport).as_ref())?)
 }
 
+/// Passkey doors an account may hold at once.
+#[uniffi::export]
+pub fn max_passkeys() -> u32 {
+    MAX_PASSKEYS as u32
+}
+
 #[uniffi::export]
 impl YoClient {
     /// The one-time step at start, where the hub offers the vault. `recovery_key`: the one this device holds (from
@@ -98,10 +109,20 @@ impl YoClient {
 
     /// The doors, for the "Ways back" list.
     pub fn vault_doors(&self) -> Vec<YoVaultDoor> {
-        let doors = self.with(|c| c.vault_doors()).unwrap_or_default();
+        let (doors, notes) = self.with(|c| (c.vault_doors(), c.passkey_notes())).unwrap_or_default();
         doors
             .into_iter()
-            .map(|d| YoVaultDoor { kind: d.kind, created_ms: d.created_ms, confirmed: d.confirmed })
+            .map(|d| {
+                let note = if d.kind == DOOR_PASSKEY { notes.get(&oy_client::state::hex(&d.id)) } else { None };
+                YoVaultDoor {
+                    kind: d.kind,
+                    id: d.id,
+                    created_ms: d.created_ms,
+                    confirmed: d.confirmed,
+                    name: note.filter(|n| !n.name.is_empty()).map(|n| n.name.clone()),
+                    credential: note.filter(|n| !n.credential.is_empty()).map(|n| n.credential.clone()),
+                }
+            })
             .collect()
     }
 
@@ -125,9 +146,19 @@ impl YoClient {
         Ok(self.with(|c| c.set_recovery_key_door(&recovery_key))??)
     }
 
-    /// A passkey's door from its PRF output (the one before goes).
-    pub fn set_passkey_door(&self, prf: Vec<u8>) -> Result<(), YoError> {
-        Ok(self.with(|c| c.set_passkey_door(&prf))??)
+    /// Adds a passkey door from its PRF output (32 bytes), WebAuthn credential id and name; returns the door id.
+    pub fn add_passkey_door(&self, prf: Vec<u8>, credential: Vec<u8>, name: String) -> Result<Vec<u8>, YoError> {
+        Ok(self.with(|c| c.add_passkey_door(&prf, &credential, &name))??)
+    }
+
+    /// Removes a passkey door by id, under a new vault key so it opens nothing written after.
+    pub fn remove_passkey_door(&self, id: Vec<u8>) -> Result<(), YoError> {
+        Ok(self.with(|c| c.remove_passkey_door(&id))??)
+    }
+
+    /// Renames a passkey door by id, in the vault (the hub never reads it); empty: no name.
+    pub fn rename_passkey_door(&self, id: Vec<u8>, name: String) -> Result<(), YoError> {
+        Ok(self.with(|c| c.rename_passkey_door(&id, &name))??)
     }
 
     /// A new keychain door: its secret, for `synced_item_with_door`.

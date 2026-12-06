@@ -9,6 +9,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.NoCredentialException
+import androidx.credentials.exceptions.domerrors.InvalidStateError
+import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -22,9 +24,15 @@ internal object Passkeys {
 
     data class Answer(val user: ByteArray, val prf: ByteArray)
 
+    fun decodeId(id: String): ByteArray = decode(id)
+
+    /** Excluded credential: that password manager or security key already holds a passkey for this account. */
+    fun isExcluded(error: Throwable): Boolean =
+        error is CreatePublicKeyCredentialDomException && error.domError is InvalidStateError
+
     /** Saves a new passkey in the password manager; its id, for [confirm]. Not every manager gives the PRF output
      *  Yo needs, and asking for it up front isn't reliable: it is known only once the passkey is tried. */
-    suspend fun create(context: Context, name: String, user: ByteArray): String {
+    suspend fun create(context: Context, name: String, user: ByteArray, exclude: List<ByteArray> = emptyList()): String {
         val request = JSONObject()
             .put("challenge", challenge())
             .put("rp", JSONObject().put("id", RP).put("name", "Yo"))
@@ -35,6 +43,11 @@ internal object Passkeys {
             .put("authenticatorSelection", JSONObject()
                 .put("residentKey", "required").put("userVerification", "required"))
             .put("extensions", JSONObject().put("prf", JSONObject()))
+        if (exclude.isNotEmpty()) {
+            request.put("excludeCredentials", JSONArray(exclude.map {
+                JSONObject().put("type", "public-key").put("id", encode(it))
+            }))
+        }
         val response = CredentialManager.create(context).createCredential(
             context, CreatePublicKeyCredentialRequest(request.toString()),
         ) as CreatePublicKeyCredentialResponse

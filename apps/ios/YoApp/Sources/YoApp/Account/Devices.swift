@@ -694,8 +694,9 @@ struct WaysBack: Sendable, Equatable {
 
   init(_ doors: [YoVaultDoor], _ status: YoBackupStatus) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
+    let passkeyCount = doors.filter { $0.kind == 2 }.count
     recoveryKey = door(1).map { $0.confirmed ? "Saved" : "Not confirmed" } ?? "Off"
-    passkey = door(2) == nil ? "Off" : "On"
+    passkey = passkeyCount == 0 ? "Off" : "\(passkeyCount)"
     keychain = door(3).map { $0.confirmed ? "Used" : "On" } ?? "Off"
     nudge =
       switch status {
@@ -713,7 +714,7 @@ struct WaysBackSection: View {
   var body: some View {
     Section {
       row("key.fill", "Recovery Key", ways.recoveryKey)
-      row("person.badge.key.fill", "Passkey", ways.passkey)
+      row("person.badge.key.fill", "Passkeys", ways.passkey)
       row("key.icloud.fill", "iCloud Keychain", ways.keychain)
     } header: {
       Text("Ways Back")

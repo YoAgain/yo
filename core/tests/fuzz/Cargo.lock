@@ -1384,7 +1384,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "oy-client"
 version = "0.4.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.4.0#19387ed64d0073b09b41d904899252ba72f03f72"
+source = "git+https://github.com/chriopter/Oy?rev=3fae850a8d767b63f91c39a1786dc3a90357da06#3fae850a8d767b63f91c39a1786dc3a90357da06"
 dependencies = [
  "async-trait",
  "base64",
@@ -1409,7 +1409,7 @@ dependencies = [
 [[package]]
 name = "oyip"
 version = "0.4.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.4.0#19387ed64d0073b09b41d904899252ba72f03f72"
+source = "git+https://github.com/chriopter/Oy?rev=3fae850a8d767b63f91c39a1786dc3a90357da06#3fae850a8d767b63f91c39a1786dc3a90357da06"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -1418,6 +1418,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hpke",
+ "libcrux-ml-kem",
  "libsignal-account-keys",
  "libsignal-core",
  "libsignal-protocol",

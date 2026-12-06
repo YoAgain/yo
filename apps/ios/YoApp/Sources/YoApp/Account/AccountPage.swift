@@ -77,7 +77,10 @@ struct AccountPage: View {
         // On the row, so its popover points at Sign Out (on the page it pointed at the title).
         .confirmDestructive(
           $signingOut, title: { _ in "Sign Out?" },
-          message: { $0.secured ? "" : "Your account isn’t secured. Set up recovery methods to access your account." },
+          message: {
+            let safe = $0.secured || (accounts.hasVault && !accounts.vaultPasskeys.isEmpty)
+            return safe ? "" : "Your account isn’t secured. Set up recovery methods to access your account."
+          },
           action: { _ in "Sign Out" }, run: { _ in reset() })
       } footer: {
         // A footer link as iOS Settings writes them, still easy to find (App Review 5.1.1(v)).
@@ -136,6 +139,7 @@ struct AccountPage: View {
     .navigationDestination(isPresented: $showingSecurity) {
       AccountSecurityPage(account: account, hasRecoveryKey: hasRecoveryKey)
     }
+    .task { await accounts.refreshVault() }
   }
 
   private func deletePage(_ account: Account) -> some View {
@@ -162,7 +166,7 @@ struct AccountPage: View {
           Label("Username “\(account.username)” is free again.", systemImage: "person.crop.circle.badge.xmark")
           Label("Friends can’t reach you anymore.", systemImage: "person.2.slash")
           Label("Can’t be undone.", systemImage: "exclamationmark.triangle")
-          if account.byPasskey {
+          if accounts.hasVault ? !accounts.vaultPasskeys.isEmpty : account.byPasskey {
             Label("Delete the passkey yourself.", systemImage: "key")
           }
         }
@@ -246,7 +250,7 @@ struct AccountSecurityPage: View {
 
   var body: some View {
     let keySaved = account.secured && accounts.wordsSaved && hasRecoveryKey
-    let passkeyOn = account.byPasskey && account.passkeyAuth == true
+    let passkeyOn = accounts.hasVault ? !accounts.vaultPasskeys.isEmpty : (account.byPasskey && account.passkeyAuth == true)
     Form {
       Section {
         AccountSyncRow(client: accounts.client, failed: $syncFailed)
@@ -280,15 +284,30 @@ struct AccountSecurityPage: View {
         .accessibilityActions {
           if keySaved { Button(ProductText.showOrSaveKey.english) { showingRecoveryKey = true } }
         }
-        // On opens the passkey's screen; it is on once tried there.
-        Toggle(
-          isOn: Binding(
-            get: { passkeyOn },
-            set: { if $0 { showingPasskey = true } else { turningOffPasskey = true } })
-        ) {
-          Label(ProductText.passkey.english, systemImage: "faceid").labelStyle(Tile(.amethyst))
+        if accounts.hasVault {
+          // Vault accounts hold several passkeys on a page of their own (Oy spec 2.6).
+          NavigationLink {
+            PasskeysPage()
+          } label: {
+            LabeledContent {
+              Text(accounts.vaultPasskeys.isEmpty ? "Off" : "\(accounts.vaultPasskeys.count)")
+                .foregroundStyle(.secondary)
+            } label: {
+              Label("Passkeys", systemImage: "faceid").labelStyle(Tile(.amethyst))
+            }
+          }
+          .accessibilityIdentifier("security.passkeys")
+        } else {
+          // On opens the passkey's screen; it is on once tried there.
+          Toggle(
+            isOn: Binding(
+              get: { passkeyOn },
+              set: { if $0 { showingPasskey = true } else { turningOffPasskey = true } })
+          ) {
+            Label(ProductText.passkey.english, systemImage: "faceid").labelStyle(Tile(.amethyst))
+          }
+          .accessibilityIdentifier("security.passkey")
         }
-        .accessibilityIdentifier("security.passkey")
         // Follows the iCloud Keychain in iOS Settings; Yo has no switch of its own for it.
         Toggle(isOn: .constant(accounts.keychainRecoveryActive)) {
           Label("iCloud Keychain", systemImage: "icloud.fill").labelStyle(Tile(.amethyst))
@@ -315,6 +334,7 @@ struct AccountSecurityPage: View {
     .scrollBounceBehavior(.basedOnSize)
     .accessibilityIdentifier("security.page")
     .navigationTitle("Security")
+    .task { await accounts.refreshVault(sync: true) }
     .sheet(isPresented: $showingRecoveryHelp) { RecoveryHelpSheet().systemAppearance().appObjects() }
     .sheet(isPresented: $showingRecoveryKey) { RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects() }
     .sheet(isPresented: $showingPasskey) { PasskeySheet(close: { showingPasskey = false }).systemAppearance().appObjects() }
@@ -358,7 +378,9 @@ extension AccountStore {
   /// Neither a saved recovery key nor the passkey can bring the account back: the badge asks for the key, which
   /// alone is enough.
   func recoveryNeedsAttention(hasRecoveryKey: Bool) -> Bool {
-    let passkeyOn = account?.byPasskey == true && account?.passkeyAuth == true
+    let passkeyOn = hasVault
+      ? !vaultPasskeys.isEmpty
+      : (account?.byPasskey == true && account?.passkeyAuth == true)
     let keyOn = account?.secured == true && wordsSaved && hasRecoveryKey
     return !passkeyOn && !keyOn
   }

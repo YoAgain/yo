@@ -49,7 +49,7 @@ private fun YoDevice.platform() = when (app.substringBefore('/').lowercase()) {
 internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
-    val passkey = if (door(doors, 2) != null) R.string.ways_on else R.string.ways_off
+    val passkeyCount = doors.count { it.kind.toInt() == 2 }
     val keychain = door(doors, 3)?.let { if (it.confirmed) R.string.ways_used else R.string.ways_on } ?: R.string.ways_off
     val nudge = when (status) {
         YoBackupStatus.KEYCHAIN_ONLY -> R.string.ways_second
@@ -71,9 +71,10 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     LaunchedEffect(devices) { ways = withContext(Dispatchers.IO) { runCatching { repo.waysBack() }.getOrNull() } }
     Section(null, null, Setting(stringResource(R.string.md_add_device), Icons.Default.QrCodeScanner, onClick = scan))
     ways?.let { w ->
+        val passkeyValue = if (w.passkeyCount == 0) stringResource(R.string.ways_off) else w.passkeyCount.toString()
         Section(stringResource(R.string.ways_back), w.nudge?.let { stringResource(it) },
             Setting(stringResource(R.string.ways_recovery_key), Icons.Default.Key, value = stringResource(w.recoveryKey)),
-            Setting(stringResource(R.string.ways_passkey), Icons.Default.Fingerprint, value = stringResource(w.passkey)),
+            Setting(stringResource(R.string.passkeys_title), Icons.Default.Fingerprint, value = passkeyValue),
             Setting(stringResource(R.string.ways_google), Icons.Default.Cloud, value = stringResource(w.keychain)))
     }
     if (loadError != null) {

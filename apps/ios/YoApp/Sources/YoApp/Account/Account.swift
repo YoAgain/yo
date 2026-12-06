@@ -109,6 +109,27 @@ extension BackupRecord.Sealed {
   }
 }
 
+/// One passkey door in the account's vault (Oy spec 2.6, kind 2).
+struct VaultPasskey: Sendable, Identifiable, Equatable {
+  let id: Data
+  let created: Date
+  let confirmed: Bool
+  let name: String?
+  let credential: Data?
+
+  init(_ door: YoVaultDoor) {
+    id = door.id
+    created = Date(timeIntervalSince1970: Double(door.createdMs) / 1000)
+    confirmed = door.confirmed
+    name = door.name.flatMap { $0.isEmpty ? nil : $0 }
+    credential = door.credential.flatMap { $0.isEmpty ? nil : $0 }
+  }
+
+  var displayName: String { name ?? "Passkey" }
+
+  var addedText: String { created.formatted(date: .abbreviated, time: .omitted) }
+}
+
 @MainActor @Observable
 final class AccountStore {
   var supportUnread: UInt32 = 0 { didSet { supportRevision &+= 1 } }
@@ -135,6 +156,9 @@ final class AccountStore {
 
   private(set) var client: YoClient?
   private var secret: Data?
+  private(set) var hasVault = false
+  private(set) var vaultPasskeys: [VaultPasskey] = []
+  private(set) var vaultRecoveryKeyConfirmed = false
 
   var keychainRecoveryActive: Bool {
     guard let account, let secret, !SyncedAccount.needsSave(account.userID),
@@ -156,7 +180,10 @@ final class AccountStore {
     wordsSaved = saved
     // The vault notes the recovery key's door as confirmed: the backup status says nothing more (Oy spec 2.6).
     if saved, let client {
-      Task { _ = try? await Hub.run { if client.hasVault() { try client.confirmDoor(kind: 1) } } }
+      Task {
+        _ = try? await Hub.run { if client.hasVault() { try client.confirmDoor(kind: 1) } }
+        await refreshVault()
+      }
     }
   }
 
@@ -443,6 +470,66 @@ final class AccountStore {
     Task { await vaultStep() }
   }
 
+  private struct VaultState: Sendable {
+    let hasVault: Bool
+    let passkeys: [VaultPasskey]
+    let recoveryKeyConfirmed: Bool
+  }
+
+  /// Refreshes vault presence and door metadata from the core off the main actor; `sync`: first the hub's vault (another
+  /// device may have added or removed a passkey), the copy here if the hub cannot be reached.
+  func refreshVault(sync: Bool = false) async {
+    guard let client else {
+      hasVault = false
+      vaultPasskeys = []
+      vaultRecoveryKeyConfirmed = false
+      return
+    }
+    guard let state = try? await Hub.run({ () -> VaultState in
+      guard client.hasVault() else {
+        return VaultState(hasVault: false, passkeys: [], recoveryKeyConfirmed: false)
+      }
+      if sync { try? client.vaultSync() }
+      let doors = client.vaultDoors()
+      return VaultState(
+        hasVault: true,
+        passkeys: doors.filter { $0.kind == 2 }.map(VaultPasskey.init),
+        recoveryKeyConfirmed: doors.first { $0.kind == 1 }?.confirmed == true)
+    }), client === self.client else { return }
+    hasVault = state.hasVault
+    vaultPasskeys = state.passkeys
+    vaultRecoveryKeyConfirmed = state.recoveryKeyConfirmed
+  }
+
+  /// Adds a passkey door to the vault (Oy spec 2.6): creates the credential excluding existing ones, gets its PRF
+  /// output, and writes the door named "Passkey N" (N = count after adding).
+  func addVaultPasskey() async throws {
+    guard let account, let client else { throw Diagnostics.failure(AccountError.noBackup) }
+    await refreshVault(sync: true)
+    try still(client)
+    let excluding = vaultPasskeys.compactMap(\.credential)
+    let credential = try await passkeys.make(
+      name: Self.passkeyName(account), userID: account.userID, excluding: excluding, securityKeys: true)
+    let answer = try await passkeys.ask(salt: BackupRecord.prfSalt, only: credential, securityKeys: true)
+    guard let prf = answer.prf, prf.count == 32 else { throw Diagnostics.expected(AccountError.noPRF) }
+    try still(client)
+    try await hub { client in
+      let next = client.vaultDoors().filter { $0.kind == 2 }.count + 1
+      _ = try client.addPasskeyDoor(prf: prf, credential: credential, name: "Passkey \(next)")
+    }
+    await refreshVault()
+  }
+
+  func removeVaultPasskey(_ id: Data) async throws {
+    try await hub { try $0.removePasskeyDoor(id: id) }
+    await refreshVault()
+  }
+
+  func renameVaultPasskey(_ id: Data, name: String) async throws {
+    try await hub { try $0.renamePasskeyDoor(id: id, name: name) }
+    await refreshVault()
+  }
+
   /// The vault (Oy spec 2.6): the one-time migration where the hub offers it (`notOffered` elsewhere: nothing
   /// changes), then keeping up with it. The iCloud Keychain item holds the keychain door's secret in place of the
   /// account key only once the core checked the vault at the hub.
@@ -450,6 +537,7 @@ final class AccountStore {
     guard let account, client != nil else { return }
     // Nothing at all against a hub without vaults (live today): no request the app before this one did not make.
     let held = (try? await hub { $0.hasVault() }) ?? false
+    if held { await refreshVault() }
     if !held, await !DeviceLinking.vaultOffered() { return }
     let recovery = RecoveryWords.load()
     if let migrated = try? await hub({ try $0.migrateToVault(recoveryKey: recovery) }), case .made(let keychain) = migrated
@@ -457,6 +545,7 @@ final class AccountStore {
       SyncedAccount.saveDoor(account, door: keychain)
     }
     _ = try? await hub { try $0.vaultSync() }
+    await refreshVault()
   }
 
   func recover() async {
@@ -644,14 +733,16 @@ final class AccountStore {
 
   private func saveBackup(prf: Data?) async throws {
     guard var account, let securing, let client else { throw Diagnostics.failure(AccountError.noBackup) }
-    account.byPasskey = prf != nil
+    let hasPasskey = hasVault ? !vaultPasskeys.isEmpty : (prf != nil)
+    account.byPasskey = hasPasskey
     account.byCode = true
     account.codeAuth = true
-    account.passkeyAuth = prf != nil
+    account.passkeyAuth = hasPasskey
     try await put(account, code: securing.code, passkey: prf.map { .new(prf: $0) } ?? .none, by: client)
     self.account = account
     self.securing = nil
     if prf != nil { passkeyTurnedOff = false }
+    if hasVault { await refreshVault() }
   }
 
   /// Through the client the change began with. New words are staged first and settled once the hub has them, so a
@@ -668,19 +759,18 @@ final class AccountStore {
     }
     do {
       try await Hub.run {
-        let sealed = try JSONEncoder().encode(
-          BackupRecord.Sealed(account: account, accountKey: client.accountSecret(), code: code))
-        try client.putBackup(sealed: sealed, recoveryKey: code, passkey: passkey)
+        if client.hasVault() {
+          // Vault accounts write doors directly; passkey doors belong to PasskeysPage (only keep a new PRF if ever given).
+          if client.vaultRecoveryKey() != code { try client.setRecoveryKeyDoor(recoveryKey: code) }
+          if case .new(let prf) = passkey { _ = try client.addPasskeyDoor(prf: prf, credential: Data(), name: "") }
+        } else {
+          let sealed = try JSONEncoder().encode(
+            BackupRecord.Sealed(account: account, accountKey: client.accountSecret(), code: code))
+          try client.putBackup(sealed: sealed, recoveryKey: code, passkey: passkey)
+        }
       }
     } catch let error as YoError {
       throw AccountError.hub(error)
-    }
-    // The vault's doors follow (Oy spec 2.6): a new recovery key's door under a new vault key, a new passkey's door.
-    _ = try? await Hub.run {
-      if client.hasVault() {
-        if client.vaultRecoveryKey() != code { try client.setRecoveryKeyDoor(recoveryKey: code) }
-        if case .new(let prf) = passkey { try client.setPasskeyDoor(prf: prf) }
-      }
     }
     try still(client)
     do {
@@ -779,6 +869,7 @@ final class AccountStore {
       guard let account, account.secured, account.codeAuth != true, let words = RecoveryWords.load(),
         let client
       else { return }
+      if (try? await Hub.run { client.hasVault() }) == true { return }
       do {
         try await rewrap(.keep)
       } catch AccountError.noBackup {
@@ -805,7 +896,23 @@ final class AccountStore {
 
   func newRecoveryKey() async throws -> String {
     let code = RecoveryCode.make()
-    try await backupTurn { try await rewrap(.keep, code: code) }
+    try await backupTurn {
+      guard var account, let client else { throw Diagnostics.failure(AccountError.noBackup) }
+      if try await hub({ $0.hasVault() }) {
+        try still(client)
+        do { try RecoveryWords.stage(code) } catch { throw AccountError.keychain }
+        // The vault draws a new key and re-seals every surviving passkey door without asking any passkey again.
+        try await hub { try $0.setRecoveryKeyDoor(recoveryKey: code) }
+        try still(client)
+        do { try RecoveryWords.settle(code) } catch { throw AccountError.keychain }
+        account.byCode = true
+        account.codeAuth = true
+        self.account = account
+        await refreshVault()
+      } else {
+        try await rewrap(.keep, code: code)
+      }
+    }
     wordsSaved = false
     return code
   }
@@ -822,6 +929,7 @@ final class AccountStore {
     let id = Hub.bytes(client.userId()) ?? Data()
     SyncedAccount.left = nil
     adopt(Account(username: client.username() ?? linked.username, userID: id, byPasskey: false), restored: true)
+    await refreshVault()
   }
 
   func restoreWithPasskey() async throws {
@@ -857,14 +965,16 @@ final class AccountStore {
     let id = Hub.bytes(client.userId()) ?? Data()
     if let code = client.vaultRecoveryKey() ?? typed { Diagnostics.attempt({ try RecoveryWords.save(code) }) }
     let doors = client.vaultDoors()
+    let hasPasskey = doors.contains { $0.kind == 2 }
     let account = Account(
-      username: client.username() ?? synced?.username ?? "", userID: id, byPasskey: doors.contains { $0.kind == 2 },
-      byCode: doors.contains { $0.kind == 1 })
+      username: client.username() ?? synced?.username ?? "", userID: id, byPasskey: hasPasskey,
+      byCode: doors.contains { $0.kind == 1 }, passkeyAuth: hasPasskey)
     if synced == nil, let keychain = try? await Hub.run({ try client.renewKeychainDoor() }) {
       SyncedAccount.saveDoor(account, door: keychain)
     }
     SyncedAccount.left = nil
     adopt(account, restored: true)
+    await refreshVault()
     return true
   }
 
@@ -1185,6 +1295,9 @@ final class AccountStore {
     account = nil
     client = nil
     secret = nil
+    hasVault = false
+    vaultPasskeys = []
+    vaultRecoveryKeyConfirmed = false
     broken = false
     hubDown = false
     updateStalled = false
