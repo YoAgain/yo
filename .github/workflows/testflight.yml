@@ -43,7 +43,7 @@ concurrency:
   group: testflight
 
 env:
-  OAD_COMMIT: 9af7bca43931552fe94db32f353a5f4e77866cc5
+  OAD_COMMIT: 02d77ef15dbad57105d96a8fa3f2f2c3db0e351d
 
 jobs:
   # The channel (top of this file): stable (x.y.z) or a release candidate. A stable release, or a manual run with
