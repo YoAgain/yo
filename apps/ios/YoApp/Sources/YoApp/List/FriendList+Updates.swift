@@ -17,6 +17,8 @@ extension FriendList {
     content
       .onChange(of: inbox.arrived, initial: true) { arrived() }
       .onAppear {
+        listVisible = true
+        cameraAuthorized = Camera.authorized
         Perf.timed("list.appear.publish") { publish(listModel.foreground(now: listNow, active: scenePhase == .active)) }
         #if YO_DEV
         HitchMonitor.shared.start()
@@ -31,11 +33,11 @@ extension FriendList {
         while listScrolling && !Task.isCancelled {
           try? await Task.sleep(for: .milliseconds(250))
         }
-        guard !Task.isCancelled, !cameraPrepared, !edgeActive, !cameraOn,
+        guard !Task.isCancelled, !cameraPrepared, !edgeActive, !cameraOn, !cameraCovered,
               scenePhase == .active, Camera.authorized else { return }
         HitchScene.event("camera prepare", then: "list")
         await camera.prepare()
-        guard !Task.isCancelled, !edgeActive, !cameraOn, scenePhase == .active else { return }
+        guard !Task.isCancelled, !edgeActive, !cameraOn, !cameraCovered, scenePhase == .active else { return }
         await readZooms()
         cameraPrepared = true
       }
@@ -73,7 +75,7 @@ extension FriendList {
         Task { await inbox.takeSaved(accounts: accounts, friends: friends) }
       }
       // "Yo Camera" (Shortcuts, Siri, the Action button): open straight in camera mode, once no sheet is up.
-      .onChange(of: AppRoute.shared.camera && !sheetUp, initial: true) { _, on in
+      .onChange(of: AppRoute.shared.camera && !sheetUp && viewing == nil && videoTrim == nil && !libraryOpen, initial: true) { _, on in
         if on { AppRoute.shared.camera = false; if !cameraOn { cameraSwitched(true) } }
       }
       // A friend opened from Spotlight: their bar in view.
@@ -89,14 +91,31 @@ extension FriendList {
       // Back after more than 30 s away: the list again, not the camera (a quick app switch keeps the camera).
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { leftAt = .now }
-        if phase == .active, let away = leftAt {
-          leftAt = nil
-          if cameraOn, Date.now.timeIntervalSince(away) > 30 { cameraSwitched(false) }
+        if phase == .active {
+          cameraAuthorized = Camera.authorized
+          if let away = leftAt {
+            leftAt = nil
+            if cameraOn, Date.now.timeIntervalSince(away) > 30 { cameraSwitched(false) }
+          }
         }
+        syncCamera()
+      }
+      .onChange(of: cameraEdgeEnabled) { _, enabled in
+        if !enabled && edgePrimed { edgePrimed = false }
+      }
+      .onChange(of: cameraShouldRun, initial: true) { _, _ in
+        syncCamera()
       }
       .onChange(of: libraryItems) { _, items in load(items) }
       .onDisappear {
+        listVisible = false
+        edgePrimed = false
+        edgeActive = false
+        edgeSettling = false
+        edgeOffset = 0
+        libraryOpen = false
         cameraSwitched(false)
+        camera.setRunning(false)
         publish(listModel.rowsVisible(now: listNow, ids: []))
         publish(listModel.foreground(now: listNow, active: false))
         clocks.stop()

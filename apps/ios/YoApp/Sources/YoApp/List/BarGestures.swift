@@ -255,7 +255,11 @@ struct CameraEdgePan: UIGestureRecognizerRepresentable {
     // .possible later, without necessarily triggering another SwiftUI update.
     context.coordinator.left = left
     context.coordinator.touched = touched
-    (pan as? EdgeRecognizer)?.released = released
+    let edge = pan as? EdgeRecognizer
+    edge?.released = released
+    // Disabling a `.possible` recognizer drops further touches without calling `reset()`; clear its prime flag
+    // here while the view clears its own `edgePrimed` state in `onChange(of: cameraEdgeEnabled)`.
+    if !enabled { edge?.primed = false }
     pan.isEnabled = enabled
   }
 
@@ -275,20 +279,26 @@ struct CameraEdgePan: UIGestureRecognizerRepresentable {
   /// Release its speculative capture start too.
   final class EdgeRecognizer: UIPanGestureRecognizer {
     var released: () -> Void = {}
+    var primed = false
+    private func releaseIfPrimed() {
+      guard primed else { return }
+      primed = false
+      released()
+    }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
       super.touchesEnded(touches, with: event)
-      released()
+      releaseIfPrimed()
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
       super.touchesCancelled(touches, with: event)
-      released()
+      releaseIfPrimed()
     }
     /// A pan that failed (a vertical scroll from the edge zone) gets no more touches, so neither of the above ever
     /// came and the speculatively started camera kept running with the camera off (the green dot in the list). UIKit
     /// resets every recognizer once its touches are over, whatever its end: released here too.
     override func reset() {
       super.reset()
-      released()
+      releaseIfPrimed()
     }
   }
 
@@ -298,12 +308,15 @@ struct CameraEdgePan: UIGestureRecognizerRepresentable {
     private var touchLeft = true
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-      guard let view = gesture.view else { return false }
+      guard gesture.isEnabled, let view = gesture.view else { return false }
       touchLeft = left
       let x = touch.location(in: view).x
       let zone = view.bounds.width * (touchLeft ? 0.25 : 0.08)
       let accepted = touchLeft ? x <= zone : x >= view.bounds.width - zone
-      if accepted { touched() }
+      if accepted {
+        (gesture as? EdgeRecognizer)?.primed = true
+        touched()
+      }
       return accepted
     }
 

@@ -79,12 +79,12 @@ extension FriendList {
       }
       .gesture(CameraEdgePan(
         left: cameraOn != leftHanded,
-        enabled: !edgeSettling && viewing == nil && recordingFor == nil && !sheetUp,
+        enabled: cameraEdgeEnabled,
         touched: {
-          if !cameraOn && Camera.authorized { camera.start() }
+          if !cameraOn && cameraAuthorized && !cameraCovered { edgePrimed = true }
         },
         released: {
-          if !cameraOn && !edgeActive { camera.stop() }
+          if edgePrimed { edgePrimed = false }
         },
         changed: { x in
           if !edgeActive {
@@ -117,9 +117,9 @@ extension FriendList {
               edgeOffset = 0
               edgeActive = false
               edgeSettling = false
+              edgePrimed = false
             }
             HitchScene.event("edge wipe", then: cameraOn ? "camera" : "list")
-            if !cameraOn { camera.stop() }
           }
         }))
     }
@@ -178,9 +178,9 @@ extension FriendList {
     ZStack {
       settingsButton.opacity(cameraOn ? 0 : 1).allowsHitTesting(!cameraOn).accessibilityHidden(cameraOn)
       if cameraOn || cameraPrepared {
-        // `.current`: the item as it is stored, never transcoded first (`.automatic` took seconds for a large photo).
-        PhotosPicker(selection: $libraryItems, maxSelectionCount: 10, selectionBehavior: .ordered,
-                     matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
+        Button {
+          if recordingFor == nil { libraryOpen = true }
+        } label: {
           Label("Photo Library", systemImage: "photo.on.rectangle")
         }
         .opacity(cameraOn ? 1 : 0).allowsHitTesting(cameraOn).accessibilityHidden(!cameraOn)
@@ -193,6 +193,50 @@ extension FriendList {
 
   /// A sheet over the list (Settings and what opens from it, New Group, members): the camera does not open under it.
   var sheetUp: Bool { settings || newGroup || invite || membersOf != nil }
+
+  /// Anything covering the live camera or replacing its preview: the capture session pauses while any of these is active.
+  var cameraCovered: Bool {
+    libraryOpen
+      || selecting
+      || libraryLoading
+      || videoTrim != nil
+      || viewing != nil
+      || sheetUp
+      || AccountAlert.content(accounts) != nil
+  }
+
+  /// Returning from the background after more than 30 s closes camera mode; do not flash the session on first.
+  var cameraTimedOut: Bool {
+    if let away = leftAt, Date.now.timeIntervalSince(away) > 30 { return true }
+    return false
+  }
+
+  /// Whether the edge swipe gesture can start a camera transition right now.
+  var cameraEdgeEnabled: Bool {
+    !edgeSettling
+      && viewing == nil
+      && recordingFor == nil
+      && !sheetUp
+      && !libraryOpen
+      && videoTrim == nil
+      && scenePhase == .active
+      && AccountAlert.content(accounts) == nil
+  }
+
+  /// The single source of truth for whether `Camera`'s capture session should be running.
+  var cameraShouldRun: Bool {
+    listVisible
+      && scenePhase == .active
+      && cameraAuthorized
+      && !cameraAuthorizing
+      && !cameraTimedOut
+      && !cameraCovered
+      && (cameraOn || edgeActive || edgePrimed)
+  }
+
+  func syncCamera() {
+    camera.setRunning(cameraShouldRun)
+  }
 
   var flipButton: some View {
     Button {
@@ -212,8 +256,9 @@ extension FriendList {
         if cameraOn && selecting {
           picked = []
           libraryItems = []
+          libraryLoading = false
           cameraSwitched(false)
-        } else if cameraOn || !sheetUp { cameraSwitched(!cameraOn) }
+        } else if cameraOn || (!sheetUp && viewing == nil && videoTrim == nil) { cameraSwitched(!cameraOn) }
       }
     } label: {
       Label(cameraOn ? "Close Camera" : "Camera",
@@ -225,17 +270,31 @@ extension FriendList {
     }
   }
 
-  func switchCamera(_ on: Bool) async {
-    guard on else { return camera.stop() }
+  func openCamera(generation: Int) async {
     let refusedBefore = Camera.refused
     _ = Self.outgoingThumbnailQueue  // enqueue decode warm-up before camera startup/capture
     // The microphone is asked too where the camera was allowed before videos had sound.
-    if Camera.authorized, !Camera.microphoneUndecided { if cameraOn { camera.start() } }
-    else if await Camera.allowed() { if cameraOn { camera.start() } } else {
-      cameraSwitched(false)
-      // Turned off in Settings before: say so (it closed without a word). A "Don't Allow" just given is respected.
-      cameraRefused = refusedBefore
+    if Camera.authorized, !Camera.microphoneUndecided {
+      cameraAuthorized = true
+      cameraAuthorizing = false
+      syncCamera()
+    } else {
+      let allowed = await Camera.allowed()
+      guard !Task.isCancelled, cameraSwitchGeneration == generation else { return }
+      cameraAuthorized = Camera.authorized
+      cameraAuthorizing = false
+      if allowed {
+        syncCamera()
+      } else {
+        if cameraOn {
+          cameraSwitched(false)
+          // Turned off in Settings before: say so (it closed without a word). A "Don't Allow" just given is respected.
+          cameraRefused = refusedBefore
+        }
+        return
+      }
     }
+    guard !Task.isCancelled, cameraSwitchGeneration == generation, cameraOn else { return }
     await readZooms()
   }
 
@@ -302,6 +361,8 @@ extension FriendList {
       }
       if libraryItems == items {
         libraryLoading = false
+        // If trimming was cancelled or every item failed, drop the empty selection so the live camera resumes.
+        if picked.isEmpty { libraryItems = [] }
         Perf.mark("pick.ready \(picked.count)")
       }
     }
@@ -336,6 +397,10 @@ extension FriendList {
   }
 
   func cameraSwitched(_ on: Bool) {
+    cameraSwitchGeneration += 1
+    let generation = cameraSwitchGeneration
+    cameraSwitchTask?.cancel()
+    cameraSwitchTask = nil
     cameraOn = on
     // A list at its top stays there: the first bar never moves on the switch.
     if !scrolled {
@@ -346,6 +411,8 @@ extension FriendList {
     HitchScene.event("edge wipe", then: on ? "camera" : "list")
     publish(listModel.camera(now: listNow, on: on))
     if !on {
+      cameraAuthorizing = false
+      libraryOpen = false
       sightings.reset()  // a code still held up asks again at the next opening
       // Only the session closes: selection and pending batches stay until Clear Selection or Undo.
       if recordingFor != nil {  // a hold the camera closed under: no video waits
@@ -355,8 +422,11 @@ extension FriendList {
           flushRise()
         }
       }
+      syncCamera()
+    } else {
+      if !Camera.authorized || Camera.microphoneUndecided { cameraAuthorizing = true }
+      cameraSwitchTask = Task { await openCamera(generation: generation) }
     }
-    Task { await switchCamera(on) }
   }
 }
 

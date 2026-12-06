@@ -107,8 +107,14 @@ struct FriendList: View {
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State var edgeActive = false
   @State var edgeSettling = false
+  @State var edgePrimed = false
   @State var edgeOffset: CGFloat = 0
+  @State var listVisible = false
   @State var cameraOn = false
+  @State var cameraAuthorized = Camera.authorized
+  @State var cameraAuthorizing = false
+  @State var cameraSwitchTask: Task<Void, Never>?
+  @State var cameraSwitchGeneration = 0
   @State var leftAt: Date?
   @State var cameraPrepared = false
   @State var listScrolling = false
@@ -136,6 +142,7 @@ struct FriendList: View {
   @State var recordingFor: Friend?
   /// Each hold's own mark: the 10 s limit sends only the video it was started for.
   @State var recordingRound: UUID?
+  @State var libraryOpen = false
   @State var libraryItems: [_PhotosUI_SwiftUI.PhotosPickerItem] = []
   /// Picked in the library and still loading (a video takes seconds): a tap then neither takes a photo nor records.
   @State var libraryLoading = false
@@ -334,6 +341,14 @@ struct FriendList: View {
           }
         }
         .videoTrimming($videoTrim)
+        // `.current`: the item as it is stored, never transcoded first (`.automatic` took seconds for a large photo).
+        .photosPicker(
+          isPresented: $libraryOpen,
+          selection: $libraryItems,
+          maxSelectionCount: 10,
+          selectionBehavior: .ordered,
+          matching: .any(of: [.images, .videos]),
+          preferredItemEncoding: .current)
         .confirmDestructive(
           $blocking,
           title: { $0.reported ? "Thanks for Reporting" : "Block \($0.friend.name)?" },

@@ -63,6 +63,8 @@ final class Camera: NSObject, @unchecked Sendable {
     return stream
   }
   private let queue = DispatchQueue(label: "yo.camera", qos: .userInitiated)
+  private let desiredLock = NSLock()
+  private var desiredRunning = false
   private var configured = false
   private var input: AVCaptureDeviceInput?
   private var microphone: AVCaptureDeviceInput?
@@ -125,37 +127,56 @@ final class Camera: NSObject, @unchecked Sendable {
     }
   }
 
-  func start() {
+  /// The single entry point for starting and stopping capture: serialized on `queue`, idempotent, and reconciled
+  /// against the latest desired state so a superseded start never runs `startRunning()`.
+  func setRunning(_ shouldRun: Bool) {
+    desiredLock.withLock { desiredRunning = shouldRun }
     queue.async { [self] in
-      if !configured { Perf.timed("camera.configure.first-start") { configure() } }
-      if microphone == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
-        session.beginConfiguration()
-        addMicrophone()
-        session.commitConfiguration()
-      }
-      if !session.isRunning {
-        previewQueue.async { [self] in
-          revealed = false
-          display?.value.flush()
-          reveal?(false)
-        }
-        allowHaptics()
-        Perf.timed("camera.start") { session.startRunning() }
-        allowHaptics()  // running, the session has set the audio session up again
-      }
+      reconcileRunning()
     }
   }
 
-  func stop() {
-    queue.async { [self] in
-      if movieOutput.isRecording { movieOutput.stopRecording() }
-      if session.isRunning { session.stopRunning() }
-      // A kept last frame flickered on the next open; each open fades in from its first new frame only.
+  private func reconcileRunning() {
+    let shouldRun = desiredLock.withLock { desiredRunning }
+    guard shouldRun else {
+      stopNow()
+      return
+    }
+    guard Self.authorized else { return }
+    if !configured { Perf.timed("camera.configure.first-start") { configure() } }
+    if microphone == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+      session.beginConfiguration()
+      addMicrophone()
+      session.commitConfiguration()
+    }
+    // Re-check after setup: if stop arrived meanwhile, do not start the hardware at all.
+    guard desiredLock.withLock({ desiredRunning }) else { return }
+    if !session.isRunning {
       previewQueue.async { [self] in
         revealed = false
         display?.value.flush()
         reveal?(false)
       }
+      allowHaptics()
+      Perf.timed("camera.start") { session.startRunning() }
+      // Stop arrived while `startRunning()` blocked: tear down right away instead of leaving the camera active.
+      if !desiredLock.withLock({ desiredRunning }) {
+        stopNow()
+      } else {
+        allowHaptics()  // running, the session has set the audio session up again
+      }
+    }
+  }
+
+  private func stopNow() {
+    guard configured else { return }
+    if movieOutput.isRecording { movieOutput.stopRecording() }
+    if session.isRunning { session.stopRunning() }
+    // A kept last frame flickered on the next open; each open fades in from its first new frame only.
+    previewQueue.async { [self] in
+      revealed = false
+      display?.value.flush()
+      reveal?(false)
     }
   }
 
@@ -420,6 +441,7 @@ final class Camera: NSObject, @unchecked Sendable {
 extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate {
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                      from connection: AVCaptureConnection) {
+    guard desiredLock.withLock({ desiredRunning }) else { return }
     guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
     if let renderer = display {
       let display = renderer.value
@@ -444,6 +466,7 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate {
 extension Camera: AVCaptureMetadataOutputObjectsDelegate {
   func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
                       from connection: AVCaptureConnection) {
+    guard desiredLock.withLock({ desiredRunning }) else { return }
     let names = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }
       .compactMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }.compactMap(Invite.name(in:))
     if !names.isEmpty { codesTo?.yield(names) }
