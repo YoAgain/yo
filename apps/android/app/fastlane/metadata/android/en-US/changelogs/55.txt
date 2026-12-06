@@ -1,0 +1,6 @@
+Every Yo rings
+
+• Every Yo now plays its sound; bursts from one friend ring once every few seconds.
+• Signing in again on a new phone keeps your account ready to retry if the server hiccups.
+• Android: installing Yo from a friend's invite link brings you straight to them after sign-up.
+• Fixes and small improvements.
