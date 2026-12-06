@@ -36,6 +36,22 @@ import YoCore
     }
   }
 
+  /// Words of the app's own that are no core problem (photos that could not be made, #16), for a few seconds.
+  func say(_ message: String) {
+    retry = nil
+    if text != message {
+      text = message
+      UIAccessibility.post(notification: .announcement, argument: message)
+    }
+    shown = .failed
+    expiry?.cancel()
+    expiry = Task {
+      try? await Task.sleep(for: .seconds(Self.seconds))
+      guard !Task.isCancelled else { return }
+      self.clear()
+    }
+  }
+
   /// A core error (or any other) as the user's problem.
   func report(_ error: Error, retry: (@MainActor () -> Void)? = nil) {
     report(Self.problem(of: error), retry: retry)

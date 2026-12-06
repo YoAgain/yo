@@ -27,7 +27,8 @@ extension FriendList {
         // The screen's own decoded copy: drawing never waits on the encoder reading `sized` (it held the main
         // thread for the encode's length).
         let shown = UIImage(cgImage: sized).preparingForDisplay() ?? UIImage(cgImage: sized)
-        let file = Task.detached(priority: .userInitiated) { MediaFile.photo(sized) }
+        // A few at a time, a failed one tried once more (PhotoEncoding, #16).
+        let file = Task.detached(priority: .userInitiated) { await PhotoEncoding.encode { MediaFile.photo(sized) } }
         return Picked(image: shown, thumbnail: FriendList.scaled(sized, to: 360), isVideo: false, file: file)
       }.value
     }

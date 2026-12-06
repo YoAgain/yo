@@ -131,7 +131,12 @@ extension FriendList {
           if let image = item.thumbnail { thumbnail(image) }
           // Made while it was shown: ready by now, or awaited here, under the undo ring.
           let file = await item.file.value
-          guard !Task.isCancelled, let file else { return nil }
+          guard !Task.isCancelled else { return nil }
+          guard let file else {
+            // Could not be made, twice (recorded): told, never dropped without a word (#16).
+            if !item.isVideo { Problems.shared.say(PhotoEncoding.unsentText(unsentPhotos.add(at: Date.now.timeIntervalSince1970))) }
+            return nil
+          }
           return await stage(file, to: friend, from: client, at: at)
         }
       }

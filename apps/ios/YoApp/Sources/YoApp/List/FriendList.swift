@@ -143,6 +143,8 @@ struct FriendList: View {
   /// Each hold's own mark: the 10 s limit sends only the video it was started for.
   @State var recordingRound: UUID?
   @State var libraryOpen = false
+  /// Photos of the last send that could not be made (#16), counted for the banner.
+  @State var unsentPhotos = UnsentPhotos()
   @State var libraryItems: [_PhotosUI_SwiftUI.PhotosPickerItem] = []
   /// Picked in the library and still loading (a video takes seconds): a tap then neither takes a photo nor records.
   @State var libraryLoading = false
