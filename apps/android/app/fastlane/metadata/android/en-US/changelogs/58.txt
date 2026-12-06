@@ -1,0 +1,3 @@
+Back online by itself
+
+• The app reconnects by itself after being in the background or switching networks.
