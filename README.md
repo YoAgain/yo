@@ -103,7 +103,7 @@ The server is [Oy](https://github.com/chriopter/Oy), a Signal-protocol server th
 Its hub, mesh, admin page and deploy tool live there.
 
 - Routes, auth and limits: [OyIP §4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#4-net).
-- Yo is one app on it, set apart by configuration only: [oy-app.yo.toml](oy-app.yo.toml).
+- Yo is one app on it, set apart by configuration only: [yo.oy-app.toml](yo.oy-app.toml).
 
 </details>
 

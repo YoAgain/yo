@@ -38,7 +38,7 @@ Media { opaque id[16], key[32], sha256[32]; uint32 size; uint16 width, height; }
 
 **Media.** Photos and videos are view-once: encrypted as OyIP says (§3.2, §4.3), and clients SHOULD delete file and key after viewing. They SHOULD NOT resend a `Media` among the last 64 per recipient; new members still get theirs.
 
-**Push.** Senders SHOULD mark a Yo, with a photo or video or not, urgent (OyIP §4.2). The push carries no content; its text is the server's configuration for Yo ([`oy-app.yo.toml`](../oy-app.yo.toml): "You may have received a Yo").
+**Push.** Senders SHOULD mark a Yo, with a photo or video or not, urgent (OyIP §4.2). The push carries no content; its text is the server's configuration for Yo ([`yo.oy-app.toml`](../yo.oy-app.toml): "You may have received a Yo").
 
 ## Contacts and requests
 
@@ -60,7 +60,7 @@ Groups are OyIP's (§3.4). In Yo:
 
 ## Account and devices
 
-The vault, its doors and the roster are OyIP's (§2.6), on for Yo once `oy-app.yo.toml` has `vault = true` (not yet). In Yo:
+The vault, its doors and the roster are OyIP's (§2.6), on for Yo once `yo.oy-app.toml` has `vault = true` (not yet). In Yo:
 
 - **Doors.** The recovery key (64 characters, shown in blocks of 4), a passkey (optional, password manager), the synced keychain (iCloud Keychain / Google Block Store, automatic). The synced keychain item holds only the keychain door's secret (item version 4), never the account key or the recovery key.
 - **Migration.** At each start the app runs the one-time step where the hub offers the vault; the item is rewritten as a door item only after the core checked the vault at the hub. A new phone comes back through the keychain door on its own; typing the recovery key or using the passkey tries the vault's door first, then the backup of before (§2.4) for an account that has no vault yet.

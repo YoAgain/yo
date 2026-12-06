@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks oy-app.yo.toml, Yo's [apps.yo] for Oy's oy.toml: python3 -I dev/check-app-section.py [FILE]
+"""Checks yo.oy-app.toml, Yo's [apps.yo] for Oy's oy.toml: python3 -I dev/check-app-section.py [FILE]
 
 It parses, has only keys Oy's AppSection knows (Oy's config refuses others) and has what Yo's apps rely on.
 Standard library only.
@@ -32,7 +32,7 @@ WANTED = {
 
 
 def main():
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "oy-app.yo.toml"
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "yo.oy-app.toml"
     doc = tomllib.loads(path.read_text())
     errors = []
     if set(doc) != {"apps"} or set(doc["apps"]) != {"yo"}:
