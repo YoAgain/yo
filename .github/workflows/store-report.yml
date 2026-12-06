@@ -1,0 +1,52 @@
+# Reads both store listings and prints what they hold (texts' lengths, languages, screenshots, tracks); changes
+# nothing in either store. By hand: Actions → Store report → Run workflow.
+name: Store report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OAD_COMMIT: 02d77ef15dbad57105d96a8fa3f2f2c3db0e351d
+
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    environment: play
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Google Play listing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          umask 077
+          d=$RUNNER_TEMP/play
+          mkdir -p "$d"
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$d/service-account.json"
+          python3 -m venv "$d/venv" && "$d/venv/bin/pip" install -q google-auth requests
+          "$d/venv/bin/python" -I apps/android/dev/play_report.py "$d/service-account.json"
+
+  appstore:
+    runs-on: ubuntu-latest
+    environment: testflight
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: joshuaswarren/omarchy-apple-dev
+          ref: ${{ env.OAD_COMMIT }}
+          path: .oad
+      - name: App Store listing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q cryptography
+          ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8 "$RUNNER_TEMP/venv/bin/python" -I apps/ios/dev/appstore_report.py "$GITHUB_WORKSPACE/.oad/tools"
