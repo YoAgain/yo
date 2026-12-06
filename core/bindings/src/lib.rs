@@ -876,10 +876,11 @@ pub fn link_wait(
 }
 
 /// Whether a scanned or pasted text is a link code, v1 (`yo-link:`) or v2 (`yo-link2:`, a hub with the vault):
-/// the apps read it as one (`link_offer`) before trying a friend's code.
+/// the apps read it as one (`link_offer`) before trying a friend's code. As `link_offer` reads it: the prefix as
+/// written, around it only whitespace.
 #[uniffi::export]
 pub fn is_link_code(text: String) -> bool {
-    let text = text.trim().to_ascii_lowercase();
+    let text = text.trim();
     [yo_core::link::PREFIX, yo_core::link::PREFIX_PQ].iter().any(|prefix| text.starts_with(prefix))
 }
 

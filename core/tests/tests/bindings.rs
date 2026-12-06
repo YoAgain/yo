@@ -1605,8 +1605,10 @@ fn the_app_layer_links_a_new_device_by_its_text() {
 
     let request = yo::link_start(app()).unwrap();
     assert!(request.text.starts_with("yo-link:"));
-    assert!(yo::is_link_code(request.text.clone()) && yo::is_link_code(format!("  {}\n", request.text.to_uppercase())));
+    assert!(yo::is_link_code(request.text.clone()) && yo::is_link_code(format!("  {}\n", request.text)));
     assert!(!yo::is_link_code("https://justyo.co/add/LINA".into()) && !yo::is_link_code("yo-link".into()));
+    // As link_offer reads it: a prefix in other letters is no link code.
+    assert!(!yo::is_link_code(request.text.to_uppercase()) && yo::link_offer(request.text.to_uppercase()).is_err());
     let shown = yo::YoLinkRequest {
         id: request.id.clone(),
         secret: request.secret.clone(),
