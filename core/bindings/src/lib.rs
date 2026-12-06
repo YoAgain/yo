@@ -875,7 +875,15 @@ pub fn link_wait(
     }))
 }
 
-/// Old device: reads a link's text (`yo-link:…`); the app asks the owner before `link_approve`.
+/// Whether a scanned or pasted text is a link code, v1 (`yo-link:`) or v2 (`yo-link2:`, a hub with the vault):
+/// the apps read it as one (`link_offer`) before trying a friend's code.
+#[uniffi::export]
+pub fn is_link_code(text: String) -> bool {
+    let text = text.trim().to_ascii_lowercase();
+    [yo_core::link::PREFIX, yo_core::link::PREFIX_PQ].iter().any(|prefix| text.starts_with(prefix))
+}
+
+/// Old device: reads a link's text (`yo-link:…` or `yo-link2:…`); the app asks the owner before `link_approve`.
 #[uniffi::export]
 pub fn link_offer(text: String) -> Result<YoLinkOffer, YoError> {
     let o = yo_core::link::offer(&text)?;

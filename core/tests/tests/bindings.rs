@@ -1605,6 +1605,8 @@ fn the_app_layer_links_a_new_device_by_its_text() {
 
     let request = yo::link_start(app()).unwrap();
     assert!(request.text.starts_with("yo-link:"));
+    assert!(yo::is_link_code(request.text.clone()) && yo::is_link_code(format!("  {}\n", request.text.to_uppercase())));
+    assert!(!yo::is_link_code("https://justyo.co/add/LINA".into()) && !yo::is_link_code("yo-link".into()));
     let shown = yo::YoLinkRequest {
         id: request.id.clone(),
         secret: request.secret.clone(),
@@ -1634,4 +1636,35 @@ fn the_app_layer_links_a_new_device_by_its_text() {
             .unwrap();
     assert_eq!(new.user_id(), old.user_id());
     assert_eq!(old.own_devices().unwrap().len(), 2, "added, not in place of the old one");
+}
+
+/// Link v2 (spec 2.5, 2.6) on a hub with the vault: the code is `yo-link2:`, which the apps take as a link code (the
+/// scanners asked only for `yo-link:` before), and the new device comes into the account's vault.
+#[test]
+fn the_app_layer_links_by_a_v2_code_into_the_vault() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c.yo_mut().vault = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    assert!(matches!(old.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
+
+    let request = yo::link_start(app()).unwrap();
+    assert!(request.text.starts_with("yo-link2:") && request.pq, "{}", request.text);
+    assert!(yo::is_link_code(request.text.clone()), "a v2 code is a link code");
+    let offer = yo::link_offer(request.text.clone()).unwrap();
+    assert!(offer.pq);
+    old.link_approve(offer).unwrap();
+    let linked = yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
+    assert!(linked.vault.is_some(), "the vault key and an admit token came with it");
+    let new =
+        yo::YoClient::register_linked_db(app(), Disk::new().db(), vec![7; 32], None, linked, 0, String::new()).unwrap();
+    assert_eq!(new.user_id(), old.user_id());
+    assert!(new.has_vault());
+    old.vault_sync().unwrap();
+    assert_eq!(old.own_devices().unwrap().len(), 2);
 }

@@ -163,19 +163,18 @@ pub fn compact_link(text: &str) -> String {
     text.split_whitespace().collect()
 }
 
-// A link contains a 16-byte id and a 32-byte public key in unpadded base64url.
-// Leave the following line for the separate approval prompt.
+// A link contains a 16-byte id and 32 bytes in unpadded base64url: v1's public key (`yo-link:`), v2's key hash
+// (`yo-link2:`). Leave the following line for the separate approval prompt.
 fn read_link(reader: &mut impl BufRead) -> std::io::Result<String> {
     let mut text = String::new();
-    let prefix = "yo-link:";
+    let prefixes = [yo_core::link::PREFIX, yo_core::link::PREFIX_PQ];
     loop {
         let mut line = String::new();
         let n = reader.read_line(&mut line)?;
         text.push_str(&compact_link(&line));
-        if n == 0
-            || text.len() >= prefix.len() + 22 + 1 + 43
-            || !(prefix.starts_with(&text) || text.starts_with(prefix))
-        {
+        let whole = prefixes.iter().any(|p| text.starts_with(p) && text.len() >= p.len() + 22 + 1 + 43);
+        let begun = prefixes.iter().any(|p| p.starts_with(&text) || text.starts_with(p));
+        if n == 0 || whole || !begun {
             return Ok(text);
         }
     }
@@ -283,6 +282,17 @@ mod tests {
         let text = read_link(&mut reader).unwrap();
         assert_eq!(text, token);
         assert!(yo_core::link::offer(&text).is_ok());
+        assert_eq!(reader, b"yes\n");
+    }
+
+    #[test]
+    fn wrapped_stdin_link_v2_leaves_approval_on_its_own_line() {
+        let token = format!("yo-link2:{}.{}", "A".repeat(22), "A".repeat(43));
+        let input = format!("{}\n{}\nyes\n", &token[..5], &token[5..]);
+        let mut reader = input.as_bytes();
+        let text = read_link(&mut reader).unwrap();
+        assert_eq!(text, token);
+        assert!(yo_core::link::offer(&text).is_ok_and(|offer| offer.pq));
         assert_eq!(reader, b"yes\n");
     }
 }

@@ -341,7 +341,7 @@ struct ScanPage: View {
   private func read(_ raw: String) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     problem = nil
-    if text.lowercased().hasPrefix("yo-link:") {
+    if isLinkCode(text: text) {
       guard linking, let found = try? linkOffer(text: text) else {
         problem = "That isn’t a current Yo link code."
         scannerKey += 1

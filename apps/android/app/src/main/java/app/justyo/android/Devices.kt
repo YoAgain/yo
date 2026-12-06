@@ -163,7 +163,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     fun read(raw: String) {
         val text = raw.trim()
         error = null
-        if (text.startsWith("yo-link:")) {
+        if (isLinkCode(text)) {
             offer = if (capable) runCatching { linkOffer(text) }.getOrNull() else null
         } else {
             val url = if (text.startsWith("justyo.co/", ignoreCase = true)) "https://$text" else text
