@@ -317,6 +317,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 listen()
                 if (state.value.updating) keepResuming()
             }
+            readInstallReferrer()
             consumeInvite()
         } catch (e: Exception) {
             mutable.update { it.copy(loading = false, broken = true, error = friendlyError(context,e)) }
@@ -932,6 +933,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         store(c)
     }
+    /**
+     * Once per install: the invite Google Play kept for it (installed from justyo.co/NAME's Play link) becomes the
+     * pending invite, offered after sign-up as an opened link is. Asked again only after a passing failure.
+     */
+    private fun readInstallReferrer() =
+        InstallReferrerOnce({ vault.read(REFERRER_READ) != null }, { vault.write(REFERRER_READ, byteArrayOf(1)) })
+            .run({ done -> InstallReferrer.read(context, done) }, ::usernameValid) { name -> command { invite(name) } }
+
     suspend fun invite(name: String) {
         mutable.update { it.copy(pendingInvite = name) }; changes.withLock { persist() }; consumeInvite()
     }
@@ -1441,6 +1450,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     companion object {
         /** The thread of "You may have received a Yo", shown when a push's inbox sync failed. */
         const val FALLBACK = "yo-fallback"
+        /** Set once Google Play's answer about this install's referrer was final (`readInstallReferrer`). */
+        const val REFERRER_READ = "install-referrer-read"
         /** A failed one-time sign-in that is tried again later, not dropped: a network error, a busy hub, a save. */
         fun keepsPendingSignIn(error: Exception) = error is YoException && retryLater(error)
 

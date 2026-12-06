@@ -102,7 +102,7 @@ jobs:
           export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"
           cd apps/android
           ./gradlew --max-workers=4 -q :app:dependencies --configuration flossReleaseRuntimeClasspath > "$RUNNER_TEMP/floss-deps.txt"
-          if grep -iE 'com\.google\.(firebase|android\.gms|android\.play|android\.libraries)|googleid' "$RUNNER_TEMP/floss-deps.txt"; then
+          if grep -iE 'com\.google\.(firebase|android\.gms|android\.play|android\.libraries)|com\.android\.installreferrer|googleid' "$RUNNER_TEMP/floss-deps.txt"; then
             echo "::error::the floss build pulls in a Google library"; exit 1
           fi
       # Signed with the floss release key (never the Play upload key) for a direct install; F-Droid's own build is

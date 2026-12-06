@@ -27,6 +27,36 @@ fun connectRequest(uri: Uri): ConnectRequest? {
     val code = uri.getQueryParameter("code")?.takeIf { Regex("[A-Za-z0-9_-]{43}").matches(it) } ?: return null
     return ConnectRequest(service.uppercase(), code)
 }
+/**
+ * The invited name in an install referrer (justyo.co/NAME's Play link: `&referrer=yo_invite%3DNAME`, so the referrer
+ * is `yo_invite=NAME`, its value percent-encoded); null for any other referrer. The name is checked as a username by
+ * the caller (`usernameValid`) and by the hub before anything is added.
+ */
+fun referrerInvite(referrer: String?): String? {
+    val value = referrer?.split('&')?.firstNotNullOfOrNull { part ->
+        part.split('=', limit = 2).takeIf { it.size == 2 && it[0] == "yo_invite" }?.get(1)
+    } ?: return null
+    val name = runCatching { java.net.URLDecoder.decode(value, "UTF-8") }.getOrNull()?.trim() ?: return null
+    // A broken percent-encoding decodes to U+FFFD: no name.
+    return name.takeIf { it.isNotEmpty() && it.length <= 64 && '/' !in it && '\uFFFD' !in it }
+}
+
+/**
+ * The install referrer's invite, once per install: [read] asks Google Play (none in F-Droid's build); a final answer
+ * marks it read for good, whatever it holds; a valid name in it goes to [invite]. A passing failure leaves it unread,
+ * to be asked at the next start.
+ */
+class InstallReferrerOnce(private val isRead: () -> Boolean, private val markRead: () -> Unit) {
+    fun run(read: ((String?, Boolean) -> Unit) -> Unit, valid: (String) -> Boolean, invite: (String) -> Unit) {
+        if (isRead()) return
+        read { referrer, final ->
+            if (!final) return@read
+            markRead()
+            referrerInvite(referrer)?.takeIf(valid)?.let(invite)
+        }
+    }
+}
+
 fun inviteName(uri: Uri): String? {
     if (isServiceLink(uri)) return null
     val raw = when (uri.scheme?.lowercase()) {

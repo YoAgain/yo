@@ -123,6 +123,8 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     "playImplementation"("com.google.android.play:integrity:1.6.0")
+    // The invite a justyo.co/NAME Play link carries, read once on the first start (none in F-Droid's build).
+    "playImplementation"("com.android.installreferrer:installreferrer:2.2")
     "playImplementation"("com.google.firebase:firebase-messaging:26.0.2")
     // HTTP/3 to the hub: Cronet from Google Play services behind OkHttp (Quic.kt); the floss build stays on OkHttp.
     "playImplementation"("com.google.android.gms:play-services-cronet:18.1.1")

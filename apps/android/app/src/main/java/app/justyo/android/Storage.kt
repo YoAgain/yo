@@ -60,9 +60,10 @@ class Vault(private val context: Context) {
         /**
          * The state key; the one-time sign-in still to finish and the hub storage key of a converted account it
          * signs in with; a replaced account; a Block Store change still to make; "Back up to Google" turned off; the
-         * install id (`InstallId`), which belongs to this phone, not to an account.
+         * install id (`InstallId`), which belongs to this phone, not to an account; that the install's referrer was read.
          */
-        val KEPT = setOf("state-key", "migration", "migration-storage", "left", "synced-pending", "google-backup", InstallId.NAME)
+        val KEPT = setOf("state-key", "migration", "migration-storage", "left", "synced-pending", "google-backup", InstallId.NAME,
+            Repository.REFERRER_READ)
         /** Whether `clear` leaves the entry (or its backup copy) in place. */
         fun keeps(name: String) = name.removeSuffix(".bak") in KEPT
     }
