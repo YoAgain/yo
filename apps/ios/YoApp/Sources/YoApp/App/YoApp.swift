@@ -35,6 +35,8 @@ struct NoticeBar: View {
   private var notice: DeleteNotice { .shared }
   private func retry() {
     if notice.deletion == nil && !Availability.shared.offline { Problems.shared.retry?() }
+    // "Offline" tapped: fresh connections and the inbox asked at once.
+    else if notice.deletion == nil { Reconnect.now() }
   }
 
   var body: some View {
@@ -642,7 +644,9 @@ private final class ForegroundTurns: @unchecked Sendable {
 enum Reconnect {
   /// The inbox's retry waits end (`Inbox.reconnect`).
   static var inbox: (() -> Void)?
-  private static var away = false
+  /// Out of front (or not in front yet: a launch in the background for a push or a widget): the first time in front
+  /// reconnects.
+  private static var away = true
   private static var monitor: NWPathMonitor?
   private static var path: (NWPath.Status, [NWInterface.InterfaceType])?
 
@@ -650,6 +654,7 @@ enum Reconnect {
     if background {
       away = true
       Availability.shared.background()
+      HubTransport.dropPolls()
     } else if active, away {  // not after Control Center or a notification pulled over Yo: the wait goes on
       away = false
       Availability.shared.foreground()

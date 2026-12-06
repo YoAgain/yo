@@ -262,6 +262,8 @@ final class AccountStore {
         }
       } else {
         Availability.shared.local = account != nil
+        // No client and nobody opening it (a soft restart that gave up): open it again, never wait for a relaunch.
+        if account != nil, !broken, !updating { openNow() }
       }
       do { try await Task.sleep(for: .seconds(2)) } catch { return }
     }

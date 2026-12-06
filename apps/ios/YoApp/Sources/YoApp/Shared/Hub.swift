@@ -211,8 +211,12 @@ final class HubTransport: HttpTransport {
   }
 
   /// Signed and anonymous requests never share a connection, cookies, cache or credentials (spec 1).
-  private static let signedSession = URLSession(configuration: plain())
-  private static let anonymousSession = URLSession(configuration: plain())
+  /// The two lines' sessions, replaced by `reconnect`: a session from before a suspension (or another network) may
+  /// keep connections that are dead without saying so; new sessions start from nothing.
+  private static let sessions = Mutex((signed: URLSession(configuration: plain()),
+                                       anonymous: URLSession(configuration: plain())))
+  private static var signedSession: URLSession { sessions.withLock { $0.signed } }
+  private static var anonymousSession: URLSession { sessions.withLock { $0.anonymous } }
 
   /// The inbox's waits under way; cut off by `reconnect`.
   private static let polls = Mutex<[URLSessionTask]>([])
@@ -224,8 +228,18 @@ final class HubTransport: HttpTransport {
     if tooOld.exchange(false, ordering: .relaxed) {
       Task { @MainActor in AppUpdate.shared.cleared() }
     }
-    signedSession.flush {}
-    anonymousSession.flush {}
+    // New sessions; the old ones' requests are cancelled (each caller gets its failure and tries again on a new one).
+    let old = sessions.withLock { sessions in
+      defer { sessions = (URLSession(configuration: plain()), URLSession(configuration: plain())) }
+      return sessions
+    }
+    old.signed.invalidateAndCancel()
+    old.anonymous.invalidateAndCancel()
+    dropPolls()
+  }
+
+  /// Out of front: the inbox's wait is cut off, not carried open into the suspension.
+  static func dropPolls() {
     for task in polls.withLock({ polls in defer { polls.removeAll() }; return polls }) { task.cancel() }
   }
 
@@ -246,7 +260,6 @@ final class HubTransport: HttpTransport {
   /// next Yo); `reconnect` drops it after a suspension or a network change.
   private static func plain() -> URLSessionConfiguration {
     let config = URLSessionConfiguration.ephemeral
-    config.httpAdditionalHeaders = ["Connection": "keep-alive"]
     // Each request has its own timeout (the inbox's wait 70 s); a blob on a slow line may take longer, never 7 days.
     config.timeoutIntervalForResource = 300
     config.waitsForConnectivity = false
@@ -294,7 +307,8 @@ final class HubTransport: HttpTransport {
     // Only what names nobody goes anonymous (Oy's anonymous_request, spec 1).
     let anonymous = line.map { $0 == "anonymous" } ?? (!signed && anonymousRequest(method: method, path: path))
     let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
-    let longPoll = method == "GET" && path.hasPrefix("/v1/inbox?wait=")
+    // The inbox's long wait; one without waiting (`wait=0`, also `wait=0&split=1`) is an ordinary request.
+    let longPoll = method == "GET" && path.hasPrefix("/v1/inbox?wait=") && !path.hasPrefix("/v1/inbox?wait=0")
     let turn = SharedAccess.current
     // A blob's fetch or ack under a turn (a media journal's lock) is not the turn's: neither cut short nor cancelled by
     // it, but still counted in it (`note`), or a slow ack read as a turn held long without any request.
@@ -302,7 +316,7 @@ final class HubTransport: HttpTransport {
       ? nil : turn
     // Under the turn the other process waits for this one (SharedAccess.requestBudget); the inbox's wait never runs
     // in it.
-    if let access, !longPoll || path == "/v1/inbox?wait=0" {
+    if let access, !longPoll {
       request.timeoutInterval = access.requestTimeout(timeout)
     }
     let task = (anonymous ? Self.anonymousSession : Self.signedSession).dataTask(with: request)
@@ -339,7 +353,12 @@ final class HubTransport: HttpTransport {
       if longPoll { Self.polls.withLock { $0.removeAll { $0 === task } } }
       return HttpResult(status: 0, body: Data(), error: "shared storage time ended", headers: [])
     }
-    done.wait()
+    // Never waits for good: past its timeout and a margin the task is cancelled (its answer then comes as an error);
+    // one that still says nothing is a failure here, and the caller tries again.
+    if done.wait(timeout: .now() + request.timeoutInterval + 10) == .timedOut {
+      task.cancel()
+      _ = done.wait(timeout: .now() + 5)
+    }
     let took = started.duration(to: .now).components
     turn?.note(codePlace, seconds: Double(took.seconds) + Double(took.attoseconds) / 1e18)
     if longPoll { Self.polls.withLock { $0.removeAll { $0 === task } } }
@@ -638,6 +657,8 @@ final class Availability {
   /// Unreachable for the phone's clock, not its network: the banner says to check the date and time, not "Offline".
   var wrongClock: Bool { offline && remote && clock && !local }
   private var pending: Task<Void, Never>?
+  /// When the newest request that succeeded started: a failure of an older one says nothing any more.
+  @ObservationIgnored private var lastSuccess: ContinuousClock.Instant?
   @ObservationIgnored private var front = true
   @ObservationIgnored private var since = ContinuousClock.now
 
@@ -672,6 +693,8 @@ final class Availability {
   nonisolated static func network(_ failed: Bool, clock: Bool, started: ContinuousClock.Instant) {
     Task { @MainActor in
       if failed && (!shared.front || started < shared.since) { return }
+      if failed, let last = shared.lastSuccess, started < last { return }
+      if !failed { shared.lastSuccess = max(started, shared.lastSuccess ?? started) }
       shared.clock = failed && clock
       shared.remote = failed
     }

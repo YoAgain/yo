@@ -446,7 +446,13 @@ final class Inbox {
     // After a failure (also one in the background) or while the hub counts as unreachable: a short look first, so
     // "Offline" goes as soon as the hub answers, not only at the end of a 25 s wait.
     var failed = false
-    while !Task.isCancelled && !HubTransport.unsupported {
+    var failures = 0
+    while !Task.isCancelled {
+      // This build too old (426): waits, asked again once `reconnect` lets requests go (in front, another network).
+      if HubTransport.unsupported {
+        await nap(5)
+        continue
+      }
       guard let client = accounts.client else {
         try? await Task.sleep(for: .seconds(1))
         continue
@@ -465,14 +471,16 @@ final class Inbox {
       seenClient = client
       do {
         // What the notification service saved: on the bars before the hub is asked.
-        let (saved, known) = try await Hub.run { try Perf.timed("inbox.listen.saved.core") { (try client.savedEvents(), client.contacts()) } }
-        if !saved.isEmpty, client === accounts.client {
+        // Best effort: a turn not given now (the notification service at work) never keeps the hub from being asked.
+        if let (saved, known) = try? await Hub.run(reportErrors: false, { try Perf.timed("inbox.listen.saved.core") { (try client.savedEvents(), client.contacts()) } }),
+          !saved.isEmpty, client === accounts.client {
           await take(saved, contacts: known, client: client, friends: friends)
           fetchMedia(client: client)
         }
         let wait: UInt64 = failed || Availability.shared.remote ? 0 : 25
         let (events, contacts) = try await Hub.run(reportErrors: false) { try Perf.timed("inbox.listen.sync.core") { (try client.sync(waitS: wait), client.contacts()) } }
         failed = false
+        failures = 0
         lastSync = .now
         Perf.mark("listen.events \(events.count)")
         guard client === accounts.client else { continue }  // signed out meanwhile: not for this account
@@ -484,11 +492,16 @@ final class Inbox {
         }
         fetchMedia(client: client)  // what a broken network left, also after a start
       } catch YoError.Replaced {
+        // Only the account's own client: an old one (replaced by a reopen meanwhile) is no reason to stop.
+        guard client === accounts.client else { continue }
         accounts.replaced(client)
         return
       } catch {
         let again = failed
         failed = true
+        failures += 1
+        // Failing again and again in front: the connections may be dead without saying so; new ones.
+        if failures % 3 == 0, UIApplication.shared.applicationState == .active { HubTransport.reconnect() }
         // Back in front or on another network (`reconnect`): the wait from before was cut off on purpose, asked
         // again at once, without the retry wait it had grown to.
         if retryNow {
