@@ -105,6 +105,11 @@ fn commands_run_in_the_listener_while_it_listens() {
     assert_eq!((line["from"].as_str(), line["content"].as_str()), (Some(alice.user_id()), Some("yo")));
     let status = yo.ok(&["status"]);
     assert_eq!(status["listening"], true, "{status}");
+    // What the CLI makes is its user's alone (umask 077): the socket, the database and SQLite's files beside it.
+    for name in ["control.sock", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm"] {
+        let mode = std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(yo.state.join(name)).unwrap());
+        assert_eq!(mode & 0o077, 0, "{name}: {mode:o}");
+    }
     assert_eq!(yo.run(&["sync"]).0, 1, "the listener has the events");
     yo.ok(&["send", alice.user_id()]);
     assert_eq!(yos_until_quiet(&mut alice, Duration::from_millis(500)), std::slice::from_ref(&me));
@@ -345,4 +350,22 @@ fn vault_migrate_needs_a_recovery_key_here() {
     // Holding the vault, the step is done whether a recovery key is still saved here or not.
     std::fs::remove_file(yo.state.join("recovery")).unwrap();
     assert_eq!(yo.ok(&["vault", "migrate"])["migrated"], "Done");
+}
+
+#[test]
+fn version_flags_match_version_command() {
+    let run = |flag: &str| {
+        let out = std::process::Command::new(YO).env("YO_STATE", state_dir()).arg(flag).output().unwrap();
+        assert!(out.status.success(), "{flag}: {}", String::from_utf8_lossy(&out.stderr));
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(json["version"].as_str().is_some_and(|v| !v.is_empty()), "{json}");
+        json
+    };
+    let expected = run("version");
+    assert_eq!(run("--version"), expected);
+    assert_eq!(run("-V"), expected);
+    // Beside a command it is no flag of its own: a group may be named "--version".
+    let out =
+        std::process::Command::new(YO).env("YO_STATE", state_dir()).args(["status", "--version"]).output().unwrap();
+    assert!(!out.status.success() && !String::from_utf8_lossy(&out.stdout).contains("protocol_version"));
 }

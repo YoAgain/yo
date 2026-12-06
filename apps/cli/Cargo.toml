@@ -22,6 +22,7 @@ serde_json = { workspace = true }
 base64 = { workspace = true }
 ratatui = "=0.30.2"
 qrcode = { workspace = true, features = ["std"] }
+libc = "=0.2.191"
 # HTTP/3 to the hub (Cloudflare's alt-svc h3), each line its own QUIC endpoint; HTTP/2 when UDP does not get through.
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 h3 = "=0.0.8"

@@ -6413,6 +6413,7 @@ dependencies = [
  "h3",
  "h3-quinn",
  "http",
+ "libc",
  "oy-hub",
  "oyip",
  "qrcode",

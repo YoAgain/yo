@@ -1775,7 +1775,7 @@ impl App {
                         }
                     }
                 }
-                self.card(f, body, "Sign In with Another Device", lines)
+                self.card(f, body, "Link from Another Device", lines)
             }
             Screen::ShowKey => {
                 let me = bar_title(&upper(&self.me["username"]), false, self.me["bot"] == true);
@@ -2004,7 +2004,7 @@ impl App {
             Line::from(""),
             option("1", "Sign Up"),
             option("2", "Sign In with Recovery Key"),
-            option("3", "Sign In with Another Device"),
+            option("3", "Link from Another Device"),
             Line::from(""),
             Line::from(format!("Folder {}", short_path(&self.config.state, 40))).style(self.dim()),
             Line::from(format!("Hub    {}", self.config.hub.as_deref().unwrap_or("").trim_start_matches("https://")))
@@ -2018,7 +2018,7 @@ impl App {
 
     /// Sign up: the name, a one-line hint, the person toggle; the bot warning only while it is off.
     fn draw_signup(&self, f: &mut Frame, body: Rect) {
-        let count = self.input.chars().count();
+        let count = oyip::net::handle::username_len(&self.input);
         let mut lines = vec![
             self.field("Name", &self.input),
             Line::from("12+ characters").style(if count >= 12 { self.fg(Color::Green) } else { self.dim() }),
@@ -2395,7 +2395,7 @@ impl App {
             "link_device" => vec![
                 pad(""),
                 pad("On the new device: yo signin --link"),
-                pad("(or in the app: Sign In with Another Device)."),
+                pad("(or in the app: Link from Another Device)."),
                 pad("Then press enter here and paste the link it shows."),
                 pad(""),
             ],

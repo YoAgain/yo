@@ -98,6 +98,7 @@ FLAGS
       --direct      Skip Oblivious HTTP (debugging only)
       --hub-key K…  --trust-root K…  --zk-params P  --ohttp-key C…  Keys to pin (built in for known hubs)
   -h, --help        Show help
+  -V, --version     Show the version
 
 EXAMPLES
   $ yo anna
@@ -170,9 +171,9 @@ const HELP_EXIT: &str =
     "Exit codes: 0 done · 1 failed (see retryable) · 2 wrong usage · 3 device removed for good: stop ·
 4 no account · 5 hub refused the signature: try again later · 130 stopped (Ctrl-C)";
 
-const HELP_ENV: &str = "Environment: YO_STATE, YO_HUB, YO_HUB_KEYS, YO_TRUST_ROOTS, YO_ZK_PARAMS, YO_OHTTP_KEYS (lists
-comma separated), YO_JSON=1, NO_COLOR, YO_SMALL_ENVELOPES=1, YO_RECOVERY_LOOKUPS (default 10; a bot raises it),
-YO_TIMING=1 (timing notes on stderr)";
+const HELP_ENV: &str = "Environment: YO_PROFILE, YO_STATE, YO_HUB, YO_HUB_KEYS, YO_TRUST_ROOTS, YO_ZK_PARAMS,
+YO_OHTTP_KEYS (lists comma separated), YO_JSON=1, NO_COLOR, YO_HTTP3=0 (HTTP/2 only), YO_SMALL_ENVELOPES=1,
+YO_RECOVERY_LOOKUPS (default 10; a bot raises it), YO_TIMING=1 (timing notes on stderr)";
 
 /// The words that are commands: anything else as the first word is a friend to send a Yo to.
 const VERBS: &[&str] = &[
@@ -293,6 +294,10 @@ pub fn reason(error: &yo_core::Error) -> String {
 }
 
 fn main() {
+    // Keep created files (control socket, SQLite -wal/-shm, temp files) private to the user.
+    unsafe {
+        libc::umask(0o077);
+    }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let env_json = std::env::var("YO_JSON").is_ok_and(|v| v.trim() == "1");
     let mut take = |flags: &[&str]| {
@@ -310,6 +315,10 @@ fn main() {
         let text = word.and_then(|w| command_help(w)).unwrap_or_else(|| HELP.to_owned());
         println!("{}", styled(&text));
         std::process::exit(0);
+    }
+    // Alone only: anywhere else it may be a value (a group's name).
+    if matches!(args.as_slice(), [flag] if flag == "--version" || flag == "-V") {
+        std::process::exit(version());
     }
     // `yo tui --state DIR`: the flags after `tui` count as before it.
     if let Some(at) = args
@@ -435,12 +444,7 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
             return print("commands", Ok(json!(list)));
         }
         ["profiles"] => return print("profiles", Ok(profiles())),
-        ["version"] => {
-            return print(
-                "version",
-                Ok(json!({ "version": VERSION, "core_version": yo_core::VERSION, "protocol_version": oyip::VERSION })),
-            )
-        }
+        ["version"] => return version(),
         ["completion", shell @ ("bash" | "zsh" | "fish")] => return text(&human::completion(shell, VERBS)),
         ["completion", ..] => return print("", Err(Failure::usage("usage: yo completion bash|zsh|fish"))),
         ["doctor"] => return print("doctor", Ok(doctor(config))),
@@ -518,6 +522,13 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
 fn text(text: &str) -> i32 {
     println!("{}", styled(text));
     0
+}
+
+fn version() -> i32 {
+    print(
+        "version",
+        Ok(json!({ "version": VERSION, "core_version": yo_core::VERSION, "protocol_version": oyip::VERSION })),
+    )
 }
 
 /// `yo listen`: the directory's listener, here.
@@ -603,7 +614,14 @@ pub fn signup_run(config: &Config, username: &str, human: bool, force: bool, bac
                 let client = std::sync::Mutex::new(opened.client);
                 let context = commands::Context { client: &client, config, listening: false, emit: &|_| {} };
                 if !human {
-                    commands::run(&context, &["bot".into(), "on".into()])?;
+                    // Registered already: say so, so the marker is set again rather than the name lost.
+                    if let Err(failure) = commands::run(&context, &["bot".into(), "on".into()]) {
+                        let error = format!(
+                            "signed up as {username}, not marked as a bot yet ({}): run yo bot on",
+                            failure.error
+                        );
+                        return Err(Failure { retryable: true, ..Failure::new(error) });
+                    }
                 }
                 let mut out = commands::whoami(&context, false)?;
                 if backup && account::read_file(config, "recovery").is_none() {

@@ -145,7 +145,7 @@ pub fn link_cli(config: &Config) -> Result<Value, Failure> {
         println!("{}", json!({ "link": request.text }));
     } else {
         eprintln!("{}", qr(&request.text));
-        eprintln!("Scan with Yo on your other device (Settings › Link a New Device), or paste:");
+        eprintln!("On your other device open Yo › Settings › Devices › Add Device and scan this, or paste:");
         eprintln!("  {}", request.text);
         eprintln!("Waiting, up to 10 minutes…");
     }
