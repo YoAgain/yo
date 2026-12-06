@@ -26,7 +26,7 @@ struct YoSentLiveActivity: Widget {
       } compactLeading: {
         Word(state: context.state, stale: context.isStale, size: 16)
       } compactTrailing: {
-        // Balanced around the camera. iOS 27's isDynamicIslandLimitedInWidth needs the iOS 27 SDK (CI: Xcode 26).
+        // Balanced around the camera. iOS 27's isDynamicIslandLimitedInWidth (iOS 27 SDK) is not used yet.
         Name(state: context.state, size: 16)
           .frame(maxWidth: 62, alignment: .leading)
       } minimal: {

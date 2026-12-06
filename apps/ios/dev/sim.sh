@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Yo Dev in the iOS Simulator, on a Mac with Xcode (and XcodeGen, protoc, rustup with aarch64-apple-ios-sim):
 #   dev/sim.sh build              the core for the Simulator, then the app and its driver (dev/sim/project.yml)
-#   dev/sim.sh device NAME        a Simulator of that name (iPhone 17 Pro, iOS 26), made once and booted
+#   dev/sim.sh device NAME [TYPE] a Simulator of that name and type (iPhone-17-Pro; iPhone-Duo: the folding one), made
+#                                 once on the oldest iOS that has the type (the app's minimum, iOS 26, where it can), booted
 #   dev/sim.sh install NAME       the app built last onto it (with YoNotifyProbe)
 #   dev/sim.sh drive NAME DIR     the driver on it (runs until `drive.py DIR quit`); drive.py sends it commands
 #                                 (started again when XCTest ends it)
@@ -101,8 +102,15 @@ print(next((key for key, pair in json.load(sys.stdin)["pairs"].items()
   device)
     u=$(udid "$2")
     if [ -z "$u" ]; then
-      runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-26")][-1])')
-      u=$(xcrun simctl create "$2" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")
+      type=com.apple.CoreSimulator.SimDeviceType.${3:-iPhone-17-Pro}
+      runtime=$(xcrun simctl list runtimes -j | python3 -c '
+import json, sys
+runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"
+            and sys.argv[1] in {d["identifier"] for d in r.get("supportedDeviceTypes", [])}]
+if not runtimes:
+    sys.exit("No available iOS Simulator runtime for " + sys.argv[1])
+print(min(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))["identifier"])' "$type")
+      u=$(xcrun simctl create "$2" "$type" "$runtime")
     fi
     xcrun simctl bootstatus "$u" -b >/dev/null
     echo "$u"

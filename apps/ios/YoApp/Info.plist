@@ -146,8 +146,10 @@
 	</array>
 	<key>UIStatusBarStyle</key>
 	<string>UIStatusBarStyleLightContent</string>
-	<!-- iPhone: portrait, as always. iPad: every orientation and no UIRequiresFullScreen, so Split View, Stage
-	     Manager and a Mac window can size it freely (the list adapts, List/FriendList.swift). -->
+	<!-- iPhone: portrait, as always; built with the iOS 27 SDK, the open iPhone Duo shows the app in landscape on its
+	     inner display all the same, the closed one in portrait (iPhone Duo Simulator, iOS 27.2). iPad: every
+	     orientation and no UIRequiresFullScreen, so Split View, Stage Manager and a Mac window can size it freely (the
+	     list adapts, List/FriendList.swift). -->
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

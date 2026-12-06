@@ -105,9 +105,10 @@ def zig():
 
 
 def xcode():
-    """The default Xcode of GitHub's macos-26 runner image."""
-    readme = get("https://raw.githubusercontent.com/actions/runner-images/main/images/macos/macos-26-arm64-Readme.md")
-    return re.search(r"^\| ([0-9.]+) \(default\)", readme, re.M).group(1)
+    """The newest Xcode of GitHub's xcode-27 runner image (its table: version, build, path; betas left out)."""
+    readme = get("https://raw.githubusercontent.com/actions/runner-images/main/images/macos/xcode-27-arm64-Readme.md")
+    versions = re.findall(r"^\| ([0-9.]+)(?: \(default\))? +\| \w+ +\| /Applications/Xcode", readme, re.M)
+    return max(versions, key=lambda v: tuple(map(int, v.split("."))))
 
 
 TOOLCHAIN = 'channel = "([0-9.]+)"'
@@ -128,7 +129,7 @@ PINS = [
     ("Android platform", BOOTSTRAP, r"'platforms;android-([0-9.]+)'", lambda: android("platforms;android-"), False),
     ("Android command-line tools", BOOTSTRAP, r"commandlinetools-linux-(\d+)_latest", cmdline_tools, False),
     ("JDK (Temurin 25 LTS)", BOOTSTRAP, r"^jdk=(jdk-25[0-9.+]+)$", lambda: temurin(25), False),
-    ("Xcode (macos-26 default)", ".github/workflows/testflight.yml", r"Xcode_([0-9.]+)\.app", xcode, False),
+    ("Xcode (xcode-27 image, newest)", ".github/workflows/testflight.yml", r"Xcode_([0-9.]+)\.app", xcode, False),
     ("xtool", ".github/workflows/testflight.yml", r"XTOOL_VERSION: ([0-9.]+)", lambda: github_release("xtool-org/xtool"), False),
     ("apple-codesign", ".github/workflows/testflight.yml", r"APPLE_CODESIGN_VERSION: ([0-9.]+)",
      lambda: github_release("indygreg/apple-platform-rs", "apple-codesign/"), False),

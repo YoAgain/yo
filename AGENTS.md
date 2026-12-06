@@ -29,7 +29,7 @@ bumps every crate at once by hand.
 | GitHub Actions (major tags) | `.github/workflows/*.yml` | Dependabot `github-actions` |
 | Android NDK, build-tools, platform, command-line tools, JDK (Temurin 25 LTS), cargo-ndk | `apps/android/dev/bootstrap.sh` (build-tools also `android.yml`) | watch-pins issue; NDK and cargo-ndk also in F-Droid's recipe |
 | Rust nightly, cargo-fuzz | `fuzz.yml`, `dev/fuzz`, `dev/Dockerfile.fuzz` | watch-pins issue |
-| Xcode, xtool, apple-codesign, omarchy-apple-dev | `testflight.yml` | watch-pins issue (Xcode: the macos-26 image's default) |
+| Xcode, xtool, apple-codesign, omarchy-apple-dev | `testflight.yml` | watch-pins issue (Xcode: the newest on the xcode-27 image) |
 | zig, cargo-zigbuild (the static Linux CLI) | `cli.yml` | watch-pins issue |
 
 Issue, not PR: a workflow's token may not change workflow files, and these need a checksum, a build only a release
