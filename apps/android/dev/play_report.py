@@ -6,6 +6,7 @@ committed).
 
 Needs google-auth and requests. Data safety, content rating, target audience and app access have no read API: they are
 said to be checked in the Play Console."""
+import json
 import sys
 
 from google.auth.transport.requests import AuthorizedSession
@@ -40,10 +41,15 @@ def main(key):
                   f"{len(listing.get('shortDescription') or '')} chars, full {len(listing.get('fullDescription') or '')} "
                   f"chars, video {bool(listing.get('video'))}")
             print(f"  short: {listing.get('shortDescription')!r}")
+            print("  TITLE " + json.dumps(listing.get("title")))
+            print("  SHORT " + json.dumps(listing.get("shortDescription")))
+            print("  FULL " + json.dumps(listing.get("fullDescription")))
             counts = []
             for kind in TYPES:
                 images = get(f"/edits/{edit}/listings/{lang}/{kind}").get("images", [])
                 counts.append(f"{kind} {len(images)}")
+                for image in images:
+                    print(f"  IMAGE {kind} {image.get('sha256')} {image.get('url')}")
             print("  images: " + ", ".join(counts))
         for track in ["production", "beta", "alpha", "internal"]:
             t = get(f"/edits/{edit}/tracks/{track}")
