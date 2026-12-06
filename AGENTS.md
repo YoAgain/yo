@@ -43,3 +43,9 @@ protoc and the runners' images.
   Liquid Glass buttons, sheets, search, menus) and keep the Yo look (Flat UI rows, Montserrat Bold, Amethyst) to
   the content. Build your own control only where iOS has none.
 - Build on Linux with xtool, install with `apps/ios/dev/push.sh` over Wi-Fi; see README.md, iOS.
+- A crash's frames (`YoApp +0x3511f8`, its build in the report's `app`, `ios/<build>`) are symbolicated with that
+  build's dSYMs: `yo-ios-dsym-<build>.zip` on its release (`gh release download v… -p 'yo-ios-dsym-*'`), else the
+  TestFlight run's artifact `yo-ios-dsym-<build>` (90 days). The offset is from the binary's `__TEXT` at 0x100000000;
+  an extension's frames take its own dSYM (YoNotify, YoShare, …). On Linux:
+  `printf '0x%x\n' $((0x100000000 + 0x3511f8)) | llvm-symbolizer --obj=dsym/YoApp.dSYM/Contents/Resources/DWARF/YoApp | swift demangle --simplified`;
+  on a Mac: `atos -arch arm64 -o dsym/YoApp.dSYM/Contents/Resources/DWARF/YoApp -l 0x100000000 0x1003511f8`.

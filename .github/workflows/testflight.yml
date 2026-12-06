@@ -641,9 +641,12 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
           echo "::notice::$TAG: TestFlight build $build"
 
-      # Debug symbols of the app and its extensions, kept with the run: crash reports (MetricKit, TestFlight) name
-      # "YoApp +0x1ed29c"; with these (and the UUIDs, to match the build) they can be symbolicated later.
-      - name: Debug symbols
+      # Debug symbols of the app and its extensions: crash reports (MetricKit, TestFlight, the admin's errors) name
+      # "YoApp +0x1ed29c"; with these (and the UUIDs, to match the build) they can be symbolicated later (AGENTS.md,
+      # iOS). Named by the build number (CFBundleVersion, the "ios/<build>" of a report), kept with the run for 90 days
+      # and, for a release, as yo-ios-dsym-<build>.zip on the release for good.
+      - id: dsym
+        name: Debug symbols
         if: always()
         continue-on-error: true
         working-directory: apps/ios/YoApp
@@ -657,13 +660,28 @@ jobs:
             dwarfdump --uuid "$bin" >> "$RUNNER_TEMP/dsym/uuids.txt" || true
           done
           ls -la "$RUNNER_TEMP/dsym"
+          build=$(plutil -extract CFBundleVersion raw xtool/YoApp.app/Info.plist 2>/dev/null || echo "$GITHUB_SHA")
+          echo "$build" > "$RUNNER_TEMP/dsym/build.txt"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.dsym.outputs.build != ''
         continue-on-error: true
         with:
-          name: dsym-${{ github.sha }}
+          name: yo-ios-dsym-${{ steps.dsym.outputs.build }}
           path: ${{ runner.temp }}/dsym
           retention-days: 90
+      - name: Debug symbols on the release
+        if: github.event_name == 'release' && steps.dsym.outputs.build != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          BUILD: ${{ steps.dsym.outputs.build }}
+        run: |
+          zip="$RUNNER_TEMP/yo-ios-dsym-$BUILD.zip"
+          (cd "$RUNNER_TEMP" && ditto -c -k --keepParent dsym "$zip")
+          gh release upload "$TAG" "$zip" --clobber --repo "$GITHUB_REPOSITORY"
+          echo "::notice::$TAG: yo-ios-dsym-$BUILD.zip"
 
       # The icons to choose from in Appearance: actool's partial Info.plist replaces CFBundleIcons, dev/actool.sh puts
       # Info.plist's alternates (loose PNGs at the root) back into it. Said in the run's summary, not fatal.
