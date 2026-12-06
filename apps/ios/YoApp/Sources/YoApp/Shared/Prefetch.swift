@@ -219,7 +219,8 @@ enum Prefetch {
     try? FileManager.default.removeItem(at: directory)
   }
 
-  /// Never taken (seen elsewhere, or another account's): gone after the hub's 30 days.
+  /// Never taken (seen elsewhere, or another account's): gone at the hub after its retention (Yo's 14 days, Oy's
+  /// default 30); the 31 days here outlast either.
   static func sweep() {
     guard let directory,
       let files = try? FileManager.default.contentsOfDirectory(

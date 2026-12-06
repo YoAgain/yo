@@ -19,9 +19,9 @@ min_unattested = 8
 [apps.yo.limits]              # the rates and quotas are the server's defaults
 group_size = 20
 
-[apps.yo.retention]           # days
-envelope_days = 30
-blob_days = 30
+[apps.yo.retention]           # days: Yos and photos not fetched by then are deleted
+envelope_days = 14
+blob_days = 14
 
 [apps.yo.push]
 enabled = true
