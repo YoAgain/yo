@@ -1023,9 +1023,11 @@ final class AccountStore {
       (client, secret) = try await register(
         item.username, secret: item.accountKey, legacySeed: item.legacySeed, legacyStorageKey: legacyStorageKey,
         replacing: previous)
-    } catch AccountError.taken {
-      SyncedAccount.delete(item.userId)  // account gone, name taken by another key
-      throw Diagnostics.failure(AccountError.noBackup)
+    } catch {
+      // Never taken out on a failure (SyncedRestore): kept, tried again at the next start.
+      if SyncedRestore.removesItem(after: error) { SyncedAccount.delete(item.userId) }
+      if case AccountError.taken = error { throw Diagnostics.expected(AccountError.restoreLater) }
+      throw error
     }
     guard account == previous, let id = Hub.bytes(client.userId()) else { return false }
     if let previous, previous.userID != id {
@@ -1225,11 +1227,12 @@ final class AccountStore {
 }
 
 enum AccountError: LocalizedError {
-  case taken, noBackup, noPRF, tooMany, busy, keychain, hub(YoError)
+  case taken, noBackup, noPRF, tooMany, busy, keychain, restoreLater, hub(YoError)
 
   var errorDescription: String? {
     switch self {
     case .taken: "That name is taken. Try another."
+    case .restoreLater: "Couldn’t restore. Try again."
     case .noBackup: "We couldn’t find your account. Try another passkey or recovery key."
     case .noPRF: "This passkey can’t be used to sign in to Yo. Try a different password manager."
     case .tooMany: "Too many tries. Try again later."
