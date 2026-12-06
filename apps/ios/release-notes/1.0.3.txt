@@ -2,4 +2,5 @@ Every Yo now plays its sound.
 The camera pauses while you look at a photo or pick from your library.
 Sending several photos at once is more reliable.
 Linking another device works reliably.
+The app reconnects by itself after being in the background or switching networks.
 Your requests to Yo travel with post-quantum encryption.
