@@ -323,3 +323,26 @@ fn a_friends_name_is_sent_to_without_a_lookup() {
     assert_eq!(yos_until_quiet(&mut alice, Duration::from_millis(500)).len(), 3);
     assert!(lookups(bob.username().unwrap()) > 0, "a stranger: looked up");
 }
+
+/// `yo vault migrate` on a hub with the vault: refused without a recovery key saved here (a computer has no synced
+/// keychain, so only this device could open the vault), made with the recovery key's door once there is one.
+#[test]
+fn vault_migrate_needs_a_recovery_key_here() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Vlt{}", random_u64() % 1_000_000)]);
+    let (code, error) = yo.run(&["vault", "migrate"]);
+    assert_eq!(code, 2, "{error}");
+    assert!(error["error"].as_str().unwrap().contains("Recovery Key"), "{error}");
+    assert_eq!(yo.ok(&["vault"])["vault"], false, "nothing made");
+    yo.ok(&["recovery", "rotate"]);
+    let made = yo.ok(&["vault", "migrate"]);
+    assert_eq!((made["vault"].as_bool(), made["migrated"].as_str()), (Some(true), Some("Made")), "{made}");
+    let kinds: Vec<u64> = made["doors"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_u64()).collect();
+    assert!(kinds.contains(&1), "the recovery key's door: {made}");
+    // Holding the vault, the step is done whether a recovery key is still saved here or not.
+    std::fs::remove_file(yo.state.join("recovery")).unwrap();
+    assert_eq!(yo.ok(&["vault", "migrate"])["migrated"], "Done");
+}

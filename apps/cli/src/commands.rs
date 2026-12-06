@@ -181,6 +181,13 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
         ["vault", "migrate"] => {
             let recovery =
                 crate::account::read_file(context.config, "recovery").map(|k| String::from_utf8_lossy(&k).into_owned());
+            // A computer keeps no synced keychain: the keychain door's secret has no home here, so without the recovery
+            // key's door the vault would open on this device alone (and the backup of before goes with the migration).
+            if recovery.is_none() && !context.client().has_vault() {
+                return Err(Failure::usage(
+                    "no Recovery Key saved here: yo recovery rotate first (yo vault sync if another device made the vault)",
+                ));
+            }
             let migrated = context.client().migrate_to_vault(recovery.as_deref())?;
             let mut out = vault_status(&context.client());
             out["migrated"] = json!(format!("{migrated:?}").split(' ').next().unwrap_or("").to_owned());
