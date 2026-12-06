@@ -64,6 +64,16 @@ impl Yo {
         }
     }
 
+    /// Its device number on the account (an instance on an Oy mesh tells Oy which it is).
+    pub fn device_number(&self) -> Result<u64, Failure> {
+        self.run(&["whoami"])?["device_number"].as_u64().ok_or(Failure { code: 1, retryable: false })
+    }
+
+    /// Links a new device of the account, without asking anyone (an instance on an Oy mesh, Oy spec 4.5).
+    pub fn link_approve(&self, text: &str) -> Result<(), Failure> {
+        self.run(&["link-approve", text]).map(drop)
+    }
+
     pub fn contacts(&self) -> Result<u64, Failure> {
         Ok(self.run(&["status"])?["contacts"].as_u64().unwrap_or(0))
     }

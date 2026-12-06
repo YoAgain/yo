@@ -19,6 +19,7 @@ mod executor;
 mod gatekeeper;
 mod help;
 mod list;
+mod mesh;
 mod partner;
 mod picture;
 mod script;
@@ -114,6 +115,13 @@ fn main() {
     }
     let drain = std::env::var("SERVICES_DRAIN").is_ok_and(|v| v == "1");
     let yo = std::env::var_os("YO_BIN").map_or_else(|| PathBuf::from("yo"), PathBuf::from);
+    // On an Oy mesh, an instance without an account is linked by another (mesh.rs).
+    if let Some(socket) = mesh::socket() {
+        // The CLI's own test of an account here (`account::has_account`).
+        if !state.join("account").exists() {
+            mesh::link(&socket, &yo, &state).unwrap_or_else(|why| fail(1, &format!("linking: {why}")));
+        }
+    }
     let listener = yo::Listener::start(&yo, &state, drain).unwrap_or_else(|_| fail(1, "yo did not start"));
     let (jobs, queue) = sync_channel::<Job>(WAITING);
     let queue = Arc::new(Mutex::new(queue));
@@ -127,6 +135,13 @@ fn main() {
         Some("ready") if !started => {
             started = true;
             check_account(&executor)?;
+            if let Some(socket) = mesh::socket() {
+                if let Ok(device) = executor.yo.device_number() {
+                    mesh::linked(&socket, device);
+                }
+                let executor = executor.clone();
+                std::thread::spawn(move || mesh::approve(&socket, |code| executor.yo.link_approve(code).is_ok()));
+            }
             let mut unknown = other_bots(&executor);
             find(&executor, &mut unknown);
             let (executor, jobs, changed) = (executor.clone(), jobs.clone(), groups_changed.clone());

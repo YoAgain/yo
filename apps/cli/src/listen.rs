@@ -39,6 +39,8 @@ struct Listener<'a> {
     /// Commands on the control socket under way, and begun so far.
     running: AtomicUsize,
     begun: AtomicUsize,
+    /// The account secret, when Oy runs this account as a service (`OY_SVC_SOCKET`): each message carries its claim id.
+    claims: Option<[u8; 32]>,
 }
 
 impl Listener<'_> {
@@ -113,6 +115,13 @@ impl Listener<'_> {
             let mut value = commands::event(event, self.drain.is_none());
             if let Event::GroupMessage { user, .. } = event {
                 value["from_name"] = json!(self.contact_name(user));
+            }
+            if let (
+                Some(secret),
+                Event::Message { user, sent_at_ms, .. } | Event::GroupMessage { user, sent_at_ms, .. },
+            ) = (&self.claims, event)
+            {
+                value["claim"] = json!(crate::svc::claim_id(secret, user, *sent_at_ms));
             }
             self.line(&value);
         }
@@ -197,6 +206,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         Err(error) => return crate::print("", Err(Failure::new(format!("{}: {error}", path.display())))),
     };
     let (drain, to_drain) = sync_channel(MAX_DRAINING);
+    let claims = crate::svc::socket().map(|_| client.account_secret());
     let client = Mutex::new(client);
     let listener = Listener {
         client: &client,
@@ -206,6 +216,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         drain: drain_media.then_some(drain),
         running: AtomicUsize::new(0),
         begun: AtomicUsize::new(0),
+        claims,
     };
     std::thread::scope(|scope| -> i32 {
         // The first Yo out then needs no handshake: until it, only the signed line has traffic.

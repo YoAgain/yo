@@ -241,6 +241,7 @@ pub fn whoami(context: &Context, status: bool) -> Outcome {
         "user": client.user_id(),
         "username": client.username(),
         "device": client.device_id(),
+        "device_number": client.device_number(),
         "device_id": yo_core::state::hex(&client.device_id()),
         "bot": client.is_bot(),
         "hub": context.config.hub,

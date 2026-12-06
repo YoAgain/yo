@@ -90,7 +90,7 @@ protocol        envelope      decrypts
 - Bots (PING, YoGPT) and bridges (IFTTT), one folder each in [yo-services](https://github.com/YoAgain/yo-services).
 - The [executor](services) runs a service with its own Yo account; the [entrance](services/src/entrance.rs) at `api.justyo.app` handles the catalog, OAuth and bridge requests.
 - **Not end-to-end** with the service: it decrypts what you send it.
-- **On the mesh** (planned): every Oy node runs its own copy of each service as a linked device of its account; the node the Yo came in at answers, another one if it does not within 3 s, and each Yo is answered once. See [yo-services](https://github.com/YoAgain/yo-services#how-services-run-on-the-mesh) and [OyIP §4.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#45-services).
+- **On the mesh**: Oy can run every service on every node, each copy a linked device of its account; one copy claims each Yo before it answers, so none is answered twice, and another takes over one whose copy died. `yo listen` gives each Yo its claim id and the [executor](services/src/mesh.rs) claims it before it answers. See [yo-services](https://github.com/YoAgain/yo-services#how-services-run-on-the-mesh) and [OyIP §4.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#45-services).
 
 ```text
 Yo        phone ◄─encrypted─► hub ◄─► executor ◄─► script

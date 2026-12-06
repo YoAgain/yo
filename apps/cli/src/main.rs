@@ -18,6 +18,7 @@ mod listen;
 mod pins;
 mod quic;
 mod signin;
+mod svc;
 mod tui;
 
 use account::{Config, Open};
@@ -220,6 +221,7 @@ const VERBS: &[&str] = &[
     "commands",
     "friends-view",
     "link-approve",
+    "svc",
 ];
 
 /// How this run prints.
@@ -448,6 +450,8 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["completion", shell @ ("bash" | "zsh" | "fish")] => return text(&human::completion(shell, VERBS)),
         ["completion", ..] => return print("", Err(Failure::usage("usage: yo completion bash|zsh|fish"))),
         ["doctor"] => return print("doctor", Ok(doctor(config))),
+        // The service socket of an Oy mesh (svc.rs): no account needed.
+        ["svc", rest @ ..] => return print("", svc::command(rest)),
         ["register", rest @ ..] => return signup(config, rest, false),
         ["signup", rest @ ..] => return signup(config, rest, true),
         ["signout"] | ["signout", "--yes"] => {

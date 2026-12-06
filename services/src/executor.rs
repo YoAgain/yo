@@ -94,6 +94,8 @@ pub struct Job {
     reminder: Option<i64>,
     /// The other side called.
     call: Option<Call>,
+    /// On an Oy mesh (`mesh`): the Yo's claim id, from `yo listen`.
+    claim: Option<String>,
 }
 
 impl Job {
@@ -111,6 +113,7 @@ impl Job {
             at: now,
             reminder: Some(reminder.id),
             call: None,
+            claim: None,
         }
     }
 }
@@ -191,6 +194,7 @@ impl Executor {
             at,
             reminder: None,
             call: None,
+            claim: text("claim").filter(|_| crate::mesh::socket().is_some()).map(str::to_owned),
         })
     }
 
@@ -277,6 +281,7 @@ impl Executor {
             at: now(),
             reminder: None,
             call: Some(call),
+            claim: None,
         };
         let done = self.answer(&job).and_then(|actions| {
             self.act(&job, None, &actions)?;
@@ -340,7 +345,24 @@ impl Executor {
         if let (Some(row), false, Some(_)) = (came, job.group(), self.out(job)) {
             let _ = self.book.keep(row, &job.user, &job.kind);
         }
-        let done = self.answer(job).and_then(|actions| self.act(job, came, &actions));
+        // On an Oy mesh: claimed first; one another instance answers is left to it (no put_off, no answer).
+        let claimed = match (&job.claim, crate::mesh::socket()) {
+            (Some(id), Some(socket)) => match crate::mesh::claim(&socket, id) {
+                Some(round) => Some((socket, id, round)),
+                None => return,
+            },
+            _ => None,
+        };
+        // The claim is renewed while the script thinks (it may take up to its 45 s), so no other instance takes it over.
+        let answered = match &claimed {
+            Some((socket, id, round)) => crate::mesh::renewing(socket, id, *round, || self.answer(job)),
+            None => self.answer(job),
+        };
+        let done = answered.and_then(|actions| match &claimed {
+            // Done before anything goes: a round taken over meanwhile sends nothing.
+            Some((socket, id, round)) if !crate::mesh::done(socket, id, *round) => Ok(()),
+            _ => self.act(job, came, &actions),
+        });
         match (&done, job.reminder) {
             (Ok(()), Some(id)) if self.book.done(id, now()).is_ok() => drop(locked(&self.under_way).remove(&id)),
             _ => self.put_off(job),
