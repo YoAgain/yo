@@ -7,7 +7,7 @@ trap 'rm -rf "$out"' EXIT
 cat > "$out/YoCore.swift" <<'SWIFT'
 public enum YoError: Error {
   case Network(message: String), Refused(status: UInt16), NotOnYo, Blocked, GroupEmpty, Outdated, Unconfirmed, Replaced
-  case Clock, Protocol(message: String), State, Save(message: String)
+  case Clock, Protocol(message: String), State, Save(message: String), DeviceLimit
 }
 SWIFT
 swiftc -module-cache-path "$out/modules" -swift-version 6 -emit-library -emit-module -module-name YoCore "$out/YoCore.swift" -o "$out/libYoCore.so"
@@ -104,7 +104,10 @@ precondition(Diagnostics.name(.Save(message: "PRIVATE_SENTINEL")) == "Save/Other
 let countedBefore = CountedErrors.calls.withLock { $0 }
 Diagnostics.recordUnreported(YoError.Save(message: "Busy"))
 Diagnostics.recordUnreported(YoError.Save(message: "the turn on the state ended"))
-precondition(CountedErrors.calls.withLock { $0 } == countedBefore + 2)
+// Out of a group (removed, ended, or left already): expected, counted, never a report (the count of bodies below).
+let outOfGroup: YoError = .Protocol(message: "protocol: not in this group")
+Diagnostics.recordUnreported(outOfGroup)
+precondition(CountedErrors.calls.withLock { $0 } == countedBefore + 3)
 // Replaced elsewhere is expected (signed out and shown), never a report.
 Diagnostics.recordUnreported(YoError.Replaced)
 usleep(50_000)

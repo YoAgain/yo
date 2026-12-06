@@ -143,7 +143,12 @@ final class SharedAccess: @unchecked Sendable {
     // Every turn must be revocable (`hold` or a `Lifetime`): an unrevocable lock would stay held when iOS suspends the
     // process (0xdead10cc).
     guard hold != nil || turn.lifetime != nil else { log("no revocable lock lifetime", ECANCELED); close(fd); return nil }
-    guard turn.lifetime?.add(turn) != false else { log("extension lifetime ended", ECANCELED); close(fd); return nil }
+    // The request ended first (the share sheet closed while it sent): what is left waits for the app. Expected.
+    guard turn.lifetime?.add(turn) != false else {
+      log("extension lifetime ended", ECANCELED, expected: true)
+      close(fd)
+      return nil
+    }
     if let hold {
       // No background time left: expected, logged only. A turn within a request's lifetime (an App Intent, YoSend)
       // needs none of its own: the request keeps the process up and its end revokes the turn.

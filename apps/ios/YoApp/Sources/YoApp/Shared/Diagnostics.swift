@@ -115,6 +115,12 @@ enum Diagnostics {
         CountedErrors.record(domain: String(reflecting: YoError.self), place: "\(file):\(line) \(place)",
           code: name(yo), expected: true)
         return
+      case .Protocol(let message) where message.hasSuffix("not in this group"):
+        // Removed from the group or it ended (the hub's 403 or 404, expected there too), or left already: the core
+        // has marked it left and the list shows it so.
+        CountedErrors.record(domain: String(reflecting: YoError.self), place: "\(file):\(line) \(place)",
+          code: name(yo), expected: true)
+        return
       default: break
       }
     }

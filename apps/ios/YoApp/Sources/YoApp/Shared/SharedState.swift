@@ -134,9 +134,10 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
 final class StateFailureCounts: StateDiagnostics, Sendable {
   func failure(kind: String) {
     // The core reports only the database's own failures. "Stale": a save over state another writer changed
-    // without the turn.
+    // without the turn. "Io/6922" (SQLITE_IOERR_VNODE): the app replaced the file while this process opened it,
+    // passing, as `Guest.recordReplaced` counts it.
     CountedErrors.record(domain: "StateMigration", place: "StateDb", code: "StateMigration V1 \(kind)",
-      expected: false)
+      expected: kind == "Io/6922")
   }
 }
 

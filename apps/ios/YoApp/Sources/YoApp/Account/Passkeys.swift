@@ -87,10 +87,11 @@ extension Passkeys: ASAuthorizationControllerDelegate, ASAuthorizationController
       CountedErrors.record(domain: nsError.domain, place: "Passkeys", code: String(nsError.code), expected: true)
     } else if nsError.domain == ASAuthorizationError.errorDomain, nsError.code == ASAuthorizationError.Code.failed.rawValue {
       // "Failed" says nothing alone: which step, and the error under it (domain and code only, never its text).
+      // Without one it is the sheet given up in a password manager (they answer "failed", not "canceled"): expected.
       let under = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
       let making = controller.authorizationRequests.first is ASAuthorizationPlatformPublicKeyCredentialRegistrationRequest
       CountedErrors.record(domain: nsError.domain, place: making ? "Passkeys.make" : "Passkeys.ask",
-        code: "1004" + (under.map { " \($0.domain) \($0.code)" } ?? ""))
+        code: "1004" + (under.map { " \($0.domain) \($0.code)" } ?? ""), expected: under == nil)
     } else {
       Diagnostics.record(error)
     }

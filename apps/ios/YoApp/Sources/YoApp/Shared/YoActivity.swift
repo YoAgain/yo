@@ -161,7 +161,10 @@ enum YoSentActivity {
         content, alertConfiguration: AlertConfiguration(title: "Yo", body: "", sound: .named("YoSilent.wav")))
       return activity
     } catch {
-      failed("request " + String(describing: error))
+      // "visibility": iOS let no island start now (the intent run where none may show, as a Shortcuts automation at
+      // night); the Yo goes all the same.
+      let reason = String(describing: error)
+      failed("request " + reason, expected: reason == "visibility")
       return nil
     }
   }
