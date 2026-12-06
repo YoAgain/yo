@@ -1,0 +1,5 @@
+The camera rests when you look away
+
+• The camera pauses while you view a photo or pick from your library.
+• Device linking works across servers.
+• Fixes and small improvements.
