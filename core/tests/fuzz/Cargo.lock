@@ -1135,7 +1135,7 @@ dependencies = [
 [[package]]
 name = "libsignal-account-keys"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "aes",
  "argon2",
@@ -1163,7 +1163,7 @@ dependencies = [
 [[package]]
 name = "libsignal-core"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "curve25519-dalek",
  "derive_more",
@@ -1182,7 +1182,7 @@ dependencies = [
 [[package]]
 name = "libsignal-debug"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "cfg-if",
 ]
@@ -1190,7 +1190,7 @@ dependencies = [
 [[package]]
 name = "libsignal-protocol"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "aes",
  "aes-gcm-siv",
@@ -1383,8 +1383,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oy-client"
-version = "0.3.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.3.0#52b970df3d544a690bccc064570a33585490e768"
+version = "0.4.0"
+source = "git+https://github.com/chriopter/Oy?tag=v0.4.0#19387ed64d0073b09b41d904899252ba72f03f72"
 dependencies = [
  "async-trait",
  "base64",
@@ -1408,8 +1408,8 @@ dependencies = [
 
 [[package]]
 name = "oyip"
-version = "0.3.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.3.0#52b970df3d544a690bccc064570a33585490e768"
+version = "0.4.0"
+source = "git+https://github.com/chriopter/Oy?tag=v0.4.0#19387ed64d0073b09b41d904899252ba72f03f72"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -1515,7 +1515,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "poksho"
 version = "0.7.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "curve25519-dalek",
  "hmac",
@@ -2019,7 +2019,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "signal-crypto"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "aes",
  "cbc",
@@ -2597,7 +2597,7 @@ dependencies = [
 [[package]]
 name = "zkcredential"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "cfg-if",
  "curve25519-dalek",
@@ -2615,7 +2615,7 @@ dependencies = [
 [[package]]
 name = "zkgroup"
 version = "0.9.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.0#d61274700dfd1fb67326f6d6526253c1a1e38328"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
 dependencies = [
  "aes",
  "aes-gcm-siv",
