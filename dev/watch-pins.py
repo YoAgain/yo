@@ -98,6 +98,12 @@ def github_release(repo, prefix=""):
     return tags[0].removeprefix(prefix)
 
 
+def zig():
+    """Zig's newest release (its download index; GitHub has tags only)."""
+    versions = [v for v in json.loads(get("https://ziglang.org/download/index.json")) if re.fullmatch(r"\d+\.\d+\.\d+", v)]
+    return max(versions, key=lambda v: tuple(map(int, v.split("."))))
+
+
 def xcode():
     """The default Xcode of GitHub's macos-26 runner image."""
     readme = get("https://raw.githubusercontent.com/actions/runner-images/main/images/macos/macos-26-arm64-Readme.md")
@@ -126,6 +132,8 @@ PINS = [
     ("xtool", ".github/workflows/testflight.yml", r"XTOOL_VERSION: ([0-9.]+)", lambda: github_release("xtool-org/xtool"), False),
     ("apple-codesign", ".github/workflows/testflight.yml", r"APPLE_CODESIGN_VERSION: ([0-9.]+)",
      lambda: github_release("indygreg/apple-platform-rs", "apple-codesign/"), False),
+    ("zig (CLI, musl)", ".github/workflows/cli.yml", r"ZIG_VERSION: ([0-9.]+)", zig, False),
+    ("cargo-zigbuild (CLI)", ".github/workflows/cli.yml", r"CARGO_ZIGBUILD_VERSION: ([0-9.]+)", lambda: crate("cargo-zigbuild"), False),
     ("omarchy-apple-dev", ".github/workflows/testflight.yml", r"OAD_COMMIT: ([0-9a-f]{40})",
      lambda: head("https://github.com/joshuaswarren/omarchy-apple-dev"), False),
 ]

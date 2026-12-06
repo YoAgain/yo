@@ -30,6 +30,7 @@ bumps every crate at once by hand.
 | Android NDK, build-tools, platform, command-line tools, JDK (Temurin 25 LTS), cargo-ndk | `apps/android/dev/bootstrap.sh` (build-tools also `android.yml`) | watch-pins issue; NDK and cargo-ndk also in F-Droid's recipe |
 | Rust nightly, cargo-fuzz | `fuzz.yml`, `dev/fuzz`, `dev/Dockerfile.fuzz` | watch-pins issue |
 | Xcode, xtool, apple-codesign, omarchy-apple-dev | `testflight.yml` | watch-pins issue (Xcode: the macos-26 image's default) |
+| zig, cargo-zigbuild (the static Linux CLI) | `cli.yml` | watch-pins issue |
 
 Issue, not PR: a workflow's token may not change workflow files, and these need a checksum, a build only a release
 runs (TestFlight), or F-Droid's recipe moved with them. Held on purpose: `rand` stays 0.9 while libsignal takes rand

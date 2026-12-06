@@ -1,9 +1,9 @@
 name: CLI
 
-# The `yo` CLI (cli) for Linux x86_64 (like the server) and macOS arm64: every push → workflow
-# artifacts, a published release → `yo-linux-x86_64`, `yo-macos-arm64` and a `.sha256` for each attached to it,
-# signed keyless (Sigstore through GitHub's OIDC token: build provenance, `yo.sigstore.json`), and a CLI section
-# in the release notes saying how to verify them.
+# The `yo` CLI (cli) for Linux x86_64 and aarch64 (static musl, zig as the C compiler, each built and run on its own
+# runner) and macOS arm64: every push → workflow artifacts, a published release → `yo-linux-x86_64`, `yo-linux-aarch64`,
+# `yo-macos-arm64` and a `.sha256` for each attached to it, signed keyless (Sigstore through GitHub's OIDC token: build
+# provenance, `yo.sigstore.json`), and a CLI section in the release notes saying how to verify them.
 on:
   push:
     branches: ['**']  # not tags: a release runs once, by its release event
@@ -15,16 +15,25 @@ permissions:
 concurrency:
   group: cli-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}  # every commit on main keeps its own result
+env:
+  ZIG_VERSION: 0.15.2
+  CARGO_ZIGBUILD_VERSION: 0.24.1
 jobs:
   build:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-latest, name: yo-linux-x86_64 }
-          - { os: macos-latest, name: yo-macos-arm64 }
+          - { os: ubuntu-latest, name: yo-linux-x86_64, target: x86_64-unknown-linux-musl, zig: true }
+          - { os: ubuntu-24.04-arm, name: yo-linux-aarch64, target: aarch64-unknown-linux-musl, zig: true }
+          - { os: macos-latest, name: yo-macos-arm64, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - if: matrix.zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
       - name: protoc (libsignal builds its protobufs)
         run: |
           if [ "$RUNNER_OS" = macOS ]; then brew install protobuf
@@ -37,18 +46,34 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-cli-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-cli-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Target, and cargo-zigbuild for musl
+        run: |
+          rustup target add ${{ matrix.target }}
+          if [ "${{ matrix.zig }}" = true ]; then cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"; fi
       # YO_BUILD: the build's UTC minute, sent as the CLI's Yo-App (README.md, CLI). YO_VERSION: `yo version`, the
       # release tag; on a push apps/cli/build.rs takes the last release from version.properties.
       - name: Build
         env:
           YO_VERSION: ${{ github.event.release.tag_name }}
-        run: YO_BUILD=$(date -u +%Y%m%d%H%M) cargo build --release --locked -p yo-cli
+        run: |
+          YO_BUILD=$(date -u +%Y%m%d%H%M) cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --release --locked \
+            --target ${{ matrix.target }} -p yo-cli
       - name: Package
         run: |
           mkdir dist
-          cp target/release/yo dist/${{ matrix.name }}
+          cp target/${{ matrix.target }}/release/yo dist/${{ matrix.name }}
           cd dist && for f in *; do shasum -a 256 "$f" > "$f.sha256"; done
+      - name: Smoke test
+        env:
+          BIN: dist/${{ matrix.name }}
+          STATIC: ${{ matrix.zig }}
+        run: |
+          set -euo pipefail
+          file -b "$BIN"
+          if [ "$STATIC" = true ]; then file -b "$BIN" | grep -Eq 'statically linked|static-pie linked'; fi
+          "$BIN" version
+          "$BIN" --help > /dev/null
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
@@ -75,6 +100,7 @@ jobs:
         with:
           subject-path: |
             dist/yo-linux-x86_64
+            dist/yo-linux-aarch64
             dist/yo-macos-arm64
       - name: Attach to the release, CLI section in its notes
         env:
@@ -90,9 +116,10 @@ jobs:
             cat >> notes.md <<'NOTES'
 
           ## CLI
-          - `yo-linux-x86_64`, `yo-macos-arm64`: the `yo` command line, a `.sha256` each
+          - `yo-linux-x86_64`, `yo-linux-aarch64` (static, any Linux distribution), `yo-macos-arm64`: the `yo` command line, a `.sha256` each
           - Signed with Sigstore (build provenance, `yo.sigstore.json`). Check a download:
             `gh attestation verify yo-linux-x86_64 -R YoAgain/yo`
+            Offline: `gh attestation verify yo-linux-x86_64 -R YoAgain/yo --bundle yo.sigstore.json`
           NOTES
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
           fi

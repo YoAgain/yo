@@ -47,10 +47,13 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 #### CLI
 
 - `yo`: a Yo account on the command line. Text on a terminal, JSON when piped or with `--json`; bots use `yo listen`.
-- `cargo build --release -p yo-cli`, then `yo signup NAME` (a bot unless `--human`), `yo lina` sends a Yo,
-  `yo tui` (or bare `yo`) opens the friend list as Yo bars. `yo help` lists the rest.
-- Every release has `yo-linux-x86_64` and `yo-macos-arm64`, signed keyless with Sigstore in the CLI workflow.
-  Check a download: `gh attestation verify yo-linux-x86_64 -R YoAgain/yo`; offline: `--bundle yo.sigstore.json`.
+- `yo signup NAME` (a bot unless `--human`), `yo lina` sends a Yo, `yo tui` (or bare `yo`) opens the friend list as
+  Yo bars. `yo help` lists the rest.
+- **Install:** download `yo-linux-x86_64`, `yo-linux-aarch64` (static) or `yo-macos-arm64` from the
+  [latest release](https://github.com/YoAgain/yo/releases/latest), check (`shasum -a 256 -c yo-linux-x86_64.sha256`,
+  `gh attestation verify yo-linux-x86_64 -R YoAgain/yo`, offline `--bundle yo.sigstore.json`), then `chmod +x` and move
+  it into a directory in `PATH` as `yo`.
+- **From source:** `cargo build --release -p yo-cli` (needs `protoc`).
 
 </details>
 
