@@ -55,6 +55,9 @@ struct FriendList: View {
   }
 
   @State private var listViewport = CGSize.zero
+  /// The bars' column, left and right edge in the window (global x): the colour plane clips to it on a wide window
+  /// and carries bars on to the window's edges where they meet a side safe area.
+  @State private var columnEdges = ColumnEdges()
   /// The list's height above the floating controls (`listViewport` runs on behind them).
   @State private var heightAboveControls: CGFloat = 0
   @State private var notificationsDenied = false
@@ -465,9 +468,29 @@ struct FriendList: View {
   /// narrow windows keep the bars from edge to edge.
   static let readableWidth: CGFloat = 672
 
+  struct ColumnEdges: Equatable {
+    var minX: CGFloat = 0
+    var maxX: CGFloat = 0
+  }
+
+  /// A bar's colour as drawn in the plane (`origin`: the plane's global x, `width`: its width). On a wide window
+  /// clipped to the column (a swiped bar never draws into the Amethyst beside it). Otherwise the column is the safe
+  /// area's width: what meets its edge goes on to the window's edge, under a side status bar (the closed iPhone Duo's
+  /// clock column), as the system's backgrounds do; names and buttons stay inside.
+  func planeRect(_ rect: CGRect, origin: CGFloat, width: CGFloat, wide: Bool) -> CGRect {
+    guard !rect.isNull, columnEdges.maxX > columnEdges.minX else { return rect }
+    let left = columnEdges.minX - origin
+    let right = columnEdges.maxX - origin
+    let minX = rect.minX <= left + 0.5 ? (wide ? left : 0) : max(rect.minX, left)
+    let maxX = rect.maxX >= right - 0.5 ? (wide ? right : width) : min(rect.maxX, right)
+    return CGRect(x: minX, y: rect.minY, width: max(0, maxX - minX), height: rect.height)
+  }
+
   var listNavigation: some View {
     let rows = shadedFriends
     let column = min(listViewport.width, Self.readableWidth)
+    // Wider than the column: the column centred in the window (not in its safe area, which a side status bar shifts).
+    let wide = listViewport.width > Self.readableWidth
     let scale = RowMetrics.scale(width: column)
     let base = RowMetrics.base.height * scale
     // Each request has a choice bar. Before the first friend, Group and Invite always show below “+”.
@@ -516,11 +539,15 @@ struct FriendList: View {
         .scrollTargetLayout()
         .environment(\.rowMetrics, rowMetrics)
         .frame(maxWidth: Self.readableWidth)
+        .onGeometryChange(for: ColumnEdges.self) {
+          let frame = $0.frame(in: .global)
+          return ColumnEdges(minX: frame.minX, maxX: frame.maxX)
+        } action: { columnEdges = $0 }
+        // A swiped bar slides inside its column only.
+        .clipShape(ColumnClip(on: wide))
         .frame(maxWidth: .infinity)
       }
-      // The bars run from edge to edge of the window, under a side status bar as under the top one (the closed iPhone
-      // Duo keeps its clock in a column on the right, a horizontal safe area): no Amethyst strip beside them.
-      .ignoresSafeArea(.container, edges: .horizontal)
+      .ignoresSafeArea(.container, edges: wide ? .horizontal : [])
       // Measure down to the window edge, behind the floating toolbar and the keyboard.
       .background {
         Color.clear
@@ -583,7 +610,9 @@ struct FriendList: View {
           ZStack(alignment: .topLeading) {
             Color.amethyst
             ForEach(colors, id: \.id) { entry in
-              let bounds = entry.clips.reduce(geometry[entry.bounds]) { $0.intersection(geometry[$1]) }
+              let bounds = planeRect(
+                entry.clips.reduce(geometry[entry.bounds]) { $0.intersection(geometry[$1]) },
+                origin: geometry.frame(in: .global).minX, width: geometry.size.width, wide: wide)
               entry.color.opacity(entry.opacity)
                 .animation(nil, value: entry.opacity)  // at once, in one frame
                 .frame(width: max(0, bounds.width), height: max(0, bounds.height))
@@ -598,7 +627,9 @@ struct FriendList: View {
                 ZStack(alignment: .topLeading) {
                   Color.black.opacity(0.55)
                   ForEach(colors, id: \.id) { entry in
-                    let bounds = entry.clips.reduce(geometry[entry.bounds]) { $0.intersection(geometry[$1]) }
+                    let bounds = planeRect(
+                      entry.clips.reduce(geometry[entry.bounds]) { $0.intersection(geometry[$1]) },
+                      origin: geometry.frame(in: .global).minX, width: geometry.size.width, wide: wide)
                     Color.black.opacity(entry.pressed ? 0.85 : 0)
                       .animation(nil, value: entry.pressed)  // see-through at once and back at once, no fade
                       .frame(width: max(0, bounds.width), height: max(0, bounds.height))
@@ -939,4 +970,12 @@ struct Invitation {
   let known: Bool
   /// What is wrong instead ("No Such User", "That’s You"): the alert says so, with only OK.
   var problem: String? = nil
+}
+
+/// The list's column as a clip on a wide window: its sides only (bars lifting or flying above and below stay whole).
+struct ColumnClip: Shape {
+  var on: Bool
+  func path(in rect: CGRect) -> Path {
+    Path(on ? rect.insetBy(dx: 0, dy: -100_000) : rect.insetBy(dx: -100_000, dy: -100_000))
+  }
 }
