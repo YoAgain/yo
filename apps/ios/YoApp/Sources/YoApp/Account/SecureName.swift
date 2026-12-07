@@ -41,8 +41,9 @@ private struct RecoveryScreen<Content: View, Links: View>: View {
             Text(title)
               .font(.yo(34))  // a setup screen's large title
               .multilineTextAlignment(.center)
-              .lineLimit(2)
-              .minimumScaleFactor(0.7)
+              // One line in every language (#39): a longer title ("Ключ восстановления") gets smaller, never wraps.
+              .lineLimit(1)
+              .minimumScaleFactor(0.5)
               .accessibilityAddTraits(.isHeader)
               .padding(.top, 20)
             Text(line)
@@ -67,7 +68,7 @@ private struct RecoveryScreen<Content: View, Links: View>: View {
                 .opacity(stepDone ? 1 : 0.85)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(stepDone ? "\(step), done" : step)
+            .accessibilityLabel(stepDone ? tr("%@, done", step) : step)
             .accessibilityHidden(step.isEmpty)
             .sensoryFeedback(.success, trigger: stepDone) { _, now in now }
             Note(problem)
@@ -141,10 +142,10 @@ struct RecoveryKeySheet: View {
 
   var body: some View {
     RecoveryScreen(
-      symbol: "key.fill", title: ProductText.recoveryKeyTitle.english, line: ProductText.recoveryKeyLine.english,
-      step: saved ? (keptByShowing ? ProductText.shown : .saved).english : "", stepDone: saved,
+      symbol: "key.fill", title: tr(ProductText.recoveryKeyTitle.english), line: tr(ProductText.recoveryKeyLine.english),
+      step: saved ? tr((keptByShowing ? ProductText.shown : .saved).english) : "", stepDone: saved,
       problem: problem, busy: busy,
-      button: (saved ? ProductText.done : .saveRecoveryKey).english, buttonSymbol: saved ? nil : "square.and.arrow.up",
+      button: tr((saved ? ProductText.done : .saveRecoveryKey).english), buttonSymbol: saved ? nil : "square.and.arrow.up",
       close: close, action: { if saved { finish() } else { Task { await share() } } }
     ) {
       if showingKey {
@@ -156,16 +157,16 @@ struct RecoveryKeySheet: View {
       }
     } links: {
       if saved {
-        Button(ProductText.saveAgain.english, systemImage: "square.and.arrow.up") { Task { await share() } }
-          .accessibilityLabel("Save Recovery Key Again")
+        Button(tr(ProductText.saveAgain.english), systemImage: "square.and.arrow.up") { Task { await share() } }
+          .accessibilityLabel(tr("Save Recovery Key Again"))
         Text("·").accessibilityHidden(true)
       }
       Button(
-        (showingKey ? ProductText.hideKey : .showKey).english, systemImage: showingKey ? "eye.slash" : "eye"
+        tr((showingKey ? ProductText.hideKey : .showKey).english), systemImage: showingKey ? "eye.slash" : "eye"
       ) {
         if showingKey { showingKey = false } else { Task { await showKey() } }
       }
-      .accessibilityLabel(showingKey ? "Hide Recovery Key" : "Show Recovery Key")
+      .accessibilityLabel(showingKey ? tr("Hide Recovery Key") : tr("Show Recovery Key"))
     }
     .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: saved)
     .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: showingKey)
@@ -195,7 +196,7 @@ struct RecoveryKeySheet: View {
   private func ensureWords() async -> Bool {
     if words.count == 64 { return true }
     guard secured else {
-      problem = "Your recovery key isn’t on this device."
+      problem = tr("Your recovery key isn’t on this device.")
       return false
     }
     busy = true
@@ -211,7 +212,7 @@ struct RecoveryKeySheet: View {
 
   private func showKey() async {
     problem = nil
-    guard await allowed("Show your recovery key."), await ensureWords() else { return }
+    guard await allowed(tr("Show your recovery key.")), await ensureWords() else { return }
     showingKey = true
     // Seen counts as kept, as saved does: the step is ticked and Done opens.
     if !saved {
@@ -223,7 +224,7 @@ struct RecoveryKeySheet: View {
 
   private func share() async {
     problem = nil
-    guard await allowed("Save your recovery key."), await ensureWords() else { return }
+    guard await allowed(tr("Save your recovery key.")), await ensureWords() else { return }
     Share.recoveryKey(name: accounts.account?.username ?? "", key: words) { completed in
       if completed {
         keptByShowing = false
@@ -260,11 +261,11 @@ struct PasskeySheet: View {
 
   var body: some View {
     RecoveryScreen(
-      symbol: "person.badge.key.fill", title: ProductText.passkey.english,
-      line: "Sign in with Face ID on a new phone.",
-      step: (on ? ProductText.passkeyOn : created ? .passkeyStepTry : .passkeyStepCreate).english, stepDone: on,
+      symbol: "person.badge.key.fill", title: tr(ProductText.passkey.english),
+      line: tr("Sign in with Face ID on a new phone."),
+      step: tr((on ? ProductText.passkeyOn : created ? .passkeyStepTry : .passkeyStepCreate).english), stepDone: on,
       problem: problem, busy: busy,
-      button: on ? ProductText.done.english : created ? "Try with Face ID" : ProductText.createPasskey.english,
+      button: on ? tr(ProductText.done.english) : created ? tr("Try with Face ID") : tr(ProductText.createPasskey.english),
       buttonSymbol: on ? nil : created ? "faceid" : nil, close: close,
       action: {
         if on { finish() } else if created { Task { await checkPasskey() } } else { Task { await createPasskey() } }
@@ -290,7 +291,7 @@ struct PasskeySheet: View {
       created = true
     } catch {
       if !Passkeys.isCancellation(error) {
-        problem = "Couldn’t create passkey. Try again."
+        problem = tr("Couldn’t create passkey. Try again.")
       }
     }
   }
@@ -303,12 +304,12 @@ struct PasskeySheet: View {
       try await accounts.checkPasskey()
       created = false
     } catch AccountError.tooMany {
-      problem = "Too many tries. Try again later."
+      problem = tr("Too many tries. Try again later.")
     } catch AccountError.noPRF {
-      problem = "Your password manager can’t do this. Try iCloud Keychain."
+      problem = tr("Your password manager can’t do this. Try iCloud Keychain.")
     } catch {
       if !Passkeys.isCancellation(error) {
-        problem = "That didn’t work. Try again."
+        problem = tr("That didn’t work. Try again.")
       }
     }
   }
@@ -333,7 +334,7 @@ private struct KeyCard: View {
     VStack(spacing: 12) {
       RecoveryQRView(key: key, size: 120)
       KeyGrid(key: key)
-      Button(copied ? "Copied" : "Copy", action: copy)
+      Button(copied ? tr("Copied") : tr("Copy"), action: copy)
         .buttonStyle(.plain)
         .fontWeight(.semibold)
     }
@@ -371,7 +372,7 @@ private struct KeyCard: View {
   static func recoveryKey(name: String, key: String, completion: @escaping @MainActor (Bool) -> Void) {
     let renderer = ImageRenderer(content: RecoveryCard(name: name, key: key))
     renderer.scale = 3
-    var items: [Any] = ["Yo recovery key for \(name): " + RecoveryCode.shown(key)]
+    var items: [Any] = ["Yo recovery key for \(name): " + RecoveryCode.shown(key)]  // l10n: core (the saved key)
     if let image = renderer.uiImage { items.insert(image, at: 0) }
     present(items, completion: completion)
   }

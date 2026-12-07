@@ -139,7 +139,7 @@ private fun SettingRow(row: Setting, shapes: ListItemShapes) {
     val trailing: (@Composable () -> Unit)? = row.trailing ?: if (!hasTrailing) null else { {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             row.value?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium, maxLines = 1) }
+                style = MaterialTheme.typography.bodyMedium, maxLines = 1, onTextLayout = fitCheck(it)) }
             row.good?.let { ok ->
                 Icon(if (ok) Icons.Default.CheckCircle else Icons.Default.ErrorOutline, null, Modifier.size(18.dp),
                     tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
@@ -155,7 +155,8 @@ private fun SettingRow(row: Setting, shapes: ListItemShapes) {
     val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright,
         selectedContainerColor = MaterialTheme.colorScheme.surfaceBright)
     val content: @Composable () -> Unit = {
-        Text(row.title, color = if (row.danger) MaterialTheme.colorScheme.error else Color.Unspecified)
+        Text(row.title, color = if (row.danger) MaterialTheme.colorScheme.error else Color.Unspecified,
+            onTextLayout = fitCheck(row.title))
     }
     when {
         row.checked != null -> SegmentedListItem(checked = row.checked, onCheckedChange = { row.onChecked?.invoke(it) },
@@ -165,6 +166,14 @@ private fun SettingRow(row: Setting, shapes: ListItemShapes) {
             leadingContent = leading, trailingContent = trailing, supportingContent = supporting, colors = colors, content = content)
         else -> SegmentedListItem(shapes = shapes, leadingContent = leading, trailingContent = trailing,
             supportingContent = supporting, colors = colors, content = content)
+    }
+}
+
+/** Debug builds: a row's title or value that takes a second line or is cut, in the log (tag YoSettingsFit) for
+ *  apps/android/dev/settings_shots.py (#39: one line in every language). Nothing in a release. */
+internal fun fitCheck(text: String): (androidx.compose.ui.text.TextLayoutResult) -> Unit = { layout ->
+    if (BuildConfig.DEBUG && (layout.lineCount > 1 || layout.hasVisualOverflow)) {
+        android.util.Log.w("YoSettingsFit", "${if (layout.hasVisualOverflow) "cut" else "wraps"}: $text")
     }
 }
 
@@ -281,6 +290,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     var showingInfo by remember { mutableStateOf(false) }
     var needsLock by remember { mutableStateOf(false) }
     var showingRecoveryHelp by remember { mutableStateOf(false) }
+    var choosingLanguage by remember { mutableStateOf(false) }
     var unblocking by remember { mutableStateOf<Friend?>(null) }
     var blockingNew by remember { mutableStateOf<Friend?>(null) }
     var passkeyRevision by remember { mutableIntStateOf(0) }
@@ -298,7 +308,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     fun authenticate() {
         @Suppress("DEPRECATION")
         val intent = context.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent(
-            res.getString(if (page == "Delete Account") R.string.ui_delete_account else R.string.ui_recovery_key),
+            res.getString(if (page == "Delete Account") R.string.ui_delete_account else R.string.settings_recovery_key),
             res.getString(R.string.ui_confirm_it_s_you))
         // No screen lock: said in the red banner (a snackbar would hide under this sheet); a tap on it opens Android's page.
         if (intent != null) auth.launch(intent) else if (page == "Delete Account") {
@@ -355,7 +365,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             "Encryption" -> R.string.ui_encryption
             "Help" -> R.string.md_about
             "Licenses" -> R.string.about_and_licenses
-            "Profile" -> R.string.ui_settings
+            "Profile" -> R.string.settings_settings
             else -> R.string.ui_status
         })
     }
@@ -378,12 +388,12 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         if (page == "Profile") Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.TopCenter) {
             Text(stringResource(R.string.settings_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
         } else TopAppBar(
-            title = { Text(title, maxLines = 1) },
+            title = { Text(title, maxLines = 1, onTextLayout = fitCheck(title)) },
             navigationIcon = {
                 // A full page over a half one is iOS's own sheet on top: it closes (✕) back to where it was opened.
                 val closes = page !in HalfPages && trail.dropLast(1).lastOrNull() in HalfPages
                 IconButton(onClick = back) {
-                    if (closes) Icon(Icons.Default.Close, stringResource(R.string.ui_close))
+                    if (closes) Icon(Icons.Default.Close, stringResource(R.string.settings_close))
                     else Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.ui_back))
                 }
             },
@@ -459,11 +469,11 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                         // iOS AccountSecurityPage: the three ways back on a new phone, each with its switch; the (i) above
                         // explains them. A passkey here rides on a saved recovery key, so without one its switch opens the key's screen.
                         val keyOn = s.secured && s.recoverySaved
-                        Section(copy(ProductText.ACCOUNT_RECOVERY), stringResource(R.string.md_security_footer),
+                        Section(stringResource(R.string.settings_account_recovery), stringResource(R.string.md_security_footer),
                             // On opens the key's screen, saved there; off makes the saved key stop working.
                             // While on, the eye left of the switch opens the key's screen again, to show or save it.
-                            Setting(copy(ProductText.RECOVERY_KEY), Icons.Default.Key, badge = s.recoveryNeedsAttention, checked = keyOn,
-                                action = if (keyOn) Icons.Default.Visibility to copy(ProductText.SHOW_OR_SAVE_KEY) else null,
+                            Setting(stringResource(R.string.settings_recovery_key), Icons.Default.Key, badge = s.recoveryNeedsAttention, checked = keyOn,
+                                action = if (keyOn) Icons.Default.Visibility to stringResource(R.string.settings_show_or_save_key) else null,
                                 onAction = ::openKey,
                                 onChecked = { on -> if (on) openKey() else turningOffKey = true }),
                             if (s.hasVault) {
@@ -476,7 +486,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 )
                             } else {
                                 // On opens the passkey's screen; it shows on once tried there.
-                                Setting(copy(ProductText.PASSKEY), Icons.Default.Fingerprint, checked = passkeyConfigured, onChecked = { on ->
+                                Setting(stringResource(R.string.settings_passkey), Icons.Default.Fingerprint, checked = passkeyConfigured, onChecked = { on ->
                                     when {
                                         !on -> turningOffPasskey = true
                                         s.secured -> { afterAuth = "passkey"; authenticate() }
@@ -531,6 +541,10 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                     shown == "Appearance" -> {
                         IconChoice(s.appIcon) { name -> repo.command { icon(name) } }
                         Section(null, stringResource(R.string.md_left_footer),
+                            // Settings only (the list stays in English): Auto, the phone's language, or one kept here.
+                            Setting(stringResource(R.string.settings_language), Icons.Default.Language,
+                                SettingsLanguage.chosen(context)?.let(SettingsLanguage::name) ?: stringResource(R.string.settings_language_auto),
+                                onClick = { choosingLanguage = true }),
                             Setting(stringResource(R.string.ui_left_handed), Icons.Default.PanTool, checked = s.leftHanded,
                                 onChecked = { on -> repo.command { settings(left = on) } }))
                     }
@@ -596,7 +610,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             repo.command { turnOffRecovery { withContext(Dispatchers.Main) { Passkeys.assert(context) } } }
         },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.settings_turn_off)) } },
-        dismissButton = { TextButton(onClick = { turningOffKey = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        dismissButton = { TextButton(onClick = { turningOffKey = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
     // A passkey here always rides on a saved recovery key, so only the password manager is left to clean up.
     if (!s.hasVault && turningOffPasskey) AlertDialog(
@@ -607,7 +621,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             turningOffPasskey = false
             repo.command { try { removeRecoveryPasskey() } finally { withContext(Dispatchers.Main) { passkeyRevision++ } } }
         }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.settings_turn_off)) } },
-        dismissButton = { TextButton(onClick = { turningOffPasskey = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        dismissButton = { TextButton(onClick = { turningOffPasskey = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
     if (googleOff) AlertDialog(
         onDismissRequest = { googleOff = false },
@@ -617,10 +631,11 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
             Text(stringResource(R.string.settings_turn_off))
         } },
-        dismissButton = { TextButton(onClick = { googleOff = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        dismissButton = { TextButton(onClick = { googleOff = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
     if (code) YourCodeSheet(s.username.orEmpty()) { code = false }
     if (showingRecoveryHelp) RecoveryHelpSheet(s) { showingRecoveryHelp = false }
+    if (choosingLanguage) LanguageDialog { choosingLanguage = false }
     if (needsLock) AlertDialog(
         onDismissRequest = { needsLock = false },
         title = { Text(stringResource(R.string.problem_needs_screen_lock)) },
@@ -628,24 +643,24 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         confirmButton = { TextButton(onClick = {
             needsLock = false
             openSystemSettings(context, android.provider.Settings.ACTION_SECURITY_SETTINGS)
-        }) { Text(stringResource(R.string.ui_settings)) } },
-        dismissButton = { TextButton(onClick = { needsLock = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        }) { Text(stringResource(R.string.settings_settings)) } },
+        dismissButton = { TextButton(onClick = { needsLock = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
     if (showingInfo && info != null) AlertDialog(
         onDismissRequest = { showingInfo = false },
         icon = { Icon(Icons.Outlined.Info, null) },
         title = { Text(title) },
         text = { Text(info) },
-        confirmButton = { TextButton(onClick = { showingInfo = false }) { Text(stringResource(R.string.ui_done)) } },
+        confirmButton = { TextButton(onClick = { showingInfo = false }) { Text(stringResource(R.string.settings_done)) } },
     )
     blockingNew?.let { friend ->
         AlertDialog(
             onDismissRequest = { blockingNew = null },
-            title = { Text(res.getString(R.string.block_name, friend.name)) },
+            title = { Text(res.getString(R.string.settings_block_name, friend.name)) },
             text = { Text(stringResource(R.string.block_their_yos)) },
             confirmButton = { TextButton(onClick = { blockingNew = null; repo.command { block(friend, true) } },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.ui_block)) } },
-            dismissButton = { TextButton(onClick = { blockingNew = null }) { Text(stringResource(R.string.ui_cancel)) } },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.settings_block)) } },
+            dismissButton = { TextButton(onClick = { blockingNew = null }) { Text(stringResource(R.string.settings_cancel)) } },
         )
     }
     unblocking?.let { friend ->
@@ -653,7 +668,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             onDismissRequest = { unblocking = null },
             title = { Text(res.getString(R.string.unblock_name, friend.name)) },
             confirmButton = { TextButton(onClick = { unblocking = null; repo.command { block(friend, false) } }) { Text(stringResource(R.string.ui_unblock)) } },
-            dismissButton = { TextButton(onClick = { unblocking = null }) { Text(stringResource(R.string.ui_cancel)) } },
+            dismissButton = { TextButton(onClick = { unblocking = null }) { Text(stringResource(R.string.settings_cancel)) } },
         )
     }
     // iOS: a secured account goes without a word; an unsecured one is told what it loses.
@@ -666,10 +681,11 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
             Text(stringResource(R.string.ui_sign_out))
         } },
-        dismissButton = { TextButton(onClick = { logout = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        dismissButton = { TextButton(onClick = { logout = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
 }
 
+// settings-l10n: off (your code is the list's Invite too: the core, English)
 /** Your code (iOS YourCodePage), as justyo.co/NAME: the name as a coloured row, "wants to Yo", the QR code on a white
  * card (a tap shares it), and Link and Share as wide as the code under it. All on one screen, a small phone's too.
  * From the list's Invite with the chooser on top. */
@@ -892,6 +908,8 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
     return bitmap
 }
 
+// settings-l10n: on
+
 @Composable private fun KeyCard(key: String, copied: Boolean? = null, onCopy: () -> Unit = {}) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = Color.White.copy(alpha = 0.14f), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -981,8 +999,8 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
                 s.googleBackup -> R.string.google_backup_off
                 else -> R.string.google_backup_turned_off
             }))
-            item(Icons.Default.Fingerprint, copy(ProductText.PASSKEY), stringResource(R.string.recovery_help_passkey))
-            item(Icons.Default.Key, copy(ProductText.RECOVERY_KEY), stringResource(R.string.recovery_help_key))
+            item(Icons.Default.Fingerprint, stringResource(R.string.settings_passkey), stringResource(R.string.recovery_help_passkey))
+            item(Icons.Default.Key, stringResource(R.string.settings_recovery_key), stringResource(R.string.recovery_help_key))
             item(Icons.Default.CloudSync, stringResource(R.string.account_backup), stringResource(R.string.recovery_help_backup))
             Text(stringResource(R.string.recovery_help_footer), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -998,7 +1016,7 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
         if (devices != null) Setting(stringResource(R.string.md_devices), Icons.Default.Devices,
             value = devices.takeIf { it > 0 }?.toString(), onClick = { open("Devices") }) else null)
     Section(null, null,
-        Setting(stringResource(R.string.ui_add_friends), Icons.Default.PersonAddAlt, onClick = addFriends),
+        Setting(stringResource(R.string.settings_add_friends), Icons.Default.PersonAddAlt, onClick = addFriends),
         Setting(stringResource(R.string.md_about), Icons.AutoMirrored.Filled.Help, dot = s.supportUnread, onClick = { open("Help") }))
 }
 
@@ -1135,7 +1153,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        dismissButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
     val top = s.byFriend.maxByOrNull { it.value }
     val mostYos = top?.let { most -> s.friends.firstOrNull { it.key == most.key }?.name } ?: "—"
@@ -1165,7 +1183,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             onClick = if (distributors.isEmpty()) null else { { picks++; choosing = true } }),
         // As Signal's: a new token to the hub. What failed is said on the row as well: the red banner is under this sheet.
         // The failure under the title: as the row's value it took the title's width ("Registrat-ion" broke in two).
-        if (BuildConfig.FLOSS) null else Setting(copy(ProductText.RENEW_PUSH), supporting = renewFailed, good = renewFailed?.let { false },
+        if (BuildConfig.FLOSS) null else Setting(stringResource(R.string.settings_renew_push), supporting = renewFailed, good = renewFailed?.let { false },
             enabled = !renewing && s.username != null, leading = {
             Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 if (renewing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Refresh, null)
@@ -1174,7 +1192,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             renewing = true; renewFailed = null
             repo.command {
                 try { renewPush() } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                    renewFailed = productProblemText(Problems.problemOf(e), Words)
+                    renewFailed = productProblemText(Problems.problemOf(e), Words)  // l10n: core (the core's problem words stay English)
                     Problems.report(e) { command { renewPush() } }
                 } finally { renewing = false }
             }
@@ -1245,7 +1263,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                 if (offline) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.support_offline), Modifier.weight(1f).padding(vertical = 12.dp))
-                        TextButton(onClick = { retry++ }) { Text(stringResource(R.string.retry)) }
+                        TextButton(onClick = { retry++ }) { Text(stringResource(R.string.settings_retry)) }
                     }
                 }
             }
@@ -1276,7 +1294,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                 trailingIcon = {
                     if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else IconButton(onClick = send, enabled = value.isNotBlank()) {
-                        Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.ui_send))
+                        Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.settings_send))
                     }
                 },
             )
@@ -1325,7 +1343,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             Setting(stringResource(R.string.ui_post_quantum), Icons.Default.Shield, res.getString(R.string.part_of_total, st.pqSessions.toInt(), st.devices.toInt())),
             Setting(stringResource(R.string.ui_keys_at_hub), Icons.Default.Key, st.prekeysAtHub.toString()),
             Setting(stringResource(R.string.key_age), Icons.Default.Schedule, st.signedPrekeyDays.toString()),
-            Setting(stringResource(R.string.refill_pending), Icons.Default.Autorenew, stringResource(if (st.refillPending) R.string.ui_yes else R.string.ui_no)),
+            Setting(stringResource(R.string.refill_pending), Icons.Default.Autorenew, stringResource(if (st.refillPending) R.string.ui_yes else R.string.settings_no)),
             Setting(stringResource(R.string.ui_verified_contacts), Icons.Default.VerifiedUser, res.getString(R.string.part_of_total, st.verified.toInt(), st.contacts.toInt())),
         )
     }
@@ -1346,7 +1364,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val contact = details?.contact
     Section(null, null,
         if (friend.gone || contact?.gone == true) Setting(stringResource(R.string.ui_account), Icons.Default.PersonOff, stringResource(R.string.ui_deleted), good = false) else null,
-        if (contact?.outdated == true) Setting("Yo", Icons.Default.Update, copy(ProductText.NEEDS_UPDATE), good = false) else null,
+        if (contact?.outdated == true) Setting("Yo", Icons.Default.Update, stringResource(R.string.settings_needs_update), good = false) else null,
         if (contact?.unconfirmed == true) Setting(stringResource(R.string.ui_confirm_new_key), Icons.Default.Key, danger = true,
             onClick = { repo.command { confirm(friend); revision++ } }) else null,
     )
@@ -1363,7 +1381,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                 // Or scan each other's code: verified only when it matches (the QR code's own bytes, compared by the core).
                 details?.safetyCode?.let { Qr(it.toString(Charsets.ISO_8859_1), Modifier.size(150.dp)) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { scanning = true }) { Text(stringResource(R.string.scan_qr)) }
+                    TextButton(onClick = { scanning = true }) { Text(stringResource(R.string.settings_scan_qr)) }
                     // iOS: Verified opens a menu with Clear Verification; marking asks first.
                     if (verified) Box {
                         TextButton(onClick = { verifiedMenu = true }) {
@@ -1412,9 +1430,10 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         confirmButton = { TextButton(onClick = { confirmingVerify = false; repo.command { verify(friend, true); revision++ } }) {
             Text(stringResource(R.string.ui_mark_as_verified))
         } },
-        dismissButton = { TextButton(onClick = { confirmingVerify = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        dismissButton = { TextButton(onClick = { confirmingVerify = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
-    if (scanning) QrScanner(onClose = { scanning = false }, onCode = { qr ->
+    if (scanning) QrScanner(title = stringResource(R.string.settings_scan_qr), cancel = stringResource(R.string.settings_cancel),
+        onClose = { scanning = false }, onCode = { qr ->
         scanning = false
         repo.command {
             if (verifyScan(friend, qr.bytes)) withContext(Dispatchers.Main) { revision++ }
@@ -1431,7 +1450,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         // operates it and the website.
         item {
             Section(null, null,
-                Setting(stringResource(R.string.terms_of_use), onClick = {
+                Setting(stringResource(R.string.settings_terms_of_use), onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, "https://justyo.co/p/terms".toUri()))
                 }),
                 Setting(stringResource(R.string.privacy_policy), onClick = {
@@ -1483,7 +1502,10 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Spacer(Modifier.weight(1f))
                     Icon(icon, null, Modifier.size(56.dp))
-                    Text(title, Modifier.padding(top = 20.dp), style = TextStyle(fontFamily = YoFont, fontSize = 34.sp), textAlign = TextAlign.Center, maxLines = 2)
+                    // One line in every language (#39): a longer title ("Ключ восстановления") gets smaller, never wraps.
+                    BasicText(title, Modifier.padding(top = 20.dp), maxLines = 1, softWrap = false,
+                        style = TextStyle(fontFamily = YoFont, fontSize = 34.sp, color = Color.White, textAlign = TextAlign.Center),
+                        autoSize = TextAutoSize.StepBased(minFontSize = 17.sp, maxFontSize = 34.sp))
                     Text(line, Modifier.padding(top = 8.dp, bottom = 24.dp), textAlign = TextAlign.Center,
                         style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = Color.White.copy(alpha = 0.85f))
                     content()
@@ -1511,7 +1533,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                 }
                 FilledTonalIconButton(onClick = onClose, enabled = idle, modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White)) {
-                    Icon(Icons.Default.Close, stringResource(R.string.ui_close))
+                    Icon(Icons.Default.Close, stringResource(R.string.settings_close))
                 }
             }
         }
@@ -1579,20 +1601,20 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             finally { busy = false }
         }
     }
-    RecoveryScreen(Icons.Default.Key, copy(ProductText.RECOVERY_KEY_TITLE), copy(ProductText.RECOVERY_KEY_LINE),
-        when { !keySaved -> ""; keptByShowing -> copy(ProductText.SHOWN); else -> copy(ProductText.SAVED) }, keySaved,
-        null, idle, copy(if (keySaved) ProductText.DONE else ProductText.SAVE_RECOVERY_KEY), if (keySaved) null else Icons.Default.Share,
+    RecoveryScreen(Icons.Default.Key, stringResource(R.string.settings_recovery_key), stringResource(R.string.settings_recovery_key_line),
+        when { !keySaved -> ""; keptByShowing -> stringResource(R.string.settings_shown); else -> stringResource(R.string.settings_saved) }, keySaved,
+        null, idle, stringResource(if (keySaved) R.string.settings_done else R.string.settings_save_recovery_key), if (keySaved) null else Icons.Default.Share,
         onButton = { if (keySaved) onDone() else if (ready) sharing = true }, onClose = onClose,
         links = {
             if (keySaved) {
-                RecoveryLink(copy(ProductText.SAVE_AGAIN), Icons.Default.Share, ready && idle) { sharing = true }
+                RecoveryLink(stringResource(R.string.settings_save_again), Icons.Default.Share, ready && idle) { sharing = true }
                 Text("·", Modifier.clearAndSetSemantics {})
             }
-            RecoveryLink(copy(if (shown) ProductText.HIDE_KEY else ProductText.SHOW_KEY),
+            RecoveryLink(stringResource(if (shown) R.string.settings_hide_key else R.string.settings_show_key),
                 if (shown) Icons.Default.VisibilityOff else Icons.Default.Visibility, ready && idle, ::show)
         }) {
         if (shown && key != null) KeyCard(key, copied) {
-            val clip = android.content.ClipData.newPlainText(res.getString(R.string.ui_recovery_key), key.chunked(4).joinToString(" "))
+            val clip = android.content.ClipData.newPlainText(res.getString(R.string.settings_recovery_key), key.chunked(4).joinToString(" "))
             clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
             context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
             copied = true
@@ -1601,7 +1623,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     if (sharing) AlertDialog(
         onDismissRequest = { sharing = false },
         icon = { Icon(Icons.Default.Key, null) },
-        title = { Text(stringResource(R.string.ui_recovery_key)) },
+        title = { Text(stringResource(R.string.settings_recovery_key)) },
         text = { Text(stringResource(R.string.ui_anyone_with_this_key_can_sign_in_as_you_keep_it_safe_and_don)) },
         confirmButton = { TextButton(onClick = { sharing = false; save.launch(res.getString(R.string.ui_yo_recovery_key_txt)) }) { Text(stringResource(R.string.ui_save)) } },
         dismissButton = {
@@ -1654,10 +1676,10 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         withContext(Dispatchers.IO) { model.repository.keepPasskey(answer) }
         created = null; on = true
     }
-    RecoveryScreen(Icons.Default.Fingerprint, copy(ProductText.PASSKEY), stringResource(R.string.passkey_line),
-        copy(when { on -> ProductText.PASSKEY_ON; created != null -> ProductText.PASSKEY_STEP_TRY; else -> ProductText.PASSKEY_STEP_CREATE }), on,
+    RecoveryScreen(Icons.Default.Fingerprint, stringResource(R.string.settings_passkey), stringResource(R.string.passkey_line),
+        stringResource(when { on -> R.string.settings_passkey_on; created != null -> R.string.settings_passkey_step_try; else -> R.string.settings_passkey_step_create }), on,
         problem, idle,
-        when { on -> copy(ProductText.DONE); created != null -> stringResource(R.string.passkey_try); else -> copy(ProductText.CREATE_PASSKEY) },
+        when { on -> stringResource(R.string.settings_done); created != null -> stringResource(R.string.passkey_try); else -> stringResource(R.string.settings_create_passkey) },
         if (!on && created != null) Icons.Default.Fingerprint else null,
         onButton = { when { on -> onClose(); created != null -> check(); else -> create() } }, onClose = onClose)
 }
@@ -1667,6 +1689,7 @@ internal fun openSystemSettings(context: Context, action: String) {
     runCatching { context.startActivity(Intent(action)) }.onFailure { context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
 }
 
+// settings-l10n: off (the QR code, and the saved key's picture: English, as the saved text)
 fun qrBitmap(text: String,side: Int=512): Bitmap {
     val matrix=QRCodeWriter().encode(text,BarcodeFormat.QR_CODE,side,side,mapOf(com.google.zxing.EncodeHintType.CHARACTER_SET to "ISO-8859-1"))
     val pixels=IntArray(side*side) { i -> if(matrix[i%side,i/side]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
@@ -1707,6 +1730,7 @@ suspend fun readQr(context: Context,uri: Uri): String? = withContext(Dispatchers
     try { readQr(bitmap) }
     finally { bitmap.recycle() }
 }
+// settings-l10n: on
 @Composable private fun rememberLicenseChunks(enabled: Boolean): List<String> {
     val context=LocalContext.current
     val chunks by produceState<List<String>>(emptyList(),enabled) {

@@ -87,6 +87,6 @@ internal fun connectedService(c: YoConnection, sinceMs: ULong): ConnectedService
                     } finally { busy = false }
                 }
             }) { Text(stringResource(R.string.services_disconnect), color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { leaving = null }) { Text(stringResource(R.string.ui_cancel)) } })
+            dismissButton = { TextButton(enabled = !busy, onClick = { leaving = null }) { Text(stringResource(R.string.settings_cancel)) } })
     }
 }

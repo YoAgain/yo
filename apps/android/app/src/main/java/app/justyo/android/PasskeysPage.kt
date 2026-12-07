@@ -82,7 +82,7 @@ internal const val PASSKEY_LIMIT = 5
                 } catch (_: GetCredentialCancellationException) {
                     return@launch
                 } catch (e: IllegalArgumentException) {
-                    problem = e.message?.takeIf { it.isNotBlank() } ?: res.getString(R.string.passkey_prf_required)
+                    problem = e.message?.takeIf { it.isNotBlank() } ?: res.getString(R.string.settings_passkey_prf_required)
                     return@launch
                 } catch (e: GetCredentialException) {
                     android.util.Log.w("YoPasskey", "passkey confirm failed: ${e::class.simpleName}")
@@ -138,7 +138,7 @@ internal const val PASSKEY_LIMIT = 5
             onClick = ::requestAdd,
         ),
     )
-    val fallbackName = copy(ProductText.PASSKEY)
+    val fallbackName = stringResource(R.string.settings_passkey)
     if (passkeys.isNotEmpty()) {
         Section(
             null,
@@ -169,7 +169,7 @@ internal const val PASSKEY_LIMIT = 5
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) },
+                                    text = { Text(stringResource(R.string.settings_remove), color = MaterialTheme.colorScheme.error) },
                                     onClick = {
                                         menuFor = null
                                         removing = passkey
@@ -215,7 +215,7 @@ internal const val PASSKEY_LIMIT = 5
                 }) { Text(stringResource(R.string.ways_save)) }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { renaming = null }) { Text(stringResource(R.string.ui_cancel)) }
+                TextButton(enabled = !busy, onClick = { renaming = null }) { Text(stringResource(R.string.settings_cancel)) }
             },
         )
     }
@@ -264,7 +264,7 @@ internal const val PASSKEY_LIMIT = 5
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(enabled = !busy, onClick = { remove(newKey = false) }) {
-                        Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.settings_remove), color = MaterialTheme.colorScheme.error)
                     }
                     TextButton(enabled = !busy, onClick = { remove(newKey = true) }) {
                         Text(stringResource(R.string.passkey_remove_new_key), color = MaterialTheme.colorScheme.error)
@@ -272,7 +272,7 @@ internal const val PASSKEY_LIMIT = 5
                 }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { removing = null }) { Text(stringResource(R.string.ui_cancel)) }
+                TextButton(enabled = !busy, onClick = { removing = null }) { Text(stringResource(R.string.settings_cancel)) }
             },
         )
     }
@@ -286,10 +286,10 @@ internal const val PASSKEY_LIMIT = 5
                 TextButton(onClick = {
                     needsLock = false
                     openSystemSettings(context, android.provider.Settings.ACTION_SECURITY_SETTINGS)
-                }) { Text(stringResource(R.string.ui_settings)) }
+                }) { Text(stringResource(R.string.settings_settings)) }
             },
             dismissButton = {
-                TextButton(onClick = { needsLock = false }) { Text(stringResource(R.string.ui_cancel)) }
+                TextButton(onClick = { needsLock = false }) { Text(stringResource(R.string.settings_cancel)) }
             },
         )
     }

@@ -69,6 +69,12 @@ android {
         buildConfigField("String", "YO_VERSION", "\"${providers.gradleProperty("yoVersionName").getOrElse("")}\"")
     }
     buildFeatures { compose = true; buildConfig = true; resValues = true }
+    // Settings' languages (#39) for Android's per-app language: AGP lists the res/values-<code> folders
+    // (res/resources.properties names the default's language).
+    androidResources { generateLocaleConfig = true }
+    // Look › Language picks a language the phone may not have (#39): Play delivers every language's resources (no
+    // per-language splits; Settings' texts are small), else a chosen language would find none of its strings.
+    bundle { language { enableSplit = false } }
     signingConfigs {
         // The Play upload key (Play App Signing holds the app signing key): keystore.properties next to settings.gradle.kts
         // (ignored, never checked in) or, in CI, YO_UPLOAD_* from the environment `play`. Without either the release is unsigned.

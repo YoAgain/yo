@@ -43,6 +43,12 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 - Kotlin, Jetpack Compose; flavors `play` (FCM, Google backup) and `floss` (F-Droid, GitHub APK), tagged in `Yo-App` as `+play`, `+fdroid` or `+github`.
 - `apps/android/dev/bootstrap.sh`, then `./gradlew assemblePlayDebug`.
 
+<a id="languages"></a>
+#### Languages
+
+- Settings in English, German, French, Japanese, Russian, Spanish, Portuguese (Brazil), Italian and Korean: Auto follows the phone, Look › Language keeps one on this device. The rest (the list, its controls, the camera, sign-up, notifications) stays English; "Yo" is never translated.
+- A language is one file per app: `apps/ios/YoApp/Resources/Settings/<code>.strings`, `apps/android/app/src/main/res/values-<code>/settings.xml`. `dev/check-settings-l10n.py` (Test, Android) fails on a missing key, English left in Settings or a text much longer than its English; `apps/ios/dev/sim/settings_shots.py` and `apps/android/dev/settings_shots.py` photograph every page and fail on a row that wraps or is cut.
+
 <a id="cli"></a>
 #### CLI
 

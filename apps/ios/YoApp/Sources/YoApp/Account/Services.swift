@@ -30,11 +30,15 @@ struct ConnectedService: Sendable, Identifiable, Equatable {
     since = phase == .connected && sinceMs > 0 ? Date(timeIntervalSince1970: Double(sinceMs) / 1000) : nil
   }
 
-  var detail: String {
+  /// The line under its name, in Settings' language.
+  @MainActor var detail: String {
     switch phase {
-    case .connecting: "Connecting…"
-    case .disconnecting: "Disconnecting…"
-    case .connected: since.map { "Connected since " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "Connected"
+    case .connecting: tr("Connecting…")
+    case .disconnecting: tr("Disconnecting…")
+    case .connected:
+      since.map {
+        tr("Connected since %@", $0.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(SettingsLanguage.shared.locale)))
+      } ?? tr("Connected")
     }
   }
 }
@@ -67,7 +71,7 @@ struct ServicesSection: View {
   var body: some View {
     Section {
       if services.isEmpty {
-        Text("No Connected Services").foregroundStyle(.secondary)
+        Text(tr("No Connected Services")).foregroundStyle(.secondary)
       }
       ForEach(services) { service in
         HStack {
@@ -81,7 +85,7 @@ struct ServicesSection: View {
           }
           Spacer(minLength: 0)
           if service.phase == .connected {
-            Button("Disconnect", role: .destructive) { leaving = service }
+            Button(tr("Disconnect"), role: .destructive) { leaving = service }
               .buttonStyle(.borderless)
               .accessibilityIdentifier("services.disconnect")
           }
@@ -89,22 +93,22 @@ struct ServicesSection: View {
         .accessibilityIdentifier("services.row")
       }
     } header: {
-      Text("Services")
+      Text(tr("Services"))
     } footer: {
       Text(
         services.isEmpty
-          ? "Services you connect, like IFTTT, show here."
-          : "A connected service can Yo you and sees the Yos you send it.")
+          ? tr("Services you connect, like IFTTT, show here.")
+          : tr("A connected service can Yo you and sees the Yos you send it."))
     }
     // Again when a service answered (connected, ended), or another device of the account changed one.
     .task(id: inbox.connectionsChanged) { await load() }
-    .alert("Disconnect \(leaving?.name ?? "")?", isPresented: $leaving.isPresent, presenting: leaving) { service in
-      Button("Disconnect", role: .destructive) { Task { await disconnect(service) } }
-      Button("Cancel", role: .cancel) {}
+    .alert(tr("Disconnect %@?", leaving?.name ?? ""), isPresented: $leaving.isPresent, presenting: leaving) { service in
+      Button(tr("Disconnect"), role: .destructive) { Task { await disconnect(service) } }
+      Button(tr("Cancel"), role: .cancel) {}
     } message: { service in
-      Text("\(service.name) can’t Yo you any more and forgets your account. You can connect it again later.")
+      Text(tr("%@ can’t Yo you any more and forgets your account. You can connect it again later.", service.name))
     }
-    .problemAlert($problem)
+    .settingsProblemAlert($problem)
   }
 
   private func load() async {

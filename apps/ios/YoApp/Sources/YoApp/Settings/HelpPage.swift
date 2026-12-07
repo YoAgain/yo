@@ -42,9 +42,10 @@ struct HelpPage: View {
           LabeledContent {
             Text(Self.rowVersion)
           } label: {
-            Label("About & Legal", systemImage: "info.circle.fill").labelStyle(Tile(.gray))
+            Label(tr("About & Legal"), systemImage: "info.circle.fill").labelStyle(Tile(.gray))
           }
         }
+        .accessibilityIdentifier("about.licenses")
       }
       Section {
         // The support chat opens as its own sheet.
@@ -55,8 +56,8 @@ struct HelpPage: View {
             DisclosureChevron()
           } label: {
             HStack {
-              Label("Feedback", systemImage: "envelope.fill").labelStyle(Tile(.blue))
-              SupportBadge()
+              Label(tr("Feedback"), systemImage: "envelope.fill").labelStyle(Tile(.blue))
+              SupportBadge(label: tr("Unread reply from the Yo team"))
             }
           }
         }
@@ -68,7 +69,7 @@ struct HelpPage: View {
     .hitchScene("Help & About")
     // About & Legal opens whole, its text already read.
     .task { await LicenseContent.prepare() }
-    .navigationTitle("About")
+    .navigationTitle(tr("About"))
     .navigationBarTitleDisplayMode(.inline)
   }
 }

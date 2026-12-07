@@ -86,7 +86,7 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
 
   private var platform: DevicePlatform { DevicePlatform(app: app) }
 
-  var name: String { given ?? platform.name ?? "Device \(number)" }
+  var name: String { given ?? platform.name ?? "Device \(number)" }  // l10n: core (the linking page)
 
   var symbol: String { platform.symbol }
 
@@ -102,9 +102,22 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
   /// "Last active"): "55 minutes ago" for a device linked a minute ago was the hour's rounding.
   var lastSeenText: String {
     let calendar = Calendar.current
-    if calendar.isDateInToday(lastSeen) { return "active today" }
-    if calendar.isDateInYesterday(lastSeen) { return "active yesterday" }
+    if calendar.isDateInToday(lastSeen) { return "active today" }  // l10n: core
+    if calendar.isDateInYesterday(lastSeen) { return "active yesterday" }  // l10n: core
     return "active " + lastSeen.formatted(date: .abbreviated, time: .omitted)
+  }
+
+  /// `name` in Settings' language (the linking page keeps the English).
+  @MainActor var settingsName: String {
+    given ?? platform.name.map { $0 == "Computer" ? tr("Computer") : $0 } ?? tr("Device %lld", Int(number))
+  }
+
+  /// `lastSeenText` in Settings' language.
+  @MainActor var settingsLastSeen: String {
+    let calendar = Calendar.current
+    if calendar.isDateInToday(lastSeen) { return tr("active today") }
+    if calendar.isDateInYesterday(lastSeen) { return tr("active yesterday") }
+    return tr("active %@", lastSeen.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(SettingsLanguage.shared.locale)))
   }
 }
 
@@ -167,7 +180,7 @@ struct DevicesPage: View {
           ChevronRow {
             DisclosureChevron()
           } label: {
-            Label("Add Device", systemImage: "qrcode").labelStyle(Tile(.amethyst))
+            Label(tr("Add Device"), systemImage: "qrcode").labelStyle(Tile(.amethyst))
           }
         }
         .tint(Color(.label))
@@ -178,8 +191,8 @@ struct DevicesPage: View {
           HStack {
             Label {
               VStack(alignment: .leading, spacing: 2) {
-                Text(device.name)
-                Text(device.number == mine ? "This Device" : device.lastSeenText)
+                Text(device.settingsName)
+                Text(device.number == mine ? tr("This Device") : device.settingsLastSeen)
                   .font(.footnote)
                   .foregroundStyle(.secondary)
               }
@@ -189,10 +202,10 @@ struct DevicesPage: View {
             .labelStyle(Tile(device.color))
             Spacer(minLength: 0)
             if device.number != mine {
-              Button("Remove", role: .destructive) { removing = device }
+              Button(tr("Remove"), role: .destructive) { removing = device }
                 .buttonStyle(.borderless)
             } else if ways != nil {
-              Button("Rename") {
+              Button(tr("Rename")) {
                 newName = device.given ?? ""
                 naming = true
               }
@@ -201,11 +214,11 @@ struct DevicesPage: View {
           }
         }
       } header: {
-        Text("\(devices.count) of 16 Devices")
+        Text(tr("%lld of 16 Devices", devices.count))
       }
       ServicesSection()
     }
-    .navigationTitle("Devices")
+    .navigationTitle(tr("Devices"))
     .accessibilityIdentifier("devices.page")
     .refreshable { await load() }
     .task { await load() }
@@ -216,22 +229,22 @@ struct DevicesPage: View {
         .presentationBackground(Color(.systemGroupedBackground))  // opaque, as Settings: no see-through glass
         .systemAppearance().appObjects()
     }
-    .alert("Remove \(removing?.name ?? "")?", isPresented: $removing.isPresent) {
-      Button("Remove", role: .destructive) {
+    .alert(tr("Remove %@?", removing?.settingsName ?? ""), isPresented: $removing.isPresent) {
+      Button(tr("Remove"), role: .destructive) {
         if let device = removing { Task { await remove(device) } }
       }
-      Button("Cancel", role: .cancel) { removing = nil }
+      Button(tr("Cancel"), role: .cancel) { removing = nil }
     } message: {
-      Text("It gets signed out and can’t send or get Yos until it’s linked again.")
+      Text(tr("It gets signed out and can’t send or get Yos until it’s linked again."))
     }
-    .alert("Name This Device", isPresented: $naming) {
-      TextField("Name", text: $newName)
-      Button("Save") { Task { await rename() } }
-      Button("Cancel", role: .cancel) {}
+    .alert(tr("Name This Device"), isPresented: $naming) {
+      TextField(tr("Name"), text: $newName)
+      Button(tr("Save")) { Task { await rename() } }
+      Button(tr("Cancel"), role: .cancel) {}
     } message: {
-      Text("Only your devices can read it.")
+      Text(tr("Only your devices can read it."))
     }
-    .problemAlert($problem)
+    .settingsProblemAlert($problem)
   }
 
   private func load() async {
@@ -283,7 +296,7 @@ struct ScanPage: View {
           if QRScanner.isAvailable {
             QRScanner { read($0) }.id(scannerKey)
           } else {
-            ContentUnavailableView("No Camera", systemImage: "camera")
+            ContentUnavailableView(tr("No Camera"), systemImage: "camera")
           }
         }
         .frame(height: 300)
@@ -297,40 +310,40 @@ struct ScanPage: View {
       #if DEBUG
       Section {
         Button { withAnimation { pasting.toggle() } } label: {
-          Label("Paste Code Instead", systemImage: "doc.on.clipboard").labelStyle(Tile(.blue))
+          Label(tr("Paste Code Instead"), systemImage: "doc.on.clipboard").labelStyle(Tile(.blue))
         }
         .tint(Color(.label))
         .accessibilityIdentifier("scan.paste")
         if pasting {
-          TextField("Code", text: $pasted)
+          TextField(tr("Code"), text: $pasted)
             .font(.footnote.monospaced())
             .submitLabel(.go)
             .onSubmit { read(pasted) }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .accessibilityIdentifier("scan.code")
-          Button("Link") { read(pasted) }
+          Button(tr("Link")) { read(pasted) }
             .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("scan.link")
         }
       }
       #endif
     }
-    .navigationTitle("Scan")
+    .navigationTitle(tr("Scan"))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let close { ToolbarItem(placement: .topBarLeading) { Button(role: .close) { close() } } }
     }
     .task { linking = await DeviceLinking.check() }
-    .alert("Add \(friend ?? "")?", isPresented: $friend.isPresent) {
-      Button("Add") {
+    .alert(tr("Add %@?", friend ?? ""), isPresented: $friend.isPresent) {
+      Button(tr("Add")) {
         Invite.shared.pending = friend
         friend = nil
         done()
       }
-      Button("Cancel", role: .cancel) { friend = nil; scannerKey += 1 }
+      Button(tr("Cancel"), role: .cancel) { friend = nil; scannerKey += 1 }
     } message: {
-      Text("\(friend ?? "") can Yo you and you can Yo \(friend ?? "").")
+      Text(tr("%1$@ can Yo you and you can Yo %1$@.", friend ?? ""))
     }
     .sheet(item: Binding(get: { offer.map(OfferBox.init) }, set: { offer = $0?.offer; if $0 == nil { scannerKey += 1 } })) { box in
       LinkConfirmSheet(offer: box.offer) {
@@ -353,17 +366,17 @@ struct ScanPage: View {
         if await DeviceLinking.check() {
           offer = found
         } else {
-          problem = "That isn’t a current Yo link code."
+          problem = tr("That isn’t a current Yo link code.")
           scannerKey += 1
         }
       }
     } else if isLinkCode(text: text) {
-      problem = "That isn’t a current Yo link code."
+      problem = tr("That isn’t a current Yo link code.")
       scannerKey += 1
     } else if let url = URL(string: text), let name = Invite.name(in: url) {
       friend = name
     } else {
-      problem = linking ? "That isn’t a Yo code." : "That isn’t a friend’s code."
+      problem = linking ? tr("That isn’t a Yo code.") : tr("That isn’t a friend’s code.")
       scannerKey += 1
     }
   }
@@ -392,9 +405,9 @@ struct LinkConfirmSheet: View {
         .font(.system(size: 44))
         .foregroundStyle(Color.amethyst)
         .padding(.top, 28)
-      Text("Link this device?").font(.title2.bold())
+      Text(tr("Link this device?")).font(.title2.bold())
       Text(
-        "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you."
+        tr("This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you.")
       )
       .multilineTextAlignment(.center)
       .foregroundStyle(.secondary)
@@ -402,14 +415,14 @@ struct LinkConfirmSheet: View {
       Spacer(minLength: 0)
       HStack(spacing: 12) {
         if dead {
-          Button { cancel() } label: { Text("Scan Again").frame(maxWidth: .infinity, minHeight: 40) }
+          Button { cancel() } label: { Text(tr("Scan Again")).frame(maxWidth: .infinity, minHeight: 40) }
             .buttonStyle(.glassProminent)
             .tint(.amethyst)
         } else {
-          Button { cancel() } label: { Text("Cancel").frame(maxWidth: .infinity, minHeight: 40) }
+          Button { cancel() } label: { Text(tr("Cancel")).frame(maxWidth: .infinity, minHeight: 40) }
             .buttonStyle(.glass)
           Button { Task { await approve() } } label: {
-            Group { if busy { ProgressView() } else { Text("Link") } }.frame(maxWidth: .infinity, minHeight: 40)
+            Group { if busy { ProgressView() } else { Text(tr("Link")) } }.frame(maxWidth: .infinity, minHeight: 40)
           }
           .buttonStyle(.glassProminent)
           .tint(.amethyst)
@@ -435,10 +448,10 @@ struct LinkConfirmSheet: View {
       withAnimation(.smooth) { inbox.deviceLinked = true }
       linked()
     } catch YoError.Refused(let status) where status == 404 {
-      problem = "This code expired. Make a new one on the new device."
+      problem = tr("This code expired. Make a new one on the new device.")
       dead = true
     } catch YoError.Refused(let status) where status == 409 {
-      problem = "This code was already used. Make a new one on the new device."
+      problem = tr("This code was already used. Make a new one on the new device.")
       dead = true
     } catch {
       problem = Problems.words(for: error)
@@ -446,6 +459,7 @@ struct LinkConfirmSheet: View {
   }
 }
 
+// settings-l10n: off (the list's bar and the new device's linking page are the core: English)
 /// A bar on top of the list after another device joined the account, the Yo way (as the notifications bar): a
 /// tap opens Settings › Devices; × or a swipe sideways lets it go.
 struct DeviceLinkedBar: View {
@@ -683,6 +697,8 @@ struct LinkThisDevicePage: View {
   }
 }
 
+// settings-l10n: on
+
 /// The ways back into the account (Oy spec 2.6), as the page shows them: each door's state and the nudge.
 struct WaysBack: Sendable, Equatable {
   enum Nudge: Sendable { case none, secondWay, onlyThisDevice }
@@ -694,9 +710,9 @@ struct WaysBack: Sendable, Equatable {
   init(_ doors: [YoVaultDoor], _ status: YoBackupStatus) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
     let passkeyCount = doors.filter { $0.kind == 2 }.count
-    recoveryKey = door(1).map { $0.confirmed ? "Saved" : "Not confirmed" } ?? "Off"
-    passkey = passkeyCount == 0 ? "Off" : "\(passkeyCount)"
-    keychain = door(3).map { $0.confirmed ? "Used" : "On" } ?? "Off"
+    recoveryKey = door(1).map { $0.confirmed ? trKey("Saved") : trKey("Not confirmed") } ?? trKey("Off")
+    passkey = passkeyCount == 0 ? trKey("Off") : "\(passkeyCount)"
+    keychain = door(3).map { $0.confirmed ? trKey("Used") : trKey("On") } ?? trKey("Off")
     nudge =
       switch status {
       case .keychainOnly: .secondWay
@@ -712,17 +728,17 @@ struct WaysBackSection: View {
 
   var body: some View {
     Section {
-      row("key.fill", "Recovery Key", ways.recoveryKey)
-      row("person.badge.key.fill", "Passkeys", ways.passkey)
-      row("key.icloud.fill", "iCloud Keychain", ways.keychain)
+      row("key.fill", tr("Recovery Key"), tr(ways.recoveryKey))
+      row("person.badge.key.fill", tr("Passkeys"), tr(ways.passkey))
+      row("key.icloud.fill", tr("iCloud Keychain"), tr(ways.keychain))
     } header: {
-      Text("Ways Back")
+      Text(tr("Ways Back"))
     } footer: {
       switch ways.nudge {
       case .none: EmptyView()
-      case .secondWay: Text("Add a second way back: save your recovery key or add a passkey.")
+      case .secondWay: Text(tr("Add a second way back: save your recovery key or add a passkey."))
       case .onlyThisDevice:
-        Text("Only this device can get into your account. Save your recovery key or add a passkey now.")
+        Text(tr("Only this device can get into your account. Save your recovery key or add a passkey now."))
           .foregroundStyle(.red)
       }
     }

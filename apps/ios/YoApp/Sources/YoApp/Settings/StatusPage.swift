@@ -15,8 +15,8 @@ struct StatusPage: View {
   @State private var showingKeys = false
   @State private var syncMilliseconds: UInt64?
   @State private var storage: LocalStorageUsage?
-  @State private var storageTotal = "Calculating…"
-  @State private var usage = "Checking…"
+  @State private var storageTotal = trKey("Calculating…")
+  @State private var usage = trKey("Checking…")
   @State private var mostYos = "—"
   @State private var tally: EncryptionTally?
   /// Read once when the page opens (and on a change), never in the body: reading touches UserDefaults.
@@ -93,9 +93,9 @@ struct StatusPage: View {
     switch connectionView {
     case 0:
       let probe = RoundTripProbe.shared
-      return probe.measured ? probe.value : "Measuring…"
-    case 1: return reachable == false ? "Offline" : milliseconds.map { "\($0) ms" } ?? "Checking…"
-    default: return syncChecking ? "Checking…" : syncMilliseconds.map { "\($0) ms" } ?? "Unavailable"
+      return probe.measured ? probe.value : tr("Measuring…")
+    case 1: return reachable == false ? tr("Offline") : milliseconds.map { "\($0) ms" } ?? tr("Checking…")
+    default: return syncChecking ? tr("Checking…") : syncMilliseconds.map { "\($0) ms" } ?? tr("Unavailable")
     }
   }
 
@@ -120,21 +120,21 @@ struct StatusPage: View {
               CrashReports.on = $0
             })
         ) {
-          Text("Send Crashes")
+          Text(tr("Send Crashes"))
         }
         .accessibilityIdentifier("status.sendCrashes")
         NavigationLink {
           CrashListPage(crashes: crashes)
         } label: {
-          LabeledContent("Crash Reports", value: crashes.isEmpty ? "None" : "\(crashes.count)")
+          LabeledContent(tr("Crash Reports"), value: crashes.isEmpty ? tr("None") : "\(crashes.count)")
         }
         .disabled(crashes.isEmpty)
       } header: {
-        Text("Crashes")
+        Text(tr("Crashes"))
       } footer: {
-        Text("Crash reports don’t include names, Yos or photos.")
+        Text(tr("Crash reports don’t include names, Yos or photos."))
       }
-      Section("Usage") {
+      Section(tr("Usage")) {
         // A tap cycles total, sent/received, the friend with the most Yos.
         Button {
           withAnimation(.smooth) { yosView = (yosView + 1) % 3 }
@@ -143,19 +143,19 @@ struct StatusPage: View {
             Text(["\(sent + received)", "↑\(sent) · ↓\(received)", mostYos][yosView])
               .foregroundStyle(.secondary)
           } label: {
-            Text(["Total Yos", "Yos", "Most Yos With"][yosView])
+            Text([tr("Total Yos"), tr("Yos"), tr("Most Yos With")][yosView])
           }
           .contentTransition(.interpolate)
         }
         .tint(Color(.label))
-        LabeledContent("Data Usage", value: "\(usage) this month")
-        LabeledContent("Storage", value: storageTotal)
+        LabeledContent(tr("Data Usage"), value: tr("%@ this month", tr(usage)))
+        LabeledContent(tr("Storage"), value: tr(storageTotal))
       }
-      Section("Server") {
+      Section(tr("Server")) {
         let token = Push.shared.registered(for: accounts.account?.userID)
         StatusRow(
-          title: "Notifications",
-          value: allowed.map { $0 && token ? "Ready" : $0 ? "No Token" : "Not Allowed" } ?? "Checking…",
+          title: tr("Notifications"),
+          value: allowed.map { $0 && token ? tr("Ready") : $0 ? tr("No Token") : tr("Not Allowed") } ?? tr("Checking…"),
           check: allowed.map { $0 && token ? .ok : .waiting } ?? .open)
         // As Signal's: a fresh token from APNs to the hub; the row above turns Ready, or the red banner says why not.
         Button {
@@ -176,7 +176,7 @@ struct StatusPage: View {
             if Push.shared.renewing { ProgressView().controlSize(.small) }
             else if let renewFailed { CheckValue(value: renewFailed, check: .waiting) }
           } label: {
-            Text(ProductText.renewPush.english)
+            Text(tr(ProductText.renewPush.english))
           }
         }
         .tint(Color(.label))
@@ -195,7 +195,7 @@ struct StatusPage: View {
                 .contentTransition(.interpolate)
             }
           } label: {
-            Text(["Round Trip", "Server Ping", "Sync"][connectionView])
+            Text([tr("Round Trip"), tr("Server Ping"), tr("Sync")][connectionView])
               .contentTransition(.interpolate)
               .modifier(RoundTripWaiting())
           }
@@ -205,10 +205,10 @@ struct StatusPage: View {
         // Oblivious HTTP (spec 4.1): the hub's proxy sees only IP, time and size; direct only in a measuring build.
         let relay = HubTransport.viaOhttp
         StatusRow(
-          title: "Privacy Relay", value: relay.map { $0 ? "OHTTP" : "Direct" } ?? "Checking…",
+          title: tr("Privacy Relay"), value: relay.map { $0 ? "OHTTP" : tr("Direct") } ?? tr("Checking…"),
           check: relay.map { $0 ? .ok : .problem } ?? .open)
       }
-      Section("Encryption") {
+      Section(tr("Encryption")) {
         Button {
           showingKeys = true
         } label: {
@@ -217,11 +217,12 @@ struct StatusPage: View {
               status: status, encrypted: tally.map { UInt32($0.encrypted) }, total: UInt32(tally?.total ?? 0))
             Image(systemName: worst.symbol).foregroundStyle(worst.color)
           } label: {
-            Text("Identity")
+            Text(tr("Identity"))
           }
         }
         .tint(Color(.label))
         .disabled(status == nil)
+        .accessibilityIdentifier("status.identity")
       }
       #if YO_DEV
         Section {
@@ -242,14 +243,14 @@ struct StatusPage: View {
           .frame(width: 10, height: 10)
           .animation(.smooth, value: result.word)
           .accessibilityElement(children: .ignore)
-          .accessibilityLabel("Status: \(result.word)")
+          .accessibilityLabel(tr("Status: %@", tr(result.word)))
       } else if summaryOnly {
         let result = overall
         NavigationLink(value: SettingsView.Page.status) {
           LabeledContent {
-            CheckValue(value: result.word, check: result.check).contentTransition(.interpolate)
+            CheckValue(value: tr(result.word), check: result.check).contentTransition(.interpolate)
           } label: {
-            Label("Status", systemImage: "waveform.path.ecg").labelStyle(Tile(.green))
+            Label(tr("Status"), systemImage: "waveform.path.ecg").labelStyle(Tile(.green))
           }
         }
         .accessibilityIdentifier("help.status")
@@ -271,7 +272,7 @@ struct StatusPage: View {
           .sheet(isPresented: $showingKeys) {
             if let status { IdentitySheet(status: status, tally: tally).systemAppearance().appObjects() }
           }
-          .navigationTitle("Status")
+          .navigationTitle(tr("Status"))
           .navigationBarTitleDisplayMode(.inline)
       }
     }
@@ -430,29 +431,29 @@ private struct IdentitySheet: View {
     NavigationStack {
       Form {
         Section {
-          StatusRow(title: "Signed by Yo", value: status.hubSigned ? "" : "No", check: checks[0])
+          StatusRow(title: tr("Signed by Yo"), value: status.hubSigned ? "" : tr("No"), check: checks[0])
           StatusRow(
-            title: "One-Time Keys", value: "\(status.prekeysAtHub)" + (status.refillPending ? " · Refilling" : ""),
+            title: tr("One-Time Keys"), value: "\(status.prekeysAtHub)" + (status.refillPending ? " · " + tr("Refilling") : ""),
             check: checks[1])
-          StatusRow(title: "Signed Key", value: "\(status.signedPrekeyDays) days old", check: checks[2])
-          StatusRow(title: "Quantum-Safe Sessions", value: "\(status.pqSessions) of \(status.devices)", check: checks[3])
+          StatusRow(title: tr("Signed Key"), value: tr("%lld days old", Int(status.signedPrekeyDays)), check: checks[2])
+          StatusRow(title: tr("Quantum-Safe Sessions"), value: tr("%lld of %lld", Int(status.pqSessions), Int(status.devices)), check: checks[3])
           // A new friend waits for a session until the first Yo between you.
           let contacts = productContactsCheck(encrypted: tally.map { UInt32($0.encrypted) }, total: UInt32(tally?.total ?? 0))
           StatusRow(
-            title: "Encrypted Friends", value: tally.map { "\($0.encrypted) of \($0.total)" } ?? "…",
+            title: tr("Encrypted Friends"), value: tally.map { tr("%lld of %lld", $0.encrypted, $0.total) } ?? "…",
             check: contacts == .open ? .waiting : contacts)
         }
         Section {
-          if !status.accountKey.isEmpty { PublicKeyRow(title: "Account Key", value: status.accountKey) }
-          if !status.deviceKey.isEmpty { PublicKeyRow(title: "Device Key", value: status.deviceKey) }
+          if !status.accountKey.isEmpty { PublicKeyRow(title: tr("Account Key"), value: status.accountKey) }
+          if !status.deviceKey.isEmpty { PublicKeyRow(title: tr("Device Key"), value: status.deviceKey) }
         } footer: {
-          Text("Friends use these public keys to start encrypted chats with you. Your private keys stay with you.")
+          Text(tr("Friends use these public keys to start encrypted chats with you. Your private keys stay with you."))
         }
       }
-      .navigationTitle("Identity")
+      .navigationTitle(tr("Identity"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) { Button(tr("Done"), systemImage: "checkmark") { dismiss() } }
       }
     }
     .presentationDetents([.large])

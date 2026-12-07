@@ -125,7 +125,7 @@ private struct ContactsList: View {
     Form {
       Section {
         if friends.contacts.isEmpty {
-          Text("No contacts yet.").foregroundStyle(.secondary)
+          Text(tr("No contacts yet.")).foregroundStyle(.secondary)
         }
         ForEach(friends.contacts.sorted(by: Self.byName)) { friend in
           let state = friend.user.flatMap { states[$0] }
@@ -138,7 +138,7 @@ private struct ContactsList: View {
       }
       let groups = friends.all.filter { $0.group != nil }.sorted(by: Self.byName)
       if !groups.isEmpty {
-        Section("Groups") {
+        Section(tr("Groups")) {
           ForEach(groups) { group in
             Button {
               openGroup = group
@@ -157,7 +157,7 @@ private struct ContactsList: View {
         }
       }
     }
-    .navigationTitle("Contacts")
+    .navigationTitle(tr("Contacts"))
     .navigationBarTitleDisplayMode(.inline)
     .sheet(item: $openGroup) { group in GroupMembersSheet(bar: group).systemAppearance().appObjects() }
     .sheet(item: $open) { friend in
@@ -167,7 +167,7 @@ private struct ContactsList: View {
         }
         .toolbar {
           ToolbarItem(placement: .confirmationAction) {
-            Button("Done", systemImage: "checkmark") { open = nil }
+            Button(tr("Done"), systemImage: "checkmark") { open = nil }
           }
         }
       }
@@ -253,7 +253,7 @@ struct PublicKeyRow: View {
     .contentShape(Rectangle())
     .onTapGesture { withAnimation(.snappy) { whole.toggle() } }
     .contextMenu {
-      Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = value }
+      Button(tr("Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = value }
     }
   }
 }
@@ -269,7 +269,7 @@ struct ContactSecurityPage: View {
         // A red mark only for a real problem, no count.
         if let tally, tally.problems > 0 {
           Image(systemName: Check.problem.symbol).foregroundStyle(Check.problem.color)
-            .accessibilityLabel("Contacts need attention")
+            .accessibilityLabel(tr("Contacts need attention"))
         } else {
           Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)  // keeps the tally task alive
         }
@@ -312,7 +312,7 @@ private struct ContactDetail: View {
   var body: some View {
     Form {
       if friend.user == nil {
-        Section { StatusRow(title: "Chat", value: "Not Yet", check: .open) }
+        Section { StatusRow(title: tr("Chat"), value: tr("Not Yet"), check: .open) }
       } else if let state {
         if friend.gone || state.contact?.gone == true || state.contact?.outdated == true
           || state.contact?.unconfirmed == true || friend.keyChanged
@@ -326,11 +326,11 @@ private struct ContactDetail: View {
           NavigationLink {
             ContactTechnicalDetails(friend: friend, state: state, safetyNumber: safetyNumber)
           } label: {
-            Text("Technical Details")
+            Text(tr("Technical Details"))
           }
         }
       } else {
-        Section { StatusRow(title: "Chat", value: "Updating…", check: .waiting) }
+        Section { StatusRow(title: tr("Chat"), value: tr("Updating…"), check: .waiting) }
       }
     }
     .navigationTitle(friend.name)
@@ -340,7 +340,7 @@ private struct ContactDetail: View {
         HStack(spacing: 5) {
           Text(friend.name).font(.headline).lineLimit(1)
           Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
-            .accessibilityLabel("End-to-end encrypted")
+            .accessibilityLabel(tr("End-to-end encrypted"))
         }
         .accessibilityElement(children: .combine)
       }
@@ -351,68 +351,68 @@ private struct ContactDetail: View {
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
       }
     }
-    .problemAlert($problem)
+    .settingsProblemAlert($problem)
   }
 
   @ViewBuilder private func attention(_ state: ContactState) -> some View {
     if friend.gone || state.contact?.gone == true {
-      StatusRow(title: "Account", value: "Deleted", check: .problem)
+      StatusRow(title: tr("Account"), value: tr("Deleted"), check: .problem)
     } else if state.contact?.outdated == true {
-      StatusRow(title: "Yo", value: "Needs Update", check: .waiting)
+      StatusRow(title: "Yo", value: tr("Needs Update"), check: .waiting)
     }
     if state.contact?.unconfirmed == true {
-      StatusRow(title: "Key", value: "Changed", check: .problem)
+      StatusRow(title: tr("Key"), value: tr("Changed"), check: .problem)
     } else if friend.keyChanged {
-      StatusRow(title: "Key", value: "Changed", check: .waiting)
+      StatusRow(title: tr("Key"), value: tr("Changed"), check: .waiting)
     }
   }
 
   @ViewBuilder private func verification(_ state: ContactState, user: String) -> some View {
     let verified = state.contact?.verified == true
     VStack(spacing: 8) {
-      Text("Compare Code").font(.subheadline).foregroundStyle(.secondary)
+      Text(tr("Compare Code")).font(.subheadline).foregroundStyle(.secondary)
       Text(safetyNumber)
         .font(.system(.body, design: .monospaced))
         .multilineTextAlignment(.center)
         .textSelection(.enabled)
-        .accessibilityLabel("Code \(safetyNumber)")
+        .accessibilityLabel(tr("Code %@", safetyNumber))
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 6)
     Group {
       if verified {
         Menu {
-          Button("Clear Verification", systemImage: "xmark.seal", role: .destructive) {
+          Button(tr("Clear Verification"), systemImage: "xmark.seal", role: .destructive) {
             change {
               try await Verification.setVerified(
                 user, false, accounts: accounts, inbox: inbox, friends: friends, outbox: outbox)
             }
           }
         } label: {
-          Label("Verified", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+          Label(tr("Verified"), systemImage: "checkmark.seal.fill").foregroundStyle(.green)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
       } else {
-        Button("Mark as Verified") { confirmingVerify = true }
+        Button(tr("Mark as Verified")) { confirmingVerify = true }
           .foregroundStyle(.tint)
           .frame(maxWidth: .infinity, minHeight: 44)
           .contentShape(Rectangle())
       }
     }
-    .alert("Mark \(friend.name) as Verified?", isPresented: $confirmingVerify) {
-      Button("Mark as Verified") {
+    .alert(tr("Mark %@ as Verified?", friend.name), isPresented: $confirmingVerify) {
+      Button(tr("Mark as Verified")) {
         change {
           try await Verification.setVerified(
             user, true, accounts: accounts, inbox: inbox, friends: friends, outbox: outbox)
         }
       }
-      Button("Cancel", role: .cancel) {}
+      Button(tr("Cancel"), role: .cancel) {}
     } message: {
-      Text("Only if the codes match. Compare them with \(friend.name) in person or on a call.")
+      Text(tr("Only if the codes match. Compare them with %@ in person or on a call.", friend.name))
     }
     if state.contact?.unconfirmed == true {
-      Button("Confirm New Key") {
+      Button(tr("Confirm New Key")) {
         change {
           try await Verification.confirm(
             user, accounts: accounts, inbox: inbox, friends: friends, outbox: outbox)
@@ -475,8 +475,8 @@ private struct ContactTechnicalDetails: View {
     Form {
       Section {
         StatusRow(
-          title: "Identity",
-          value: state.contact?.unconfirmed == true || friend.keyChanged ? "Changed" : "",
+          title: tr("Identity"),
+          value: state.contact?.unconfirmed == true || friend.keyChanged ? tr("Changed") : "",
           check: state.contact?.unconfirmed == true ? .problem : friend.keyChanged ? .waiting : .ok)
           .contentShape(Rectangle())
           .onTapGesture(count: 5) {
@@ -485,16 +485,16 @@ private struct ContactTechnicalDetails: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
           }
         if !state.sessions.isEmpty {
-          StatusRow(title: "Sealed Yos", value: "", check: .ok)
-          StatusRow(title: "Devices", value: "\(state.sessions.count)", check: state.sessionsCheck)
+          StatusRow(title: tr("Sealed Yos"), value: "", check: .ok)
+          StatusRow(title: tr("Devices"), value: "\(state.sessions.count)", check: state.sessionsCheck)
         }
       }
-      Section("Keys") { keyInfo }
+      Section(tr("Keys")) { keyInfo }
       if waitShown {
         Section {
           let current = friends.all.first { $0.key == friend.key }
           Toggle(
-            "Wait 5 s Before Sending",
+            tr("Wait 5 s Before Sending"),
             isOn: Binding(
               get: { current?.undoFirst ?? false },
               set: {
@@ -504,20 +504,20 @@ private struct ContactTechnicalDetails: View {
         }
       }
     }
-    .navigationTitle("Technical Details")
+    .navigationTitle(tr("Technical Details"))
     .navigationBarTitleDisplayMode(.inline)
   }
 
   @ViewBuilder private var keyInfo: some View {
-    PublicKeyRow(title: "User ID", value: friend.user ?? "").accessibilityElement(children: .combine)
+    PublicKeyRow(title: tr("User ID"), value: friend.user ?? "").accessibilityElement(children: .combine)
     if let key = state.accountKey {
-      PublicKeyRow(title: "Account Key", value: key).accessibilityElement(children: .combine)
+      PublicKeyRow(title: tr("Account Key"), value: key).accessibilityElement(children: .combine)
     }
     if state.safetyNumber != nil {
-      PublicKeyRow(title: "Safety Number", value: safetyNumber).accessibilityElement(children: .combine)
+      PublicKeyRow(title: tr("Safety Number"), value: safetyNumber).accessibilityElement(children: .combine)
     }
     ForEach(state.sessions, id: \.device) { session in
-      PublicKeyRow(title: "Device Key", value: session.device).accessibilityElement(children: .combine)
+      PublicKeyRow(title: tr("Device Key"), value: session.device).accessibilityElement(children: .combine)
     }
   }
 }

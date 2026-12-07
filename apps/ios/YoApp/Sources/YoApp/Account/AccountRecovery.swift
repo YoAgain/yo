@@ -9,7 +9,7 @@ struct RecoveryBadge: View {
       .foregroundStyle(.white)
       .frame(minWidth: 20, minHeight: 20)
       .background(.red, in: .capsule)
-      .accessibilityLabel("Account recovery needs attention")
+      .accessibilityLabel(tr("Account recovery needs attention"))
   }
 }
 
@@ -21,22 +21,22 @@ struct RecoveryHelpSheet: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
-          Text("Your account is protected by an account key that only your devices hold.")
+          Text(tr("Your account is protected by an account key that only your devices hold."))
             .foregroundStyle(.secondary)
           item(
-            "key.icloud.fill", "iCloud Keychain",
-            "Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo.")
+            "key.icloud.fill", tr("iCloud Keychain"),
+            tr("Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo."))
           item(
-            "faceid", "Passkey",
-            "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device.")
+            "faceid", tr("Passkey"),
+            tr("Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device."))
           item(
-            "key.fill", "Recovery Key",
-            "Optionally, keep a recovery key. Enter it on another device to get your account back.")
+            "key.fill", tr("Recovery Key"),
+            tr("Optionally, keep a recovery key. Enter it on another device to get your account back."))
           item(
-            "arrow.triangle.2.circlepath.icloud.fill", "Account Backup",
-            "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up.")
+            "arrow.triangle.2.circlepath.icloud.fill", tr("Account Backup"),
+            tr("Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up."))
           Text(
-            "Account Backup is end-to-end encrypted. Yo’s server stores it but can’t read it."
+            tr("Account Backup is end-to-end encrypted. Yo’s server stores it but can’t read it.")
           )
           .font(.footnote)
           .foregroundStyle(.secondary)
@@ -44,11 +44,11 @@ struct RecoveryHelpSheet: View {
         .padding(20)
       }
       .background(Color(.systemGroupedBackground))
-      .navigationTitle("Account Security")
+      .navigationTitle(tr("Account Security"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done", systemImage: "checkmark") { dismiss() }
+          Button(tr("Done"), systemImage: "checkmark") { dismiss() }
         }
       }
     }

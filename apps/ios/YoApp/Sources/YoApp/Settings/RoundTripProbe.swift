@@ -12,7 +12,7 @@ import YoCore
   private(set) var showResult = false
   private var run = UUID()
 
-  var value: String { milliseconds.map { "\($0) ms" } ?? (measured ? "No answer" : "—") }
+  var value: String { milliseconds.map { "\($0) ms" } ?? (measured ? tr("No answer") : "—") }
 
   /// `quiet`: Status's continuous measuring — no haptic, nothing beside the title.
   func start(client: YoClient?, quiet: Bool = false) {
@@ -52,7 +52,7 @@ struct RoundTripTitle: View {
         ZStack(alignment: .leading) {
           Color.clear.frame(width: 72, height: 1)
           if probe.showResult {
-            Text(probe.milliseconds.map { "\($0) ms" } ?? "No answer")
+            Text(probe.milliseconds.map { "\($0) ms" } ?? tr("No answer"))
               .font(.subheadline.weight(.semibold))
               .monospacedDigit()
               .foregroundStyle(probe.milliseconds == nil ? Color.orange : Color.green)
@@ -76,7 +76,7 @@ struct RoundTripTitle: View {
       }
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(probe.showResult ? "\(name), Yo to Yo roundtrip: \(probe.value)" : "\(name), test Yo to Yo roundtrip")
+    .accessibilityLabel(probe.showResult ? tr("%@, Yo to Yo roundtrip: %@", name, probe.value) : tr("%@, test Yo to Yo roundtrip", name))
   }
 }
 

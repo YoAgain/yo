@@ -4,7 +4,7 @@ extension View {
   /// The system's confirmation dialog while `item` is set: a destructive `action` and `cancel`; `run` gets the item.
   func confirmDestructive<Item>(
     _ item: Binding<Item?>, title: @escaping (Item) -> String, message: ((Item) -> String)? = nil,
-    action: @escaping (Item) -> String, cancel: String = "Cancel", run: @escaping (Item) -> Void
+    action: @escaping (Item) -> String, cancel: String = "Cancel", run: @escaping (Item) -> Void  // l10n: core
   ) -> some View {
     confirmationDialog(
       item.wrappedValue.map(title) ?? "",
@@ -19,11 +19,11 @@ extension View {
   }
 
   /// An OK alert while `problem` is set, with it as the message.
-  func problemAlert(_ problem: Binding<String?>) -> some View { problemAlert("Something Went Wrong", problem) }
+  func problemAlert(_ problem: Binding<String?>) -> some View { problemAlert("Something Went Wrong", problem) }  // l10n: core
 
-  func problemAlert(_ title: String, _ problem: Binding<String?>) -> some View {
+  func problemAlert(_ title: String, _ problem: Binding<String?>, ok: String = "OK") -> some View {
     alert(title, isPresented: problem.isPresent) {
-      Button("OK", role: .cancel) {}
+      Button(ok, role: .cancel) {}
     } message: {
       Text(problem.wrappedValue ?? "")
     }

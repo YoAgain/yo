@@ -137,11 +137,12 @@ struct SettingsView: View {
               }
               .padding(.vertical, 2)
             }
+            .accessibilityIdentifier("settings.account")
           }
           // Look, and Devices (only on a hub that adds them, `DeviceLinking`; pushed in the sheet).
           Section {
             NavigationLink(value: Page.look) {
-              Label("Look", systemImage: "paintbrush.fill").labelStyle(Tile(.amethyst))
+              Label(tr("Look"), systemImage: "paintbrush.fill").labelStyle(Tile(.amethyst))
             }
             .accessibilityIdentifier("settings.look")
             if linking {
@@ -149,7 +150,7 @@ struct SettingsView: View {
                 LabeledContent {
                   if let deviceCount { Text("\(deviceCount)") }
                 } label: {
-                  Label("Devices", systemImage: "iphone").labelStyle(Tile(.blue))
+                  Label(tr("Devices"), systemImage: "iphone").labelStyle(Tile(.blue))
                 }
               }
               .accessibilityIdentifier("settings.devices")
@@ -163,7 +164,7 @@ struct SettingsView: View {
               ChevronRow {
                 DisclosureChevron()
               } label: {
-                Label("Add Friends", systemImage: "person.fill.badge.plus").labelStyle(Tile(.green))
+                Label(tr("Add Friends"), systemImage: "person.fill.badge.plus").labelStyle(Tile(.green))
               }
             }
             .tint(Color(.label))
@@ -174,10 +175,11 @@ struct SettingsView: View {
               ChevronRow {
                 DisclosureChevron()
               } label: {
-                Label("About", systemImage: "questionmark.circle.fill").labelStyle(Tile(.amethyst))
+                Label(tr("About"), systemImage: "questionmark.circle.fill").labelStyle(Tile(.amethyst))
               }
             }
             .tint(Color(.label))
+            .accessibilityIdentifier("settings.about")
           }
         }
       }
@@ -192,7 +194,7 @@ struct SettingsView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         // The root's own title, in a bar laid out as a pushed page's, so a push or pop never moves it.
-        ToolbarItem(placement: .principal) { Text("Yodentity").font(.headline) }
+        ToolbarItem(placement: .principal) { Text(verbatim: "Yodentity").font(.headline) }
       }
       .toolbarBackground(.hidden, for: .navigationBar)
       .scrollEdgeEffectHidden(!typeSize.isAccessibilitySize, for: .top)
@@ -250,26 +252,36 @@ struct SettingsView: View {
     }
   }
 
-  /// Look: the app icon and the bars' sides.
+  /// Look: the app icon, Settings' language and the bars' sides.
   private var lookPage: some View {
     Form {
       Section {
         NavigationLink(value: Page.appIcon) {
           Label {
-            Text("App Icon")
+            Text(tr("App Icon"))
           } icon: {
             AppIconPicture(asset: currentIconAsset)
           }
           .labelStyle(Tile(.amethyst))
         }
+        // Settings only (the list stays in English): Auto, the iPhone's language, or one kept on this device.
+        let language = SettingsLanguage.shared
+        Picker(selection: Binding(get: { language.choice ?? "" }, set: { language.choice = $0.isEmpty ? nil : $0 })) {
+          Text(tr("Auto")).tag("")
+          ForEach(language.available, id: \.self) { Text(SettingsLanguage.name($0)).tag($0) }
+        } label: {
+          Label(tr("Language"), systemImage: "globe").labelStyle(Tile(.blue))
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("look.language")
         Toggle(isOn: Binding(get: { leftHanded }, set: { leftHanded = $0; accounts.storeLeftHanded($0) })) {
-          Label("Left-Handed", systemImage: "hand.point.up.left.fill").labelStyle(Tile(.blue))
+          Label(tr("Left-Handed"), systemImage: "hand.point.up.left.fill").labelStyle(Tile(.blue))
         }
       } footer: {
-        Text("Left-Handed swaps the bars’ sides and moves Settings to the bottom right.")
+        Text(tr("Left-Handed swaps the bars’ sides and moves Settings to the bottom right."))
       }
     }
-    .navigationTitle("Look")
+    .navigationTitle(tr("Look"))
   }
 
   private func destination(_ page: Page) -> some View {

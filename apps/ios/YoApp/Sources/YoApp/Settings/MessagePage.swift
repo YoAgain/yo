@@ -5,11 +5,13 @@ import YoCore
 /// is opened (a dot, not a count: one reply or three, the way there is the same).
 @MainActor
 struct SupportBadge: View {
+  /// What VoiceOver says: the list's English, Settings' own language from Settings.
+  var label = "Unread reply from the Yo team"  // l10n: core (the list's)
   @Environment(AccountStore.self) private var accounts
   var body: some View {
     if accounts.supportUnread > 0 {
       Circle().fill(.red).frame(width: 10, height: 10)
-        .accessibilityLabel("Unread reply from the Yo team")
+        .accessibilityLabel(label)
     }
   }
 }
@@ -54,7 +56,7 @@ struct MessagePage: View {
           .padding(.top, 34)
           .frame(minHeight: visibleHeight, alignment: .bottom)
           .overlay(alignment: .top) {
-            Text("Not end-to-end encrypted")
+            Text(tr("Not end-to-end encrypted"))
               .font(.caption2.weight(.medium))
               .foregroundStyle(.secondary)
               .padding(.top, 12)
@@ -76,11 +78,11 @@ struct MessagePage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
       }
       .background(Color(.systemBackground))
-      .navigationTitle("Yo Team")
+      .navigationTitle(tr("Yo Team"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Close", systemImage: "xmark") { dismiss() }
+          Button(tr("Close"), systemImage: "xmark") { dismiss() }
         }
       }
     }
@@ -99,11 +101,11 @@ struct MessagePage: View {
   /// The team's greeting, always the first message, with the sender's name over it as Messages shows it.
   private var greeting: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text("Yo Team")
+      Text(tr("Yo Team"))
         .font(.caption2)
         .foregroundStyle(.secondary)
         .padding(.leading, 14)
-      bubble(SupportMessage(id: 0, fromTeam: true, text: "How can we help?", createdAt: 0, readAt: 0), grouped: true)
+      bubble(SupportMessage(id: 0, fromTeam: true, text: tr("How can we help?"), createdAt: 0, readAt: 0), grouped: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -121,7 +123,7 @@ struct MessagePage: View {
         .background(
           message.fromTeam ? Color(.systemGray5) : Color.amethyst,
           in: .rect(cornerRadius: 20))
-        .accessibilityLabel("\(message.fromTeam ? "Yo team" : "You"): \(message.text)")
+        .accessibilityLabel("\(message.fromTeam ? tr("Yo team") : tr("You")): \(message.text)")
       if message.fromTeam { Spacer(minLength: 60) }
     }
     .padding(.top, grouped ? 0 : 6)
@@ -140,7 +142,7 @@ struct MessagePage: View {
         .buttonStyle(.plain)
       }
       HStack(alignment: .bottom, spacing: 6) {
-        TextField("Message the Yo team", text: $text, axis: .vertical)
+        TextField(tr("Message the Yo team"), text: $text, axis: .vertical)
           .lineLimit(1...6)
           .focused($focused)
           .disabled(sending)
@@ -161,7 +163,7 @@ struct MessagePage: View {
           .background(Color.amethyst.opacity(trimmed.isEmpty ? 0.35 : 1), in: .circle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Send")
+        .accessibilityLabel(tr("Send"))
         .disabled(trimmed.isEmpty || sending)
         .padding(.trailing, 4)
         .padding(.bottom, 4)
@@ -201,7 +203,7 @@ struct MessagePage: View {
       }
       problem = nil
     } catch {
-      if !quiet { failedSend = false; problem = "Couldn’t load messages. Tap to try again." }
+      if !quiet { failedSend = false; problem = tr("Couldn’t load messages. Tap to try again.") }
     }
   }
 
@@ -218,10 +220,10 @@ struct MessagePage: View {
       await refresh()
     } catch YoError.Refused(let status) where status == 429 {
       failedSend = true
-      problem = "Message limit reached. Please try again later."
+      problem = tr("Message limit reached. Please try again later.")
     } catch {
       failedSend = true
-      problem = "Not sent. Tap to try again."
+      problem = tr("Not sent. Tap to try again.")
     }
   }
 }

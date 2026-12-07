@@ -157,7 +157,7 @@ struct CrashListPage: View {
         LabeledContent(crash.summary, value: crash.date.formatted(date: .abbreviated, time: .shortened))
       }
     }
-    .navigationTitle("Crash Reports")
+    .navigationTitle(tr("Crash Reports"))
     .navigationBarTitleDisplayMode(.inline)
   }
 }
