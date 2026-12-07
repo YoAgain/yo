@@ -245,7 +245,15 @@ struct SettingsView: View {
     .presentationDragIndicator(.visible)
     // Below full height an iOS 26 sheet is see-through glass: opaque instead.
     .presentationBackground(Color(.systemGroupedBackground))
-    .task(id: "\(accounts.account?.username ?? "")/\(accounts.account?.secured == true)/\(accounts.wordsSaved)") {
+    .task(
+      id: "\(accounts.account?.username ?? "")/\(accounts.account?.secured == true)/\(accounts.wordsSaved)/"
+        + "\(accounts.hasVault)/\(accounts.vaultHasRecoveryKey)"
+    ) {
+      // With the vault the key is on no phone (issue #20): its door says whether there is one.
+      if accounts.hasVault {
+        hasRecoveryKey = accounts.vaultHasRecoveryKey
+        return
+      }
       let available = await Task.detached(priority: .utility) { RecoveryWords.load() != nil }.value
       guard !Task.isCancelled else { return }
       hasRecoveryKey = available

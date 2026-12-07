@@ -250,4 +250,8 @@
     <string name="ways_saved">Сохранён</string>
     <string name="ways_second">Добавьте второй способ входа: сохраните резервный ключ или добавьте ключ доступа.</string>
     <string name="ways_used">Использован</string>
+    <string name="create_new_recovery_key">Создать новый резервный ключ</string>
+    <string name="create_new_recovery_key_title">Создать новый резервный ключ?</string>
+    <string name="settings_create">Создать</string>
+    <string name="create_new_recovery_key_message">Сохранённый резервный ключ перестанет работать. Новый показывается только один раз: сохраните его сразу.</string>
 </resources>

@@ -250,4 +250,8 @@
     <string name="ways_saved">Gesichert</string>
     <string name="ways_second">Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key oder füge einen Passkey hinzu.</string>
     <string name="ways_used">Benutzt</string>
+    <string name="create_new_recovery_key">Neuen Recovery Key erstellen</string>
+    <string name="create_new_recovery_key_title">Neuen Recovery Key erstellen?</string>
+    <string name="settings_create">Erstellen</string>
+    <string name="create_new_recovery_key_message">Dein gesicherter Recovery Key funktioniert dann nicht mehr. Der neue wird nur einmal angezeigt: Sichere ihn sofort.</string>
 </resources>

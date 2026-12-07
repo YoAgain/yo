@@ -486,14 +486,6 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["recovery"] | ["recovery", "show"] if !account::has_account(config) => {
             return print("", Err(Failure::not_registered()))
         }
-        ["recovery"] | ["recovery", "show"] => {
-            let key = account::read_file(config, "recovery").map(|k| String::from_utf8_lossy(&k).into_owned());
-            return print(
-                "recovery",
-                key.map(|k| json!({ "recovery_key": k }))
-                    .ok_or_else(|| Failure::new("no Recovery Key saved here: yo recovery rotate makes a new one")),
-            );
-        }
         ["link", text @ ..] => match signin::confirm_link(text.first().copied()) {
             Ok(text) => return print("link-approve", signin::approve_link(config, &text)),
             Err(failure) => return print("", Err(failure)),

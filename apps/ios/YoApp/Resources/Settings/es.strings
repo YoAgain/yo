@@ -68,6 +68,10 @@
 "Crash Reports" = "Informes de fallos";
 "Crash reports don’t include names, Yos or photos." = "Los informes no incluyen nombres, Yos ni fotos.";
 "Crashes" = "Fallos";
+"Create" = "Crear";
+"Create a new recovery key." = "Crear una nueva clave de respaldo.";
+"Create New Recovery Key" = "Crear nueva clave de respaldo";
+"Create New Recovery Key?" = "¿Crear nueva clave de respaldo?";
 "Create Passkey" = "Crear llave de acceso";
 "Data Usage" = "Uso de datos";
 "Delete Account" = "Eliminar cuenta";
@@ -262,3 +266,4 @@
 "Your recovery key isn’t on this device." = "Tu clave de respaldo no está en este dispositivo.";
 "Your saved recovery key will stop working." = "Tu clave de respaldo guardada dejará de funcionar.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Tu clave de respaldo guardada dejará de funcionar. Solo quedará el llavero de iCloud. Si pierdes el acceso, podrías perder tu cuenta.";
+"Your saved recovery key will stop working. The new one is shown once: save it right away." = "Tu clave de respaldo guardada dejará de funcionar. La nueva se muestra una sola vez: guárdala enseguida.";

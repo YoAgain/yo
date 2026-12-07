@@ -68,6 +68,10 @@
 "Crash Reports" = "Rapports de plantage";
 "Crash reports don’t include names, Yos or photos." = "Les rapports n’incluent ni noms, ni Yos, ni photos.";
 "Crashes" = "Plantages";
+"Create" = "Créer";
+"Create a new recovery key." = "Créer une nouvelle clé de secours.";
+"Create New Recovery Key" = "Créer une nouvelle clé de secours";
+"Create New Recovery Key?" = "Créer une nouvelle clé de secours ?";
 "Create Passkey" = "Créer une clé d’accès";
 "Data Usage" = "Données utilisées";
 "Delete Account" = "Supprimer le compte";
@@ -262,3 +266,4 @@
 "Your recovery key isn’t on this device." = "Ta clé de secours n’est pas sur cet appareil.";
 "Your saved recovery key will stop working." = "Ta clé de secours enregistrée ne fonctionnera plus.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Ta clé de secours enregistrée ne fonctionnera plus. Seul le Trousseau iCloud restera. Si tu y perds l’accès, tu risques de perdre ton compte.";
+"Your saved recovery key will stop working. The new one is shown once: save it right away." = "Ta clé de secours enregistrée ne fonctionnera plus. La nouvelle ne s’affiche qu’une fois : enregistre-la tout de suite.";

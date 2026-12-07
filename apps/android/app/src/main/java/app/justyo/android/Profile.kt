@@ -284,6 +284,8 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     var afterAuth by remember { mutableStateOf<String?>(null) }
     var googleOff by remember { mutableStateOf(false) }
     var turningOffKey by remember { mutableStateOf(false) }
+    // With the vault the saved key is on no phone (issue #20): instead of showing it, a new one, shown once.
+    var creatingKey by remember { mutableStateOf(false) }
     var turningOffPasskey by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
@@ -322,7 +324,14 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         }
     }
     /** The recovery key's screen; a secured account's key only after the screen lock. */
-    fun openKey() { if (s.secured) { afterAuth = "key"; authenticate() } else { repo.command { prepareRecovery() }; secure = true } }
+    fun openKey() {
+        when {
+            // The vault's key was shown when made and is kept nowhere: a new one (a key made in this session shows).
+            s.hasVault && s.secured && repo.state.value.recovery == null -> creatingKey = true
+            s.secured -> { afterAuth = "key"; authenticate() }
+            else -> { repo.command { prepareRecovery() }; secure = true }
+        }
+    }
     var vaultDoors by remember { mutableStateOf<List<YoVaultDoor>>(emptyList()) }
     LaunchedEffect(s.hasVault, passkeyRevision, s.secured, s.recoverySaved, page) {
         if (s.hasVault && page in setOf("Security", "Passkeys", "Delete Account")) {
@@ -473,7 +482,12 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                             // On opens the key's screen, saved there; off makes the saved key stop working.
                             // While on, the eye left of the switch opens the key's screen again, to show or save it.
                             Setting(stringResource(R.string.settings_recovery_key), Icons.Default.Key, badge = s.recoveryNeedsAttention, checked = keyOn,
-                                action = if (keyOn) Icons.Default.Visibility to stringResource(R.string.settings_show_or_save_key) else null,
+                                action = when {
+                                    !keyOn -> null
+                                    s.hasVault && s.recovery == null ->
+                                        Icons.Default.Refresh to stringResource(R.string.create_new_recovery_key)
+                                    else -> Icons.Default.Visibility to stringResource(R.string.settings_show_or_save_key)
+                                },
                                 onAction = ::openKey,
                                 onChecked = { on -> if (on) openKey() else turningOffKey = true }),
                             if (s.hasVault) {
@@ -596,9 +610,24 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     }
 
     // Done there (the key kept) lands inside Account Security, where it now shows on; the ✕ stays where it was.
-    if (secure) RecoverySheet(model, s, onClose = { secure = false },
-        onDone = { secure = false; if (page != "Security") open("Security") })
+    if (secure) RecoverySheet(model, s, onClose = { secure = false; repo.forgetShownRecovery() },
+        onDone = { secure = false; repo.forgetShownRecovery(); if (page != "Security") open("Security") })
     if (!s.hasVault && passkeyPage) PasskeySheet(model, passkeyConfigured) { passkeyPage = false; passkeyRevision++ }
+    // A new key in place of the vault's (issue #20): made, then shown once on the key's screen.
+    if (creatingKey) AlertDialog(
+        onDismissRequest = { creatingKey = false },
+        title = { Text(stringResource(R.string.create_new_recovery_key_title)) },
+        text = { Text(stringResource(R.string.create_new_recovery_key_message)) },
+        confirmButton = { TextButton(onClick = {
+            creatingKey = false
+            repo.command {
+                turnOffRecovery { error(res.getString(R.string.ui_recovery_key_missing)) }
+                withContext(Dispatchers.Main) { secure = true }
+            }
+        },
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.settings_create)) } },
+        dismissButton = { TextButton(onClick = { creatingKey = false }) { Text(stringResource(R.string.settings_cancel)) } },
+    )
     // Off: the backup moves to a new key at once, so the saved one stops working now; the new one is not saved yet.
     if (turningOffKey) AlertDialog(
         onDismissRequest = { turningOffKey = false },
@@ -607,7 +636,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         // A passkey door is made anew with the new key's new K: the passkey is asked once more (spec 2.4).
         confirmButton = { TextButton(onClick = {
             turningOffKey = false
-            repo.command { turnOffRecovery { withContext(Dispatchers.Main) { Passkeys.assert(context) } } }
+            repo.command { turnOffRecovery(show = false) { withContext(Dispatchers.Main) { Passkeys.assert(context) } } }
         },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.settings_turn_off)) } },
         dismissButton = { TextButton(onClick = { turningOffKey = false }) { Text(stringResource(R.string.settings_cancel)) } },
@@ -1585,6 +1614,9 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         try { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) } finally { bitmap.recycle() }
     })
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // Gone from the screen however it went (closed, done, the activity made again): with the vault the key it showed
+    // is forgotten (shown once, kept nowhere, issue #20).
+    DisposableEffect(Unit) { onDispose { model.repository.forgetShownRecovery() } }
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) shown = false }
         lifecycle.lifecycle.addObserver(observer); onDispose { lifecycle.lifecycle.removeObserver(observer) }

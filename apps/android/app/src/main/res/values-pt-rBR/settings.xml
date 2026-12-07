@@ -250,4 +250,8 @@
     <string name="ways_saved">Salva</string>
     <string name="ways_second">Adicione outra forma de voltar: salve sua chave de backup ou adicione uma chave de acesso.</string>
     <string name="ways_used">Usado</string>
+    <string name="create_new_recovery_key">Criar nova chave de backup</string>
+    <string name="create_new_recovery_key_title">Criar nova chave de backup?</string>
+    <string name="settings_create">Criar</string>
+    <string name="create_new_recovery_key_message">Sua chave de backup salva vai parar de funcionar. A nova aparece só uma vez: salve agora mesmo.</string>
 </resources>

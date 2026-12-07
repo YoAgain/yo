@@ -68,6 +68,10 @@
 "Crash Reports" = "Absturzberichte";
 "Crash reports don’t include names, Yos or photos." = "Berichte enthalten keine Namen, Yos oder Fotos.";
 "Crashes" = "Abstürze";
+"Create" = "Erstellen";
+"Create a new recovery key." = "Neuen Recovery Key erstellen.";
+"Create New Recovery Key" = "Neuen Recovery Key erstellen";
+"Create New Recovery Key?" = "Neuen Recovery Key erstellen?";
 "Create Passkey" = "Passkey erstellen";
 "Data Usage" = "Datennutzung";
 "Delete Account" = "Account löschen";
@@ -262,3 +266,4 @@
 "Your recovery key isn’t on this device." = "Dein Recovery Key ist nicht auf diesem Gerät.";
 "Your saved recovery key will stop working." = "Dein gesicherter Recovery Key funktioniert dann nicht mehr.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Dein gesicherter Recovery Key funktioniert dann nicht mehr. Nur der iCloud-Schlüsselbund bleibt. Verlierst du den Zugriff darauf, kann dein Account verloren gehen.";
+"Your saved recovery key will stop working. The new one is shown once: save it right away." = "Dein gesicherter Recovery Key funktioniert dann nicht mehr. Der neue wird nur einmal angezeigt: Sichere ihn sofort.";

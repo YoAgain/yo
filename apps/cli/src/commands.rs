@@ -40,7 +40,22 @@ type Outcome = Result<Value, Failure>;
 
 pub fn run(context: &Context, command: &[String]) -> Outcome {
     let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    // A recovery key saved here before the vault goes with any command once the vault holds (issue #20; at opening
+    // too, `account::open`): a vault made while the listener runs.
+    if context.client().has_vault() {
+        crate::account::forget_recovery(context.config)?;
+    }
     match args.as_slice() {
+        ["recovery"] | ["recovery", "show"] => {
+            let key =
+                crate::account::read_file(context.config, "recovery").map(|k| String::from_utf8_lossy(&k).into_owned());
+            key.map(|k| json!({ "recovery_key": k })).ok_or_else(|| {
+                Failure::new(
+                    "no Recovery Key saved here (with the vault it is shown once, when made): \
+                     yo recovery rotate makes a new one",
+                )
+            })
+        }
         ["whoami"] => whoami(context, false),
         ["status"] => whoami(context, true),
         ["friends"] => Ok(friends(&context.client())),
@@ -177,7 +192,12 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
             Ok(json!({ "removed": number }))
         }
         ["recovery", "rotate"] => rotate_recovery(context),
-        ["vault"] => Ok(vault_status(&context.client())),
+        ["vault"] => {
+            if context.client().has_vault() {
+                crate::account::forget_recovery(context.config)?;
+            }
+            Ok(vault_status(&context.client()))
+        }
         ["vault", "migrate"] => {
             let recovery =
                 crate::account::read_file(context.config, "recovery").map(|k| String::from_utf8_lossy(&k).into_owned());
@@ -197,12 +217,18 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
             if matches!(migrated, yo_core::vault::Migrated::Made { .. }) {
                 context.client().keychain_door_saved()?;
             }
+            if context.client().has_vault() {
+                crate::account::forget_recovery(context.config)?;
+            }
             let mut out = vault_status(&context.client());
             out["migrated"] = json!(format!("{migrated:?}").split(' ').next().unwrap_or("").to_owned());
             Ok(out)
         }
         ["vault", "sync"] => {
             context.client().vault_sync()?;
+            if context.client().has_vault() {
+                crate::account::forget_recovery(context.config)?;
+            }
             Ok(vault_status(&context.client()))
         }
         ["safety", name] => {
@@ -367,10 +393,17 @@ fn requests(client: &Client, removed: &[String]) -> Value {
     json!({ "requests_open": client.requests_open(), "requests": list })
 }
 
-/// A new recovery key (spec 2.4): the backup made anew under it (the account's key in it, as the apps seal it), the
-/// key kept in the directory (`recovery`, 0600) for `yo recovery show`. The key before stops working.
+/// A new recovery key. With the vault (Oy spec 2.6): its door replaces the one before, and the key is shown this once
+/// and kept nowhere, not here either (issue #20). Before the vault (spec 2.4): the backup made anew under it (the
+/// account's key in it, as the apps seal it), the key kept in the directory (`recovery`, 0600) for the vault's
+/// migration and `yo recovery show`. The key before stops working.
 pub fn rotate_recovery(context: &Context) -> Outcome {
     use base64::prelude::{Engine, BASE64_STANDARD};
+    if context.client().has_vault() {
+        let code = context.client().new_recovery_key()?;
+        crate::account::forget_recovery(context.config)?;
+        return Ok(json!({ "recovery_key": code, "shown_once": true }));
+    }
     let code = yo_core::backup::new_recovery_key();
     let mut client = context.client();
     let user_id = yo_core::state::unhex(client.user_id()).unwrap_or_default();
@@ -385,10 +418,6 @@ pub fn rotate_recovery(context: &Context) -> Outcome {
     let k = yo_core::backup::new_k();
     let record = yo_core::backup::make(&k, sealed.to_string().as_bytes(), &code, yo_core::backup::PasskeyDoor::None)?;
     client.put_backup(&record)?;
-    // With the vault: the recovery key's door anew (the backup of before is not written any more, Oy spec 2.6).
-    if client.has_vault() {
-        client.set_recovery_key_door(&code.to_string())?;
-    }
     drop(client);
     crate::account::write_file(context.config, "recovery", code.to_string().as_bytes())?;
     Ok(json!({ "recovery_key": code.to_string() }))

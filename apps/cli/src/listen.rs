@@ -262,6 +262,11 @@ fn receive(listener: &Listener) -> ! {
     loop {
         let result = if maintained.is_none_or(|at| at.elapsed() >= MAINTENANCE) {
             maintained = Some(Instant::now());
+            // A vault let in while listening (a sibling sealed it the key): the recovery key saved here before goes
+            // (issue #20).
+            if listener.client().has_vault() {
+                let _ = crate::account::forget_recovery(listener.config);
+            }
             listener.client().maintenance()
         } else {
             let wait = listener.client().sync_begin(WAIT_S);

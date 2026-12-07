@@ -73,7 +73,7 @@ pub fn recovery(config: &Config, typed: &str) -> Result<Value, Failure> {
                     yo_core::Push::none(),
                 )
             })?;
-            account::write_file(config, "recovery", code.to_string().as_bytes())?;
+            // Kept nowhere with the vault (issue #20): typed in, not saved.
             return signed_in(config, &username, open);
         }
         Err(yo_core::Error::NoSuchAccount) => {}

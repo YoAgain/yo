@@ -159,6 +159,8 @@ final class AccountStore {
   private(set) var hasVault = false
   private(set) var vaultPasskeys: [VaultPasskey] = []
   private(set) var vaultRecoveryKeyConfirmed = false
+  /// The vault has a recovery key's door: the key itself is the person's alone, never on this phone (issue #20).
+  private(set) var vaultHasRecoveryKey = false
 
   var keychainRecoveryActive: Bool {
     guard let account, let secret, !SyncedAccount.needsSave(account.userID),
@@ -531,6 +533,7 @@ final class AccountStore {
     let hasVault: Bool
     let passkeys: [VaultPasskey]
     let recoveryKeyConfirmed: Bool
+    var hasRecoveryKey = false
   }
 
   /// Refreshes vault presence and door metadata from the core off the main actor; `sync`: first the hub's vault (another
@@ -540,6 +543,7 @@ final class AccountStore {
       hasVault = false
       vaultPasskeys = []
       vaultRecoveryKeyConfirmed = false
+      vaultHasRecoveryKey = false
       return
     }
     guard let state = try? await Hub.run({ () -> VaultState in
@@ -551,11 +555,19 @@ final class AccountStore {
       return VaultState(
         hasVault: true,
         passkeys: doors.filter { $0.kind == 2 }.map(VaultPasskey.init),
-        recoveryKeyConfirmed: doors.first { $0.kind == 1 }?.confirmed == true)
+        recoveryKeyConfirmed: doors.first { $0.kind == 1 }?.confirmed == true,
+        hasRecoveryKey: doors.contains { $0.kind == 1 })
     }), client === self.client else { return }
     hasVault = state.hasVault
     vaultPasskeys = state.passkeys
     vaultRecoveryKeyConfirmed = state.recoveryKeyConfirmed
+    vaultHasRecoveryKey = state.hasRecoveryKey
+    // A vault let in since the start (a sibling sealed it the key): the recovery key kept here before goes now, from
+    // the iCloud Keychain item too (issue #20).
+    if state.hasVault, let account {
+      if RecoveryWords.load() != nil || RecoveryWords.pending() != nil { RecoveryWords.delete() }
+      SyncedAccount.dropRecoveryKey(account.userID)
+    }
   }
 
   /// Adds a passkey door to the vault (Oy spec 2.6): creates the credential excluding existing ones, gets its PRF
@@ -620,6 +632,13 @@ final class AccountStore {
     default: break
     }
     _ = try? await hub { try $0.vaultSync() }
+    // The recovery key kept on this phone before the vault (for its migration): gone once the vault holds, which needs
+    // only its door's public half (issue #20). From the iCloud Keychain item of before too. It is the person's alone,
+    // shown once when made; a lost one is replaced by a new one.
+    if (try? await hub { $0.hasVault() }) == true {
+      RecoveryWords.delete()
+      SyncedAccount.dropRecoveryKey(account.userID)
+    }
     await refreshVault()
   }
 
@@ -827,6 +846,21 @@ final class AccountStore {
     async throws
   {
     try still(client)
+    if (try? await Hub.run { client.hasVault() }) == true {
+      // Vault accounts write doors directly; passkey doors belong to PasskeysPage (only keep a new PRF if ever given).
+      // The recovery key is kept nowhere, not on this phone either (issue #20): the screen that made it shows it once.
+      do {
+        try await Hub.run {
+          try client.setRecoveryKeyDoor(recoveryKey: code)
+          if case .new(let prf) = passkey { _ = try client.addPasskeyDoor(prf: prf, credential: Data(), name: "") }
+        }
+      } catch let error as YoError {
+        throw AccountError.hub(error)
+      }
+      try still(client)
+      RecoveryWords.delete()
+      return
+    }
     do {
       if code != RecoveryWords.load() { try RecoveryWords.stage(code) }
     } catch {
@@ -834,15 +868,9 @@ final class AccountStore {
     }
     do {
       try await Hub.run {
-        if client.hasVault() {
-          // Vault accounts write doors directly; passkey doors belong to PasskeysPage (only keep a new PRF if ever given).
-          if client.vaultRecoveryKey() != code { try client.setRecoveryKeyDoor(recoveryKey: code) }
-          if case .new(let prf) = passkey { _ = try client.addPasskeyDoor(prf: prf, credential: Data(), name: "") }
-        } else {
-          let sealed = try JSONEncoder().encode(
-            BackupRecord.Sealed(account: account, accountKey: client.accountSecret(), code: code))
-          try client.putBackup(sealed: sealed, recoveryKey: code, passkey: passkey)
-        }
+        let sealed = try JSONEncoder().encode(
+          BackupRecord.Sealed(account: account, accountKey: client.accountSecret(), code: code))
+        try client.putBackup(sealed: sealed, recoveryKey: code, passkey: passkey)
       }
     } catch let error as YoError {
       throw AccountError.hub(error)
@@ -975,11 +1003,11 @@ final class AccountStore {
       guard var account, let client else { throw Diagnostics.failure(AccountError.noBackup) }
       if try await hub({ $0.hasVault() }) {
         try still(client)
-        do { try RecoveryWords.stage(code) } catch { throw AccountError.keychain }
-        // The vault draws a new key and re-seals every surviving passkey door without asking any passkey again.
+        // The vault draws a new key and re-seals every surviving passkey door without asking any passkey again. The
+        // key goes back to be shown once and is kept nowhere (issue #20): a lost one is replaced by a new one.
         try await hub { try $0.setRecoveryKeyDoor(recoveryKey: code) }
         try still(client)
-        do { try RecoveryWords.settle(code) } catch { throw AccountError.keychain }
+        RecoveryWords.delete()
         account.byCode = true
         account.codeAuth = true
         self.account = account
@@ -1004,6 +1032,11 @@ final class AccountStore {
     let id = Hub.bytes(client.userId()) ?? Data()
     SyncedAccount.left = nil
     adopt(Account(username: client.username() ?? linked.username, userID: id, byPasskey: false), restored: true)
+    // Into a vault: no recovery key on this phone or in its iCloud Keychain item (issue #20).
+    if linked.vault != nil {
+      RecoveryWords.delete()
+      SyncedAccount.dropRecoveryKey(id)
+    }
     await refreshVault()
   }
 
@@ -1015,7 +1048,7 @@ final class AccountStore {
   }
 
   func restore(code: String) async throws {
-    if try await restoreThroughDoor(.recoveryKey(key: code), typed: code) {
+    if try await restoreThroughDoor(.recoveryKey(key: code)) {
       wordsSaved = true
       return
     }
@@ -1027,7 +1060,7 @@ final class AccountStore {
   /// the vault, or a hub without it), the backup of before is asked. Not through the keychain: a new keychain door,
   /// written into this phone's iCloud Keychain.
   private func restoreThroughDoor(
-    _ door: YoDoorSecret, typed: String? = nil, synced: SyncedAccount.Item? = nil, replacing: Account? = nil
+    _ door: YoDoorSecret, synced: SyncedAccount.Item? = nil, replacing: Account? = nil
   ) async throws -> Bool {
     let client: YoClient
     let secret: Data
@@ -1038,7 +1071,8 @@ final class AccountStore {
     }
     use(client, secret: secret)
     let id = Hub.bytes(client.userId()) ?? Data()
-    if let code = client.vaultRecoveryKey() ?? typed { Diagnostics.attempt({ try RecoveryWords.save(code) }) }
+    // The recovery key typed in (or one an earlier phone kept): not kept here (issue #20).
+    RecoveryWords.delete()
     let doors = client.vaultDoors()
     let hasPasskey = doors.contains { $0.kind == 2 }
     let account = Account(
@@ -1054,6 +1088,8 @@ final class AccountStore {
     }
     SyncedAccount.left = nil
     adopt(account, restored: true)
+    // The item of before (the dry run keeps it) without a recovery key, after `adopt` saved it (issue #20).
+    SyncedAccount.dropRecoveryKey(id)
     await refreshVault()
     return true
   }
@@ -1555,6 +1591,16 @@ enum SyncedAccount {
     } else {
       pendingSave.insert(account.userID)
     }
+  }
+
+  /// The item of before without the recovery key, once the vault holds (issue #20: kept nowhere). False: not taken
+  /// now (the next vault step tries again).
+  @discardableResult
+  static func dropRecoveryKey(_ userID: Data) -> Bool {
+    guard let stored = try? raw(userID), stored.recoveryKey != nil else { return true }
+    var item = stored
+    item.recoveryKey = nil
+    return write(item, previous: stored)
   }
 
   /// The account's item once it has a vault: the keychain door's secret in place of the account key and the recovery

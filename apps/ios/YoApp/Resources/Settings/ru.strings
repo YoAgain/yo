@@ -68,6 +68,10 @@
 "Crash Reports" = "Отчёты о сбоях";
 "Crash reports don’t include names, Yos or photos." = "В отчётах нет имён, Yo и фото.";
 "Crashes" = "Сбои";
+"Create" = "Создать";
+"Create a new recovery key." = "Создание нового резервного ключа.";
+"Create New Recovery Key" = "Создать новый резервный ключ";
+"Create New Recovery Key?" = "Создать новый резервный ключ?";
 "Create Passkey" = "Создать ключ доступа";
 "Data Usage" = "Трафик";
 "Delete Account" = "Удалить аккаунт";
@@ -262,3 +266,4 @@
 "Your recovery key isn’t on this device." = "Ключа восстановления нет на этом устройстве.";
 "Your saved recovery key will stop working." = "Сохранённый резервный ключ перестанет работать.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Сохранённый резервный ключ перестанет работать. Останется только Связка ключей iCloud. Потеряв к ней доступ, вы можете потерять аккаунт.";
+"Your saved recovery key will stop working. The new one is shown once: save it right away." = "Сохранённый резервный ключ перестанет работать. Новый показывается только один раз: сохраните его сразу.";

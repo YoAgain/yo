@@ -251,4 +251,8 @@
     <string name="ways_saved">Saved</string>
     <string name="ways_second">Add a second way back: save your recovery key or add a passkey.</string>
     <string name="ways_used">Used</string>
+    <string name="create_new_recovery_key">Create New Recovery Key</string>
+    <string name="create_new_recovery_key_title">Create New Recovery Key?</string>
+    <string name="settings_create">Create</string>
+    <string name="create_new_recovery_key_message">Your saved recovery key will stop working. The new one is shown once: save it right away.</string>
 </resources>

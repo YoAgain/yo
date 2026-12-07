@@ -13,6 +13,8 @@ struct PasskeysPage: View {
   @State private var removing: VaultPasskey?
   @State private var problem: String?
   @State private var showingRecoveryKey = false
+  /// The new key made with a removal, shown once on the key's screen (kept nowhere, issue #20).
+  @State private var freshKey: String?
 
   /// Passkeys the page lets an account add: a short list one can tell apart (the core takes up to `maxPasskeys()`).
   static let limit = 5
@@ -115,8 +117,10 @@ struct PasskeysPage: View {
     } message: {
       Text(removeMessage)
     }
-    .sheet(isPresented: $showingRecoveryKey) {
-      RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects()
+    // Swiped away too: the new key is forgotten here (shown once, kept nowhere).
+    .sheet(isPresented: $showingRecoveryKey, onDismiss: { freshKey = nil }) {
+      RecoveryKeySheet(close: { showingRecoveryKey = false; freshKey = nil }, fresh: freshKey).systemAppearance()
+        .appObjects()
     }
     .settingsProblemAlert($problem)
   }
@@ -182,7 +186,7 @@ struct PasskeysPage: View {
     }
     guard newRecoveryKey else { return }
     do {
-      _ = try await accounts.newRecoveryKey()
+      freshKey = try await accounts.newRecoveryKey()
       showingRecoveryKey = true
     } catch {
       // The passkey is out already: said so, and where the new key is made by hand.

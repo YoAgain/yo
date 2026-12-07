@@ -250,4 +250,8 @@
     <string name="ways_saved">Enregistrée</string>
     <string name="ways_second">Ajoute un second accès de secours : enregistre ta clé de secours ou une clé d’accès.</string>
     <string name="ways_used">Utilisée</string>
+    <string name="create_new_recovery_key">Créer une nouvelle clé de secours</string>
+    <string name="create_new_recovery_key_title">Créer une nouvelle clé de secours ?</string>
+    <string name="settings_create">Créer</string>
+    <string name="create_new_recovery_key_message">Ta clé de secours enregistrée ne fonctionnera plus. La nouvelle ne s’affiche qu’une fois : enregistre-la tout de suite.</string>
 </resources>

@@ -119,6 +119,8 @@ private struct RecoveryScreen<Content: View, Links: View>: View {
 
 struct RecoveryKeySheet: View {
   var close: (() -> Void)? = nil
+  /// A key just made elsewhere (removing a passkey), to show now: with the vault no phone keeps it (issue #20).
+  var fresh: String? = nil
   /// Done (the key kept), when it leads somewhere else than `close`.
   var done: (() -> Void)? = nil
 
@@ -137,16 +139,27 @@ struct RecoveryKeySheet: View {
   @State private var authorized = false
   @State private var problem: String?
 
+  @State private var confirmingNew = false
+
+  @MainActor static var createNew: String { tr("Create New Recovery Key") }
+
   private var secured: Bool { accounts.account?.secured == true }
   private var saved: Bool { secured && accounts.wordsSaved }
+  /// The vault keeps the key on no phone (issue #20): a saved one cannot be shown again, only replaced by a new one,
+  /// shown once.
+  private var onlyNew: Bool { secured && accounts.hasVault && words.count != 64 }
 
   var body: some View {
     RecoveryScreen(
       symbol: "key.fill", title: tr(ProductText.recoveryKeyTitle.english), line: tr(ProductText.recoveryKeyLine.english),
       step: saved ? tr((keptByShowing ? ProductText.shown : .saved).english) : "", stepDone: saved,
       problem: problem, busy: busy,
-      button: tr((saved ? ProductText.done : .saveRecoveryKey).english), buttonSymbol: saved ? nil : "square.and.arrow.up",
-      close: close, action: { if saved { finish() } else { Task { await share() } } }
+      button: saved ? tr(ProductText.done.english) : onlyNew ? Self.createNew : tr(ProductText.saveRecoveryKey.english),
+      buttonSymbol: saved ? nil : onlyNew ? "arrow.triangle.2.circlepath" : "square.and.arrow.up",
+      close: close,
+      action: {
+        if saved { finish() } else if onlyNew { confirmingNew = true } else { Task { await share() } }
+      }
     ) {
       if showingKey {
         KeyCard(key: words, copied: copiedKey) {
@@ -156,17 +169,30 @@ struct RecoveryKeySheet: View {
         .transition(.opacity.combined(with: .move(edge: .top)))
       }
     } links: {
-      if saved {
-        Button(tr(ProductText.saveAgain.english), systemImage: "square.and.arrow.up") { Task { await share() } }
-          .accessibilityLabel(tr("Save Recovery Key Again"))
-        Text("·").accessibilityHidden(true)
+      if onlyNew {
+        if saved {
+          Button(Self.createNew, systemImage: "arrow.triangle.2.circlepath") { confirmingNew = true }
+            .accessibilityIdentifier("recovery.createNew")
+        }
+      } else {
+        if saved {
+          Button(tr(ProductText.saveAgain.english), systemImage: "square.and.arrow.up") { Task { await share() } }
+            .accessibilityLabel(tr("Save Recovery Key Again"))
+          Text("·").accessibilityHidden(true)
+        }
+        Button(
+          tr((showingKey ? ProductText.hideKey : .showKey).english), systemImage: showingKey ? "eye.slash" : "eye"
+        ) {
+          if showingKey { showingKey = false } else { Task { await showKey() } }
+        }
+        .accessibilityLabel(showingKey ? tr("Hide Recovery Key") : tr("Show Recovery Key"))
       }
-      Button(
-        tr((showingKey ? ProductText.hideKey : .showKey).english), systemImage: showingKey ? "eye.slash" : "eye"
-      ) {
-        if showingKey { showingKey = false } else { Task { await showKey() } }
-      }
-      .accessibilityLabel(showingKey ? tr("Hide Recovery Key") : tr("Show Recovery Key"))
+    }
+    .alert(tr("Create New Recovery Key?"), isPresented: $confirmingNew) {
+      Button(tr("Create"), role: .destructive) { Task { await createNew() } }
+      Button(tr("Cancel"), role: .cancel) {}
+    } message: {
+      Text(tr("Your saved recovery key will stop working. The new one is shown once: save it right away."))
     }
     .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: saved)
     .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: showingKey)
@@ -177,7 +203,7 @@ struct RecoveryKeySheet: View {
     .onAppear {
       guard !initialized else { return }
       initialized = true
-      words = secured ? RecoveryWords.load() ?? "" : accounts.secureWords()
+      words = fresh ?? (secured ? RecoveryWords.load() ?? "" : accounts.secureWords())
     }
   }
 
@@ -220,6 +246,26 @@ struct RecoveryKeySheet: View {
       keptByShowing = true
       await markSaved()
     }
+  }
+
+  /// A new key in place of the one saved (issue #20: no phone keeps it), shown at once; seen counts as kept, as at
+  /// `showKey`.
+  private func createNew() async {
+    problem = nil
+    guard await allowed(tr("Create a new recovery key.")) else { return }
+    busy = true
+    do {
+      words = try await accounts.newRecoveryKey()
+    } catch {
+      busy = false
+      problem = Problems.words(for: error)
+      return
+    }
+    busy = false
+    showingKey = true
+    authorized = true
+    keptByShowing = true
+    await markSaved()
   }
 
   private func share() async {

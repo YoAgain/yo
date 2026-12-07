@@ -357,9 +357,23 @@ fn vault_migrate_needs_a_recovery_key_here() {
     assert_eq!((made["vault"].as_bool(), made["migrated"].as_str()), (Some(true), Some("Made")), "{made}");
     let kinds: Vec<u64> = made["doors"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_u64()).collect();
     assert!(kinds.contains(&1), "the recovery key's door: {made}");
-    // Holding the vault, the step is done whether a recovery key is still saved here or not.
-    std::fs::remove_file(yo.state.join("recovery")).unwrap();
+    // Holding the vault the recovery key is saved here no more (issue #20): the vault needs only its door's public half.
+    assert!(!yo.state.join("recovery").exists(), "the recovery key's file gone");
     assert_eq!(yo.ok(&["vault", "migrate"])["migrated"], "Done");
+    // A new one is shown once and kept nowhere here: not in a file, not in the state.
+    let fresh = yo.ok(&["recovery", "rotate"]);
+    let key = fresh["recovery_key"].as_str().unwrap().to_owned();
+    assert_eq!(key.len(), 64, "{fresh}");
+    assert!(!yo.state.join("recovery").exists());
+    for entry in std::fs::read_dir(&yo.state).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(!bytes.windows(key.len()).any(|w| w == key.as_bytes()), "the recovery key in {}", path.display());
+        }
+    }
+    let (code, error) = yo.run(&["recovery", "show"]);
+    assert_ne!(code, 0, "nothing to show again: {error}");
 }
 
 #[test]

@@ -250,4 +250,8 @@
     <string name="ways_saved">Salvata</string>
     <string name="ways_second">Aggiungi un secondo modo per rientrare: salva la chiave di recupero o aggiungi una passkey.</string>
     <string name="ways_used">Usato</string>
+    <string name="create_new_recovery_key">Crea nuova chiave di recupero</string>
+    <string name="create_new_recovery_key_title">Creare una nuova chiave di recupero?</string>
+    <string name="settings_create">Crea</string>
+    <string name="create_new_recovery_key_message">La chiave di recupero salvata smetterà di funzionare. La nuova viene mostrata una sola volta: salvala subito.</string>
 </resources>

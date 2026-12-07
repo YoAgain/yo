@@ -250,4 +250,8 @@
     <string name="ways_saved">저장됨</string>
     <string name="ways_second">두 번째 복구 방법을 추가하세요. 복구 키를 저장하거나 패스키를 추가하세요.</string>
     <string name="ways_used">사용됨</string>
+    <string name="create_new_recovery_key">새 복구 키 만들기</string>
+    <string name="create_new_recovery_key_title">새 복구 키를 만들까요?</string>
+    <string name="settings_create">만들기</string>
+    <string name="create_new_recovery_key_message">저장한 복구 키는 더 이상 작동하지 않아요. 새 키는 한 번만 표시돼요. 바로 저장하세요.</string>
 </resources>

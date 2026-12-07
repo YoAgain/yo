@@ -68,6 +68,10 @@
 "Crash Reports" = "クラッシュレポート";
 "Crash reports don’t include names, Yos or photos." = "レポートに名前、Yo、写真は含まれません。";
 "Crashes" = "クラッシュ";
+"Create" = "作成";
+"Create a new recovery key." = "新しい復旧キーを作成します。";
+"Create New Recovery Key" = "新しい復旧キーを作成";
+"Create New Recovery Key?" = "新しい復旧キーを作成しますか？";
 "Create Passkey" = "パスキーを作成";
 "Data Usage" = "データ使用量";
 "Delete Account" = "アカウントを削除";
@@ -262,3 +266,4 @@
 "Your recovery key isn’t on this device." = "復旧キーはこのデバイスにありません。";
 "Your saved recovery key will stop working." = "保存した復旧キーは使えなくなります。";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "保存した復旧キーは使えなくなります。iCloudキーチェーンだけが残ります。アクセスできなくなるとアカウントを失う可能性があります。";
+"Your saved recovery key will stop working. The new one is shown once: save it right away." = "保存した復旧キーは使えなくなります。新しいキーは一度だけ表示されます。すぐに保存してください。";

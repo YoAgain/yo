@@ -250,4 +250,8 @@
     <string name="ways_saved">Guardada</string>
     <string name="ways_second">Añade otra forma de volver: guarda tu clave de respaldo o añade una llave de acceso.</string>
     <string name="ways_used">Usado</string>
+    <string name="create_new_recovery_key">Crear nueva clave de respaldo</string>
+    <string name="create_new_recovery_key_title">¿Crear nueva clave de respaldo?</string>
+    <string name="settings_create">Crear</string>
+    <string name="create_new_recovery_key_message">Tu clave de respaldo guardada dejará de funcionar. La nueva se muestra una sola vez: guárdala enseguida.</string>
 </resources>

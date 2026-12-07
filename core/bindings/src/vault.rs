@@ -212,11 +212,6 @@ impl YoClient {
             .collect()
     }
 
-    /// The recovery key the vault keeps, to show it again.
-    pub fn vault_recovery_key(&self) -> Option<String> {
-        self.with(|c| c.vault_recovery_key()).ok().flatten()
-    }
-
     /// The nudge. `cloud_signed_in`: an iCloud / Google account is signed in on this phone.
     pub fn backup_status(&self, cloud_signed_in: bool) -> YoBackupStatus {
         match self.with(|c| c.backup_status(cloud_signed_in)) {
@@ -227,9 +222,15 @@ impl YoClient {
         }
     }
 
-    /// A new recovery key's door (the one before goes), under a new vault key.
+    /// A new recovery key's door (the one before goes), under a new vault key. The key itself is kept nowhere, not in
+    /// the vault and not on this device (issue #20): the app shows it once and forgets it.
     pub fn set_recovery_key_door(&self, recovery_key: String) -> Result<(), YoError> {
         Ok(self.with(|c| c.set_recovery_key_door(&recovery_key))??)
+    }
+
+    /// A new recovery key made and its door set (the one before goes): returned to be shown once, kept nowhere.
+    pub fn new_vault_recovery_key(&self) -> Result<String, YoError> {
+        Ok(self.with(|c| c.new_recovery_key())??)
     }
 
     /// Adds a passkey door from its PRF output (32 bytes), WebAuthn credential id and name; returns the door id.

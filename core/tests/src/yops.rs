@@ -106,6 +106,7 @@ impl Device {
             vault_migrating: None,
             keychain_door_due: None,
             vault_enforced: false,
+            storage_vault_only: false,
             roster_devices: Vec::new(),
             admit_hash: None,
         };

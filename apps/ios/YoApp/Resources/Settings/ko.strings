@@ -68,6 +68,10 @@
 "Crash Reports" = "비정상 종료 보고서";
 "Crash reports don’t include names, Yos or photos." = "보고서에는 이름, Yo, 사진이 없어요.";
 "Crashes" = "비정상 종료";
+"Create" = "만들기";
+"Create a new recovery key." = "새 복구 키를 만들어요.";
+"Create New Recovery Key" = "새 복구 키 만들기";
+"Create New Recovery Key?" = "새 복구 키를 만들까요?";
 "Create Passkey" = "패스키 만들기";
 "Data Usage" = "데이터 사용량";
 "Delete Account" = "계정 삭제";
@@ -262,3 +266,4 @@
 "Your recovery key isn’t on this device." = "복구 키가 이 기기에 없어요.";
 "Your saved recovery key will stop working." = "저장한 복구 키는 더 이상 작동하지 않아요.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "저장한 복구 키는 더 이상 작동하지 않아요. iCloud 키체인만 남아요. 접근 권한을 잃으면 계정을 잃을 수 있어요.";
+"Your saved recovery key will stop working. The new one is shown once: save it right away." = "저장한 복구 키는 더 이상 작동하지 않아요. 새 키는 한 번만 표시돼요. 바로 저장하세요.";

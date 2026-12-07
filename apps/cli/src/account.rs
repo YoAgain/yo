@@ -598,6 +598,11 @@ pub fn open(config: &Config) -> Result<Open, Failure> {
             note("open: persist_to");
             configure(&mut client, config)?;
             client.finish_registration()?;
+            // A recovery key saved here before the vault (for its migration) goes at every opening once the vault holds
+            // (issue #20), also for `yo listen`: the vault needs only its door's public half.
+            if client.has_vault() {
+                forget_recovery(config)?;
+            }
             note("open: done");
             Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
         }
@@ -637,6 +642,18 @@ pub fn write_file(config: &Config, name: &str, bytes: &[u8]) -> Result<(), Failu
 
 pub fn read_file(config: &Config, name: &str) -> Option<Vec<u8>> {
     std::fs::read(config.state.join(name)).ok()
+}
+
+/// The recovery key saved here before the vault (for its migration, `yo recovery show`): gone once the account has a
+/// vault, which keeps its door's public half only (issue #20): the key is the person's alone, shown once when made.
+pub fn forget_recovery(config: &Config) -> Result<(), Failure> {
+    for name in ["recovery.tmp", "recovery"] {
+        match std::fs::remove_file(config.state.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Failure::new(format!("{name}: {e}"))),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// `register`, with the storage key of an account migrated from the old keys (a linked device's bundle names it).

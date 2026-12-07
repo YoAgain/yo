@@ -269,23 +269,25 @@ struct AccountSecurityPage: View {
           HStack(spacing: 8) {
             Label(tr(ProductText.recoveryKey.english), systemImage: "key.fill").labelStyle(Tile(.amethyst))
             if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) { RecoveryBadge() }
-            // While on, the eye left of the switch opens the key's screen again, to show or save it.
+            // While on, the eye left of the switch opens the key's screen again, to show or save it. With the vault
+            // the key is on no phone (issue #20): the screen makes a new one instead, shown once.
             if keySaved {
               Spacer()
               Button { showingRecoveryKey = true } label: {
                 // The eye alone was a 25 × 15 pt target beside the switch.
-                Image(systemName: "eye").frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                Image(systemName: accounts.hasVault ? "arrow.triangle.2.circlepath" : "eye")
+                  .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
               }
                 .buttonStyle(.borderless)
                 .tint(.amethyst)
-                .accessibilityLabel(tr(ProductText.showOrSaveKey.english))
+                .accessibilityLabel(keyAction)
                 .accessibilityIdentifier("security.showKey")
             }
           }
         }
         .accessibilityIdentifier("security.recoveryKey")
         .accessibilityActions {
-          if keySaved { Button(tr(ProductText.showOrSaveKey.english)) { showingRecoveryKey = true } }
+          if keySaved { Button(keyAction) { showingRecoveryKey = true } }
         }
         if accounts.hasVault {
           // Vault accounts hold several passkeys on a page of their own (Oy spec 2.6).
@@ -342,6 +344,8 @@ struct AccountSecurityPage: View {
     .sheet(isPresented: $showingRecoveryKey) { RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects() }
     .sheet(isPresented: $showingPasskey) { PasskeySheet(close: { showingPasskey = false }).systemAppearance().appObjects() }
     .alert(tr("Turn Off Recovery Key?"), isPresented: $turningOffKey) {
+      // With the vault the new key is shown to nobody (kept nowhere, issue #20): the one saved opens nothing, and no
+      // one holds the new one. That is off; turning it on makes a new one, shown once.
       Button(tr("Turn Off"), role: .destructive) { change { _ = try await accounts.newRecoveryKey() } }
       Button(tr("Cancel"), role: .cancel) {}
     } message: {
@@ -362,6 +366,11 @@ struct AccountSecurityPage: View {
       )
     }
     .settingsProblemAlert($problem)
+  }
+
+  /// What the key's screen offers: with the vault a new key (the one saved is on no phone), else showing it again.
+  private var keyAction: String {
+    accounts.hasVault ? RecoveryKeySheet.createNew : tr(ProductText.showOrSaveKey.english)
   }
 
   /// One change at a time; the switches wait meanwhile.

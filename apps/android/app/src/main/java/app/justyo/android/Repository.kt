@@ -567,7 +567,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         try {
             val code = recoveryKeyParse(codeText) ?: recoveryKeyParse(codeText.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.takeLast(64))
                 ?: error(context.getString(R.string.ui_that_doesn_t_match_a_recovery_key_check_it_and_try_again))
-            if (restoreThroughDoor(YoDoorSecret.RecoveryKey(code), code)) return@withLock
+            if (restoreThroughDoor(YoDoorSecret.RecoveryKey(code))) return@withLock
             val opened = openBackup(transport, null, YoDoor.RecoveryKey(code), hubKeys()) ?: error(context.getString(R.string.ui_we_couldn_t_find_your_account_check_your_recovery_key))
             restoreBackup(opened, code)
         } finally { mutable.update { it.copy(busy = false) } }
@@ -577,7 +577,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         check(client == null)
         mutable.update { it.copy(busy = true) }
         try {
-            if (restoreThroughDoor(YoDoorSecret.Passkey(answer.prf), null)) return@withLock
+            if (restoreThroughDoor(YoDoorSecret.Passkey(answer.prf))) return@withLock
             val opened = openBackup(transport, answer.user, YoDoor.Passkey(answer.prf), hubKeys())
                 ?: error(context.getString(R.string.no_passkey))
             restoreBackup(opened, null)
@@ -649,11 +649,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
         pin(c); client = c; sessionId++; vault.delete("left")
         vault.write("keychain-door", c.renewKeychainDoor())
-        val code = c.vaultRecoveryKey()
-        if (code != null) vault.write("recovery", code.toByteArray())
-        passkeyBackup = c.vaultDoors().any { it.kind.toInt() == 2 }
-        mutable.update { it.copy(username = c.username() ?: linked.username, secured = code != null, recovery = code,
-            recoverySaved = true, recoveryPasskey = passkeyBackup, hasVault = c.hasVault(), broken = false, friends = emptyList()) }
+        // The recovery key is the person's alone with the vault, on no phone (issue #20): its door says there is one.
+        val doors = c.vaultDoors()
+        passkeyBackup = doors.any { it.kind.toInt() == 2 }
+        mutable.update { it.copy(username = c.username() ?: linked.username, secured = doors.any { d -> d.kind.toInt() == 1 },
+            recovery = null, recoverySaved = true, recoveryPasskey = passkeyBackup, hasVault = c.hasVault(), broken = false,
+            friends = emptyList()) }
         persist(); refresh(); consumeInvite(); listen(); Push.register(context)
         syncItem()
     }
@@ -668,7 +669,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // The item of an account with a vault holds its keychain door, never the account key (Oy spec 2.6).
         syncedItemDoor(item)?.let { door ->
             vault.write("keychain-door", door)
-            if (!restoreThroughDoor(YoDoorSecret.Keychain(door), null)) {
+            if (!restoreThroughDoor(YoDoorSecret.Keychain(door))) {
                 error(context.getString(R.string.ui_account_state_missing_use_your_recovery_key))
             }
             return@withLock
@@ -689,18 +690,19 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      * A new phone through the vault's door (Oy spec 2.6); false: the hub has no such door (an account from before the
      * vault, or a hub without it), and the backup of before is asked. Not through the keychain: a new keychain door.
      */
-    private suspend fun restoreThroughDoor(door: YoDoorSecret, typed: String?): Boolean {
+    private suspend fun restoreThroughDoor(door: YoDoorSecret): Boolean {
         val key = vault.secret("state-key")
         val c = try {
             YoClient.registerThroughDoorDb(transport, file.database(key), key, null, door, 0u, "")
         } catch (_: YoException.NotOnYo) { return false }
         pin(c); client = c; sessionId++; vault.delete("left")
         if (door !is YoDoorSecret.Keychain) vault.write("keychain-door", c.renewKeychainDoor())
-        val code = c.vaultRecoveryKey() ?: typed
-        if (code != null) vault.write("recovery", code.toByteArray())
-        passkeyBackup = c.vaultDoors().any { it.kind.toInt() == 2 }
-        mutable.update { it.copy(username = c.username(), secured = code != null, recovery = code, recoverySaved = true,
-            recoveryPasskey = passkeyBackup, hasVault = c.hasVault(), broken = false, friends = emptyList()) }
+        // A recovery key typed in is not kept (issue #20): with the vault it is the person's alone.
+        vault.delete("recovery"); vault.delete("recovery-pending")
+        val doors = c.vaultDoors()
+        passkeyBackup = doors.any { it.kind.toInt() == 2 }
+        mutable.update { it.copy(username = c.username(), secured = doors.any { d -> d.kind.toInt() == 1 }, recovery = null,
+            recoverySaved = true, recoveryPasskey = passkeyBackup, hasVault = c.hasVault(), broken = false, friends = emptyList()) }
         persist(); refresh(); consumeInvite(); listen(); Push.register(context)
         syncItem()
         return true
@@ -712,6 +714,37 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      * the core checked the vault at the hub (`syncItem`).
      */
     private fun vaultStep(c: YoClient) {
+        forgetRecoveryOnceVaulted(c)
+        try { vaultStepOnline(c) } finally { forgetRecoveryOnceVaulted(c) }
+    }
+
+    /**
+     * The recovery key kept here before the vault (for its migration): gone once this device holds the vault, which
+     * needs only its door's public half (issue #20), before and after anything goes to the hub (a migration just made
+     * whose sync then failed too); from the Google item too (`syncItem`). The person's alone, shown once when made.
+     */
+    private fun forgetRecoveryOnceVaulted(c: YoClient) {
+        if (!runCatching { c.hasVault() }.getOrDefault(false)) return
+        // The vault held here, whatever the hub said: the screens follow it (doors as this device holds them).
+        if (c === client && !state.value.hasVault) runCatching {
+            val doors = c.vaultDoors()
+            passkeyBackup = doors.any { it.kind.toInt() == 2 }
+            mutable.update { it.copy(hasVault = true, recoveryPasskey = passkeyBackup,
+                secured = it.secured || doors.any { d -> d.kind.toInt() == 1 }) }
+        }
+        // The Google item may still hold it: written again until it no longer does (`syncItem`; with the old path off
+        // that needs the current keychain door, so it waits for it).
+        if (vault.read("recovery") == null && vault.read("recovery-pending") == null) {
+            if (vault.read("recovery-item-due") != null) runCatching { syncItem() }
+            return
+        }
+        vault.write("recovery-item-due", byteArrayOf(1))
+        vault.delete("recovery"); vault.delete("recovery-pending")
+        if (c === client) mutable.update { it.copy(recovery = null) }
+        runCatching { syncItem() }
+    }
+
+    private fun vaultStepOnline(c: YoClient) {
         runCatching {
             // The hub's mode for this build (issue #20): not shown (an older build, or paused), the dry run (the
             // account key stays the Google item's), or the old path off. Not answered: the last one stays.
@@ -727,9 +760,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
             c.vaultSync()
             if (c === client && c.hasVault()) {
-                val hasPasskey = c.vaultDoors().any { it.kind.toInt() == 2 }
+                val doors = c.vaultDoors()
+                val hasPasskey = doors.any { it.kind.toInt() == 2 }
                 passkeyBackup = hasPasskey
-                mutable.update { it.copy(hasVault = true, recoveryPasskey = hasPasskey) }
+                mutable.update { it.copy(hasVault = true, recoveryPasskey = hasPasskey,
+                    secured = it.secured || doors.any { d -> d.kind.toInt() == 1 }) }
             }
         }
     }
@@ -738,9 +773,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private fun syncItem() {
         if (BuildConfig.FLOSS) return
         val c = client ?: return
-        val code = state.value.recovery.takeIf { state.value.secured }
+        // With the vault the recovery key is in no item (issue #20); the item still says there is one.
+        val vaulted = c.hasVault()
+        val code = state.value.recovery.takeIf { state.value.secured && !vaulted }
+        val byCode = code != null || (vaulted && state.value.secured)
         val item = SyncedItem(c.username() ?: state.value.username.orEmpty(), c.userId().hexBytes(), c.accountSecret(),
-            passkeyBackup, code != null, code != null, passkeyBackup, code, null, syncedItemVersion(), null)
+            passkeyBackup, byCode, byCode, passkeyBackup, code, null, syncedItemVersion(), null)
         // With the vault, once the old path is off: the keychain door's secret in place of the account key and the
         // recovery key (Oy spec 2.6), while it is the vault's door. In the dry run the item stays as before.
         val enforcedVault = c.hasVault() && c.vaultEnforced()
@@ -750,6 +788,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (enforcedVault && door == null) return
         val written = door?.let { syncedItemWithDoor(item, it) } ?: item
         val cloud = runCatching { synced.write(written, state.value.googleBackup) }.getOrDefault(false)
+        // The item written without the recovery key: nothing left to take out of it (issue #20).
+        if (cloud && written.recoveryKey == null) vault.delete("recovery-item-due")
         val missing = if (cloud || !state.value.googleBackup) null else synced.missing()
         if (c === client) mutable.update { it.copy(backedUp = cloud, backupMissingReason = missing) }
     }
@@ -777,6 +817,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
 
     suspend fun prepareRecovery() {
         val c = client ?: return
+        if (c.hasVault()) {
+            // The vault's door has its key with the person alone (issue #20): one is made (`newVaultRecoveryKey`), never
+            // shown again; a key for a first door is kept in memory only until it is set.
+            if (state.value.secured) return
+            mutable.update { it.copy(recovery = it.recovery ?: newRecoveryKey()) }
+            return
+        }
         val code = state.value.recovery ?: vault.read("recovery-pending")?.decodeToString() ?: newRecoveryKey()
         vault.write("recovery-pending", code.toByteArray())
         mutable.update { it.copy(recovery = code) }
@@ -798,15 +845,19 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      * cancelled, nothing changes. The new key is staged first (`recovery-pending`): if the hub's answer is lost, the
      * next try opens the backup with it.
      */
-    internal suspend fun turnOffRecovery(askPasskey: suspend () -> Passkeys.Answer) = accountTurn.withLock {
+    internal suspend fun turnOffRecovery(show: Boolean = true, askPasskey: suspend () -> Passkeys.Answer) =
+        accountTurn.withLock {
         val c = client ?: return@withLock
         if (c.hasVault()) {
-            // The vault draws a new key and re-seals every surviving passkey door without asking any passkey again.
-            val code = newRecoveryKey()
-            vault.write("recovery-pending", code.toByteArray())
-            c.setRecoveryKeyDoor(code)
+            // The vault draws a new key and re-seals every surviving passkey door without asking any passkey again. The
+            // key is shown once (in memory until then) and kept nowhere (issue #20).
+            // Turned off (`show` false): the new key is shown to nobody, so the one saved before opens nothing and no
+            // one holds the new one.
+            val made = c.newVaultRecoveryKey()
+            val code = made.takeIf { show }
+            doorKey = code
             check(c === client)
-            vault.write("recovery", code.toByteArray()); vault.delete("recovery-pending")
+            vault.delete("recovery"); vault.delete("recovery-pending")
             val hasPasskey = c.vaultDoors().any { it.kind.toInt() == 2 }
             passkeyBackup = hasPasskey
             mutable.update { it.copy(secured = true, recovery = code, recoverySaved = false, recoveryPasskey = hasPasskey) }
@@ -837,8 +888,25 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.copy(recovery = code, recoverySaved = false, recoveryPasskey = passkey) }; changes.withLock { persist() }
         syncItem()
     }
-    /** The recovery key this phone saved, to show it again. */
-    internal fun savedRecovery(): String? = vault.read("recovery")?.decodeToString()
+    /** The recovery key this phone saved, to show it again; with the vault none is saved, only the one this process
+     *  just set as its door (issue #20). */
+    internal fun savedRecovery(): String? =
+        if (client?.hasVault() == true) doorKey else vault.read("recovery")?.decodeToString()
+
+    /** With the vault: the key whose door this process set, shown once (issue #20); in memory only. */
+    private var doorKey: String? = null
+
+    /** The key's screen closed: with the vault the key it showed is forgotten here too (issue #20, shown once). */
+    fun forgetShownRecovery() {
+        // Off the main thread: the core may be busy with a request.
+        scope.launch(Dispatchers.IO) {
+            accountTurn.withLock {
+                if (runCatching { client?.hasVault() }.getOrNull() != true) return@withLock
+                doorKey = null
+                mutable.update { it.copy(recovery = null) }
+            }
+        }
+    }
 
     internal suspend fun hasRecoveryPasskey(): Boolean = accountTurn.withLock {
         val c = client
@@ -857,11 +925,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             // Vault accounts write doors directly; passkey doors belong to PasskeysPage (only keep a new PRF if ever given).
             val code = state.value.recovery ?: if (answer != null) newRecoveryKey()
                 else error(context.getString(R.string.ui_recovery_key_missing))
-            if (c.vaultRecoveryKey() != code) c.setRecoveryKeyDoor(code)
+            if (doorKey != code) { c.setRecoveryKeyDoor(code); doorKey = code }
             if (answer == null && !removePasskey) runCatching { c.confirmDoor(1u) }
             if (answer != null) c.addPasskeyDoor(answer.prf, byteArrayOf(), "")
             check(c === client)
-            vault.write("recovery", code.toByteArray()); vault.delete("recovery-pending")
+            // Kept nowhere with the vault (issue #20).
+            vault.delete("recovery"); vault.delete("recovery-pending")
             val hasPasskey = c.vaultDoors().any { it.kind.toInt() == 2 }
             passkeyBackup = hasPasskey
             mutable.update { it.copy(secured = true, recovery = code, recoveryPasskey = hasPasskey,
@@ -1278,6 +1347,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     suspend fun refresh() = changes.withLock {
         val c = client ?: return@withLock
+        // A vault let in since the start (a sibling sealed it the key): the copy of before goes now (issue #20).
+        forgetRecoveryOnceVaulted(c)
         val contacts = c.contacts()
         var friends = state.value.friends
         for (kept in c.friends()) {
@@ -1568,6 +1639,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         notifications.clear()
         val old = client; client = null; passkeyBackup = false; sessionId++
+        doorKey = null // a recovery key shown once, gone with the account (issue #20)
         Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
         listening?.cancel(); listening = null; retrying?.cancel(); retrying = null; syncing = Mutex()
         synchronized(unsentYos) { unsentYos.clear(); mediaUnsent.clear() }; Problems.clear()
