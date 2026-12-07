@@ -23,7 +23,7 @@ as in OyIP §1.3.
 
 | OyIP | Section | Yo |
 |---|---|---|
-| **1. Overview** | [1.1 Goals](#11-goals) | Adopted |
+| **1. Overview** | [1.1 Goals](#11-goals) | Extended: retention, comfort |
 | | [1.2 Threat model](#12-threat-model) | Extended: services |
 | | [1.3 Definitions](#13-definitions) | Adopted |
 | **2. Identity** | [2.1 Account and devices](#21-account-and-devices) | Extended: bots |
@@ -33,11 +33,11 @@ as in OyIP §1.3.
 | | [2.5 Linking a device](#25-linking-a-device) | Configured: `link` |
 | | [2.6 Vault and doors](#26-vault-and-doors) | Configured (off), extended: doors, migration, backup status |
 | **3. Session** | [3.1 Sessions](#31-sessions) | Adopted |
-| | [3.2 Messages](#32-messages) | Extended: the Yo, photo, video, Connect; media |
+| | [3.2 Messages](#32-messages) | Extended: the Yo, photo, video, Connect; media, shown, seen |
 | | [3.3 Contacts](#33-contacts) | Extended: requests |
 | | [3.4 Groups](#34-groups) | Configured: group size; extended: group Yos |
 | | [3.5 Services](#35-services) | Extended: Yo's services |
-| **4. Net** | [4.1 Transport](#41-transport) | Configured: OHTTP pins, `Yo-App` |
+| **4. Net** | [4.1 Transport](#41-transport) | Configured: OHTTP pins, `Yo-App` with install source |
 | | [4.2 Accounts](#42-accounts) | Configured: attestation, push, minimum builds |
 | | [4.3 Storage](#43-storage) | Configured: blob retention |
 | | [4.4 Apps](#44-apps) | Configured: the app section |
@@ -50,8 +50,10 @@ as in OyIP §1.3.
 
 ### 1.1 Goals
 
-**Adopted** ([OyIP §1.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#11-goals)). Its data table holds
-for Yo's accounts with Yo's retention (§4.4): envelopes and blobs ≤ 30 days.
+**Extended** ([OyIP §1.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#11-goals)). Its data table holds
+for Yo's accounts with Yo's retention (§4.4): envelopes and blobs ≤ 14 days. Security comes first, but not at any
+price: where the risk is small, Yo chooses comfort and says so in §5.1. Example: the synced keychain door (§2.6), so a
+new phone needs no recovery key; urgent pushes (§4.2).
 
 ### 1.2 Threat model
 
@@ -106,7 +108,9 @@ says; Link v2 only with the vault (§2.6). The CLI shows and takes the `yo-link:
 
 **Configured, extended** ([OyIP §2.6](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)).
 The vault, its doors and the roster are OyIP's (§2.6), on for Yo once `yo.oy-app.toml` has `vault = true` (not yet).
-In Yo:
+Its rollout keys are OyIP's too (§2.6, Rollout): `vault_offer` (false pauses new migrations), `vault_min_build` (the
+first build per platform shown the vault, `ios/…`, `android/…`, `cli/…`) and `vault_enforce` (the old path off); Yo
+sets none yet. In Yo:
 
 - **Doors.** The recovery key (64 characters, shown in blocks of 4), a passkey (optional, password manager), the synced
   keychain (iCloud Keychain / Google Block Store, automatic). The synced keychain item holds only the keychain door's
@@ -154,11 +158,19 @@ Media { opaque id[16], key[32], sha256[32]; uint32 size; uint16 width, height; }
 - A plain Yo is 13 bytes (53 with the profile key).
 - Connect kinds: 0 connect by link code · 1 end by fresh code · 2 connected · 3 refused · 4 ended · 5 decline without
   reply.
-- Reserved: types 3–5 and 7; `With` 1–3.
-- New Yo data is a new `With` kind. Receivers MUST report an unknown type, not refuse it (OyIP §4.1).
+- Reserved: types 3–5, 7 and 9 (app types OyIP leaves to Yo, never sent); `With` 1–3.
+- New Yo data is a new `With` kind. Receivers MUST drop an unknown type as OyIP §4.1 says: acknowledged, not shown,
+  answered with nothing (no receipt, no error), counted among the dropped messages (`Unsupported`).
 
 **Media.** Photos and videos are view-once: encrypted as OyIP says (§3.2, §4.3), and clients SHOULD delete file and
 key after viewing. They SHOULD NOT resend a `Media` among the last 64 per recipient; new members still get theirs.
+
+**Shown.** A Yo (type 1, with a photo or video or not) is Yo's one shown type (OyIP §3.2): it carries the profile key
+(§3.3), is urgent (§4.2; its own-account copies not), counts as unread and gets a receipt. Connect (14) is not shown.
+
+**Seen.** A Yo counts as seen for the whole account once one of its devices shows it (the list in front, or on Android a
+notification's Yo Back or Mark as read): the others drop its notification and badge (OyIP §3.2 Sync Read). Senders
+learn nothing of it.
 
 **Control messages** (OyIP's, handled as OyIP says):
 
@@ -167,7 +179,7 @@ key after viewing. They SHOULD NOT resend a `Media` among the last 64 per recipi
 | 2 Profile | Not sent: a contact is shown by username. Received as OyIP says (from apps of before). |
 | 6 Receipt, 8 Group, 10 ProfileKey | Adopted. |
 | 11 Probe, 12 ProbeReply | Adopted; the apps' round-trip check in Settings probes the service `PING` (§3.5). |
-| 13 Sync | Adopted: Read and StorageChanged. |
+| 13 Sync | Adopted: Read (Seen, below) and StorageChanged. |
 
 ### 3.3 Contacts
 
@@ -175,8 +187,9 @@ key after viewing. They SHOULD NOT resend a `Media` among the last 64 per recipi
 keys and blocking are OyIP's (§3.3). In Yo:
 
 - A Yo or an add makes a contact, and restores a removed one. A Yo from a stranger is a **request**: it is held apart,
-  and no receipt, key or error goes back until it is accepted, by accepting, adding or replying. OyIP's one exception
-  holds: a decryption error may go to a sender of whom no message opened yet (OyIP §3.3, §3.2).
+  and no receipt, key or error goes back until it is accepted, by accepting, adding or replying. Clients MUST NOT send
+  any of them while a sender's Yo waits as a request; a sender with no such Yo (none opened, or a declined request)
+  still gets decryption errors, so its session heals (OyIP §3.3, Requests).
 - Clients MUST attach the profile key (`With` 7) to every Yo to contacts and joined members.
 - "Requests from strangers" (storage `ro`, §4.3) is on by default. Off, clients drop strangers and unjoined groups
   silently.
@@ -197,8 +210,8 @@ are OyIP's (§3.4). In Yo:
 **Extended** ([OyIP §3.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#35-services)). OyIP leaves what a
 service keeps and how it answers to the app; this is Yo's.
 
-Services are bots (§2.1) whose Yo account lives on our server. They are **not end-to-end** with the service: the
-executor holds the account and decrypts what you send it. A script decides the answer; it gets no keys, no network and
+Services are bots (§2.1) whose Yo account lives on our server. A Yo to a service is end to end with the service's
+account (OyIP §3.5), **not with a person**: the executor holds the account and decrypts what you send it. A script decides the answer; it gets no keys, no network and
 not who you are. To the Oy server they are ordinary clients (OyIP §3.5).
 
 ```
@@ -225,9 +238,13 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
 
 - **OHTTP.** Yo's apps pin, per hub, the ML-KEM-1024 key configs with key ids 3 (in use) and 4 (the spare), from
   oy-client's `ohttp::PINNED`; the development hub has one pin. No X25519 pin; no fallback to direct requests.
-- **`Yo-App`.** Yo's clients send the form of before apps, `PLATFORM/BUILD[ VERSION]`, which names `yo` (OyIP §4.4):
-  `ios/YYYYMMDDHHMM`, `android/N` (`android/devN` for development builds), the CLI `yogpt/YYYYMMDDHHMM`, the CLI on
-  signed requests only. The apps' release builds add the version.
+- **`Yo-App`.** Clients MUST name the app as OyIP §4.1 asks, `yo/PLATFORM/BUILD[ VERSION]`: `yo/ios/YYYYMMDDHHMM`,
+  `yo/android/YYYYMMDDHHMM` (development builds `yo/android/0YYYYMMDDHHMM`: digits, never taken for a Play build),
+  `yo/cli/YYYYMMDDHHMM` (the CLI on signed requests only). Release builds add the version; Android's tags it with the
+  install source as build metadata, `+play`, `+fdroid` or `+github`, the store or download the build was made for
+  (self-reported, for counts). Platforms `ios`, `android`, `cli` are what `min_build` names. Yo 1.0.3 and before send
+  the form of before apps (`ios/…`, `android/…`, the CLI `yogpt/…`), which still names `yo` until `min_build`
+  excludes it (OyIP §4.4, Kept). A bot is told by its bot marker (§2.1), not by its header.
 - **Limits.** The rates and quotas are the server's defaults (OyIP §4.1); Yo's section sets only the group size
   (§3.4).
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
@@ -258,7 +275,7 @@ hub prekeys and several hubs (the split fetch) are OyIP's.
 ### 4.3 Storage
 
 **Configured** ([OyIP §4.3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#43-storage)). Blobs are kept
-until fetched, at most `blob_days = 30` (§4.4). Storage is OyIP's record, its fields as OyIP lists them; photos and
+until fetched, at most `blob_days = 14` (§4.4). Storage is OyIP's record, its fields as OyIP lists them; photos and
 videos are blobs as §3.2 says.
 
 ### 4.4 Apps
@@ -274,10 +291,11 @@ config (oy-deploy merges both). No secrets in it.
 | `min_build` | `[]` | 4.2 |
 | `link` | `true` | 2.5 |
 | `vault` | not set: off | 2.6 |
+| `vault_offer`, `vault_min_build`, `vault_enforce` | not set (with the vault: offered, every build, dry run) | 2.6 |
 | `names` | `min = 3`, `attest = false`, `min_attested = 4`, `min_unattested = 8` | 2.2 |
 | `limits` | `group_size = 20`; rates the server's | 3.4, 4.1 |
 | `totals` | not set: no cap | 4.4 |
-| `retention` | `envelope_days = 30`, `blob_days = 30` | 4.1, 4.3 |
+| `retention` | `envelope_days = 14`, `blob_days = 14` | 4.1, 4.3 |
 | `push` | on, texts as §4.2 | 4.2 |
 | `attestation` | off, `play_package` as §4.2 | 4.2 |
 
@@ -286,7 +304,7 @@ config (oy-deploy merges both). No secrets in it.
 ### 5.1 Known limits
 
 **Extended** ([OyIP §5.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#51-known-limits)). Also: what you
-send a service is read by its executor (§3.5).
+send a service is read by its executor (§3.5); the comfort of §1.1.
 
 ### 5.2 Planned
 
