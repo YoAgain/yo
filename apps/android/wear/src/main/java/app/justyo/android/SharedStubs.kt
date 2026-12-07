@@ -16,6 +16,13 @@ internal object Problems {
     fun answered(status: Int) {}
 }
 
+/** The phone's stuck-"Offline" trail (StuckOffline.kt): the watch keeps none, so its hooks stay unset. */
+internal object HubTrail {
+    @Volatile var note: ((String) -> Unit)? = null
+    @Volatile var started: ((String, String, String) -> Int)? = null
+    @Volatile var ended: ((Int, String) -> Unit)? = null
+}
+
 internal object Repository {
     const val REFERRER_READ = "install-referrer-read"
 }
