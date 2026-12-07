@@ -167,7 +167,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 - [The vault: the account's secrets, sealed; the server can't open it](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
 - [Doors: Recovery Key (64 characters), passkeys, synced keychain](core/SPEC.md#account-and-devices)
 - [Post-quantum: ML-KEM-1024 per door and device, an ML-DSA-87 identity](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
-- [Rolling out as a dry run: the earlier backup and sign-in still hold](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
+- [Coming with Yo 1.1; until then the current backup applies](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
 
 ### Account Sync
 
