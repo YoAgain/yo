@@ -348,6 +348,8 @@
     <string name="md_devices_count">%1$d of 16 Devices</string>
     <string name="md_android">Android</string>
     <string name="md_iphone">iPhone</string>
+    <string name="md_apple_watch">Apple Watch</string>
+    <string name="md_wear_os">Wear OS</string>
     <string name="md_linux">Linux</string>
     <string name="md_computer">Computer</string>
     <string name="md_this_device">This Device</string>

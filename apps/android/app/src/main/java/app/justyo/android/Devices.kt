@@ -24,17 +24,23 @@ import uniffi.yo.*
 /** Reads a v1 (`yo-link:`) or v2 (`yo-link2:`) link code via the core. */
 internal fun parseLinkOffer(text: String): YoLinkOffer? = runCatching { linkOffer(text) }.getOrNull()
 
-private fun YoDevice.platform() = when (app.substringBefore('/').lowercase()) {
+internal fun devicePlatform(app: String): Int = when (app.substringBefore('/').lowercase()) {
     "android" -> R.string.md_android
     "ios" -> R.string.md_iphone
+    "watchos", "watch" -> R.string.md_apple_watch
+    "wearos" -> R.string.md_wear_os
     "linux" -> R.string.md_linux
     else -> R.string.md_computer
 }
+
+private fun YoDevice.platform() = devicePlatform(app)
 
 @Composable private fun DeviceIcon(device: YoDevice) {
     when (device.platform()) {
         R.string.md_android -> Icon(Icons.Default.Smartphone, null, tint = Color(0xff2ecc71))
         R.string.md_iphone -> Icon(Icons.Default.Smartphone, null, tint = Color(0xff3498db))
+        R.string.md_apple_watch -> Icon(Icons.Default.Watch, null, tint = Color(0xff3498db))
+        R.string.md_wear_os -> Icon(Icons.Default.Watch, null, tint = Color(0xff2ecc71))
         else -> Icon(Icons.Default.Laptop, null)
     }
 }

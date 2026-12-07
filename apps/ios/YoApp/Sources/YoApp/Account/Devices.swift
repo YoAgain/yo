@@ -67,31 +67,16 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
     given = device.name.flatMap { $0.isEmpty ? nil : $0 }
   }
 
-  private var platform: String { app.split(separator: "/").first.map { $0.lowercased() } ?? "" }
+  private var platform: DevicePlatform { DevicePlatform(app: app) }
 
-  var name: String { given ?? platformName }
+  var name: String { given ?? platform.name ?? "Device \(number)" }
 
-  private var platformName: String {
-    switch platform {
-    case "ios": "iPhone"
-    case "android": "Android"
-    case "": "Device \(number)"
-    default: "Computer"
-    }
-  }
-
-  var symbol: String {
-    switch platform {
-    case "ios", "android": "iphone"
-    case "cli", "yo": "terminal.fill"
-    default: "laptopcomputer"
-    }
-  }
+  var symbol: String { platform.symbol }
 
   var color: Color {
-    switch platform {
-    case "ios": .blue
-    case "android": .green
+    switch platform.id {
+    case "ios", "watchos", "watch": .blue
+    case "android", "wearos": .green
     default: .gray
     }
   }
