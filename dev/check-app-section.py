@@ -10,10 +10,11 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Oy's server/src/config.rs, AppSection and its tables (limits: any of its rates, not listed).
+# Oy's server/src/config.rs, AppSection and its tables (limits: any of its rates, not listed). The vault's rollout keys
+# (vault_offer, vault_min_build, vault_enforce; OyIP 2.6) come with Oy's vault rollout: set them only with a pin of it.
 KNOWN = {
-    "": {"disabled", "server_certificate", "zk_params", "min_build", "link",
-         "names", "limits", "totals", "retention", "push", "attestation"},
+    "": {"disabled", "server_certificate", "zk_params", "min_build", "link", "vault", "vault_offer", "vault_min_build",
+         "vault_enforce", "names", "limits", "totals", "retention", "push", "attestation"},
     "names": {"min", "attest", "min_attested", "min_unattested"},
     "totals": {"accounts", "blob_bytes"},
     "retention": {"envelope_days", "blob_days"},
@@ -46,6 +47,16 @@ def main():
         for key, value in wanted.items():
             if app.get(table, {}).get(key) != value:
                 errors.append(f"{table}.{key} must be {value!r}")
+    for key in ("link", "vault", "vault_offer", "vault_enforce"):
+        if key in app and not isinstance(app[key], bool):
+            errors.append(f"{key} must be true or false")
+    # PLATFORM/BUILD each, as Oy reads YO_MIN_APP (Yo's platforms: ios, android, cli; YoIP 4.1).
+    for key in ("min_build", "vault_min_build"):
+        for item in app.get(key, []):
+            platform, _, build = str(item).partition("/")
+            if not (platform.isascii() and platform.isalpha() and platform.islower() and len(platform) <= 16) \
+                    or not (build.isascii() and build.isdigit() and int(build) < 2**64):
+                errors.append(f"{key}: {item!r} is not PLATFORM/BUILD")
     push = app.get("push", {})
     if push.get("enabled") is not True:
         errors.append("push.enabled must be true")
