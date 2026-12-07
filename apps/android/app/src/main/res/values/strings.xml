@@ -390,10 +390,9 @@
     <string name="md_paste_code">Paste Code Instead</string>
     <string name="md_confirm_title">Link this device?</string>
     <string name="md_confirm_message">This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you.</string>
-    <string name="md_linked">Linked</string>
-    <string name="md_linked_title">✓ New device is linked</string>
-    <string name="md_linked_footer">It now has your friends and Yos. You can remove it any time in Settings › Devices.</string>
-    <string name="md_show_devices">Show Devices</string>
+    <string name="md_expired_other">This code expired. Make a new one on the new device.</string>
+    <string name="md_already_used">This code was already used. Make a new one on the new device.</string>
+    <string name="md_scan_again">Scan Again</string>
     <string name="md_invalid_code">That isn’t a current Yo link code.</string>
     <string name="md_add_title">Add %1$s?</string>
     <string name="md_add_message">%1$s can Yo you and you can Yo %1$s.</string>
@@ -401,7 +400,7 @@
     <string name="md_link_from">Link from Another Device</string>
     <string name="md_use_key">No other device? Use a Key</string>
     <string name="md_link_this">Link This Device</string>
-    <string name="md_instructions">On your other device open Yo › Settings › Devices › Add Device and scan this code.</string>
+    <string name="md_instructions">On your other device, open Yo and scan this code with Yo’s camera.</string>
     <string name="md_waiting">Waiting for your other device… · expires in %1$d:%2$02d</string>
     <string name="md_show_code">Can’t Scan? Show Code</string>
     <string name="md_copy_code">Copy Code</string>
@@ -409,7 +408,10 @@
     <string name="md_getting_account">Getting your account from your other device.</string>
     <string name="md_limit">16 Devices</string>
     <string name="md_limit_message">Your account has the most devices it can have. Choose one to remove; it gets signed out.</string>
+    <string name="md_limit_remove_other">Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.</string>
     <string name="md_replace">Remove and Link</string>
     <string name="md_expired">The code expired. Make a new one.</string>
+    <string name="md_try_again">Try Again</string>
+    <string name="md_wrong_scanner_signed_out">That’s a code to link a device. Scan it with Yo on a device that is already signed in.</string>
     <string name="md_device_added">New Device Linked</string>
 </resources>

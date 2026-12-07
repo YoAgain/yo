@@ -231,15 +231,15 @@ private fun SettingRow(row: Setting, shapes: ListItemShapes) {
     FittedSheet(onDismissRequest = onClose, state = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainer,
         // On a short screen a half page may not fit (Account's "Delete Your Account" fell below): it grows to what it
         // needs. The first page alone stays at half, its card filling the room the rows leave.
-        height = if (trail.value.last() in HalfPages) 0.5f else 1f, grows = trail.value.last() !in setOf("Profile", "Scan", "Linked")) {
+        height = if (trail.value.last() in HalfPages) 0.5f else 1f, grows = trail.value.last() !in setOf("Profile", "Scan")) {
         Settings(model, s, trail, onClose = { hideThen(onClose) }, onAddFriends = { hideThen(onAddFriends) })
     }
 }
 
 /** The settings pages that fit at half height without scrolling. */
 private val DeviceTrail = listOf("Profile", "Devices")
-/** As iOS: Devices, the scanner and "linked" are pushed in the half sheet too. */
-private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Passkeys", "Appearance", "Devices", "Scan", "Linked")
+/** As iOS: Devices and the scanner are pushed in the half sheet too. */
+private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Passkeys", "Appearance", "Devices", "Scan")
 
 @Composable private fun Settings(model: YoViewModel, s: AppState, trailState: MutableState<List<String>>, onClose: () -> Unit, onAddFriends: () -> Unit) {
     val res = LocalResources.current
@@ -248,7 +248,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     var trail by trailState
     val page = trail.last()
     fun open(next: String) { trail = trail + next }
-    val capable by produceState(false, page) { value = repo.addsDevices() }
+    val capable by produceState(repo.cachedAddsDevices(), page) { value = repo.addsDevices() }
     var ownNumber by remember { mutableStateOf<UByte?>(null) }
     var devices by remember { mutableStateOf<List<YoDevice>?>(null) }
     var revision by remember { mutableIntStateOf(0) }
@@ -347,7 +347,6 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             "Appearance" -> R.string.md_look
             "Scan" -> R.string.md_scan
             "Devices" -> R.string.md_devices
-            "Linked" -> R.string.md_linked
             "Blocked" -> R.string.ui_blocked
             "Block Contact" -> R.string.block_contact
             "Contact Us" -> R.string.ui_yo_team
@@ -414,7 +413,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                     }
                 }
                 shown == "Scan" -> DeviceScanner(repo, capable, code,
-                    onLinked = { trail = trail.dropLast(1) + "Linked" }, onFriendAdded = onClose)
+                    onLinked = { trail = trail.dropLast(1); revision++ }, onFriendAdded = onClose)
                 shown == "Licenses" -> LicensesPage()
                 // At half height the first page never scrolls: the profile card takes the room the rows leave, so the
                 // gap under the last section is the one at the top. Accessibility font sizes keep the compact card and scroll.
@@ -536,12 +535,6 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 onChecked = { on -> repo.command { settings(left = on) } }))
                     }
                     shown == "Devices" -> DevicesPage(repo, ownNumber, devices, devicesError, { revision++ }, { open("Scan") })
-                    shown == "Linked" -> {
-                        Text(stringResource(R.string.md_linked_title), style = MaterialTheme.typography.headlineSmall)
-                        Note(stringResource(R.string.md_linked_footer))
-                        Section(null, null, Setting(stringResource(R.string.md_show_devices), Icons.Default.Devices,
-                            onClick = { trail = DeviceTrail }))
-                    }
                     // iOS HelpPage: the tutorial, then Status and About & Licenses with the version.
                     shown == "Help" -> {
                         HelpHero(Modifier.padding(bottom = 20.dp))

@@ -218,6 +218,7 @@ extension FriendList {
       && viewing == nil
       && recordingFor == nil
       && !sheetUp
+      && linking == nil
       && !libraryOpen
       && videoTrim == nil
       && scenePhase == .active

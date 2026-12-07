@@ -151,8 +151,9 @@ class YoCamera(private val context: Context) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (filming || now - last < 250) return@setAnalyzer
                 last = now
-                val name = inviteName(readQr(image).text.trim().toUri()) ?: return@setAnalyzer
-                main.post { if (!filming) codes?.invoke(listOf(name)) }
+                val raw = readQr(image).text.trim()
+                val code = if (parseLinkOffer(raw) != null) raw else inviteName(raw.toUri()) ?: return@setAnalyzer
+                main.post { if (!filming) codes?.invoke(listOf(code)) }
             } catch (_: com.google.zxing.NotFoundException) { /* No code in this frame. */ }
             catch (_: Exception) { /* A malformed code never stops the camera. */ }
             finally { image.close() }

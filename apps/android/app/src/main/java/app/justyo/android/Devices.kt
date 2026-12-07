@@ -14,11 +14,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.*
 import uniffi.yo.*
+
+/** Reads a v1 (`yo-link:`) or v2 (`yo-link2:`) link code via the core. */
+internal fun parseLinkOffer(text: String): YoLinkOffer? = runCatching { linkOffer(text) }.getOrNull()
 
 private fun YoDevice.platform() = when (app.substringBefore('/').lowercase()) {
     "android" -> R.string.md_android
@@ -149,32 +153,82 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     }
 }
 
+/** One confirming tap before this account goes to the device that showed the code. */
+@Composable internal fun LinkConfirmSheet(repo: Repository, offer: YoLinkOffer, onLinked: () -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val res = LocalResources.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var dead by remember { mutableStateOf(false) }
+    FittedSheet(onDismissRequest = { if (!busy) onCancel() }) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.Smartphone, null)
+            Text(stringResource(R.string.md_confirm_title), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.md_confirm_message))
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                if (dead) {
+                    Button(onClick = onCancel) { Text(stringResource(R.string.md_scan_again)) }
+                } else {
+                    TextButton(onClick = onCancel, enabled = !busy) { Text(stringResource(R.string.ui_cancel)) }
+                    Button(onClick = {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repo.approveDevice(offer) }
+                                repo.showDeviceBanner()
+                                onLinked()
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) {
+                                if (e is YoException.Replaced) repo.command { throw e }
+                                when ((e as? YoException.Refused)?.status?.toInt()) {
+                                    404 -> { error = res.getString(R.string.md_expired_other); dead = true }
+                                    409 -> { error = res.getString(R.string.md_already_used); dead = true }
+                                    else -> error = friendlyError(context, e)
+                                }
+                            } finally { busy = false }
+                        }
+                    }, enabled = !busy) { Text(stringResource(R.string.code_link)) }
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun DeviceScanner(repo: Repository, capable: Boolean, showingCode: Boolean,
     onLinked: () -> Unit, onFriendAdded: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var offer by remember { mutableStateOf<YoLinkOffer?>(null) }
     var friend by remember { mutableStateOf<String?>(null) }
     var paste by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
     val invalidCode = stringResource(R.string.md_invalid_code)
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
     fun read(raw: String) {
         val text = raw.trim()
         error = null
-        if (isLinkCode(text)) {
-            offer = if (capable) runCatching { linkOffer(text) }.getOrNull() else null
-        } else {
+        val parsed = parseLinkOffer(text)
+        if (parsed != null) {
+            // Asked of the hub once per run: a code scanned before its answer came waits for it, and holds the scanner.
+            checking = true
+            scope.launch {
+                try { if (capable || repo.addsDevices()) offer = parsed else error = invalidCode } finally { checking = false }
+            }
+            return
+        } else if (!isLinkCode(text)) {
             val url = if (text.startsWith("justyo.co/", ignoreCase = true)) "https://$text" else text
             friend = inviteName(url.toUri())?.takeIf(::usernameValid)
         }
         if (offer == null && friend == null) error = invalidCode
     }
     Column(Modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!paste && !showingCode)
+        // Gone while the confirmation is up, so a new code shown meanwhile is read once it closes.
+        if (!paste && !showingCode && offer == null)
             QrCamera(Modifier.fillMaxWidth().weight(1f), continuous = true) {
-                if (offer == null && friend == null && !busy) read(it.text)
+                if (offer == null && friend == null && !checking) read(it.text)
             }
         else Spacer(Modifier.weight(1f))
         error?.let {
@@ -189,32 +243,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
         }
     }
     offer?.let { pending ->
-        FittedSheet(onDismissRequest = { if (!busy) offer = null }) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Smartphone, null)
-                Text(stringResource(R.string.md_confirm_title), style = MaterialTheme.typography.headlineSmall)
-                Text(stringResource(R.string.md_confirm_message))
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { offer = null; error = null }, enabled = !busy) { Text(stringResource(R.string.ui_cancel)) }
-                    Button(onClick = {
-                        busy = true
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) { repo.approveDevice(pending) }
-                                offer = null
-                                onLinked()
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) {
-                                if (e is YoException.Replaced) repo.command { throw e }
-                                error = if (e is YoException.Refused && e.status.toInt() in setOf(400, 404, 409, 410))
-                                    invalidCode else friendlyError(context, e)
-                            } finally { busy = false }
-                        }
-                    }, enabled = !busy) { Text(stringResource(R.string.code_link)) }
-                }
-            }
-        }
+        LinkConfirmSheet(repo, pending, onLinked = { offer = null; onLinked() }, onCancel = { offer = null })
     }
     friend?.let { name ->
         AlertDialog(onDismissRequest = { friend = null },
@@ -242,7 +271,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                         val selected = picked == device.number
                         ListItem(selected = selected, onClick = { picked = device.number },
                             supportingContent = { Text(lastSeen(device)) }, leadingContent = { DeviceIcon(device) },
-                            trailingContent = { RadioButton(selected, onClick = null) }) { Text(stringResource(device.platform())) }
+                            trailingContent = { RadioButton(selected, onClick = null) }) { Text(device.title(stringResource(device.platform()))) }
                     }
                 }
                 Button(onClick = { picked?.let { request.choice.complete(it) } }, enabled = picked != null,

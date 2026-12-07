@@ -621,7 +621,9 @@ private struct SignInCard: View {
     .onChange(of: words) { _, typed in
       keyProblem = nil
       // A whole key signs in by itself; one that only looks whole says so.
-      if let code = RecoveryCode.parse(typed) {
+      if isLinkCode(text: typed) {
+        keyProblem = Self.linkCodeMessage
+      } else if let code = RecoveryCode.parse(typed) {
         if code != tried { submit(code) }
       } else if typed.filter({ $0.isASCII && ($0.isLetter || $0.isNumber) }).count >= 64 {
         keyProblem = Self.mismatch
@@ -748,6 +750,7 @@ private struct SignInCard: View {
   }
 
   private static let mismatch = "That doesn’t match a recovery key. Check it and try again."
+  private static let linkCodeMessage = "That’s a code to link a device. Scan it with Yo on a device that is already signed in."
 
   private func account(_ item: SyncedAccount.Item) -> some View {
     Button { logIn(item) } label: {
@@ -857,6 +860,7 @@ private struct SignInCard: View {
 
   /// The field's text as it is: a key signs in, anything else says it does not match.
   private func submitTyped() {
+    if isLinkCode(text: words) { return keyProblem = Self.linkCodeMessage }
     guard let code = RecoveryCode.parse(words) else { return keyProblem = Self.mismatch }
     submit(code)
   }

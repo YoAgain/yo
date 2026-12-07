@@ -37,6 +37,11 @@ import YoCore
     return on ?? false
   }
 
+  /// Reads a v1 (`yo-link:`) or v2 (`yo-link2:`) link code via the core.
+  nonisolated static func offer(in text: String) -> YoLinkOffer? {
+    try? linkOffer(text: text)
+  }
+
   private static func remember(_ value: Bool, vault offered: Bool) {
     asked = true
     on = value
@@ -202,7 +207,7 @@ struct DevicesPage: View {
     .refreshable { await load() }
     .task { await load() }
     .sheet(isPresented: $scanning, onDismiss: { Task { await load() } }) {
-      // Half height: the camera in a card; "linked" shows in the same sheet.
+      // Half height: the camera in a card.
       NavigationStack { ScanPage(close: { scanning = false }, done: { scanning = false }) }
         .presentationDetents([.medium])
         .presentationBackground(Color(.systemGroupedBackground))  // opaque, as Settings: no see-through glass
@@ -258,13 +263,12 @@ struct ScanPage: View {
   /// Closes it and what opened it: a friend is added on the list, or a device linked.
   var done: () -> Void
   @Environment(AccountStore.self) private var accounts
-  @State private var linking = false
+  @State private var linking = DeviceLinking.on == true
   @State private var pasting = false
   @State private var pasted = ""
   @State private var problem: String?
   @State private var friend: String?
   @State private var offer: YoLinkOffer?
-  @State private var linked = false
   @State private var scannerKey = 0
 
   var body: some View {
@@ -314,7 +318,6 @@ struct ScanPage: View {
     .toolbar {
       if let close { ToolbarItem(placement: .topBarLeading) { Button(role: .close) { close() } } }
     }
-    .navigationDestination(isPresented: $linked) { LinkedPage(done: done) }
     .task { linking = await DeviceLinking.check() }
     .alert("Add \(friend ?? "")?", isPresented: $friend.isPresent) {
       Button("Add") {
@@ -326,10 +329,10 @@ struct ScanPage: View {
     } message: {
       Text("\(friend ?? "") can Yo you and you can Yo \(friend ?? "").")
     }
-    .sheet(item: Binding(get: { offer.map(OfferBox.init) }, set: { offer = $0?.offer })) { box in
+    .sheet(item: Binding(get: { offer.map(OfferBox.init) }, set: { offer = $0?.offer; if $0 == nil { scannerKey += 1 } })) { box in
       LinkConfirmSheet(offer: box.offer) {
         offer = nil
-        linked = true
+        done()
       } cancel: {
         offer = nil
         scannerKey += 1
@@ -341,13 +344,19 @@ struct ScanPage: View {
   private func read(_ raw: String) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     problem = nil
-    if isLinkCode(text: text) {
-      guard linking, let found = try? linkOffer(text: text) else {
-        problem = "That isn’t a current Yo link code."
-        scannerKey += 1
-        return
+    if let found = DeviceLinking.offer(in: text) {
+      // Asked of the hub once per run: a code scanned before its answer came waits for it.
+      Task {
+        if await DeviceLinking.check() {
+          offer = found
+        } else {
+          problem = "That isn’t a current Yo link code."
+          scannerKey += 1
+        }
       }
-      offer = found
+    } else if isLinkCode(text: text) {
+      problem = "That isn’t a current Yo link code."
+      scannerKey += 1
     } else if let url = URL(string: text), let name = Invite.name(in: url) {
       friend = name
     } else {
@@ -357,7 +366,7 @@ struct ScanPage: View {
   }
 }
 
-private struct OfferBox: Identifiable {
+struct OfferBox: Identifiable {
   let offer: YoLinkOffer
   var id: String { offer.id }
 }
@@ -369,8 +378,10 @@ struct LinkConfirmSheet: View {
   var linked: () -> Void
   var cancel: () -> Void
   @Environment(AccountStore.self) private var accounts
+  @Environment(Inbox.self) private var inbox
   @State private var busy = false
   @State private var problem: String?
+  @State private var dead = false
 
   var body: some View {
     VStack(spacing: 16) {
@@ -384,18 +395,24 @@ struct LinkConfirmSheet: View {
       )
       .multilineTextAlignment(.center)
       .foregroundStyle(.secondary)
-      if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+      if let problem { Text(problem).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
       Spacer(minLength: 0)
       HStack(spacing: 12) {
-        Button { cancel() } label: { Text("Cancel").frame(maxWidth: .infinity, minHeight: 40) }
-          .buttonStyle(.glass)
-        Button { Task { await approve() } } label: {
-          Group { if busy { ProgressView() } else { Text("Link") } }.frame(maxWidth: .infinity, minHeight: 40)
+        if dead {
+          Button { cancel() } label: { Text("Scan Again").frame(maxWidth: .infinity, minHeight: 40) }
+            .buttonStyle(.glassProminent)
+            .tint(.amethyst)
+        } else {
+          Button { cancel() } label: { Text("Cancel").frame(maxWidth: .infinity, minHeight: 40) }
+            .buttonStyle(.glass)
+          Button { Task { await approve() } } label: {
+            Group { if busy { ProgressView() } else { Text("Link") } }.frame(maxWidth: .infinity, minHeight: 40)
+          }
+          .buttonStyle(.glassProminent)
+          .tint(.amethyst)
+          .disabled(busy)
+          .accessibilityIdentifier("link.confirm")
         }
-        .buttonStyle(.glassProminent)
-        .tint(.amethyst)
-        .disabled(busy)
-        .accessibilityIdentifier("link.confirm")
       }
     }
     .padding(.horizontal, 24)
@@ -407,48 +424,21 @@ struct LinkConfirmSheet: View {
 
   private func approve() async {
     busy = true
+    problem = nil
     defer { busy = false }
     do {
       try await accounts.approveLink(offer)
+      // The bar on the list says so at once (the core tells of the new device only at its next roster).
+      withAnimation(.smooth) { inbox.deviceLinked = true }
       linked()
     } catch YoError.Refused(let status) where status == 404 {
-      problem = "The code expired."
+      problem = "This code expired. Make a new one on the new device."
+      dead = true
+    } catch YoError.Refused(let status) where status == 409 {
+      problem = "This code was already used. Make a new one on the new device."
+      dead = true
     } catch {
       problem = Problems.words(for: error)
-    }
-  }
-}
-
-/// After the tap: the new device has the account.
-struct LinkedPage: View {
-  var done: () -> Void
-  @State private var showingDevices = false
-
-  var body: some View {
-    Form {
-      Section {
-        VStack(spacing: 12) {
-          Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green)
-          Text("New device is linked").font(.title2.bold())
-          Text("It now has your friends and Yos. You can remove it any time in Settings › Devices.")
-            .multilineTextAlignment(.center)
-            .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .listRowBackground(Color.clear)
-      }
-      Section {
-        NavigationLink {
-          DevicesPage()
-        } label: {
-          Label("Show Devices", systemImage: "iphone").labelStyle(Tile(.blue))
-        }
-      }
-    }
-    .navigationBarBackButtonHidden()
-    .toolbar {
-      ToolbarItem(placement: .topBarLeading) { Button(role: .close) { done() } }
     }
   }
 }
@@ -560,7 +550,7 @@ struct LinkThisDevicePage: View {
       ProgressView().padding(.top, 80)
     case .showing:
       Text("Link This Device").font(.yo(28)).multilineTextAlignment(.center)
-      Text("On your other device open Yo › Settings › Devices › Add Device and scan this code.")
+      Text("On your other device, open Yo and scan this code with Yo’s camera.")
         .font(.subheadline)
         .multilineTextAlignment(.center)
         .opacity(0.85)
@@ -665,8 +655,14 @@ struct LinkThisDevicePage: View {
       try await accounts.link(got, replace: replace)
       close()
     } catch AccountError.hub(.DeviceLimit(let devices)) {
-      pick = nil
-      phase = .replace(devices.map(OwnDevice.init))
+      if got.vault != nil {
+        // Vault linking cannot pass a replacement slot; free one on the other device first.
+        linked = nil
+        phase = .failed("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.")
+      } else {
+        pick = nil
+        phase = .replace(devices.map(OwnDevice.init))
+      }
     } catch {
       if replace != nil {
         problem = Problems.words(for: error)

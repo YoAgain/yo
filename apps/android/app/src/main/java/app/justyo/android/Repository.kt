@@ -84,7 +84,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private val changes = Mutex()
     internal val pendingShares=PendingShares(context,vault,changes) { sessionId }
     private val capabilityLock = Mutex()
-    private var deviceCapability: Boolean? = null
+    @Volatile private var deviceCapability: Boolean? = null
+
+    fun cachedAddsDevices(): Boolean =
+        deviceCapability ?: context.getSharedPreferences("devices", Context.MODE_PRIVATE).getBoolean("linking", false)
 
     /**
      * Whether the hub adds devices (`YO_ADD_DEVICES`): `/.well-known/yo-hub` says `"link": true` (a hub from before the
@@ -148,6 +151,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     fun approveDevice(offer: YoLinkOffer) = checkNotNull(client).linkApprove(offer)
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
+    /** After a Link tap: the bar says so at once (the core tells of the new device only at its next roster). */
+    fun showDeviceBanner() = mutable.update { it.copy(deviceAdded = true) }
 
     private val accountTurn = Mutex()
     private val sending = mutableMapOf<String, Mutex>()

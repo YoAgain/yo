@@ -3,6 +3,7 @@
 import AVFoundation
 import CoreImage
 import SwiftUI
+import YoCore
 
 /// The session, its inputs and outputs are only touched on `queue`, which is what makes the class safe to share.
 final class Camera: NSObject, @unchecked Sendable {
@@ -467,9 +468,13 @@ extension Camera: AVCaptureMetadataOutputObjectsDelegate {
   func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
                       from connection: AVCaptureConnection) {
     guard desiredLock.withLock({ desiredRunning }) else { return }
-    let names = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }
-      .compactMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }.compactMap(Invite.name(in:))
-    if !names.isEmpty { codesTo?.yield(names) }
+    let codes = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }
+      .compactMap { raw -> String? in
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if DeviceLinking.offer(in: text) != nil { return text }
+        return URL(string: text).flatMap(Invite.name(in:))
+      }
+    if !codes.isEmpty { codesTo?.yield(codes) }
   }
 }
 

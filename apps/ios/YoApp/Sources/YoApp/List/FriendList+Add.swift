@@ -170,14 +170,26 @@ extension FriendList {
     return true
   }
 
-  /// Yo codes in the live camera's view (Camera.codes): one is taken as an opened invite link (`Invite`), once while it
-  /// stays in view (CodeSightings); one's own says nothing, and nothing asks while a video records or an alert is up.
-  func codesSighted(_ names: [String]) {
+  private var canAskCode: Bool {
+    cameraOn && !selecting && recordingFor == nil && viewing == nil && !sheetUp && inviting == nil
+      && linking == nil && Invite.shared.pending == nil && accounts.client != nil
+  }
+
+  /// Yo codes in the live camera's view (Camera.codes): friend codes go through `Invite`, device link codes open the
+  /// link confirm sheet on hubs that add devices; each asks once while in view (CodeSightings).
+  func codesSighted(_ codes: [String]) {
     let me = accounts.account.map { Username.skeleton($0.username) }
-    let names = names.filter { Username.skeleton($0) != me }
-    let canAsk = cameraOn && !selecting && recordingFor == nil && viewing == nil && !sheetUp && inviting == nil
-      && Invite.shared.pending == nil && accounts.client != nil
-    if let name = sightings.sighted(names, at: .now, canAsk: canAsk) { Invite.shared.pending = name }
+    let visible = codes.filter { DeviceLinking.offer(in: $0) != nil || Username.skeleton($0) != me }
+    guard let code = sightings.sighted(visible, at: .now, canAsk: canAskCode) else { return }
+    if let offer = DeviceLinking.offer(in: code) {
+      if DeviceLinking.on == true {
+        linking = offer
+      } else {
+        Task { if await DeviceLinking.check(), canAskCode { linking = offer } }
+      }
+    } else {
+      Invite.shared.pending = code
+    }
   }
 
   /// "Add & Yo" (or "Yo"): the friend added as `add` puts it, then one Yo as a tap on its bar sends (and lifts it).

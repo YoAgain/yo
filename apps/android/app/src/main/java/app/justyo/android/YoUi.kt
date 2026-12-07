@@ -103,6 +103,8 @@ import uniffi.yo.YoNameField
 import uniffi.yo.YoNamePhase
 import uniffi.yo.YoSignUp
 import uniffi.yo.YoException
+import uniffi.yo.YoLinkOffer
+import uniffi.yo.isLinkCode
 import uniffi.yo.usernameValid
 
 @Composable fun YoRoot(model: YoViewModel) {
@@ -417,6 +419,7 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
     var keyProblem by remember { mutableStateOf<String?>(null) }
     val busy = s.busy || by != null
     val mismatch = stringResource(R.string.ui_that_doesn_t_match_a_recovery_key_check_it_and_try_again)
+    val linkCode = stringResource(R.string.md_wrong_scanner_signed_out)
     // "Remove animations" in the system settings: the options open without motion (iOS: Reduce Motion).
     val still = remember(context) {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -433,6 +436,7 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
         start(SignInWay.KEY) { repo.command { restore(key) }.join() }
     }
     fun submitTyped(text: String) {
+        if (isLinkCode(text)) { keyProblem = linkCode; return }
         val key = parsedRecoveryKey(text)
         if (key == null) keyProblem = mismatch else submit(key)
     }
@@ -554,7 +558,8 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
                     onValueChange = { typed ->
                         onCode(typed); keyProblem = null
                         val key = parsedRecoveryKey(typed)
-                        if (key != null && key != tried) submit(key)
+                        if (isLinkCode(typed)) keyProblem = linkCode
+                        else if (key != null && key != tried) submit(key)
                         else if (key == null && typed.count { it.isLetterOrDigit() } >= 64) keyProblem = mismatch
                     },
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
@@ -596,7 +601,7 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
                 )
             }
         }
-        OnboardingNote(keyProblem ?: s.error ?: model.deviceLink.error)
+        OnboardingNote(keyProblem ?: s.error)
     }
 }
 
@@ -796,16 +801,22 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     val heldFinger = remember { HeldFinger() }
     var recording by remember { mutableStateOf<String?>(null) }
     val camera=remember { YoCamera(context) }
-    // A Yo code in the live camera's view is taken as an opened invite link, once while it stays in view (iOS); one's
-    // own says nothing, and nothing asks while filming or a dialog is up.
+    var linking by remember { mutableStateOf<YoLinkOffer?>(null) }
+    // A Yo code in the live camera's view is taken as an opened invite link or device link, once while it stays in
+    // view (iOS); one's own says nothing, and nothing asks while filming or a dialog is up.
     val sightings=remember { CodeSightings() }
     LaunchedEffect(cameraOn) { sightings.reset() }
-    camera.codes = { names ->
+    camera.codes = { codes ->
         val me = s.username?.let { uniffi.yo.usernameSkeleton(it) }
-        val canAsk = cameraOn && picked == null && recording == null && viewing == null && menu == null && leaving == null
-            && s.invitation == null && s.pendingInvite == null
-        sightings.sighted(names.filter { uniffi.yo.usernameSkeleton(it) != me }, android.os.SystemClock.elapsedRealtime(), canAsk)
-            ?.let { name -> repo.command { invite(name) } }
+        val visible = codes.filter { parseLinkOffer(it) != null || uniffi.yo.usernameSkeleton(it) != me }
+        fun canAsk() = cameraOn && !profile && !group && picked == null && recording == null && viewing == null && menu == null
+            && leaving == null && linking == null && repo.state.value.invitation == null && repo.state.value.pendingInvite == null
+        sightings.sighted(visible, android.os.SystemClock.elapsedRealtime(), canAsk())?.let { code ->
+            val offer = parseLinkOffer(code)
+            if (offer == null) repo.command { invite(code) }
+            else if (repo.cachedAddsDevices()) linking = offer
+            else scope.launch { if (repo.addsDevices() && canAsk()) linking = offer }
+        }
     }
     val permissions=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         cameraOn=result[Manifest.permission.CAMERA]==true
@@ -1298,6 +1309,11 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     menu?.let { friend -> FriendMenu(model,friend,onClose={menu=null}) }
     leaving?.let { friend -> FriendMenu(model,friend,leaving=true,onClose={leaving=null}) }
     viewing?.let { queue -> MediaViewer(repo,queue,heldFinger,onClose={viewing=null}) }
+    linking?.let { pending ->
+        YoSystemTheme {
+            LinkConfirmSheet(repo, pending, onLinked = { linking = null; cameraOn = false }, onCancel = { linking = null })
+        }
+    }
 }
 
 internal fun inviteLink(name: String) = "https://justyo.co/${Uri.encode(name)}"

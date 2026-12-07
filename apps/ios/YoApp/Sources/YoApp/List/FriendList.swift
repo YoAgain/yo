@@ -98,6 +98,8 @@ struct FriendList: View {
   @State var cameraRefused = false
   /// A scanned or tapped invite, verified by the hub, waiting for "Add & Yo" (`invited`).
   @State var inviting: Invitation?
+  /// A device link code seen in live camera mode, waiting for confirmation (`LinkConfirmSheet`).
+  @State var linking: YoLinkOffer?
   /// The Yo codes the camera saw (`codesSighted`).
   @State var sightings = CodeSightings()
   @State var firstYo: Notifications?
@@ -373,6 +375,15 @@ struct FriendList: View {
         }
         .sheet(item: $membersOf) { bar in
           GroupMembersSheet(bar: bar).systemAppearance().appObjects()
+        }
+        .sheet(item: Binding(get: { linking.map(OfferBox.init) }, set: { linking = $0?.offer })) { box in
+          LinkConfirmSheet(offer: box.offer) {
+            linking = nil
+            if cameraOn { cameraSwitched(false) }
+          } cancel: {
+            linking = nil
+          }
+          .systemAppearance().appObjects()
         }
         .alert(
           problem?.title ?? "", isPresented: $problem.isPresent

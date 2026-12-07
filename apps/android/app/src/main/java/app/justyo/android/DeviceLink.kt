@@ -26,13 +26,12 @@ internal sealed interface LinkScreen {
     class Waiting(val text: String, val deadline: Long) : LinkScreen
     data object Registering : LinkScreen
     class Retry(val message: String) : LinkScreen
+    class Failed(val message: String) : LinkScreen
 }
 
 /** The view model keeps the one-time request and any received bundle across rotation, only in memory. */
 internal class DeviceLink(private val scope: CoroutineScope, private val repo: Repository, private val context: Context) {
     var screen by mutableStateOf<LinkScreen?>(null)
-        private set
-    var error by mutableStateOf<String?>(null)
         private set
     private var job: Job? = null
     private var bundle: YoLinked? = null
@@ -41,17 +40,18 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
         job?.cancel()
         screen = null
         bundle = null
-        error = null
     }
 
     fun expire() {
-        close()
-        error = context.getString(R.string.md_expired)
+        job?.cancel()
+        bundle = null
+        screen = LinkScreen.Failed(context.getString(R.string.md_expired))
     }
 
     fun start() {
-        if (screen != null) return
-        error = null
+        if (screen != null && screen !is LinkScreen.Failed) return
+        job?.cancel()
+        bundle = null
         repo.clearError()
         screen = LinkScreen.Starting
         job = scope.launch {
@@ -74,9 +74,9 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
                 currentCoroutineContext().ensureActive()
                 val waiting = screen is LinkScreen.Waiting
                 if (!waiting && e is YoException.Refused && e.status.toInt() == 404) repo.disableDeviceLinks()
-                error = if (waiting && e is YoException.Refused && e.status.toInt() == 404)
+                val message = if (waiting && e is YoException.Refused && e.status.toInt() == 404)
                     context.getString(R.string.md_expired) else friendlyError(context, e)
-                screen = null
+                screen = LinkScreen.Failed(message)
             }
         }
     }
@@ -93,8 +93,15 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
             screen = null
             throw e
         } catch (e: Exception) {
-            if (repo.state.value.username == null) screen = LinkScreen.Retry(friendlyError(context, e))
-            else {
+            if (repo.state.value.username == null) {
+                // Vault linking cannot pass a replacement slot; free one on the other device first.
+                if (e is YoException.DeviceLimit) {
+                    bundle = null
+                    screen = LinkScreen.Failed(context.getString(R.string.md_limit_remove_other))
+                } else {
+                    screen = LinkScreen.Retry(friendlyError(context, e))
+                }
+            } else {
                 bundle = null
                 screen = null
                 repo.command { throw e }
@@ -146,6 +153,10 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
             is LinkScreen.Retry -> {
                 Text(page.message)
                 Button(onClick = flow::retry, colors = colors) { Text(stringResource(R.string.retry)) }
+            }
+            is LinkScreen.Failed -> {
+                Text(page.message, textAlign = TextAlign.Center)
+                Button(onClick = flow::start, colors = colors) { Text(stringResource(R.string.md_try_again)) }
             }
         }
         if (canClose) Button(onClick = flow::close, colors = colors) { Text(stringResource(R.string.ui_cancel)) }
