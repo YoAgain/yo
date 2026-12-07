@@ -244,6 +244,58 @@ fn transcripts_reach_every_own_device() {
     }
 }
 
+/// OyIP 3.2 (sent transcripts): a Yo to a contact found by name carries the name, sealed, in its transcript, so the
+/// account's other device, which does not know the contact yet, shows it by that name once the storage brings it,
+/// without looking the contact up.
+#[test]
+fn a_transcript_names_a_contact_the_other_device_does_not_know_yet() {
+    let hub = TestHub::start_with(config(), "127.0.0.1:0");
+    let n = yo_tests::random_u64() % 1_000_000_000;
+    let (an, cn) = (yo_tests::username(n), yo_tests::username(n + 1));
+    let mut a1 = yo_tests::register(Http::new(hub.url()), &an, None);
+    let h2 = Http::new(hub.url());
+    let mut a2 = yo_tests::new_phone(h2.clone(), &an, &a1);
+    a2.maintenance().unwrap();
+    a1.sync(0).unwrap();
+    assert_eq!(a1.saved().state.siblings.len(), 1);
+    let mut c = yo_tests::register(Http::new(hub.url()), &cn, None);
+    let user = c.user_id().to_owned();
+    a2.sync(0).unwrap();
+    h2.sent.lock().unwrap().clear();
+
+    // A1 finds C by name and sends a Yo: C gets it, A2 a transcript for a contact it does not know, and the storage
+    // (A1 keeps C as a friend) changed.
+    a1.send_yo(&cn).unwrap();
+    a1.write_storage().unwrap();
+    assert_eq!(c.sync(0).unwrap().iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+    assert!(a2.contacts().iter().all(|contact| contact.user != user));
+    // A2 takes the transcript (no thread made of it: C is not known yet), and after the inbox reads the storage,
+    // which brings C: named, and nothing asked of the hub about C.
+    let events = a2.sync(0).unwrap();
+    assert!(!events.iter().any(|e| matches!(e, Event::Sent { .. })), "{events:?}");
+    a2.after_sync().unwrap();
+    assert!(a2.friends().iter().any(|f| f.user == user), "the storage brought C");
+    let contact = a2.contacts().into_iter().find(|contact| contact.user == user).expect("C");
+    assert_eq!(contact.handles, [cn]);
+    let id = oyip::net::handle::Handle::user(&<[u8; 16]>::try_from(hex(&user)).unwrap());
+    let asked = h2
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, body)| m == "POST" && p == oyip::net::api::LOOKUP && contains(body, id.value.as_slice()))
+        .count();
+    assert_eq!(asked, 0, "no lookup of C by its user id");
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
 /// Spec 3.1, 3.2: a Yo to a contact by its pinned name asks the hub nothing; a device the contact added since comes
 /// back as `409 Devices`, is looked up and gets the Yo; a name no contact has is looked up.
 #[test]

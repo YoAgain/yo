@@ -25,6 +25,7 @@ Media { opaque id[16], key[32], sha256[32]; uint32 size; uint16 width, height; }
 | ↳ `With` 5 video | `Media media; uint32 duration_ms` | | ≤ 10 s, ≤ 9 MB, below `MAX_BLOB_LEN` |
 | ↳ `With` 6 group | `GroupTag` | | OyIP §3.4 |
 | ↳ `With` 7 `🔑 profile key` | `opaque key[32]; uint32 generation` | | OyIP §3.3 |
+| ↳ `With` 8 name | `opaque name<1..64>` | | OyIP §3.2: the recipient's username, in sent transcripts to own devices only |
 | 14 Connect | `uint8 kind; opaque code[32]` | no | [services](#services); matched by code |
 
 - **Absent content is a Yo.** A Yo with an empty body, or with no kind that says what it carries, is a plain Yo. Receivers MUST skip unknown `With` kinds and still show the Yo.
