@@ -10,11 +10,6 @@ description = "yo: a Yo account on the command line, JSON when piped, text and a
 name = "yo"
 path = "src/main.rs"
 
-[features]
-# The inbox id of each message for a service on an Oy mesh (`yo listen`, `claim` with `inbox`): needs an Oy whose
-# client hands it out (`Client::inbox_of`, after Oy 0.4.0). Without it the instances claim first come, first served.
-oy-inbox = []
-
 [dependencies]
 yo-ui = { path = "../../core/ui" }
 yo-core = { path = "../../core" }

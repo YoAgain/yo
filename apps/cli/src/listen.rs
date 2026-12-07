@@ -123,10 +123,7 @@ impl Listener<'_> {
             {
                 value["claim"] = json!(crate::svc::claim_id(secret, user, *sent_at_ms));
                 // Where it came in: that node's instance claims it first (Oy spec 4.5).
-                #[cfg(feature = "oy-inbox")]
-                {
-                    value["inbox"] = json!(self.client().inbox_of(user, *sent_at_ms));
-                }
+                value["inbox"] = json!(self.client().inbox_of(user, *sent_at_ms));
             }
             self.line(&value);
         }
