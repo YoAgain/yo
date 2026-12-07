@@ -83,7 +83,8 @@ fn attestation_schedule_survives_reopen() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Records what the app is asked to send; answers 503 (refused outside: OHTTP hands it back as it is).
+/// Records what the app is asked to send; answers 503 outside (a transport failure since the hub's answer is only the
+/// one inside, Oy spec 4.1): only what was sent is checked here.
 struct Seen(Mutex<Vec<(String, String, Vec<Header>)>>);
 
 impl HttpTransport for Seen {
@@ -103,8 +104,8 @@ fn a_pinned_hub_goes_wrapped_on_separate_lines() {
     use_hub("https://dev.justyo.app".into(), false);
     let wired = wire(seen.clone());
     assert!(yo_core::Transport::authenticated(&*wired));
-    wired.request("GET", "/v1/certificate", &device, &[]).unwrap();
-    wired.request("POST", "/v1/inbox/abc", &[], &[1]).unwrap();
+    let _ = wired.request("GET", "/v1/certificate", &device, &[]);
+    let _ = wired.request("POST", "/v1/inbox/abc", &[], &[1]);
     {
         let seen = seen.0.lock().unwrap();
         assert!(seen.iter().all(|(method, path, headers)| method == "POST"
@@ -118,7 +119,7 @@ fn a_pinned_hub_goes_wrapped_on_separate_lines() {
     for (hub, direct) in [("https://example.org", false), ("https://dev.justyo.app", true)] {
         use_hub(hub.into(), direct);
         let seen = Arc::new(Seen(Mutex::new(Vec::new())));
-        wire(seen.clone()).request("GET", "/v1/certificate", &device, &[]).unwrap();
+        let _ = wire(seen.clone()).request("GET", "/v1/certificate", &device, &[]);
         assert_eq!(seen.0.lock().unwrap()[0].1, "/v1/certificate");
     }
 }
