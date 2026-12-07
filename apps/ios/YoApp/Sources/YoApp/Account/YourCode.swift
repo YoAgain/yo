@@ -12,39 +12,55 @@ enum InviteShare {
   static func text(name: String) -> String { "Yo me on Yo: \(Invite.link(for: name).absoluteString)" }
 
   static func present(name: String, completion: @escaping @MainActor () -> Void = {}) async {
-    var items: [Any] = [text(name: name)]
-    if let image = await ContactCodeExport.render(name: name)?.image { items.insert(InvitePictureItem(name: name, image: image), at: 0) }
+    let card = await ContactCodeExport.render(name: name)?.image
+    let header = InviteHeader(name: name, card: card, icon: AppIconPicture.current)
+    // Both items bring the header, so the text's link is never looked up on the web (#42).
+    var items: [Any] = [InviteItem(text(name: name), header: header)]
+    if let card { items.insert(InviteItem(card, header: header), at: 0) }
     Share.present(items) { _ in completion() }
   }
 }
 
-/// The card for the share sheet, with the sheet's header ("NAME wants to Yo" and the card).
-private final class InvitePictureItem: NSObject, UIActivityItemSource {
+/// The share sheet's header: "NAME wants to Yo", the invite link (justyo.co) and Yo's icon as on the Home Screen. Without
+/// the link in it, iOS took the text's link for a web page and showed a browser's compass (#42).
+private struct InviteHeader {
   let name: String
-  let image: UIImage
+  let card: UIImage?
+  let icon: UIImage?
 
-  init(name: String, image: UIImage) {
-    self.name = name
-    self.image = image
+  var metadata: LPLinkMetadata {
+    let link = Invite.link(for: name)
+    let metadata = LPLinkMetadata()
+    metadata.originalURL = link
+    metadata.url = link
+    metadata.title = "\(name) wants to Yo"
+    if let card { metadata.imageProvider = NSItemProvider(object: card) }
+    if let icon = icon ?? card { metadata.iconProvider = NSItemProvider(object: icon) }
+    return metadata
+  }
+}
+
+/// One of the invite's items (the card or the text) as it is, with the header.
+private final class InviteItem: NSObject, UIActivityItemSource {
+  let item: Any
+  let header: InviteHeader
+
+  init(_ item: Any, header: InviteHeader) {
+    self.item = item
+    self.header = header
   }
 
-  func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { image }
+  func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { item }
 
   func activityViewController(_ controller: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?)
     -> Any?
-  { image }
+  { item }
 
   func activityViewController(_ controller: UIActivityViewController, subjectForActivityType type: UIActivity.ActivityType?)
     -> String
-  { "\(name) wants to Yo" }
+  { "\(header.name) wants to Yo" }
 
-  func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {
-    let metadata = LPLinkMetadata()
-    metadata.title = "\(name) wants to Yo"
-    metadata.imageProvider = NSItemProvider(object: image)
-    metadata.iconProvider = NSItemProvider(object: image)
-    return metadata
-  }
+  func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? { header.metadata }
 }
 
 /// The code as the page draws it: its modules and whether its centre is cleared for "Yo".

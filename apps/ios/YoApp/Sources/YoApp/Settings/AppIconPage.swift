@@ -87,6 +87,13 @@ struct AppIconPage: View {
 struct AppIconPicture: View {
   let asset: String
 
+  /// The icon on the Home Screen now (the share sheet's header shows it).
+  @MainActor static var current: UIImage? {
+    let name = UIApplication.shared.alternateIconName
+    let asset = AppIconPage.icons.first { $0.name == name }?.image ?? "IconStandard"
+    return Bundle.main.url(forResource: asset + "@3x", withExtension: "png").flatMap { UIImage(contentsOfFile: $0.path) }
+  }
+
   var body: some View {
     if let url = Bundle.main.url(forResource: asset + "@3x", withExtension: "png"),
       let image = UIImage(contentsOfFile: url.path)
