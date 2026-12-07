@@ -17,11 +17,17 @@ const MAX_RESPONSE: u64 = 16 << 20;
 /// A PING frame keeps each pool warm for the first Yo after a pause, without a hub request or sharing connections (spec 1.1).
 const KEEPALIVE: Duration = Duration::from_secs(20);
 
-/// Its `Yo-App`: "yogpt/" (what the admin page knows the bots by) and the build's UTC minute (YYYYMMDDHHMM, `YO_BUILD`).
+/// The build's UTC minute (YYYYMMDDHHMM, `YO_BUILD`).
 const BUILD: &str = match option_env!("YO_BUILD") {
     Some(build) => build,
     None => "0",
 };
+
+/// Its `Yo-App` (spec 4.1), as the apps name theirs: "cli/BUILD VERSION", in this one place. It names the app only:
+/// an account is a bot by its bot marker (`yo bot on`, `yo signup` without --human), never by the CLI.
+fn app_header() -> String {
+    format!("cli/{BUILD} {}", crate::VERSION)
+}
 
 /// Where the account lives and how its hub is reached: flags, else the environment (`YO_STATE`, `YO_HUB`,
 /// `YO_HUB_KEYS`, `YO_TRUST_ROOTS`, `YO_ZK_PARAMS`; lists comma separated). `YO_RECOVERY_LOOKUPS` only from the
@@ -288,7 +294,7 @@ impl Line {
         let mut headers = headers.to_vec();
         // Its build, as an app names its own (spec 4.1), on what names the account anyway: never on an anonymous one.
         if signed {
-            headers.push((oyip::net::api::HEADER_APP.to_owned(), format!("yogpt/{BUILD}")));
+            headers.push((oyip::net::api::HEADER_APP.to_owned(), app_header()));
         }
         let quic = self.quic.get_or_init(|| line_tls().ok().and_then(|tls| crate::quic::Quic::new(&self.base, tls)));
         if let Some(quic) = quic {
@@ -399,7 +405,7 @@ impl Transport for Named {
     ) -> Result<(Response, Vec<(String, String)>), String> {
         let mut headers = headers.to_vec();
         if headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("yo-device")) {
-            headers.push((oyip::net::api::HEADER_APP.to_owned(), format!("yogpt/{BUILD}")));
+            headers.push((oyip::net::api::HEADER_APP.to_owned(), app_header()));
         }
         self.0.request_headers(method, path, &headers, body)
     }
@@ -751,6 +757,14 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
         assert_eq!(control_path(&state, Some(&root)), state.join("control.sock"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The hub reads the CLI's `Yo-App` as platform "cli", its build and its version.
+    #[test]
+    fn the_app_header_is_one_the_hub_reads() {
+        let header = app_header();
+        let (name, build, version) = oy_hub::config::app_header(&header).expect("a Yo-App the hub reads");
+        assert_eq!((name, build.split('/').next(), version), (None, Some("cli"), Some(crate::VERSION)));
     }
 
     #[test]

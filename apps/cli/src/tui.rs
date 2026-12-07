@@ -79,6 +79,8 @@ enum Job {
         remove: bool,
     },
     Probe,
+    /// The fewest characters the hub takes for a new name (its name check), for the sign-up hint.
+    NameMin(String),
     Signup,
     Recovery,
     Link,
@@ -101,6 +103,16 @@ enum Screen {
     Recovery,
     LinkInput,
     LinkConfirm,
+}
+
+impl Job {
+    /// Whether the screen waits for it (no second submit meanwhile).
+    fn busies(&self) -> bool {
+        matches!(
+            self,
+            Job::Signup | Job::Recovery | Job::Link | Job::Send(..) | Job::Add(_) | Job::Rotate | Job::LinkApprove(_)
+        )
+    }
 }
 
 const ADD_MENU: &[&str] = &["Add Friend", "New Group"];
@@ -199,12 +211,13 @@ fn selectable_settings(devices: usize, connections: usize) -> impl Iterator<Item
     settings_boxes(devices, connections).into_iter().flat_map(|(_, rows)| rows)
 }
 
-/// A device as people say it: the app it runs ("ios/…" an iPhone, "yogpt/…" this CLI on a computer).
+/// A device as people say it: the app it runs ("ios/…" an iPhone, "cli/…" this CLI on a computer; "yogpt/…" as the CLI
+/// named itself before).
 fn device_label(app: &str) -> &'static str {
     match app.split('/').next().unwrap_or("") {
         "ios" => "iPhone",
         "android" => "Android",
-        "yogpt" => "Computer (CLI)",
+        "cli" | "yogpt" => "Computer (CLI)",
         "watch" | "watchos" => "Apple Watch",
         _ => "Device",
     }
@@ -281,6 +294,8 @@ struct App {
     selected: usize,
     input: String,
     human: bool,
+    /// The fewest characters of a new name, once the hub said.
+    name_min: Option<usize>,
     status: String,
     busy: bool,
     link_text: String,
@@ -368,7 +383,9 @@ impl App {
             dialog: None,
             selected: 0,
             input: String::new(),
-            human: false,
+            // A person signs up here; bots use `yo signup` (a bot unless --human).
+            human: true,
+            name_min: None,
             status: String::new(),
             busy: false,
             link_text: String::new(),
@@ -471,10 +488,7 @@ impl App {
         let input = self.input.trim().to_owned();
         let human = self.human;
         let cancel = self.cancel_link.clone();
-        if matches!(
-            job,
-            Job::Signup | Job::Recovery | Job::Link | Job::Send(..) | Job::Add(_) | Job::Rotate | Job::LinkApprove(_)
-        ) {
+        if job.busies() {
             self.busy = true;
         }
         self.jobs += 1;
@@ -558,7 +572,9 @@ impl App {
                     Ok(json!({ "members": members, "contacts": contacts }))
                 })(),
                 (Job::Probe, _) => Ok(probe_and_checks(&config)),
-                (Job::Signup, _) => crate::signup_run(&config, &input, human, false, true),
+                (Job::NameMin(name), _) => Ok(crate::name_min(&config, name).map_or(Value::Null, |min| json!(min))),
+                (Job::Signup, _) => crate::name_ok(&config, &input)
+                    .and_then(|()| crate::signup_run(&config, &input, human, false, true)),
                 (Job::Recovery, _) => signin::recovery(&config, &input),
                 (_, None) => link(&config, &tx, &cancel),
             };
@@ -673,7 +689,10 @@ impl App {
                         self.job(Job::Refresh);
                     }
                 }
-                self.busy = false;
+                // Only the job that made it busy ends that (a name hint coming back is no finished sign-up).
+                if job.busies() {
+                    self.busy = false;
+                }
                 match (job, outcome) {
                     (Job::Whoami, Err(f)) if f.code == NOT_REGISTERED => self.screen = Screen::Welcome,
                     (Job::Whoami, Ok(me)) => {
@@ -791,6 +810,7 @@ impl App {
                         self.go(Screen::Settings);
                     }
                     (Job::Members { title, words, remove, .. }, Ok(v)) => self.members_loaded(title, words, remove, &v),
+                    (Job::NameMin(_), Ok(min)) => self.name_min = min.as_u64().map(|min| min as usize),
                     (Job::Probe, result) => {
                         let ping = match result {
                             Ok(v) => v
@@ -1558,7 +1578,10 @@ impl App {
         match (self.screen, key.code) {
             (Screen::Welcome, KeyCode::Char('1' | 's')) => {
                 self.input.clear();
-                self.screen = Screen::Signup
+                self.screen = Screen::Signup;
+                if self.name_min.is_none() {
+                    self.job(Job::NameMin("example".into()));
+                }
             }
             (Screen::Welcome, KeyCode::Char('2' | 'r')) => {
                 self.input.clear();
@@ -1623,7 +1646,7 @@ impl App {
 
     fn submit(&mut self) {
         match self.screen {
-            Screen::Signup => match crate::name_ok(self.input.trim()) {
+            Screen::Signup => match crate::name_form_ok(self.input.trim()) {
                 Ok(()) => self.job(Job::Signup),
                 Err(f) => self.status = f.error,
             },
@@ -2021,7 +2044,14 @@ impl App {
         let count = oyip::net::handle::username_len(&self.input);
         let mut lines = vec![
             self.field("Name", &self.input),
-            Line::from("12+ characters").style(if count >= 12 { self.fg(Color::Green) } else { self.dim() }),
+            match self.name_min {
+                Some(min) => Line::from(format!("{min}+ characters")).style(if count >= min {
+                    self.fg(Color::Green)
+                } else {
+                    self.dim()
+                }),
+                None => Line::from(""),
+            },
             Line::from(""),
             Line::from(vec![
                 Span::styled(if self.human { "[x]" } else { "[ ]" }, Style::new().bold()),

@@ -290,6 +290,10 @@ fn signup_friends_remove_and_yo_name() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
     let name = format!("Cliperson{}", random_u64() % 1_000_000);
+    // As long as the hub asks (`Yo-Name-Min`), said before anything registers.
+    let (code, short) = yo.run(&["signup", "AB"]);
+    assert_eq!(code, 2, "{short}");
+    assert!(short["error"].as_str().is_some_and(|e| e.starts_with("name too short: ")), "{short}");
     let me = yo.ok(&["signup", &name, "--human"]);
     assert_eq!((me["username"].as_str(), me["bot"].as_bool()), (Some(name.as_str()), Some(false)), "{me}");
     assert_eq!(yo.run(&["signup", &name, "--no-bot"]).0, 2, "only --human");

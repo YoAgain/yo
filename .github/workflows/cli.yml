@@ -51,8 +51,8 @@ jobs:
         run: |
           rustup target add ${{ matrix.target }}
           if [ "${{ matrix.zig }}" = true ]; then cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"; fi
-      # YO_BUILD: the build's UTC minute, sent as the CLI's Yo-App (README.md, CLI). YO_VERSION: `yo version`, the
-      # release tag; on a push apps/cli/build.rs takes the last release from version.properties.
+      # YO_BUILD: the build's UTC minute, sent in the CLI's Yo-App (apps/cli/src/account.rs). YO_VERSION: `yo version`,
+      # the release tag; on a push apps/cli/build.rs takes the last release from version.properties.
       - name: Build
         env:
           YO_VERSION: ${{ github.event.release.tag_name }}

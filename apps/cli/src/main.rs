@@ -60,7 +60,7 @@ CORE COMMANDS
   sync       Receive once (--wait S); inbox does the same, ack confirms
 
 ACCOUNT
-  signup     New account: a NAME of 12+ characters; a bot unless --human
+  signup     New account with a NAME (as long as the hub asks); a bot unless --human
   signin     Sign in: --recovery-key, or --link (QR code)
   signout    Sign out: deletes this device's account files (--yes)
   link       Link a new device to this account (asks first)
@@ -584,8 +584,8 @@ fn signup(config: &Config, rest: &[&str], backup: bool) -> i32 {
     if !flags.iter().all(|f| matches!(*f, "--force" | "--bot" | "--human")) {
         return print("", Err(Failure::usage(usage)));
     }
-    // `register` (the bots' verb) leaves the least to the hub, which may allow a bot's shorter name.
-    if let Err(failure) = if backup { name_ok(username) } else { Ok(()) } {
+    // `register` (the bots' verb) leaves it all to the hub's registration.
+    if let Err(failure) = if backup { name_ok(config, username) } else { Ok(()) } {
         return print("", Err(failure));
     }
     let force = flags.contains(&"--force");
@@ -593,17 +593,31 @@ fn signup(config: &Config, rest: &[&str], backup: bool) -> i32 {
     print("signup", signup_run(config, username, human, force, backup))
 }
 
-/// A name the hub may take, checked here first: the form of spec 2.2, and 12 characters at the least (a client
-/// that is not an attested app gets no shorter name).
-pub fn name_ok(name: &str) -> Result<(), Failure> {
-    use oyip::net::handle;
-    if handle::check_username_form(name).is_err() {
-        return Err(Failure::usage("name: letters, digits, _ and emoji, up to 16 characters, not starting with _"));
+/// A name in the form of spec 2.2, checked here before the hub is asked.
+pub fn name_form_ok(name: &str) -> Result<(), Failure> {
+    match oyip::net::handle::check_username_form(name) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(Failure::usage("name: letters, digits, _ and emoji, up to 16 characters, not starting with _")),
     }
-    if handle::username_len(name) < 12 {
-        return Err(Failure::usage("name too short: the CLI needs 12+ characters"));
+}
+
+/// The fewest characters the hub takes for a new name from this client (its `Yo-Name-Min` on a name check; the CLI
+/// is never attested), or None when it does not say.
+pub fn name_min(config: &Config, name: &str) -> Option<usize> {
+    let transport = account::transport(config).ok()?;
+    let check = yo_core::Client::username_check(&*transport, name, None).ok()?;
+    check.name_min.map(|min| min as usize)
+}
+
+/// A name the hub may take: its form, and as long as the hub asks. Without an answer the hub's registration decides.
+pub fn name_ok(config: &Config, name: &str) -> Result<(), Failure> {
+    name_form_ok(name)?;
+    match name_min(config, name) {
+        Some(min) if oyip::net::handle::username_len(name) < min => {
+            Err(Failure::usage(format!("name too short: {min}+ characters")))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 pub fn signup_run(config: &Config, username: &str, human: bool, force: bool, backup: bool) -> Result<Value, Failure> {
