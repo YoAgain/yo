@@ -23,10 +23,10 @@ const BUILD: &str = match option_env!("YO_BUILD") {
     None => "0",
 };
 
-/// Its `Yo-App` (spec 4.1), as the apps name theirs: "cli/BUILD VERSION", in this one place. It names the app only:
-/// an account is a bot by its bot marker (`yo bot on`, `yo signup` without --human), never by the CLI.
+/// Its `Yo-App` (OyIP 4.1, YoIP 4.1), as the apps name theirs: "yo/cli/BUILD VERSION", in this one place. It names
+/// the app only: an account is a bot by its bot marker (`yo bot on`, `yo signup` without --human), never by the CLI.
 fn app_header() -> String {
-    format!("cli/{BUILD} {}", crate::VERSION)
+    format!("yo/cli/{BUILD} {}", crate::VERSION)
 }
 
 /// Where the account lives and how its hub is reached: flags, else the environment (`YO_STATE`, `YO_HUB`,
@@ -759,12 +759,12 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// The hub reads the CLI's `Yo-App` as platform "cli", its build and its version.
+    /// The hub reads the CLI's `Yo-App` as the app `yo`, platform "cli", its build and its version.
     #[test]
     fn the_app_header_is_one_the_hub_reads() {
         let header = app_header();
         let (name, build, version) = oy_hub::config::app_header(&header).expect("a Yo-App the hub reads");
-        assert_eq!((name, build.split('/').next(), version), (None, Some("cli"), Some(crate::VERSION)));
+        assert_eq!((name, build.split('/').next(), version), (Some("yo"), Some("cli"), Some(crate::VERSION)));
     }
 
     #[test]
