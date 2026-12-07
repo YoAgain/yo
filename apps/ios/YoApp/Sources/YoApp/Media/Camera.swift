@@ -70,9 +70,11 @@ final class Camera: NSObject, @unchecked Sendable {
   private var input: AVCaptureDeviceInput?
   private var microphone: AVCaptureDeviceInput?
   private var photos: [Int64: CheckedContinuation<Data?, Never>] = [:]
-  /// Photos asked for while one is being taken: one at a time, the next when it is done. AVFoundation refuses more
-  /// than a few in flight (-11830), and a quick second tap's photo was lost without a word.
+  /// Photos asked for while one is being taken: one at a time, the next when its capture is over (`capturing` nil).
+  /// AVFoundation refuses more than a few in flight (-11830), and a quick second tap's photo was lost without a word.
   private var photosWaiting: [CheckedContinuation<Data?, Never>] = []
+  /// The capture under way, until its last callback (`didFinishCaptureFor`).
+  private var capturing: Int64?
   private var movie: CheckedContinuation<URL?, Never>?
   /// A video that hit the length limit before the name was let go; `stopVideo()` hands it over then.
   private var finishedAlone: URL?
@@ -259,23 +261,28 @@ final class Camera: NSObject, @unchecked Sendable {
   func photo() async -> Data? {
     await withCheckedContinuation { continuation in
       queue.async { [self] in
-        guard photos.isEmpty else { return photosWaiting.append(continuation) }
-        capture(continuation)
+        photosWaiting.append(continuation)
+        nextPhoto()
       }
     }
   }
 
-  /// On `queue`: one photo taken, its data handed to `continuation` (nil without a running camera).
-  private func capture(_ continuation: CheckedContinuation<Data?, Never>) {
-    // No camera in the Simulator: capturing without one raises.
-    guard session.isRunning, photoOutput.connection(with: .video) != nil else {
-      return continuation.resume(returning: nil)
+  /// On `queue`: the next photo asked for, once none is being taken. Without a running camera (none in the Simulator:
+  /// capturing without one raises) every one waiting gets nil.
+  private func nextPhoto() {
+    while capturing == nil, !photosWaiting.isEmpty {
+      let continuation = photosWaiting.removeFirst()
+      guard session.isRunning, photoOutput.connection(with: .video) != nil else {
+        continuation.resume(returning: nil)
+        continue
+      }
+      orient()
+      let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+      settings.photoQualityPrioritization = .speed
+      photos[settings.uniqueID] = continuation
+      capturing = settings.uniqueID
+      photoOutput.capturePhoto(with: settings, delegate: self)
     }
-    orient()
-    let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-    settings.photoQualityPrioritization = .speed
-    photos[settings.uniqueID] = continuation
-    photoOutput.capturePhoto(with: settings, delegate: self)
   }
 
   func startVideo() {
@@ -494,8 +501,17 @@ extension Camera: AVCapturePhotoCaptureDelegate {
     let id = photo.resolvedSettings.uniqueID
     queue.async { [self] in
       photos.removeValue(forKey: id)?.resume(returning: data)
-      // The next one asked for meanwhile.
-      if photos.isEmpty, !photosWaiting.isEmpty { capture(photosWaiting.removeFirst()) }
+    }
+  }
+
+  /// The capture's last callback: its photo, if none came (nil), and the next one asked for meanwhile.
+  func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+                   error: Error?) {
+    let id = resolvedSettings.uniqueID
+    queue.async { [self] in
+      photos.removeValue(forKey: id)?.resume(returning: nil)
+      if capturing == id { capturing = nil }
+      nextPhoto()
     }
   }
 }
