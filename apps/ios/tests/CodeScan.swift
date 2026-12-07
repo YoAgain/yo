@@ -11,7 +11,9 @@ check(name(Invite.link(for: "Chris").absoluteString) == "Chris", "own link reads
 check(name("https://justyo.co/yoGPT") == "yoGPT", "justyo.co link")
 check(name("https://www.justyo.co/Anna") == "Anna", "www link")
 check(name("yo://Anna") == "Anna", "yo:// link")
-check(name("https://justyo.co/privacy") == nil, "site page")
+for page in ["privacy", "security", "terms", "legal", "faq", "support", "services", "cli", "Services"] {
+  check(name("https://justyo.co/\(page)") == nil, "site page \(page)")
+}
 check(name("https://justyo.co/") == nil, "home page")
 check(name("https://example.com/Anna") == nil, "other site")
 check(name("WIFI:S:home;T:WPA;P:secret;;") == nil, "other QR")

@@ -57,6 +57,9 @@ class InstallReferrerOnce(private val isRead: () -> Boolean, private val markRea
     }
 }
 
+/** justyo.co's own one-part pages, never an invite (App Links take every one-part path; iOS has the same list). */
+val SITE_PAGES = setOf("privacy", "security", "terms", "legal", "faq", "support", "services", "cli")
+
 fun inviteName(uri: Uri): String? {
     if (isServiceLink(uri)) return null
     val raw = when (uri.scheme?.lowercase()) {
@@ -66,7 +69,7 @@ fun inviteName(uri: Uri): String? {
     }
     // yo://camera and yo://open are Yo's own (iOS's intents), not names.
     if (uri.scheme?.lowercase() == "yo" && raw?.lowercase() in setOf("camera", "open")) return null
-    return raw?.takeIf { it.isNotBlank() && it.lowercase() !in setOf("privacy", "security") }
+    return raw?.takeIf { it.isNotBlank() && it.lowercase() !in SITE_PAGES }
 }
 /** Yo codes the camera sees: each asks once, as an opened invite link does (iOS CodeSightings). A code stays answered
  *  while it is in view, also after its dialog was closed; out of view for [AwayMs] (or the camera closed), it may ask

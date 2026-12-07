@@ -25,6 +25,9 @@ final class Invite {
   }
 
   /// The name in yo://NAME or justyo.co/NAME, cleaned as a username; nil for other sites and justyo.co's own pages.
+  /// justyo.co's own one-part pages, never an invite (as the site's apple-app-site-association excludes them).
+  nonisolated static let sitePages: Set<String> = ["privacy", "security", "terms", "legal", "faq", "support", "services", "cli"]
+
   nonisolated static func name(in url: URL) -> String? {
     let parts = url.pathComponents.filter { $0 != "/" }  // percent-decoded
     let host = url.host()?.lowercased()
@@ -35,7 +38,7 @@ final class Invite {
     case "https", "http": raw = host == "justyo.co" || host == "www.justyo.co" ? parts.first : nil
     default: raw = nil
     }
-    guard let raw, raw.lowercased() != "privacy" else { return nil }
+    guard let raw, !sitePages.contains(raw.lowercased()) else { return nil }
     let name = Username.clean(raw)
     return usernameValid(name: name) ? name : nil  // "1abc" is a name, "404" none
   }
