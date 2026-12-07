@@ -323,7 +323,8 @@ enum Diagnostics {
   /// (taken, or refused for good: a 4xx but 426 and 429), false to keep it for later (no answer, 426, 429, 5xx).
   static func upload(_ text: String, crash: Bool) -> Bool {
     // One at a time (errors and crashes go from queues of their own): what a report told is what it forgets.
-    uploading.withLock { send(text, crash: crash) }
+    // Turned off while it waited for the other: kept, not sent (the install id stays forgotten).
+    uploading.withLock { reportsOn ? send(text, crash: crash) : false }
   }
   private static let uploading = NSLock()
 
