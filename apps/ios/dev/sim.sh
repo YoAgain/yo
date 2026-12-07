@@ -10,6 +10,8 @@
 #                                 the Simulator runs no notification service itself), shown as it made it
 #   dev/sim.sh watch-build        the watch app and widgets for Yo Dev
 #   dev/sim.sh watch-test WATCH   the core for the watch Simulator, then the watch unit tests on WATCH
+#   dev/sim.sh watch-standalone   the core for the watch Simulator, then the watch as a device of its own (#31; never
+#                                 shipped: launch it with -yo_hub URL and the hub's pins)
 #   dev/sim.sh watch-device IPHONE WATCH   create and boot WATCH, paired with the named iPhone
 #   dev/sim.sh watch-install IPHONE WATCH  embed the last watch build in Yo Dev and install both apps
 #   dev/sim.sh delete NAME        the Simulator gone again
@@ -35,9 +37,16 @@ case ${1:-} in
     xcodebuild build-for-testing -quiet -project "$here/sim/YoSim.xcodeproj" -scheme YoSim -configuration "$config" \
       -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived"
     ;;
-  watch-build|watch-test)
+  watch-build|watch-test|watch-standalone)
     action=build
+    scheme=YoWatch
     destination='generic/platform=watchOS Simulator'
+    archs=()
+    if [ "$1" = watch-standalone ]; then
+      YO_CORE_TARGET=aarch64-apple-watchos-sim "$here/core.sh"
+      scheme=YoWatchStandalone
+      archs=(ARCHS=arm64)  # the core is built for the arm64 Simulator only
+    fi
     if [ "$1" = watch-test ]; then
       watch=$(udid "${2:?usage: sim.sh watch-test WATCH}")
       [ -n "$watch" ] || { echo "No watch Simulator named $2" >&2; exit 1; }
@@ -47,9 +56,9 @@ case ${1:-} in
     fi
     project=$here/../YoWatch
     (cd "$project" && "${XCODEGEN:-xcodegen}" generate)
-    xcodebuild -project "$project/YoWatch.xcodeproj" -scheme YoWatch -configuration Debug -sdk watchsimulator \
+    xcodebuild -project "$project/YoWatch.xcodeproj" -scheme "$scheme" -configuration Debug -sdk watchsimulator \
       -destination "$destination" -derivedDataPath "$derived-watch" \
-      YO_COMPANION_BUNDLE=app.justyo.ios.dev YO_WATCH_BUNDLE=app.justyo.ios.dev.watchkitapp CODE_SIGN_IDENTITY=- "$action"
+      YO_COMPANION_BUNDLE=app.justyo.ios.dev YO_WATCH_BUNDLE=app.justyo.ios.dev.watchkitapp CODE_SIGN_IDENTITY=- ${archs[@]+"${archs[@]}"} "$action"
     ;;
   watch-device)
     phone=$(udid "${2:?usage: sim.sh watch-device IPHONE WATCH}")

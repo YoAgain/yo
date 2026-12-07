@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(YO_WATCH_BUNDLE)</string>
+		<!-- Read only: the iPhone app's synced item with the keychain door (Standalone/Transport.swift, SyncedDoor). -->
+		<string>$(AppIdentifierPrefix)$(YO_COMPANION_BUNDLE)</string>
+	</array>
+</dict>
+</plist>

@@ -56,10 +56,36 @@ targets:
       - {path: build/core/swift, optional: true}
     dependencies:
       - {framework: build/core/yoFFI.xcframework, embed: false}
+  # The watch as a device of its own (#31): links the core, signs in through the iPhone's keychain door or a link
+  # code. Its own scheme, never in dev/watch.sh or testflight.yml: the shipped YoWatch above is unchanged.
+  YoWatchStandalone:
+    type: application
+    platform: watchOS
+    sources:
+      - Sources/Standalone
+      - Sources/Shared
+      - {path: Resources/Assets.xcassets, buildPhase: resources}
+      - {path: ../YoApp/Resources/Symbols.xcassets, buildPhase: resources}
+      - {path: ../YoApp/Resources/Montserrat-Bold.ttf, buildPhase: resources}
+    dependencies:
+      - {target: YoCore}
+      - {framework: build/core/yoFFI.xcframework, embed: false}
+      - {sdk: libsqlite3.tbd}
+    settings:
+      base:
+        PRODUCT_NAME: YoWatchStandalone
+        PRODUCT_BUNDLE_IDENTIFIER: $(YO_WATCH_BUNDLE)
+        INFOPLIST_FILE: Standalone-Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Yo
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: YoWatchStandalone.entitlements
   YoWatchTests:
     type: bundle.unit-test
     platform: watchOS
-    sources: [Tests]
+    sources:
+      - Tests
+      - Sources/Standalone/Transport.swift  # SyncedDoor, as the standalone app picks the account
     dependencies:
       - {target: YoWatch}
       - {target: YoCore}
@@ -75,3 +101,7 @@ schemes:
         YoWatch: all
     test:
       targets: [YoWatchTests]
+  YoWatchStandalone:
+    build:
+      targets:
+        YoWatchStandalone: all

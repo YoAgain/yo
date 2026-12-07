@@ -1,0 +1,60 @@
+# The watch builds no release ships, in the watchOS Simulator so they keep building: the watch unit tests (the core,
+# the companion link, the standalone app's choice of account) and the watch as a device of its own (#31, scheme
+# YoWatchStandalone). The shipped watch app is built by testflight.yml alone (dev/watch.sh build), unchanged.
+name: Watch
+
+on:
+  push:
+    paths: ['apps/ios/YoWatch/**', 'apps/ios/YoApp/Resources/Symbols.xcassets/**', 'apps/ios/YoApp/Resources/Montserrat-Bold.ttf',
+            'apps/ios/dev/core.sh', 'apps/ios/dev/sim.sh', 'core/**', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml',
+            '.github/workflows/watch.yml']
+  pull_request:
+    paths: ['apps/ios/YoWatch/**', 'apps/ios/YoApp/Resources/Symbols.xcassets/**', 'apps/ios/YoApp/Resources/Montserrat-Bold.ttf',
+            'apps/ios/dev/core.sh', 'apps/ios/dev/sim.sh', 'core/**', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml',
+            '.github/workflows/watch.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: |
+          brew install -q xcodegen
+          brew list protobuf >/dev/null 2>&1 || brew install protobuf  # libsignal builds its protobufs
+          rustup show active-toolchain
+          rustup target add aarch64-apple-watchos-sim
+          # The Simulator runtime, not only the SDK: the tests need a watch to run on.
+          if ! xcrun simctl list runtimes available | grep -q '^watchOS'; then
+            xcodebuild -downloadPlatform watchOS
+          fi
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ios
+          key: watch-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: A watch Simulator
+        run: |
+          read -r device runtime < <(xcrun simctl list -j | python3 -I -c '
+          import json, sys
+          listing = json.load(sys.stdin)
+          runtimes = [r for r in listing["runtimes"] if r["identifier"].split(".")[-1].startswith("watchOS-") and r["isAvailable"]]
+          runtime = max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))
+          types = [d for d in runtime.get("supportedDeviceTypes", []) if d["name"].startswith("Apple Watch")]
+          print(types[-1]["identifier"], runtime["identifier"])')
+          xcrun simctl create "CI Watch" "$device" "$runtime"
+      - name: Watch unit tests
+        run: apps/ios/dev/sim.sh watch-test "CI Watch"
+      - name: The watch as a device of its own (never shipped)
+        run: apps/ios/dev/sim.sh watch-standalone
