@@ -105,10 +105,16 @@ fn commands_run_in_the_listener_while_it_listens() {
     assert_eq!((line["from"].as_str(), line["content"].as_str()), (Some(alice.user_id()), Some("yo")));
     let status = yo.ok(&["status"]);
     assert_eq!(status["listening"], true, "{status}");
-    // What the CLI makes is its user's alone (umask 077): the socket, the database and SQLite's files beside it.
-    for name in ["control.sock", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm"] {
-        let mode = std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(yo.state.join(name)).unwrap());
-        assert_eq!(mode & 0o077, 0, "{name}: {mode:o}");
+    // What the CLI makes is its user's alone (umask 077): the socket (its mode is the umask's), the database, and
+    // SQLite's files beside it while they are there (SQLite deletes them when the last connection closes, and the
+    // listener opens its connection again after a failed step: not there at every moment).
+    for (name, always) in
+        [("control.sock", true), ("state.sqlite", true), ("state.sqlite-wal", false), ("state.sqlite-shm", false)]
+    {
+        match std::fs::metadata(yo.state.join(name)) {
+            Ok(meta) => assert_eq!(std::os::unix::fs::MetadataExt::mode(&meta) & 0o077, 0, "{name}"),
+            Err(error) => assert!(!always, "{name}: {error}"),
+        }
     }
     assert_eq!(yo.run(&["sync"]).0, 1, "the listener has the events");
     yo.ok(&["send", alice.user_id()]);
