@@ -105,6 +105,8 @@ impl Device {
             vault_migrating: None,
             keychain_door_due: None,
             vault_enforced: false,
+            roster_devices: Vec::new(),
+            admit_hash: None,
         };
         let records = Records::new(&Default::default(), &state.account_secret, registration_id).unwrap();
         Device { account: *account, user, state, records }

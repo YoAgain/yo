@@ -26,8 +26,44 @@ pub const PINS: &[Pins] = &[
     },
 ];
 
+/// The dev hub's network: a test network, where its operator may reset the vaults (they are made again here).
+pub const TEST_NETWORK: &str = "dev.justyo.app";
+
+/// A hub URL's host, lowercase: after the scheme, before the path, without user info or port. None for one
+/// without a scheme of `http`/`https` or with a bracketed (IPv6) host.
+pub fn host(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    if host.starts_with('[') {
+        return None;
+    }
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
 /// The pins for a hub URL, if it is one of the known hubs.
 pub fn for_hub(url: &str) -> Option<&'static Pins> {
-    let host = url.trim_start_matches("https://").trim_start_matches("http://").split(['/', ':']).next()?;
+    let host = host(url)?;
     PINS.iter().find(|p| p.host == host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host;
+
+    #[test]
+    fn a_hub_urls_host() {
+        assert_eq!(host("https://hub.justyo.app").as_deref(), Some("hub.justyo.app"));
+        assert_eq!(host("HTTPS://Dev.JustYo.app:443/v1").as_deref(), Some("dev.justyo.app"));
+        assert_eq!(host("http://127.0.0.1:8080").as_deref(), Some("127.0.0.1"));
+        // User info is not the host: this is the live hub, not the dev one.
+        assert_eq!(host("https://dev.justyo.app:pw@hub.justyo.app").as_deref(), Some("hub.justyo.app"));
+        assert_eq!(host("hub.justyo.app"), None);
+        assert_eq!(host("ftp://hub.justyo.app"), None);
+        assert_eq!(host("http://[::1]:8080"), None);
+    }
 }

@@ -565,7 +565,19 @@ fn configure(client: &mut Client, config: &Config) -> Result<(), Failure> {
     if let Some(params) = &config.zk_params {
         client.set_zk_params(params).map_err(|e| Failure::new(format!("--zk-params: {e}")))?;
     }
+    if let Some(scope) = vault_scope(config) {
+        client.set_vault_scope(scope);
+    }
+    let host = config.hub.as_deref().and_then(crate::pins::host);
+    client.allow_vault_remake(host.as_deref() == Some(crate::pins::TEST_NETWORK));
     Ok(())
+}
+
+/// The network (the hub's host, as the apps pin it) and the app an account identity is bound to (Oy spec 2.6): an
+/// identity bound for another is none here. None (no host of `a-z 0-9 . -`, e.g. an IPv6 address): no vault.
+pub(crate) fn vault_scope(config: &Config) -> Option<yo_core::vault::VaultScope> {
+    let host = config.hub.as_deref().and_then(crate::pins::host)?;
+    yo_core::vault::VaultScope::new(&host, "yo").ok()
 }
 
 /// Opens the registered account; a registration under way when it stopped is finished first.

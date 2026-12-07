@@ -3,11 +3,47 @@
 //! core's (`oy_client::vault`); this is its Swift and Kotlin surface.
 
 use crate::{first_turn, key_of, wire, HttpTransport, Shared, StateDb, StateLock, YoClient, YoError};
-use oy_client::vault::{BackupStatus, Migrated, MAX_PASSKEYS};
+use oy_client::vault::{BackupStatus, Migrated, VaultScope, MAX_PASSKEYS};
 use oyip::net::vault::DOOR_PASSKEY;
 use oyip::seal::vault::DoorSecret;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use yo_core::Client;
+
+/// The network and app an account identity is bound to (Oy spec 2.6, scope), pinned by the app at each start as it
+/// pins the hub's keys (`set_vault_scope`). Without it a client has no vault.
+static VAULT_SCOPE: Mutex<Option<VaultScope>> = Mutex::new(None);
+/// A test network's build (`allow_vault_remake`): a vault the hub no longer has is made again. Release builds: never.
+static VAULT_REMAKE: AtomicBool = AtomicBool::new(false);
+
+/// Pins the network (the hub's host the app pins its keys for, e.g. `hub.justyo.app`) and the app (`yo`) an account
+/// identity is bound to: an identity bound for another network or app is none here. Call at start, before any client
+/// is made or restored (with `use_hub`). `Protocol`: a name not of `a-z`, `0-9`, `.`, `-` (at most 63).
+#[uniffi::export]
+pub fn set_vault_scope(network: String, app: String) -> Result<(), YoError> {
+    let scope = VaultScope::new(&network, &app)?;
+    *VAULT_SCOPE.lock().unwrap_or_else(PoisonError::into_inner) = Some(scope);
+    Ok(())
+}
+
+/// Development builds only (a test network): a vault the hub no longer has (its operator reset the app's vaults) is
+/// made again with the same identity. A release build never calls it: there a hub without the vault changes nothing.
+#[uniffi::export]
+pub fn allow_vault_remake(allowed: bool) {
+    VAULT_REMAKE.store(allowed, Ordering::SeqCst);
+}
+
+fn vault_scope() -> Option<VaultScope> {
+    VAULT_SCOPE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The pinned scope and the remake rule onto a client, as it is made or restored.
+pub(crate) fn pin_vault(client: &mut Client) {
+    if let Some(scope) = vault_scope() {
+        client.set_vault_scope(scope);
+    }
+    client.allow_vault_remake(VAULT_REMAKE.load(Ordering::SeqCst));
+}
 
 /// What the migration did (`YoClient::migrate_to_vault`).
 #[derive(Debug, uniffi::Enum)]
@@ -263,7 +299,8 @@ impl YoClient {
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
         }
-        let client = Client::register_linked(wire(transport), shared.store.clone(), key, &linked, None, push)?;
+        let client =
+            Client::register_linked(wire(transport), shared.store.clone(), key, &linked, None, push, vault_scope())?;
         drop(turn);
         Ok(Self::on(client, shared))
     }
@@ -283,7 +320,9 @@ impl YoClient {
         let key = key_of(state_key)?;
         let door = door_of(door)?;
         let http = wire(transport);
-        let opened = Client::open_door(http.as_ref(), &door)?;
+        // An identity bound for this network and app only: none pinned, no vault to come back to.
+        let scope = vault_scope().ok_or(YoError::State)?;
+        let opened = Client::open_door(http.as_ref(), &scope, &door)?;
         let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
         let mut turn = first_turn(&lock)?;
         let shared = Shared::new(&db, db.0.word()?, lock.clone());

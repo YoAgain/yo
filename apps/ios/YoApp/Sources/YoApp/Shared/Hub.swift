@@ -193,6 +193,12 @@ final class HubTransport: HttpTransport {
     self.timeout = timeout
     // Oblivious HTTP to the hub's pinned key (spec 4.1); Yo Dev goes direct with YO_DIRECT=1 (measurements).
     useHub(url: base.absoluteString, direct: Hub.isDevApp && ProcessInfo.processInfo.environment["YO_DIRECT"] == "1")
+    // The network (the hub's host, as the pins) and the app an account identity is bound to (Oy spec 2.6); a vault
+    // the hub no longer has is made again only by Yo Dev away from the live hub (a test network), never by the
+    // store app.
+    let host = base.host()?.lowercased()
+    if let host { try? setVaultScope(network: host, app: "yo") }
+    allowVaultRemake(allowed: Hub.isDevApp && host != nil && host != Hub.live.host()?.lowercased())
   }
 
   /// The status inside a wrapped request's answer (outside it is 200): this build too old, the hub's errors.

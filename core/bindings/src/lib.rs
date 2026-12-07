@@ -1169,7 +1169,8 @@ pub struct YoClient {
 }
 
 impl YoClient {
-    fn on(client: Client, shared: Shared) -> Arc<Self> {
+    fn on(mut client: Client, shared: Shared) -> Arc<Self> {
+        vault::pin_vault(&mut client);
         Arc::new(YoClient {
             transport: client.transport(),
             client: Mutex::new(client),
@@ -1325,7 +1326,9 @@ impl YoClient {
             let Loaded::Newer { word, state, records } = db.0.load(None, &key)? else {
                 return Err(YoError::State);
             };
-            let (client, changed) = Client::from_snapshot(http.clone(), *state, records, guest)?;
+            let (mut client, changed) = Client::from_snapshot(http.clone(), *state, records, guest)?;
+            // Pinned before anything runs: a registration finished here may take its place in the vault.
+            vault::pin_vault(&mut client);
             Ok((client, changed, Shared::new(&db, Some(word), lock.clone())))
         };
         let (mut client, changed, shared) = open()?;
@@ -1366,6 +1369,7 @@ impl YoClient {
             return Err(YoError::State);
         };
         let (mut client, _) = Client::from_snapshot(wire(transport), *state, records, false)?;
+        vault::pin_vault(&mut client);
         if !client.is_registering() || client.account_secret() != secret {
             return Err(YoError::State);
         }
@@ -1412,6 +1416,7 @@ impl YoClient {
         // device would replace the one the hub may have taken already, and what came for it since.
         if let (Some(secret), Ok(Loaded::Newer { word, state, records })) = (account, db.0.load(None, &key)) {
             let (mut client, _) = Client::from_snapshot(http.clone(), *state, records, false)?;
+            vault::pin_vault(&mut client);
             if client.is_registering() && client.account_secret() == secret {
                 let shared = Shared::new(&db, Some(word), lock.clone());
                 if let Some(turn) = &mut turn {

@@ -54,7 +54,12 @@ pub fn recovery(config: &Config, typed: &str) -> Result<Value, Failure> {
     // An account with a vault (Oy spec 2.6): through the recovery key's door; none (a hub without the vault, an account
     // from before it): the backup of before.
     let vault_door = oyip::seal::vault::DoorSecret::recovery_key(&code);
-    match yo_core::Client::open_door(transport.as_ref(), &vault_door) {
+    // Without a scope (a hub host that names no network) no vault: the backup of before.
+    let door = match account::vault_scope(config) {
+        Some(scope) => yo_core::Client::open_door(transport.as_ref(), &scope, &vault_door),
+        None => Err(yo_core::Error::NoSuchAccount),
+    };
+    match door {
         Ok(opened) => {
             let (secret, username) = (opened.account_secret(), opened.username.clone());
             let open = account::register_into(config, &secret, |transport, store, key| {
@@ -130,7 +135,8 @@ pub fn link_step(config: &Config, request: &yo_core::link::Request, wait_s: u64)
     // A v2 link into an account with a vault (Oy spec 2.5, 2.6): the device takes its place in the vault itself.
     if linked.vault_key.is_some() {
         let open = account::register_into(config, &linked.account_secret, |transport, store, key| {
-            yo_core::Client::register_linked(transport, store, key, &linked, None, yo_core::Push::none())
+            let scope = account::vault_scope(config);
+            yo_core::Client::register_linked(transport, store, key, &linked, None, yo_core::Push::none(), scope)
         })?;
         return signed_in(config, &linked.username, open).map(Some);
     }

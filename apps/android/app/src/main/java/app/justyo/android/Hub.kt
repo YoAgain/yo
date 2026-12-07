@@ -22,7 +22,14 @@ object Hub {
             android.provider.Settings.Global.getString(context.contentResolver, "yo_direct") == "1"
         }.getOrDefault(false)
         uniffi.yo.useHub(url, direct)
+        // The network (the hub's host, as the pins below) and the app an account identity is bound to (Oy spec 2.6);
+        // a vault the hub no longer has is made again only by a build of the dev hub (a test network), never another.
+        runCatching { uniffi.yo.setVaultScope(host.lowercase(), "yo") }
+        uniffi.yo.allowVaultRemake(java.net.URI(BuildConfig.HUB).host == DEV_HOST && host == DEV_HOST)
     }
+
+    /** The dev hub: a test network, where its operator may reset the vaults (the only builds that make them again). */
+    private const val DEV_HOST = "dev.justyo.app"
 
     /** Keys the hub signs key-handing answers with (spec 4.1): the one in use and an offline spare. */
     private val keys = mapOf(

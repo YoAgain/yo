@@ -1648,10 +1648,15 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
         let mut c = oy_hub::config::Config::for_tests();
         c.yo_mut().add_devices = true;
         c.yo_mut().vault = true;
+        // Day X: in the dry run links stay v1 (issue #20).
+        c.yo_mut().vault_enforce = true;
         c
     };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
+    // The network and app an identity is bound to, as the apps pin them at start (their hub's host, `yo`).
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    assert!(yo::set_vault_scope("Hub.Example".into(), "yo".into()).is_err(), "names of a-z 0-9 . - only");
     let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
     assert!(matches!(old.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
 
