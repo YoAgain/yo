@@ -280,7 +280,6 @@ fn it_does_not_start_with_another_account_or_a_bad_toml() {
 }
 
 /// Anna connects the service; the other side Yos her, is told of her Yo and asks for it.
-#[cfg(feature = "oy-since")]
 fn epoch_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
@@ -386,7 +385,6 @@ fn a_connection_both_ways() {
         }
     }
     assert!(bob.connections()[0].refused && !bob.connections()[0].connected);
-    #[cfg(feature = "oy-since")]
     let began = epoch_ms();
     alice.connect_service(&bot.name, code.try_into().unwrap()).unwrap();
     let said = asked(&poll);
@@ -427,9 +425,7 @@ fn a_connection_both_ways() {
     assert!(told.len() == 1 && told[0].connected && !told[0].waiting, "{told:?}");
     let service = told[0].user.clone();
     // Since its yes: a time of this run, not before the connect began, and 0 once it ends.
-    #[cfg(feature = "oy-since")]
     let since = alice.connected_since(&service).expect("connected");
-    #[cfg(feature = "oy-since")]
     assert!(since >= began && since <= epoch_ms(), "{since}");
     alice.disconnect_service(&service).unwrap();
     for _ in 0..20 {
@@ -439,7 +435,6 @@ fn a_connection_both_ways() {
         }
     }
     assert!(alice.connections().is_empty(), "ended");
-    #[cfg(feature = "oy-since")]
     assert_eq!(alice.connected_since(&service), None);
     assert_eq!(call("yo", &key).0, 401);
     assert_eq!(bot.book("SELECT count(*) FROM services_yos WHERE user IS NOT NULL"), "[(0,)]");

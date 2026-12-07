@@ -17,9 +17,6 @@ path = "bindgen.rs"
 [features]
 # Test hooks: the core client under the binding (its clock, its counters).
 test-support = ["yo-core/test-support", "oy-client/test-support"]
-# Since when a service is connected (Settings › Devices › Services): needs Oy with `Client::connected_since`; on at
-# the Oy pin bump past it, until then `connected_since_ms` is 0 (the apps show no date).
-oy-since = []
 
 [dependencies]
 yo-ui = { path = "../ui" }

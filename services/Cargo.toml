@@ -6,10 +6,6 @@ publish.workspace = true
 license.workspace = true
 description = "yo-services: the gatekeeper that runs one service (a bot) of the yo-services repository."
 
-[features]
-# The e2e test of since when a service is connected: needs Oy with `Client::connected_since` (as yo-bindings').
-oy-since = []
-
 [dependencies]
 ab_glyph = "=0.2.32"
 axum = { workspace = true }

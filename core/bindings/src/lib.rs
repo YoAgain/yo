@@ -1340,15 +1340,9 @@ impl YoClient {
     }
 
     /// Since when a service (its user id) is connected, ms since 1970, the same on every device of the account; 0 when
-    /// it is not, or with an Oy that does not say (built without `oy-since`).
+    /// it is not.
     pub fn connected_since_ms(&self, user: String) -> u64 {
-        #[cfg(feature = "oy-since")]
-        return self.look(|c| c.connected_since(&user)).ok().flatten().unwrap_or(0);
-        #[cfg(not(feature = "oy-since"))]
-        {
-            let _ = user;
-            0
-        }
+        self.look(|c| c.connected_since(&user)).ok().flatten().unwrap_or(0)
     }
 
     /// Ends a service's connection (its user id).
