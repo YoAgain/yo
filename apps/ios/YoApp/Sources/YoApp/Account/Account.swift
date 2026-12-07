@@ -374,7 +374,8 @@ final class AccountStore {
           unavailableTries = 0
         }
         accountLog.notice("open: not now: \(String(describing: error), privacy: .public)")
-        let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(pause)) }
+        let seconds = pause
+        let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(seconds)) }
         openPause = wait
         await wait.value
         openPause = nil
