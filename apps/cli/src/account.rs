@@ -362,6 +362,12 @@ impl Line {
     }
 }
 
+/// The hub's vault mode for this build (`/.well-known/yo-hub`, direct: OHTTP carries only `/v1/`): None not shown.
+pub(crate) fn vault_mode(config: &Config) -> Option<bool> {
+    let base = config.hub.clone()?;
+    yo_core::Client::vault_mode(&Line::new(base)).ok().flatten()
+}
+
 pub(crate) fn transport(config: &Config) -> Result<Arc<dyn Transport>, Failure> {
     let base = config.hub.clone().ok_or_else(|| Failure::usage("no hub: use --hub URL or YO_HUB"))?;
     yo_core::timing::note("transport: building");

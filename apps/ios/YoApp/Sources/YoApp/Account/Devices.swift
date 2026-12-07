@@ -10,10 +10,13 @@ import YoCore
 @MainActor enum DeviceLinking {
   private static let key = "devices.linking"
   private static let vaultKey = "devices.vault"
+  private static let enforceKey = "devices.vault-enforce"
   /// The last answer, kept for when no answer comes (no connection).
   private(set) static var on: Bool? = UserDefaults.standard.object(forKey: key) as? Bool
   /// Whether the hub keeps vaults (`"vault": true`, Oy spec 2.6), from the same answer.
   private(set) static var vault: Bool? = UserDefaults.standard.object(forKey: vaultKey) as? Bool
+  /// Whether the hub has the old path off (`"vault_enforce": true`, issue #20); else the vault is a dry run.
+  private(set) static var enforce: Bool? = UserDefaults.standard.object(forKey: enforceKey) as? Bool
   private static var asked = false
 
   /// Whether the hub offers the vault: only then does the app take the vault's steps at start.
@@ -22,16 +25,28 @@ import YoCore
     return vault ?? false
   }
 
+  /// The hub's vault mode for this build: not shown (an older build, a pause, a hub without it), the dry run (the
+  /// iCloud Keychain item of before stays the account's), or the old path off.
+  static func vaultMode() async -> YoVaultMode {
+    _ = await check()
+    if enforce == true { return .enforced }
+    return vault == true ? .dryRun : .notShown
+  }
+
   static func check() async -> Bool {
     if asked, let on { return on }
     var request = URLRequest(url: Hub.url.appending(path: ".well-known/yo-hub"), timeoutInterval: 8)
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    // The build: the hub shows the vault only from its first one (`vault_min_build`).
+    request.setValue(AppUpdate.wire, forHTTPHeaderField: "Yo-App")
     if let (data, response) = try? await HubTransport.publicData(for: request),
        let status = (response as? HTTPURLResponse)?.statusCode {
       if status == 200, let features = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-        remember(features["link"] as? Bool == true, vault: features["vault"] as? Bool == true)
+        remember(
+          features["link"] as? Bool == true, vault: features["vault"] as? Bool == true,
+          enforce: features["vault_enforce"] as? Bool == true)
       } else if status == 404 {
-        remember(false, vault: false)  // a hub from before the flag
+        remember(false, vault: false, enforce: false)  // a hub from before the flag
       }
     }
     return on ?? false
@@ -42,12 +57,14 @@ import YoCore
     try? linkOffer(text: text)
   }
 
-  private static func remember(_ value: Bool, vault offered: Bool) {
+  private static func remember(_ value: Bool, vault offered: Bool, enforce enforced: Bool) {
     asked = true
     on = value
     vault = offered
+    enforce = enforced
     UserDefaults.standard.set(value, forKey: key)
     UserDefaults.standard.set(offered, forKey: vaultKey)
+    UserDefaults.standard.set(enforced, forKey: enforceKey)
   }
 }
 

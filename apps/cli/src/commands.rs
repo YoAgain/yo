@@ -188,7 +188,15 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
                     "no Recovery Key saved here: yo recovery rotate first (yo vault sync if another device made the vault)",
                 ));
             }
+            // The hub's mode (issue #20): the dry run keeps the backup of before, the old path off lets it go.
+            if let Some(enforce) = crate::account::vault_mode(context.config) {
+                context.client().set_vault_enforced(enforce)?;
+            }
             let migrated = context.client().migrate_to_vault(recovery.as_deref())?;
+            // Nothing to save the keychain door's secret into here: done with it at once.
+            if matches!(migrated, yo_core::vault::Migrated::Made { .. }) {
+                context.client().keychain_door_saved()?;
+            }
             let mut out = vault_status(&context.client());
             out["migrated"] = json!(format!("{migrated:?}").split(' ').next().unwrap_or("").to_owned());
             Ok(out)

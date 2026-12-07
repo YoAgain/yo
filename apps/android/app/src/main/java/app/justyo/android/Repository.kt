@@ -661,8 +661,18 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      */
     private fun vaultStep(c: YoClient) {
         runCatching {
+            // The hub's mode for this build (issue #20): not shown (an older build, or paused), the dry run (the
+            // account key stays the Google item's), or the old path off. Not answered: the last one stays.
+            runCatching { vaultMode(transport) }.getOrNull()?.let { mode ->
+                if (mode != YoVaultMode.NOT_SHOWN) c.setVaultMode(mode)
+            }
             val made = c.migrateToVault(vault.read("recovery")?.decodeToString())
-            if (made is YoMigrated.Made) vault.write("keychain-door", made.keychain)
+            // Kept here first (`syncItem` writes it into the Google item once the old path is off); handed out again
+            // at the next start until saved.
+            if (made is YoMigrated.Made) {
+                vault.write("keychain-door", made.keychain)
+                c.keychainDoorSaved()
+            }
             c.vaultSync()
             if (c === client && c.hasVault()) {
                 val hasPasskey = c.vaultDoors().any { it.kind.toInt() == 2 }
@@ -679,8 +689,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val code = state.value.recovery.takeIf { state.value.secured }
         val item = SyncedItem(c.username() ?: state.value.username.orEmpty(), c.userId().hexBytes(), c.accountSecret(),
             passkeyBackup, code != null, code != null, passkeyBackup, code, null, syncedItemVersion(), null)
-        // With the vault: the keychain door's secret in place of the account key and the recovery key (Oy spec 2.6).
-        val door = vault.read("keychain-door")?.takeIf { c.hasVault() }
+        // With the vault, once the old path is off: the keychain door's secret in place of the account key and the
+        // recovery key (Oy spec 2.6), while it is the vault's door. In the dry run the item stays as before.
+        val door = vault.read("keychain-door")?.takeIf { c.hasVault() && c.vaultEnforced() && c.keychainDoorCurrent(it) }
         val written = door?.let { syncedItemWithDoor(item, it) } ?: item
         val cloud = runCatching { synced.write(written, state.value.googleBackup) }.getOrDefault(false)
         val missing = if (cloud || !state.value.googleBackup) null else synced.missing()

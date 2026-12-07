@@ -102,6 +102,9 @@ impl Device {
             identities: Default::default(),
             vault_profile_due: false,
             backup_v3_due: false,
+            vault_migrating: None,
+            keychain_door_due: None,
+            vault_enforced: false,
         };
         let records = Records::new(&Default::default(), &state.account_secret, registration_id).unwrap();
         Device { account: *account, user, state, records }

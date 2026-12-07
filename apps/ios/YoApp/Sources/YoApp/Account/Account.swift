@@ -549,11 +549,25 @@ final class AccountStore {
     // Nothing at all against a hub without vaults (live today): no request the app before this one did not make.
     let held = (try? await hub { $0.hasVault() }) ?? false
     if held { await refreshVault() }
-    if !held, await !DeviceLinking.vaultOffered() { return }
+    let mode = await DeviceLinking.vaultMode()
+    if !held, mode == .notShown { return }
+    // The dry run (issue #20) until the hub has the old path off: the iCloud Keychain item of before stays as it is.
+    if mode != .notShown { _ = try? await hub { try $0.setVaultMode(mode: mode) } }
+    let enforced = (try? await hub { $0.vaultEnforced() }) ?? false
     let recovery = RecoveryWords.load()
-    if let migrated = try? await hub({ try $0.migrateToVault(recoveryKey: recovery) }), case .made(let keychain) = migrated
-    {
-      SyncedAccount.saveDoor(account, door: keychain)
+    switch try? await hub({ try $0.migrateToVault(recoveryKey: recovery) }) {
+    case .made(let keychain):
+      // Handed out again at the next start until saved.
+      let saved =
+        enforced ? SyncedAccount.saveDoor(account, door: keychain) : SyncedAccount.saveDoorAside(account, door: keychain)
+      if saved { _ = try? await hub { try $0.keychainDoorSaved() } }
+    case .done where enforced:
+      // Day X: the door kept aside in the dry run takes the place of the account key, while it is the vault's.
+      if let door = SyncedAccount.doorAside(account.userID) {
+        let current = (try? await hub { $0.keychainDoorCurrent(secret: door) }) ?? false
+        if current, SyncedAccount.saveDoor(account, door: door) { SyncedAccount.deleteDoorAside(account.userID) }
+      }
+    default: break
     }
     _ = try? await hub { try $0.vaultSync() }
     await refreshVault()
@@ -981,7 +995,12 @@ final class AccountStore {
       username: client.username() ?? synced?.username ?? "", userID: id, byPasskey: hasPasskey,
       byCode: doors.contains { $0.kind == 1 }, passkeyAuth: hasPasskey)
     if synced == nil, let keychain = try? await Hub.run({ try client.renewKeychainDoor() }) {
-      SyncedAccount.saveDoor(account, door: keychain)
+      // In the dry run the item of before (the account key, `use`) stays; the door beside it.
+      if client.vaultEnforced() {
+        SyncedAccount.saveDoor(account, door: keychain)
+      } else {
+        SyncedAccount.saveDoorAside(account, door: keychain)
+      }
     }
     SyncedAccount.left = nil
     adopt(account, restored: true)
@@ -1485,20 +1504,46 @@ enum SyncedAccount {
   }
 
   /// The account's item once it has a vault: the keychain door's secret in place of the account key and the recovery
-  /// key (Oy spec 2.6). Written over the item of before.
-  static func saveDoor(_ account: Account, door: Data) {
+  /// key (Oy spec 2.6). Written over the item of before. False: not taken now.
+  @discardableResult
+  static func saveDoor(_ account: Account, door: Data) -> Bool {
     let stored = try? raw(account.userID)
     let base = stored ?? Item(
       username: account.username, userId: account.userID, accountKey: Data(), byPasskey: account.byPasskey,
       byCode: account.byCode, codeAuth: account.codeAuth, passkeyAuth: account.passkeyAuth, recoveryKey: nil,
       signedOut: false, version: syncedItemVersion(), legacySeed: nil)
-    guard let item = syncedItemWithDoor(item: base, secret: door) else { return }
+    guard let item = syncedItemWithDoor(item: base, secret: door) else { return false }
     if write(item, previous: stored) {
       pendingSave.remove(account.userID)
+      return true
     } else {
       pendingSave.insert(account.userID)
+      return false
     }
   }
+
+  // The keychain door's secret in the dry run (issue #20): an item of its own (another service, which an app of before
+  // never reads), synced too, beside the item of before, which stays the account's until the hub has the old path off.
+  private static func asideQuery(_ userID: Data) -> [String: Any] {
+    query(userID).merging([kSecAttrService as String: "app.justyo.account-door"]) { $1 }
+  }
+
+  /// Keeps the keychain door's secret beside the item of before. False: not taken now.
+  static func saveDoorAside(_ account: Account, door: Data) -> Bool {
+    guard let query = Keychain.own(asideQuery(account.userID)) else { return false }
+    let attributes: [String: Any] = [
+      kSecValueData as String: door,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+      kSecAttrLabel as String: "\(Hub.isDevApp ? "Yo Dev" : "Yo") – \(account.username) (vault)",
+    ]
+    let updated = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    guard updated == errSecItemNotFound else { return updated == errSecSuccess }
+    return SecItemAdd(query.merging(attributes) { $1 } as CFDictionary, nil) == errSecSuccess
+  }
+
+  static func doorAside(_ userID: Data) -> Data? { (try? Keychain.read(asideQuery(userID))) ?? nil }
+
+  static func deleteDoorAside(_ userID: Data) { Keychain.delete(asideQuery(userID)) }
 
   static func needsSave(_ userID: Data) -> Bool { pendingSave.contains(userID) }
 
@@ -1574,6 +1619,7 @@ enum SyncedAccount {
 
   /// Not deleted now: noted, never offered, retried at the next look (`retryPending`).
   static func delete(_ userID: Data) {
+    deleteDoorAside(userID)
     let status = Keychain.delete(query(userID))
     if status == errSecSuccess || status == errSecItemNotFound {
       pendingDelete.remove(userID)

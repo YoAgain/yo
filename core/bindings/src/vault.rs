@@ -14,8 +14,10 @@ use yo_core::Client;
 pub enum YoMigrated {
     /// The hub keeps no vaults for Yo: nothing changed; asked again at the next start.
     NotOffered,
-    /// This device made the vault: write `synced_item_with_door(item, keychain)` over the synced keychain item now
-    /// (the account key leaves the keychain only here, after the vault was checked at the hub).
+    /// This device made the vault: save the keychain door's secret, then `keychain_door_saved`; handed out again at
+    /// each start until then. In the dry run into an item of its own beside the one of before (kept as it is); once
+    /// the old path is off as `synced_item_with_door(item, keychain)` over the item of before (the account key leaves
+    /// the keychain only then, after the vault was checked at the hub).
     Made { keychain: Vec<u8> },
     /// Another device of the account made it: this one waits for it (`vault_sync` at each start).
     Waiting,
@@ -84,6 +86,28 @@ pub fn max_passkeys() -> u32 {
     MAX_PASSKEYS as u32
 }
 
+/// What the hub says of the vault for this build (issue #20): not shown to it, offered as a dry run (the old path
+/// stays the account's: keep the iCloud / Google item of before, write the door into its own item), or the old path
+/// off (day X: the door item replaces the one of before). Sent with the app's `Yo-App`: the hub shows the vault only
+/// from its first build.
+#[derive(Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum YoVaultMode {
+    NotShown,
+    DryRun,
+    Enforced,
+}
+
+/// The hub's `YoVaultMode` for this build (`/.well-known/yo-hub`); hand it to `YoClient::set_vault_mode` before
+/// `migrate_to_vault`.
+#[uniffi::export]
+pub fn vault_mode(transport: Arc<dyn HttpTransport>) -> Result<YoVaultMode, YoError> {
+    Ok(match Client::vault_mode(wire(transport).as_ref())? {
+        None => YoVaultMode::NotShown,
+        Some(false) => YoVaultMode::DryRun,
+        Some(true) => YoVaultMode::Enforced,
+    })
+}
+
 #[uniffi::export]
 impl YoClient {
     /// The one-time step at start, where the hub offers the vault. `recovery_key`: the one this device holds (from
@@ -95,6 +119,31 @@ impl YoClient {
             Migrated::Waiting => YoMigrated::Waiting,
             Migrated::Done => YoMigrated::Done,
         })
+    }
+
+    /// The hub's mode (`vault_mode`), at each start: in the dry run the account key and the backup of before stay
+    /// the account's and nothing of them is deleted.
+    pub fn set_vault_mode(&self, mode: YoVaultMode) -> Result<(), YoError> {
+        Ok(self.with(|c| c.set_vault_enforced(mode == YoVaultMode::Enforced))??)
+    }
+
+    /// Whether the old path is off (`set_vault_mode`): only then does the synced keychain / Google item give up the
+    /// account key for the keychain door.
+    pub fn vault_enforced(&self) -> bool {
+        self.with(|c| c.vault_enforced()).unwrap_or(false)
+    }
+
+    /// Whether `secret` is the vault's keychain door now (not replaced by a newer one): checked before a secret kept
+    /// aside in the dry run is written over the item of before.
+    pub fn keychain_door_current(&self, secret: Vec<u8>) -> bool {
+        let Ok(secret) = key_of(secret) else { return false };
+        self.with(|c| c.keychain_door_current(&secret)).unwrap_or(false)
+    }
+
+    /// The app saved the keychain door's secret (`YoMigrated::Made`) in the synced keychain: it is not handed out
+    /// again, and once the old path is off the backup of before goes.
+    pub fn keychain_door_saved(&self) -> Result<(), YoError> {
+        Ok(self.with(|c| c.keychain_door_saved())??)
     }
 
     /// Keeps up with the vault: a newer vault key, a sibling or a linked device let in.
