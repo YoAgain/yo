@@ -58,31 +58,6 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 </details>
 
 <details>
-<summary><b>YoIP Protocol</b></summary>
-
-<a id="encryption"></a>
-#### Encryption
-
-```text
-Phone A ──Yo──► Hub ──push──► Phone B
-Signal          sealed        fetches and
-protocol        envelope      decrypts
-```
-
-- libsignal: PQXDH, Double Ratchet, sealed sender.
-- Groups up to 20 with zkgroup; photos and videos view-once.
-- Sign-up with a name only.
-
-#### Keys
-
-- **Account key:** the identity; iCloud Keychain or Google Block Store; restore with passkey or recovery key.
-- **Device keys:** local database, sealed by the keystore.
-- Code: [Oy](https://github.com/chriopter/Oy) (`protocol/`, `client/`); what a Yo carries: [core/src/content.rs](core/src/content.rs).
-- Details: [OyIP §2](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#2-identity), [§2.4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#24-recovery), [YoIP](core/SPEC.md), [SECURITY.md](SECURITY.md).
-
-</details>
-
-<details>
 <summary><b>Services</b></summary>
 
 <a id="services"></a>
@@ -162,6 +137,82 @@ Protocol, client core and server come from [Oy](https://github.com/chriopter/Oy)
 `dev/cargo test --workspace` runs everything.
 
 </details>
+
+<a id="encryption"></a>
+## How Yo's encryption works
+
+In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the protocol, and [YoIP](core/SPEC.md), what Yo adds.
+
+### Encryption
+
+- [libsignal: PQXDH with Kyber-1024, Double Ratchet with SPQR](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#13-definitions)
+- [Sessions: post-quantum, forward secret, self-healing](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#31-sessions)
+- [Photos and videos: a fresh key each; deleted after viewing](core/SPEC.md#content)
+- [Groups up to 20: zkgroup hides who is in them; title and members encrypted](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#34-groups)
+
+### Account
+
+- [A name only: no phone number, no email, no address book](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#22-username)
+- [One account key, which is also your Signal identity](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#21-account-and-devices)
+- [Synced by iCloud Keychain / Google Block Store: whoever holds that cloud account can restore it](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#51-known-limits)
+
+### Devices
+
+- [Up to 16, each with its own key, certified by the account key](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#31-sessions)
+- [Added by scanning a code on a signed-in device and a tap there; no secret shown](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#25-linking-a-device)
+- [Log in with a hub password per device, only inside OHTTP; without one, signed requests](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
+
+### Backup: vault and doors
+
+- [The vault: the account's secrets, sealed; the server can't open it](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
+- [Doors: Recovery Key (64 characters), passkeys, synced keychain](core/SPEC.md#account-and-devices)
+- [Post-quantum: ML-KEM-1024 per door and device, an ML-DSA-87 identity](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
+- [Rolling out as a dry run: the earlier backup and sign-in still hold](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
+
+### Account Sync
+
+- [Contacts, groups, settings: encrypted on your device, stored on the server](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#43-storage)
+- [No message history: Yos, photos and videos are not backed up](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#24-recovery)
+
+### Identity & keys
+
+- [Safety numbers, verified mark, key-change warning](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#23-verification)
+- [A contact's key pinned on first contact](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#21-account-and-devices)
+- [Key answers authenticated by the pinned OHTTP key](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+
+### Metadata
+
+- [Sealed sender to contacts: the server doesn't see who sent; requests to strangers are not sealed](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#33-contacts)
+- [Server sees: inbox, size bucket, time, IP address, lookups](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#11-goals)
+- [OHTTP with ML-KEM-1024: the proxy in front sees only IP, time, size](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+- [Padding: Yos 736 B, 1, 4, 16, 64 KiB; requests from 3 KiB](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+
+### Server
+
+- [A mesh of nodes; messages follow the reader](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#42-accounts)
+- [Nodes talk over mutual TLS 1.3, ML-KEM-1024 key exchange only](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+- [Yos and media deleted once all devices fetched them, else after 14 days](yo.oy-app.toml)
+- [Bots and services decrypt what you send them](core/SPEC.md#services)
+- [What it keeps: privacy policy](https://justyo.co/legal#privacy)
+
+### On your phone
+
+- [Local state encrypted; key in the iOS Keychain, wrapped by the Android Keystore](https://github.com/chriopter/Oy/blob/main/client/src/statedb/cipher.rs)
+
+### Code
+
+- [Open source: MIT; the apps as built AGPL-3.0 (libsignal, Oy)](#license)
+- [Fuzzing, chaos and simulation tests](#tests)
+- [Signed commits on main; CLI releases with build attestations](#cli)
+- [Report a problem](SECURITY.md)
+
+### Not there yet
+
+- [Key transparency (until then: compare safety numbers)](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#52-planned)
+- [Private contact discovery: the server sees who looks up whom](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#52-planned)
+- [Cover traffic](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#52-planned)
+- [A separate OHTTP relay: the server sees your IP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+- [TLS pinning, on purpose: the apps pin the OHTTP keys instead](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 
 ## License
 
