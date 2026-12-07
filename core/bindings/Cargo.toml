@@ -30,3 +30,5 @@ qrcode = { workspace = true, features = ["std"] }
 thiserror = { workspace = true }
 # A consistent copy of the state database (`state_snapshot`); the same SQLite the client core links.
 rusqlite = { workspace = true }
+# The drop count told in the next diagnostics report (`diagnostic_with_dropped`).
+serde_json = { workspace = true }

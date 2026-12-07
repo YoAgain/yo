@@ -9,6 +9,14 @@ public enum YoError: Error {
   case Network(message: String), Refused(status: UInt16), NotOnYo, Blocked, GroupEmpty, Outdated, Unconfirmed, Replaced
   case Clock, Protocol(message: String), State, Save(message: String), DeviceLimit, Closed
 }
+public struct DroppedReports {
+  public var day: String, count: UInt32, lastStatus: UInt16
+  public init(day: String, count: UInt32, lastStatus: UInt16) { (self.day, self.count, self.lastStatus) = (day, count, lastStatus) }
+}
+// The core's note (tested in core/tests): here only that it is asked and sent.
+public func diagnosticWithDropped(report: String, dropped: [DroppedReports]) -> String? {
+  dropped.isEmpty ? nil : report + " | dropped: " + dropped.map { "\($0.count) last \($0.lastStatus)" }.joined(separator: ",")
+}
 SWIFT
 swiftc -module-cache-path "$out/modules" -swift-version 6 -emit-library -emit-module -module-name YoCore "$out/YoCore.swift" -o "$out/libYoCore.so"
 cat > "$out/main.swift" <<'SWIFT'
@@ -186,6 +194,21 @@ eventually { Transport.state.withLock { $0.calls } > before && Diagnostics.pendi
 Transport.state.withLock { $0.refuse = false }
 Diagnostics.clear()
 precondition(Transport.state.withLock { $0.bodies.count } == 18)
+// A refused report is counted (a day, its last status) and told in the next one the hub takes, then forgotten.
+precondition(Dropped.all().isEmpty, "turned off: forgotten")
+Transport.state.withLock { $0.refuse = true }
+let calls = Transport.state.withLock { $0.calls }
+Diagnostics.record(NSError(domain: "refused", code: 5))
+eventually { Transport.state.withLock { $0.calls } > calls && Diagnostics.pending("error").isEmpty }
+precondition(Dropped.all().map { [$0.count, UInt32($0.lastStatus)] } == [[1, 400]])
+Transport.state.withLock { $0.refuse = false }
+Diagnostics.record(NSError(domain: "taken", code: 6))
+eventually { Transport.state.withLock { $0.bodies.count } == 19 }
+precondition(String(decoding: Transport.state.withLock { $0.bodies.last! }, as: UTF8.self).hasSuffix(" | dropped: 1 last 400"))
+precondition(Dropped.all().isEmpty, "told: forgotten")
+Diagnostics.record(NSError(domain: "taken", code: 7))
+eventually { Transport.state.withLock { $0.bodies.count } == 20 }
+precondition(!String(decoding: Transport.state.withLock { $0.bodies.last! }, as: UTF8.self).contains("dropped"))
 struct OldCrash: Codable { let id: UUID; let date: Date; let text: String }
 let old = OldCrash(id: UUID(), date: Date(timeIntervalSince1970: 1), text: "already sent")
 defaults.set(try! JSONEncoder().encode([old]), forKey: "crashReports.history")
@@ -200,7 +223,7 @@ precondition(Diagnostics.pending("crash").isEmpty && Diagnostics.retainedCrashes
 Diagnostics.clear()
 Diagnostics.setReportsOn(true)
 InstallID.forget()
-print("Diagnostics: consent, install id, every occurrence, privacy, retry, drop, retention and migration passed")
+print("Diagnostics: consent, install id, every occurrence, privacy, retry, drop, drops told, retention and migration passed")
 SWIFT
 swiftc -module-cache-path "$out/modules" -swift-version 6 -I "$out" -L "$out" -lYoCore \
   "$here/../YoApp/Sources/YoApp/Shared/Diagnostics.swift" "$out/main.swift" -o "$out/check"

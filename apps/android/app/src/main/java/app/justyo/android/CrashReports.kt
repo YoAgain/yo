@@ -8,6 +8,8 @@ import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.oy.HttpTransport
+import uniffi.yo.DroppedReports
+import uniffi.yo.diagnosticWithDropped
 import uniffi.yo.helpDiagnostic
 import java.util.UUID
 
@@ -74,7 +76,7 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
                 putBoolean("enabled", value)
                 if (BuildConfig.FLOSS) putBoolean("asked", true)
             }
-            if (turningOff) InstallId.forget(context)
+            if (turningOff) { InstallId.forget(context); save(Dropped.clear(preferences.all)) }
         }
     val asked: Boolean get() = preferences.getBoolean("asked", false)
     @Synchronized fun history(): List<String> = rows().map { it.getString("text") }.reversed()
@@ -133,17 +135,37 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
                 .put("place", if (category == "state") "StateDb" else "ForegroundInbox").put("code", reason)
                 .put("details", "day=$day count=$value")
                 .put("count", value.coerceAtMost(100_000).toString())
-            fun upload() = helpDiagnostic(transport, InstallId.current(context), false, body.toString()).toInt()
-            var status = upload()
+            var status = upload(body.toString(), crash = false)
             if (status == 400) {
                 // Hubs predating counted diagnostics accept the count in details.
                 body.remove("count")
                 if (!enabled) return
-                status = upload()
+                status = upload(body.toString(), crash = false)
             }
-            if (status !in 200..299) return
+            if (!done(status)) return
             preferences.edit(commit = true) { remove(key) }
         }
+    }
+
+    /** A report to the hub, with those dropped before told in it (`Dropped`), forgotten once the hub took it. */
+    private fun upload(text: String, crash: Boolean): Int {
+        val dropped = synchronized(this) { Dropped.reports(preferences.all) }
+        val told = if (dropped.isEmpty()) null else diagnosticWithDropped(text, dropped)
+        val status = helpDiagnostic(transport, InstallId.current(context), crash, told ?: text).toInt()
+        if (status in 200..299 && told != null) synchronized(this) { save(Dropped.forget(preferences.all, dropped)) }
+        return status
+    }
+    /** Done with a report: taken, or refused for good (a 4xx but 426 and 429), then dropped and counted (`Dropped`),
+     *  never kept at the queue's head for ever. Else (no answer, 426, 429, 5xx) kept for the next flush. */
+    private fun done(status: Int): Boolean {
+        if (status in 200..299) return true
+        if (status !in 400..499 || status == 426 || status == 429) return false
+        android.util.Log.w("Yo", "diagnostics: a report dropped, the hub answered $status")
+        synchronized(this) { save(Dropped.add(preferences.all, Dropped.today(), status)) }
+        return true
+    }
+    private fun save(changes: Map<String, String?>) = preferences.edit(commit = true) {
+        for ((key, value) in changes) if (value == null) remove(key) else putString(key, value)
     }
 
     /** Uncaught managed crashes; always chain Android's original crash handler. */
@@ -195,12 +217,52 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
         for(row in rows) {
             if(!enabled) break
             if(row.optBoolean("sent")) continue
-            val status=helpDiagnostic(transport,InstallId.current(context),true,row.getString("text")).toInt()
-            if(status !in 200..299) break
+            if(!done(upload(row.getString("text"),crash=true))) break
             row.put("sent",true)
             preferences.edit { putString("history",JSONArray(rows).toString()) }
         }
         // Turned off while a report went out: no id may outlive the switch.
         if(!enabled) InstallId.forget(context)
+    }
+}
+
+/**
+ * Reports the hub refused for good, dropped from the queue: counted a day (UTC, `dropped:DAY` = "COUNT LAST") with the
+ * last status, and told in the next report it takes (`diagnosticWithDropped`), so a refusal never hides. A week at
+ * most. As iOS's `Dropped`. Each gives the preferences' changes (null: removed).
+ */
+internal object Dropped {
+    private const val PREFIX = "dropped:"
+    private const val DAYS = 7
+
+    fun today(): String = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString()
+
+    fun reports(stored: Map<String, *>): List<DroppedReports> = stored.mapNotNull { (key, value) ->
+        if (!key.startsWith(PREFIX)) return@mapNotNull null
+        val (count, last) = (value as? String)?.split(' ')?.takeIf { it.size == 2 } ?: return@mapNotNull null
+        DroppedReports(key.removePrefix(PREFIX), count.toUIntOrNull() ?: return@mapNotNull null,
+            last.toUShortOrNull() ?: return@mapNotNull null)
+    }.sortedBy { it.day }
+
+    fun add(stored: Map<String, *>, day: String, status: Int): Map<String, String?> {
+        val known = reports(stored)
+        val count = (known.firstOrNull { it.day == day }?.count ?: 0u) + 1u
+        val days = (known.map { it.day } + day).distinct().sortedDescending()
+        val changes: MutableMap<String, String?> = days.drop(DAYS).associateTo(mutableMapOf()) { (PREFIX + it) to null }
+        changes[PREFIX + day] = "$count $status"
+        return changes
+    }
+
+    /** Reports turned off: forgotten with them. */
+    fun clear(stored: Map<String, *>): Map<String, String?> = stored.keys.filter { it.startsWith(PREFIX) }.associateWith { null }
+
+    /** The ones a report told of: those dropped meanwhile stay for the next. */
+    fun forget(stored: Map<String, *>, told: List<DroppedReports>): Map<String, String?> {
+        val now = reports(stored).associateBy { it.day }
+        return told.mapNotNull { day ->
+            val known = now[day.day] ?: return@mapNotNull null
+            val left = known.count.toInt() - day.count.toInt()
+            PREFIX + day.day to (if (left > 0) "$left ${known.lastStatus}" else null)
+        }.toMap()
     }
 }

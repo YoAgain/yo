@@ -221,6 +221,7 @@ enum Diagnostics {
   }
 
   static func clear() {
+    Dropped.clear()
     storage.withLock {
       UserDefaults.standard.set(UUID().uuidString, forKey: generation)
       for key in [pendingKey, "diagnostics.pending", "crashReports.pending", "crashReports.seen", "crashReports.history"] {
@@ -321,10 +322,21 @@ enum Diagnostics {
   /// One queued report (its JSON, as any earlier build queued it) to the hub by the install id: true when done with it
   /// (taken, or refused for good: a 4xx but 426 and 429), false to keep it for later (no answer, 426, 429, 5xx).
   static func upload(_ text: String, crash: Bool) -> Bool {
+    // Those dropped before told in this one (`Dropped`); forgotten once the hub took it.
+    let dropped = Dropped.all()
+    let told = dropped.isEmpty ? nil : diagnosticWithDropped(report: text, dropped: dropped)
     // Plain text from the first builds the core sends as the same report in JSON.
-    guard let status = try? helpDiagnostic(transport: Hub.transport, install: InstallID.current, crash: crash, report: text)
+    guard
+      let status = try? helpDiagnostic(
+        transport: Hub.transport, install: InstallID.current, crash: crash, report: told ?? text)
     else { return false }
-    return status == 204 || (400..<500).contains(status) && status != 426 && status != 429
+    if status == 204 {
+      if told != nil { Dropped.forget(dropped) }
+      return true
+    }
+    let refused = (400..<500).contains(status) && status != 426 && status != 429
+    if refused { Dropped.add(status) }
+    return refused
   }
 
   static func flush() {
@@ -342,6 +354,64 @@ enum Diagnostics {
       }
       markSent(text, epoch: epoch)
     }
+  }
+}
+
+/// Reports the hub refused for good (a 4xx but 426 and 429), dropped from the queue: counted a day (UTC) with the last
+/// status, and told in the next report it takes (`diagnosticWithDropped`), so a refusal never hides. A week at most;
+/// gone with the reports when they are turned off (`Diagnostics.clear`). Android mirrors it (`CrashReports.Dropped`).
+enum Dropped {
+  private static let key = "diagnostics.dropped"
+  private static let lock = NSLock()
+  private static let days = 7
+
+  private static var today: String {
+    let format = ISO8601DateFormatter()
+    format.formatOptions = [.withFullDate]
+    return format.string(from: Date())
+  }
+
+  /// `[day: [count, last status]]`.
+  private static var stored: [String: [Int]] {
+    get { UserDefaults.standard.dictionary(forKey: key) as? [String: [Int]] ?? [:] }
+    set { UserDefaults.standard.set(newValue.isEmpty ? nil : newValue, forKey: key) }
+  }
+
+  static func all() -> [DroppedReports] {
+    lock.withLock {
+      stored.sorted { $0.key < $1.key }.compactMap { day, value in
+        guard value.count == 2 else { return nil }
+        return DroppedReports(day: day, count: UInt32(clamping: value[0]), lastStatus: UInt16(clamping: value[1]))
+      }
+    }
+  }
+
+  static func add(_ status: UInt16) {
+    // On the phone's log too: never only a count.
+    NSLog("Yo diagnostics: a report dropped, the hub answered %d", Int(status))
+    lock.withLock {
+      var days = stored
+      let count = (days[today]?.first ?? 0) + 1
+      days[today] = [count, Int(status)]
+      stored = Dictionary(uniqueKeysWithValues: days.sorted { $0.key > $1.key }.prefix(Self.days).map { ($0.key, $0.value) })
+    }
+  }
+
+  /// The ones a report told of: those dropped meanwhile stay for the next.
+  static func forget(_ told: [DroppedReports]) {
+    lock.withLock {
+      var days = stored
+      for day in told {
+        guard let value = days[day.day], value.count == 2 else { continue }
+        let left = value[0] - Int(day.count)
+        days[day.day] = left > 0 ? [left, value[1]] : nil
+      }
+      stored = days
+    }
+  }
+
+  static func clear() {
+    lock.withLock { stored = [:] }
   }
 }
 
