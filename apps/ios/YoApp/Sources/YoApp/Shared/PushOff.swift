@@ -54,6 +54,11 @@ enum PushOff {
       // Half entries of a sign-out that ended meanwhile.
       for stale in (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
       where stale.lastPathComponent.hasSuffix(partial) { try? manager.removeItem(at: stale) }
+      // Background time around the snapshot's SQLite access, as every state access (`StateStorage.access`): never
+      // suspended with a lock on the group's database (0xdead10cc). Refused: not kept aside.
+      let access = StateStorage.access
+      guard access?.begin() ?? true else { throw SharedAccess.unavailable }
+      defer { access?.end() }
       try stateSnapshot(from: state.appending(path: "tables.sqlite").path, to: writing.path)
       try manager.moveItem(at: writing, to: folder.appending(path: name + entrySuffix))
       return true
@@ -68,6 +73,10 @@ enum PushOff {
   /// the folder); off the main thread: it waits for the network.
   static func retry() {
     guard pending, let lockURL = ShareBridge.container?.appending(path: folderName + ".lock") else { return }
+    // Background time while it holds its lock and the entries open in the group (0xdead10cc); none left: later.
+    let access = StateStorage.access
+    guard access?.begin() ?? true else { return }
+    defer { access?.end() }
     let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard fd >= 0 else { return }
     defer { close(fd) }
@@ -88,6 +97,7 @@ enum PushOff {
       let done: Bool
       do {
         let db = try StateDb.openFresh(path: entry.path, stateKey: key, diagnostics: StateFailureCounts())
+        if let access { db.setAccess(access: access) }
         done = pushOffParked(transport: HubTransport(base: Hub.url, timeout: 15), db: db, stateKey: key)
       } catch YoError.State {
         done = true  // not this key's state: it never opens

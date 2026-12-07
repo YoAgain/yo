@@ -149,7 +149,9 @@ class PushOff(dir: File, private val vault: Secrets, private val diagnostics: St
     private fun entries(): List<String> = folder.listFiles().orEmpty()
         .map { it.name }.filter { it.endsWith(ENTRY) }.map { it.removeSuffix(ENTRY) }
 
-    val pending: Boolean get() = entries().isNotEmpty()
+    /** An entry to ask with, or what a cut-off park left (`tidy`): `retry` has something to do. */
+    val pending: Boolean get() = entries().isNotEmpty() || folder.listFiles().orEmpty().any { it.name.endsWith(PARTIAL) } ||
+        runCatching { vault.names().any { it.startsWith(KEY) } }.getOrDefault(false)
 
     /**
      * A consistent snapshot of the state (`state`: its database; `stateSnapshot`, one read transaction) as a new entry,
@@ -186,7 +188,8 @@ class PushOff(dir: File, private val vault: Secrets, private val diagnostics: St
     @Synchronized fun retry(transport: uniffi.oy.HttpTransport) {
         tidy()
         for (id in entries()) {
-            val key = runCatching { vault.read(KEY + id) }.getOrNull() ?: run { remove(id); null } ?: continue // never opens
+            val key = try { vault.read(KEY + id) } catch (_: Exception) { continue } // not readable now: later
+                ?: run { remove(id); null } ?: continue // no key: it never opens
             val db = try { StateDb.openFresh(File(folder, "$id$ENTRY").path, key, diagnostics) }
                 catch (_: uniffi.yo.YoException.State) { remove(id); continue } // not this key's state
                 catch (_: Exception) { continue } // not readable now: later
