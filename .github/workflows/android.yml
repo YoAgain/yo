@@ -106,6 +106,16 @@ jobs:
           if grep -iE 'com\.google\.(firebase|android\.gms|android\.play|android\.libraries)|com\.android\.installreferrer|googleid' "$RUNNER_TEMP/floss-deps.txt"; then
             echo "::error::the floss build pulls in a Google library"; exit 1
           fi
+      # The Wear OS watch as a device of its own (#31): built and linted so it keeps building, never shipped. Only this
+      # step names -PyoWear; the phone's tasks above, play.yml and F-Droid's build never see the module. After the
+      # phone's checks, so a Wear failure skips none of them.
+      - name: Wear OS (not shipped)
+        if: github.event_name != 'release'
+        run: |
+          export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"
+          . apps/android/dev/env.sh
+          cd apps/android
+          nice -n 10 ./gradlew --max-workers=4 -PyoWear -PyoCorePrebuilt :wear:assembleDebug :wear:assembleRelease :wear:lint
       # Signed with the floss release key (never the Play upload key) for a direct install; F-Droid's own build is
       # signed by F-Droid with its key, so the two do not update each other.
       - name: floss APK for the release

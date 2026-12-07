@@ -1,0 +1,5 @@
+<resources>
+    <string name="hub_unreachable">Could not reach the hub</string>
+    <string name="keystore_missing">Keystore key missing. Sign in with your recovery key.</string>
+    <string name="vault_damaged">Damaged vault item</string>
+</resources>
