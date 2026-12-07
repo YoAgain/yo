@@ -245,7 +245,9 @@ final class HubTransport: HttpTransport {
     do {
       let (_, response) = try await sessions.anonymousData(for: request)
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      if status > 0 && status < 500 { Availability.reached(started: started) }
+      // The mesh's "later" (`request`) is an answer too.
+      let later = status == 503 && (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") != nil
+      if (status > 0 && status < 500) || later { Availability.reached(started: started) }
       else { Availability.network(true, clock: false, started: started, hub: status >= 500) }
     } catch {
       // Cut off by `reconnect` or the phase's end (cancelled): says nothing about the hub.
@@ -381,8 +383,14 @@ final class HubTransport: HttpTransport {
     if line == nil, !diagnosticUpload, status >= 400, !Noise.status(status, method: method, route: route, signed: signed) {
       Diagnostics.record(NSError(domain: "HTTP", code: Int(status)), place: codePlace)
     }
-    Availability.network(answer.result.status == 0 || answer.result.status >= 500,
-      clock: answer.result.error?.hasPrefix("clock: ") == true, started: started, hub: answer.result.status >= 500)
+    // The mesh's "later" (503 with `Retry-After`: a device just registered or linked at another node, an election):
+    // the hub answered and the caller tries again; never "Offline". A hub out of reach is Cloudflare's 52x, or no
+    // answer at all.
+    let later = status == 503 && answer.result.headers.contains { $0.name.lowercased() == "retry-after" }
+    if !later {
+      Availability.network(status == 0 || status >= 500,
+        clock: answer.result.error?.hasPrefix("clock: ") == true, started: started, hub: status >= 500)
+    }
     if answer.result.status > 0 && answer.result.status < 500 { Self.answered?() }
     if Perf.on {
       let ms = (CACurrentMediaTime() - start) * 1000
