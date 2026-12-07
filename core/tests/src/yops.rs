@@ -90,6 +90,7 @@ impl Device {
             group_held: Vec::new(),
             deferred: Default::default(),
             unread: 0,
+            unread_at: Default::default(),
             bots: Default::default(),
             bot: false,
             // No vault (Oy spec 2.6): Yo's hub does not turn it on.

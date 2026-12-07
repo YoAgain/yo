@@ -58,12 +58,15 @@ fn exercise(http: Arc<dyn Transport>) {
 
     // A2 shows B's thread: A1 lets its notifications of it go, through B's Yo (its sent time, not a clock).
     let through = a2.saved().state.last_in[b.user_id()];
+    assert_eq!((a1.unread(), a2.unread()), (1, 2), "B's Yos counted where they came (A1 joined after the first)");
     a2.mark_seen(&[b.user_id().to_owned()]).unwrap();
+    assert_eq!(a2.unread(), 0, "shown here: off this badge");
     a2.mark_seen(&[b.user_id().to_owned()]).unwrap();
     assert!(a2.sync(0).unwrap().is_empty(), "never back to the sending device");
     assert!(a1.sync(0).unwrap().is_empty());
     assert_eq!(a1.take_seen().unwrap(), [(b.user_id().to_owned(), through)]);
     assert!(a1.take_seen().unwrap().is_empty());
+    assert_eq!(a1.unread(), 0, "shown on A2: off A1's badge too");
 
     // A storage change: read on A1 once its inbox is.
     a2.set_app_icon(Some("test".into())).unwrap();
