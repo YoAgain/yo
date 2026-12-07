@@ -68,12 +68,13 @@ class Vault(private val context: Context) : Secrets {
          * The state key; the one-time sign-in still to finish and the hub storage key of a converted account it
          * signs in with; a replaced account; a Block Store change still to make; "Back up to Google" turned off; the
          * install id (`InstallId`), which belongs to this phone, not to an account; that the install's referrer was read;
-         * a sign-out's state key, kept with its state aside until the hub stopped waking this phone (`PushOff`).
+         * and (by their prefix, `keeps`) a sign-out's state keys, kept with its state aside until the hub stopped
+         * waking this phone (`PushOff`).
          */
         val KEPT = setOf("state-key", "migration", "migration-storage", "left", "synced-pending", "google-backup", InstallId.NAME,
-            Repository.REFERRER_READ, PushOff.KEY)
+            Repository.REFERRER_READ)
         /** Whether `clear` leaves the entry (or its backup copy) in place. */
-        fun keeps(name: String) = name.removeSuffix(".bak") in KEPT
+        fun keeps(name: String) = name.removeSuffix(".bak").let { it in KEPT || it.startsWith(PushOff.KEY) }
     }
 }
 
@@ -133,44 +134,64 @@ class CoreState(context: Context, private val diagnostics: StateDiagnostics) {
 /**
  * Sign-out's "stop waking this phone": the signed-out device's push registration cleared at the hub, confirmed
  * (`YoClient.pushOff`, as iOS's `PushOff`). Not confirmed at once (offline, the hub away): the state's files are kept
- * aside (`yo-pushoff.sqlite`, never opened as an account) with their key, and ask again (`pushOffParked`) at the next
- * start, network and push until the hub confirms. Else the hub kept waking the signed-out phone for every Yo.
+ * aside (`yo-pushoff/`, one entry per sign-out, never opened as an account) with their key, and ask again
+ * (`pushOffParked`) at the next start, network and push until the hub confirms. Else the hub kept waking the
+ * signed-out phone for every Yo.
  */
 class PushOff(dir: File, private val vault: Secrets, private val diagnostics: StateDiagnostics) {
-    private val path = File(dir, "yo-pushoff.sqlite")
+    private val folder = File(dir, "yo-pushoff")
 
-    val pending: Boolean get() = path.exists()
+    /** The entries complete: their database there (written under a partial name, then moved into place). */
+    private fun entries(): List<String> = folder.listFiles().orEmpty()
+        .map { it.name }.filter { it.endsWith(".sqlite") && !it.contains(PARTIAL) }.map { it.removeSuffix(".sqlite") }
 
-    /** The state's files (`state`: its database) copied aside, its client shut, before the sign-out deletes them. */
+    val pending: Boolean get() = entries().isNotEmpty()
+
+    /**
+     * The state's files (`state`: its database) copied aside as a new entry, its client shut, before the sign-out deletes
+     * them; earlier sign-outs' entries stay. Its WAL and index first under partial names, its key, then the database
+     * moved into place last: a retry never reads half an entry.
+     */
     @Synchronized fun park(state: File, key: ByteArray): Boolean {
-        remove()
+        val id = java.util.UUID.randomUUID().toString()
         return runCatching {
+            folder.mkdirs()
+            folder.listFiles().orEmpty().filter { it.name.contains(PARTIAL) }.forEach { it.delete() }
             for (end in listOf("", "-wal", "-shm")) {
                 val from = File(state.path + end)
-                if (from.exists()) from.copyTo(File(path.path + end), overwrite = true)
+                if (from.exists()) from.copyTo(File(folder, "$id$PARTIAL.sqlite$end"), overwrite = true)
             }
-            vault.write(KEY, key)
-            pending
-        }.getOrElse { remove(); false }
+            vault.write(KEY + id, key)
+            for (end in listOf("-wal", "-shm", "")) {
+                val part = File(folder, "$id$PARTIAL.sqlite$end")
+                if (part.exists()) check(part.renameTo(File(folder, "$id.sqlite$end")))
+            }
+            true
+        }.getOrElse { remove(id); false }
     }
 
-    @Synchronized fun remove() {
-        for (end in listOf("", "-wal", "-shm")) File(path.path + end).delete()
-        vault.delete(KEY)
+    @Synchronized private fun remove(id: String) {
+        for (end in listOf("", "-wal", "-shm")) {
+            File(folder, "$id.sqlite$end").delete()
+            File(folder, "$id$PARTIAL.sqlite$end").delete()
+        }
+        vault.delete(KEY + id)
     }
 
-    /** The files kept aside ask again; gone once the hub confirmed (or they never will). On Dispatchers.IO. */
+    /** Each entry asks again; each goes once the hub confirmed (or it never will). On Dispatchers.IO. */
     @Synchronized fun retry(transport: uniffi.oy.HttpTransport) {
-        if (!pending) return
-        val key = runCatching { vault.read(KEY) }.getOrNull() ?: return remove() // no key: the copy never opens
-        val db = try { StateDb.openFresh(path.path, key, diagnostics) }
-            catch (_: uniffi.yo.YoException.State) { return remove() } // not this key's state
-            catch (_: Exception) { return } // not readable now: later
-        if (uniffi.yo.pushOffParked(transport, db, key)) remove()
+        for (id in entries()) {
+            val key = runCatching { vault.read(KEY + id) }.getOrNull() ?: run { remove(id); null } ?: continue // never opens
+            val db = try { StateDb.openFresh(File(folder, "$id.sqlite").path, key, diagnostics) }
+                catch (_: uniffi.yo.YoException.State) { remove(id); continue } // not this key's state
+                catch (_: Exception) { continue } // not readable now: later
+            if (uniffi.yo.pushOffParked(transport, db, key)) remove(id)
+        }
     }
 
     companion object {
-        /** Kept in the vault through its clearing at the sign-out (`Vault.KEPT`). */
-        const val KEY = "pushoff-key"
+        /** An entry's key in the vault, by the entry's id; kept through the vault's clearing (`Vault.keeps`). */
+        const val KEY = "pushoff-key-"
+        private const val PARTIAL = ".part"
     }
 }

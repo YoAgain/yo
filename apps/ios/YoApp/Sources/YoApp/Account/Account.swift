@@ -246,6 +246,8 @@ final class AccountStore {
   }
 
   @ObservationIgnored private var reopening: Task<Bool, Never>?
+  /// When `reopenClosed` last opened a client again: the old client's steps reported a moment later are no problem.
+  @ObservationIgnored private var reopenedAt: ContinuousClock.Instant?
 
   /// The client closed under the app: its state another device's or account's now (a second registration in this
   /// process, as an interrupted sign-up tried again) or gone. Opened again from the state as it is now, at once rather
@@ -253,6 +255,9 @@ final class AccountStore {
   /// again: their `State` was no problem.
   func reopenClosed() async -> Bool {
     if let reopening { return await reopening.value }
+    if let open = client, !open.isClosed(), let reopenedAt, ContinuousClock.now - reopenedAt < .seconds(10) {
+      return true
+    }
     guard let closed = client, closed.isClosed(), account != nil, !opening else { return false }
     let task = Task { @MainActor () -> Bool in
       let userID = account?.userID
@@ -270,6 +275,7 @@ final class AccountStore {
     reopening = task
     let opened = await task.value
     reopening = nil
+    if opened { reopenedAt = .now }
     return opened
   }
 
@@ -1396,10 +1402,10 @@ final class AccountStore {
       let shared = available ? (try? SharedStateFile.database()) : nil
       let held = SharedStateFile.take(within: 3)
       defer { if held { SharedStateFile.give() } }
-      // Not confirmed: the state kept aside before it is cleared, to ask again (`PushOff.retry`).
-      if !pushCleared, available { PushOff.park() }
       // Retire the lock even if an extension never releases its old turn; cleared before a full wipe as well.
       SharedStateFile.rotateLock()
+      // Not confirmed: the state kept aside (writers fenced now) before it is cleared, to ask again (`PushOff.retry`).
+      if !pushCleared, available { PushOff.park() }
       StateFile.forget()
       // A database that no longer opens ("file is not a database") cannot be cleared: it goes, else every sign-in
       // and sign-up after registered into it and failed ("Something went wrong") until Yo was deleted.

@@ -20,28 +20,41 @@ class PushOffTest {
     }
     private val quiet = object : StateDiagnostics { override fun failure(kind: String) {} }
     private val key = ByteArray(32) { 7 }
+    /** A hub the copies must never reach: they hold no account. */
+    private val unasked = object : HttpTransport {
+        override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult =
+            throw AssertionError("asked the hub: $method $path")
+        override fun opened(method: String, path: String, status: UShort) {}
+    }
+
+    private fun state(dir: File): File = File(dir, "yo-state-v3.sqlite").also { StateDb.openFresh(it.path, key, quiet) }
 
     @Test fun theStateIsKeptAsideWithItsKeyAndGoesWhenDone() {
         val dir = Files.createTempDirectory("pushoff").toFile()
         val secrets = Map()
         val off = PushOff(dir, secrets, quiet)
         assertFalse(off.pending)
-        // A database of the core's schema, holding no account: the files and the key go aside.
-        val state = File(dir, "yo-state-v3.sqlite")
-        StateDb.openFresh(state.path, key, quiet)
-        assertTrue(off.park(state, key))
+        assertTrue(off.park(state(dir), key))
         assertTrue(off.pending)
-        assertArrayEquals(key, secrets.read(PushOff.KEY))
-        assertTrue("its own files, never the account's", File(dir, "yo-pushoff.sqlite").exists())
+        val kept = secrets.values.filterKeys { it.startsWith(PushOff.KEY) }
+        assertEquals(1, kept.size)
+        assertArrayEquals(key, kept.values.single())
+        assertTrue("its own files, never the account's", File(dir, "yo-pushoff").listFiles().orEmpty().any { it.name.endsWith(".sqlite") })
         // No account in it: the copy never asks the hub, it is done with (nothing to retry for ever).
-        val hub = object : HttpTransport {
-            override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult =
-                throw AssertionError("asked the hub: $method $path")
-            override fun opened(method: String, path: String, status: UShort) {}
-        }
-        off.retry(hub)
+        off.retry(unasked)
         assertFalse(off.pending)
-        assertNull(secrets.read(PushOff.KEY))
+        assertTrue(secrets.values.keys.none { it.startsWith(PushOff.KEY) })
+        dir.deleteRecursively()
+    }
+
+    @Test fun eachSignOutKeepsItsOwnEntry() {
+        val dir = Files.createTempDirectory("pushoff").toFile()
+        val secrets = Map()
+        val off = PushOff(dir, secrets, quiet)
+        assertTrue(off.park(state(dir), key))
+        assertTrue(off.park(state(dir), key))
+        assertEquals("a second sign-out never drops the first one's", 2, secrets.values.keys.count { it.startsWith(PushOff.KEY) })
+        assertEquals(2, File(dir, "yo-pushoff").listFiles().orEmpty().count { it.name.endsWith(".sqlite") })
         dir.deleteRecursively()
     }
 
@@ -49,20 +62,16 @@ class PushOffTest {
         val dir = Files.createTempDirectory("pushoff").toFile()
         val secrets = Map()
         val off = PushOff(dir, secrets, quiet)
-        val state = File(dir, "yo-state-v3.sqlite")
-        StateDb.openFresh(state.path, key, quiet)
-        assertTrue(off.park(state, key))
-        secrets.delete(PushOff.KEY)
-        off.retry(object : HttpTransport {
-            override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult =
-                throw AssertionError("asked the hub")
-            override fun opened(method: String, path: String, status: UShort) {}
-        })
+        assertTrue(off.park(state(dir), key))
+        secrets.values.keys.filter { it.startsWith(PushOff.KEY) }.forEach { secrets.delete(it) }
+        off.retry(unasked)
         assertFalse(off.pending)
         dir.deleteRecursively()
     }
 
-    @Test fun theVaultKeepsTheKeyThroughTheSignOut() {
-        assertTrue(Vault.keeps(PushOff.KEY))
+    @Test fun theVaultKeepsTheKeysThroughTheSignOut() {
+        assertTrue(Vault.keeps(PushOff.KEY + "0b8f"))
+        assertTrue(Vault.keeps(PushOff.KEY + "0b8f.bak"))
+        assertFalse(Vault.keeps("recovery"))
     }
 }

@@ -481,23 +481,24 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .put("sent", s.sent).put("received", s.received).put("invite", s.pendingInvite).put("removed", JSONArray(removedUsers.toList()))
             .put("googleBackup", s.googleBackup).toString().toByteArray())
     }
-    private val reopening = Mutex()
     /** When `reopenClosed` last opened the state again (elapsed ms): the steps that found the old client closed meanwhile
      *  are no problem either. */
-    private var reopenedAt = 0L
+    @Volatile private var reopenedAt = 0L
     /**
-     * The client closed under the app (its state another device's or account's now, or gone: every step fails with
-     * `State`): opened again from the state as it is now, as iOS's `AccountStore.reopenClosed`. True when a working
-     * client is there (now, or opened again a moment ago); false: the `State` is a problem as before.
+     * The client closed under the app (its state written by another client of this account meanwhile, or gone: every
+     * step fails with `State`): opened again from the state as it is now, as iOS's `AccountStore.reopenClosed`, in the
+     * account's turn (a sign-out or sign-in meanwhile wins). Only the same account: another one on the state is an
+     * account's change, not a reopening. True when a working client is there (now, or opened again a moment ago);
+     * false: the `State` is a problem as before.
      */
-    private suspend fun reopenClosed(): Boolean = reopening.withLock {
+    private suspend fun reopenClosed(): Boolean = accountTurn.withLock {
         val closed = client ?: return@withLock false
         if (!closed.isClosed()) return@withLock android.os.SystemClock.elapsedRealtime() - reopenedAt < 10_000
         val key = vault.read("state-key") ?: return@withLock false
         val db = runCatching { file.database(key) }.getOrNull()?.takeIf { runCatching { it.hasState() }.getOrDefault(false) }
             ?: return@withLock false
         val opened = runCatching { YoClient.openDb(transport, db, key, false, null) }.getOrNull() ?: return@withLock false
-        if (client !== closed) return@withLock true // signed out or in meanwhile: theirs
+        if (opened.userId() != closed.userId()) { opened.shutdown(); return@withLock false }
         pin(opened); client = opened
         reopenedAt = android.os.SystemClock.elapsedRealtime()
         true
