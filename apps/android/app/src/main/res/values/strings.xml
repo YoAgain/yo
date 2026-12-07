@@ -356,7 +356,10 @@
     <string name="passkeys_title">Passkeys</string>
     <string name="passkeys_header">Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use.</string>
     <string name="passkey_add">Add Passkey</string>
-    <string name="passkeys_limit">You have the most passkeys an account can have.</string>
+    <string name="passkeys_limit">You can have up to 5 passkeys. Remove one to add another.</string>
+    <string name="passkey_remove_suspicion">If someone might have used it: also make a new Recovery Key.</string>
+    <string name="passkey_remove_new_key">Remove and New Recovery Key</string>
+    <string name="passkey_removed_key_failed">The passkey is removed, but no new recovery key was made: %1$s Turn the recovery key off and on again in Security to make one.</string>
     <string name="passkey_added_on">Added %1$s</string>
     <string name="passkey_default_numbered">Passkey %1$d</string>
     <string name="passkey_actions">Passkey actions</string>

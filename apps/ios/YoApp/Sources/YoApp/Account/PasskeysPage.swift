@@ -12,9 +12,13 @@ struct PasskeysPage: View {
   @State private var newName = ""
   @State private var removing: VaultPasskey?
   @State private var problem: String?
+  @State private var showingRecoveryKey = false
+
+  /// Passkeys the page lets an account add: a short list one can tell apart (the core takes up to `maxPasskeys()`).
+  static let limit = 5
 
   private var passkeys: [VaultPasskey] { accounts.vaultPasskeys }
-  private var atLimit: Bool { passkeys.count >= Int(maxPasskeys()) }
+  private var atLimit: Bool { passkeys.count >= min(Self.limit, Int(maxPasskeys())) }
 
   var body: some View {
     Form {
@@ -36,7 +40,7 @@ struct PasskeysPage: View {
         .textCase(nil)
       } footer: {
         if atLimit {
-          Text("You have the most passkeys an account can have.")
+          Text("You can have up to \(Self.limit) passkeys. Remove one to add another.")
         }
       }
       if !passkeys.isEmpty {
@@ -104,18 +108,27 @@ struct PasskeysPage: View {
       Button("Remove", role: .destructive) {
         if let passkey = removing { Task { await remove(passkey) } }
       }
+      Button("Remove and New Recovery Key", role: .destructive) {
+        if let passkey = removing { Task { await remove(passkey, newRecoveryKey: true) } }
+      }
       Button("Cancel", role: .cancel) { removing = nil }
     } message: {
       Text(removeMessage)
     }
+    .sheet(isPresented: $showingRecoveryKey) {
+      RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects()
+    }
     .problemAlert($problem)
   }
 
+  /// Whoever opened the vault through a passkey may know what it holds, the recovery key too: removing the passkey
+  /// stops it from now on, a new recovery key stops what it may have seen.
   private var removeMessage: String {
+    let suspicion = "If someone might have used it: also make a new Recovery Key."
     if passkeys.count == 1 && !accounts.vaultRecoveryKeyConfirmed {
-      return "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first."
+      return "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first. \(suspicion)"
     }
-    return "It can’t bring your account back any more. Delete it in your password manager or on the security key too."
+    return "It can’t bring your account back any more. Delete it in your password manager or on the security key too. \(suspicion)"
   }
 
   private func add() async {
@@ -127,6 +140,9 @@ struct PasskeysPage: View {
       adding = false
     }
     do {
+      // Another device may have added some meanwhile.
+      await accounts.refreshVault(sync: true)
+      guard !atLimit else { return }
       try await accounts.addVaultPasskey()
     } catch {
       if Passkeys.isCancellation(error) { return }
@@ -153,7 +169,8 @@ struct PasskeysPage: View {
     }
   }
 
-  private func remove(_ passkey: VaultPasskey) async {
+  /// `newRecoveryKey`: then a new recovery key (the vault re-keys without asking any passkey), shown to be saved.
+  private func remove(_ passkey: VaultPasskey, newRecoveryKey: Bool = false) async {
     guard !busy else { return }
     busy = true
     defer { busy = false }
@@ -161,6 +178,16 @@ struct PasskeysPage: View {
       try await accounts.removeVaultPasskey(passkey.id)
     } catch {
       problem = Problems.words(for: error)
+      return
+    }
+    guard newRecoveryKey else { return }
+    do {
+      _ = try await accounts.newRecoveryKey()
+      showingRecoveryKey = true
+    } catch {
+      // The passkey is out already: said so, and where the new key is made by hand.
+      problem = "The passkey is removed, but no new recovery key was made: \(Problems.words(for: error)) "
+        + "Turn the recovery key off and on again in Security to make one."
     }
   }
 }

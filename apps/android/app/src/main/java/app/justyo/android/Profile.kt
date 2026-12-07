@@ -507,7 +507,8 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                             },
                         )
                     }
-                    shown == "Passkeys" -> PasskeysPage(repo, vaultDoors) { passkeyRevision++ }
+                    shown == "Passkeys" -> PasskeysPage(repo, vaultDoors, refresh = { passkeyRevision++ },
+                        onNewRecoveryKey = ::openKey)
                     // iOS BlockedPage: who may ask and blocking one more, then the blocked contacts.
                     shown == "Blocked" -> {
                         Section(null, null,

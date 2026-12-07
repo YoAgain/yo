@@ -31,13 +31,17 @@ import uniffi.yo.*
 
 private fun YoVaultDoor.displayName(fallback: String) = name?.takeIf { it.isNotEmpty() } ?: fallback
 
-@Composable internal fun PasskeysPage(repo: Repository, doors: List<YoVaultDoor>, refresh: () -> Unit) {
+/** Passkeys the page lets an account add: a short list one can tell apart (the core takes up to `maxPasskeys()`). */
+internal const val PASSKEY_LIMIT = 5
+
+@Composable internal fun PasskeysPage(repo: Repository, doors: List<YoVaultDoor>, refresh: () -> Unit,
+    onNewRecoveryKey: () -> Unit) {
     val context = LocalContext.current
     val res = LocalResources.current
     val scope = rememberCoroutineScope()
     val passkeys = remember(doors) { doors.filter { it.kind.toInt() == 2 } }
     val recoveryConfirmed = remember(doors) { doors.firstOrNull { it.kind.toInt() == 1 }?.confirmed == true }
-    val limit = remember { maxPasskeys().toInt() }
+    val limit = remember { minOf(PASSKEY_LIMIT, maxPasskeys().toInt()) }
     val atLimit = passkeys.size >= limit
 
     var busy by remember { mutableStateOf(false) }
@@ -57,6 +61,8 @@ private fun YoVaultDoor.displayName(fallback: String) = name?.takeIf { it.isNotE
             try {
                 val account = withContext(Dispatchers.IO) { repo.passkeyAccount() } ?: return@launch
                 val fresh = withContext(Dispatchers.IO) { repo.syncedVaultDoors().filter { it.kind.toInt() == 2 } }
+                // Another device may have added some meanwhile.
+                if (fresh.size >= limit) { refresh(); return@launch }
                 val exclude = fresh.mapNotNull { it.credential?.takeIf { c -> c.isNotEmpty() } }
                 val id = try {
                     Passkeys.create(context, account.first, account.second, exclude)
@@ -217,29 +223,53 @@ private fun YoVaultDoor.displayName(fallback: String) = name?.takeIf { it.isNotE
     removing?.let { passkey ->
         val messageRes = if (passkeys.size == 1 && !recoveryConfirmed) R.string.passkey_remove_last_message
             else R.string.passkey_remove_message
-        AlertDialog(
-            onDismissRequest = { if (!busy) removing = null },
-            title = { Text(stringResource(R.string.md_remove_title, passkey.displayName(fallbackName))) },
-            text = { Text(stringResource(messageRes)) },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    busy = true
-                    scope.launch {
+        // `newKey`: then a new recovery key (the vault re-keys without asking any passkey), shown to be saved.
+        fun remove(newKey: Boolean) {
+            busy = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { repo.removePasskeyDoor(passkey.id) }
+                    removing = null
+                    refresh()
+                    if (newKey) {
                         try {
-                            withContext(Dispatchers.IO) { repo.removePasskeyDoor(passkey.id) }
-                            removing = null
-                            refresh()
+                            withContext(Dispatchers.IO) {
+                                repo.turnOffRecovery { withContext(Dispatchers.Main) { Passkeys.assert(context) } }
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            if (e is YoException.Replaced) repo.command { throw e }
-                            problem = friendlyError(context, e)
-                            removing = null
-                        } finally {
-                            busy = false
+                            // The passkey is out already: said so, and where the new key is made by hand.
+                            problem = res.getString(R.string.passkey_removed_key_failed, friendlyError(context, e))
+                            return@launch
                         }
+                        onNewRecoveryKey()
                     }
-                }) { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e is YoException.Replaced) repo.command { throw e }
+                    problem = friendlyError(context, e)
+                    removing = null
+                } finally {
+                    busy = false
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!busy) removing = null },
+            title = { Text(stringResource(R.string.md_remove_title, passkey.displayName(fallbackName))) },
+            // Whoever opened the vault through a passkey may know what it holds, the recovery key too.
+            text = { Text(stringResource(messageRes) + " " + stringResource(R.string.passkey_remove_suspicion)) },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(enabled = !busy, onClick = { remove(newKey = false) }) {
+                        Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(enabled = !busy, onClick = { remove(newKey = true) }) {
+                        Text(stringResource(R.string.passkey_remove_new_key), color = MaterialTheme.colorScheme.error)
+                    }
+                }
             },
             dismissButton = {
                 TextButton(enabled = !busy, onClick = { removing = null }) { Text(stringResource(R.string.ui_cancel)) }
