@@ -473,8 +473,9 @@ final class StandaloneSession {
       case .video(let media, _): media
       default: nil
       }
-      if let media { _ = try? client.ackMedia(id: media.id) }
+      if let media { StandaloneMediaAcks.add(media.id) }
     }
+    StandaloneMediaAcks.send(client)
     return Absorbed(friends: refreshed, receivedFrom: receivedFrom)
   }
 
@@ -515,6 +516,29 @@ final class StandaloneSession {
     case YoError.State: "Account unavailable"
     default:
       error.localizedDescription.isEmpty ? "Something went wrong" : error.localizedDescription
+    }
+  }
+}
+
+/// Photos and videos to acknowledge at the hub (`absorbOnWorker`): kept while it fails (no connection, the hub busy)
+/// and tried again with the next events; given up when the hub refuses it for good. Not saved: one left at an end of
+/// the app goes with its time at the hub.
+private enum StandaloneMediaAcks {
+  nonisolated(unsafe) private static var pending: [Data] = []
+  private static let lock = NSLock()
+
+  static func add(_ id: Data) {
+    lock.withLock { if !pending.contains(id) { pending.append(id) } }
+  }
+
+  static func send(_ client: YoClient) {
+    for id in lock.withLock({ pending }) {
+      do {
+        try client.ackMedia(id: id)
+      } catch let error as YoError where retryLater(error: error) {
+        return
+      } catch {}
+      lock.withLock { pending.removeAll { $0 == id } }
     }
   }
 }

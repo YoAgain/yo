@@ -325,9 +325,10 @@ class MediaQueue(
                                     if(c !== client() || version != generation) return@withLock
                                     if(thumbnail!=null) vault.write("in-thumb-${item.id}",thumbnail)
                                     vault.write(receivedFile(item.id),bytes)
-                                    incoming = incoming.map { if (it.id == item.id) it.copy(ready=true) else it }; saveIn()
-                                    // Stored: now its fetch is acknowledged at the hub (never before; `MediaAcks`).
+                                    // Stored: its fetch is to be acknowledged at the hub (never before; `MediaAcks`),
+                                    // noted before it counts as ready: cut off in between, it is fetched and noted again.
                                     acks.add(item.media.id.hex())
+                                    incoming = incoming.map { if (it.id == item.id) it.copy(ready=true) else it }; saveIn()
                                 }
                             } else gate.withLock { incoming = incoming.filter { it.id != item.id }; saveIn() }
                             fetchWaits.remove(item.id)
@@ -338,7 +339,8 @@ class MediaQueue(
                             fetchWaits[item.id] = tries to SystemClock.elapsedRealtime() + Backoff.waitMs(tries)
                         }
                     }
-                    if (c === client() && version == generation && acks.send(SystemClock.elapsedRealtime()) { c.ackMedia(it.hexBytes()) }) progress = true
+                    // Each request only while this account's client is still the one (signed out meanwhile: stops).
+                    if (acks.send(SystemClock.elapsedRealtime(), { c === client() && version == generation }) { c.ackMedia(it.hexBytes()) }) progress = true
                     if (progress) pause=1000 else pause=(pause*2).coerceAtMost(30000)
                     if (withTimeoutOrNull(pause) { nudge.receive() } != null) pause=1000
                 }
@@ -432,18 +434,22 @@ class MediaQueue(
  */
 internal class MediaAcks(private val read: () -> ByteArray?, private val write: (ByteArray?) -> Unit) {
     private val waits = HashMap<String, Pair<Int, Long>>()
+    /** Acknowledged in this process: never sent again, even if taking it off the list failed (a second
+     *  acknowledgement counts as another device's fetch, and could take a photo from it). */
+    private val acked = HashSet<String>()
 
-    @Synchronized fun ids(): List<String> = read()?.let { String(it).lines().filter(String::isNotBlank) }.orEmpty()
-    @Synchronized fun add(id: String) { val now = ids(); if (id !in now) save(now + id) }
+    @Synchronized fun ids(): List<String> = read()?.let { String(it).lines().filter(String::isNotBlank) }.orEmpty() - acked
+    @Synchronized fun add(id: String) { val now = ids(); if (id !in now && id !in acked) save(now + id) }
     fun pending() = ids().isNotEmpty()
 
     @Synchronized private fun save(ids: List<String>) = write(ids.takeIf { it.isNotEmpty() }?.joinToString("\n")?.toByteArray())
-    @Synchronized private fun done(id: String) { save(ids() - id); waits.remove(id) }
+    @Synchronized private fun done(id: String) { acked += id; waits.remove(id); runCatching { save(ids()) } }
 
-    /** Each one due acknowledged by [ack] (`now`: elapsed ms); true when any is done. */
-    fun send(now: Long, ack: (String) -> Unit): Boolean {
+    /** Each one due acknowledged by [ack] (`now`: elapsed ms), while [going] holds; true when any is done. */
+    fun send(now: Long, going: () -> Boolean = { true }, ack: (String) -> Unit): Boolean {
         var any = false
         for (id in ids()) {
+            if (!going()) break
             if ((synchronized(this) { waits[id]?.second } ?: 0L) > now) continue
             try {
                 ack(id)

@@ -36,4 +36,27 @@ class MediaAcksTest {
         assertTrue("refused for good (a blob gone, 410): done", acks.send(0) { throw YoException.Refused(410u) })
         assertFalse(acks.pending())
     }
+
+    @Test fun neverTwiceAndOnlyWhileTheAccountIsTheSame() {
+        // Taking it off the list fails: still never sent again (a second one is another device's fetch).
+        var failing = false
+        val acks = MediaAcks({ stored }, { if (failing) error("disk") else stored = it })
+        acks.add("0a0b"); acks.add("0c0d")
+        failing = true
+        var asked = 0
+        acks.send(0) { asked++ }
+        assertEquals(2, asked)
+        assertFalse(acks.send(0) { asked++ })
+        assertEquals(2, asked)
+        acks.add("0a0b")
+        assertFalse("acknowledged already", acks.pending())
+        // Signed out during the batch: the rest waits.
+        var other: ByteArray? = null
+        val next = MediaAcks({ other }, { other = it }).apply { add("01"); add("02") }
+        var going = true
+        var sent = 0
+        next.send(0, { going }) { sent++; going = false }
+        assertEquals(1, sent)
+        assertEquals(listOf("02"), next.ids())
+    }
 }

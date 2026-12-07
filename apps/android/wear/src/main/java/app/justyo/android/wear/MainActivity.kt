@@ -365,6 +365,7 @@ internal class WatchSession(private val context: Context) {
                         if (!isActive || !resumed || c !== client) return@withLock
                         val saved = c.savedEvents()
                         if (saved.isNotEmpty()) absorb(c, saved)
+                        ackMedia(c)
                         val events = c.sync(25uL)
                         withContext(NonCancellable) {
                             if (c === client) {
@@ -383,6 +384,25 @@ internal class WatchSession(private val context: Context) {
                     pause = (pause * 2).coerceAtMost(30_000L)
                 }
             }
+        }
+    }
+
+    /** Photos and videos to acknowledge at the hub (`absorb`): kept while it fails (no connection, the hub busy) and
+     *  tried again at each sync; given up when the hub refuses it for good. Not saved: one left at an end of the app
+     *  goes with its time at the hub. */
+    private val mediaAcks = LinkedHashSet<List<Byte>>()
+
+    private fun ackMedia(c: YoClient) {
+        for (id in synchronized(mediaAcks) { mediaAcks.toList() }) {
+            val done = try {
+                c.ackMedia(id.toByteArray()); true
+            } catch (e: YoException) {
+                !uniffi.yo.retryLater(e)
+            } catch (_: Exception) {
+                false
+            }
+            if (!done) return
+            synchronized(mediaAcks) { mediaAcks -= id }
         }
     }
 
@@ -421,8 +441,9 @@ internal class WatchSession(private val context: Context) {
                 is MessageKind.Video -> kind.media
                 else -> null
             } ?: continue
-            runCatching { c.ackMedia(media.id) }
+            synchronized(mediaAcks) { mediaAcks += media.id.toList() }
         }
+        ackMedia(c)
         mutable.update { state ->
             state.copy(
                 friends = refreshed,
