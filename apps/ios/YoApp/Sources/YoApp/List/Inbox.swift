@@ -459,8 +459,16 @@ final class Inbox {
         continue
       }
       // In the background iOS gives no turn on the shared state once its time is up (SharedAccess): wait for the
-      // front rather than ask in vain. Pushes bring Yos meanwhile.
-      if UIApplication.shared.applicationState == .background {
+      // front rather than ask in vain. Pushes bring Yos meanwhile. Nor while a tapped notification opens Yo, before
+      // the return's reconnect: that wait went on the connections from before the suspension (`Reconnect.inFront`).
+      let state = UIApplication.shared.applicationState
+      // The list's window active before either scene phase said so: the return's reconnect now, never a wait for good.
+      if !Reconnect.inFront, UIApplication.shared.connectedScenes.contains(where: {
+        $0 is UIWindowScene && $0.activationState == .foregroundActive
+      }) {
+        Reconnect.phase(active: true, background: false)
+      }
+      if state == .background || !Reconnect.inFront {
         await nap(1)
         continue
       }
@@ -532,7 +540,9 @@ final class Inbox {
   private func markSeen(_ threads: Set<String>, client: YoClient) {
     guard !threads.isEmpty else { return }
     let ids = threads.map(ShareBridge.threadID)
-    Task.detached(priority: .utility) { try? client.markSeen(threads: ids) }
+    // On the hub's own threads (`Hub.run`), as every core call: it may wait for the turn and tell the other devices
+    // through the hub, seconds in which it held one of Swift's few shared threads (each opening by a notification).
+    Task { _ = try? await Hub.run(reportErrors: false) { try client.markSeen(threads: ids) } }
   }
 
   /// What another device of this account showed: its notifications here of messages sent up to then go too.

@@ -153,8 +153,10 @@ struct YoApp: App {
     friends.stored = { [weak accounts] changed, removed in accounts?.store(changed, removed: removed) }
     AppDelegate.silentSync = { await inbox.syncOnce(accounts: accounts, friends: friends) }
     Reconnect.inbox = { inbox.reconnect() }
+    Reconnect.accounts = { accounts.openNow(wake: true) }
     HubTransport.answered = { Problems.hubAnswered() }
     Reconnect.watchPath()
+    Reconnect.watchScenes()
     UNUserNotificationCenter.current().delegate = notifications
     WatchLink.shared.start()
     // Not in a launch for an intent, nor before the list.
@@ -206,9 +208,15 @@ struct YoApp: App {
       .onChange(of: Problems.shared.text) { _, _ in updateBanner() }
       .task(id: phase) {
         guard phase == .active else { return }
+        // Every 20 s; every 3 s while a request failed ("Offline" shows or is about to): it goes as soon as the hub
+        // answers, also while the inbox's own request still waits.
+        var last = ContinuousClock.now - .seconds(20)
         while !Task.isCancelled {
-          await HubTransport.warmAnonymous()
-          do { try await Task.sleep(for: .seconds(20)) } catch { return }
+          if Availability.shared.remote || last.duration(to: .now) >= .seconds(20) {
+            last = .now
+            await HubTransport.warmAnonymous()
+          }
+          do { try await Task.sleep(for: .seconds(Availability.shared.remote ? 3 : 1)) } catch { return }
         }
       }
       .task(id: phase) {
@@ -291,7 +299,7 @@ struct YoApp: App {
           guard phase == .active else { return }
           WatchLink.shared.refresh()
           Perf.mark("app.active")
-          accounts.openNow()  // also resumes an unfinished old-install update
+          accounts.openNow(wake: true)  // also resumes an unfinished old-install update
           AccountAlert.shared.update(accounts)  // one raised before the window was there
           Task { await inbox.collectDelivered() }
           Launch.later {
@@ -644,11 +652,37 @@ private final class ForegroundTurns: @unchecked Sendable {
 enum Reconnect {
   /// The inbox's retry waits end (`Inbox.reconnect`).
   static var inbox: (() -> Void)?
+  /// The account's state opened again at once if a try to open it waits for its next round (`AccountStore.openNow`).
+  static var accounts: (() -> Void)?
   /// Out of front (or not in front yet: a launch in the background for a push or a widget): the first time in front
   /// reconnects.
   private static var away = true
   private static var monitor: NWPathMonitor?
   private static var path: (NWPath.Status, [NWInterface.InterfaceType])?
+  private static var scenes: [NSObjectProtocol] = []
+
+  /// In front since the reconnect of the return: a request now goes on the fresh connections. Not yet while a tapped
+  /// notification opens Yo (inactive until then, which may take a while behind Face ID): one made then went on the
+  /// connections from before the suspension.
+  static var inFront: Bool { !away }
+
+  /// The list's window scene leaving and coming back, as UIKit tells it, beside SwiftUI's scene phase (the app's, over
+  /// all its scenes): a return it does not report as one still reconnects. Either comes first; the other then changes
+  /// nothing.
+  static func watchScenes() {
+    guard scenes.isEmpty else { return }
+    let center = NotificationCenter.default
+    scenes = [
+      center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { note in
+        guard note.object is UIWindowScene else { return }
+        MainActor.assumeIsolated { phase(active: false, background: true) }
+      },
+      center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { note in
+        guard note.object is UIWindowScene else { return }
+        MainActor.assumeIsolated { phase(active: true, background: false) }
+      },
+    ]
+  }
 
   static func phase(active: Bool, background: Bool) {
     if background {
@@ -665,6 +699,7 @@ enum Reconnect {
   static func now() {
     HubTransport.reconnect()
     inbox?()
+    accounts?()
   }
 
   /// A network that comes or changes (Wi-Fi to cellular, out of a dead spot) while in front: asked again at once.

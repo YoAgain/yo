@@ -239,10 +239,17 @@ final class AccountStore {
     Launch.whenActive { [weak self] in self?.openNow() }
   }
 
-  func openNow() {
-    guard client == nil, !opening else { return }
+  /// `wake`: a try under way that waits for its next round (up to 30 s, begun maybe in a launch in the background for a
+  /// push) goes on now: back in front, or "Offline" tapped. The state probe does not wake it (its backoff holds).
+  func openNow(wake: Bool = false) {
+    guard client == nil else { return }
+    guard !opening else {
+      if wake { openPause?.cancel() }
+      return
+    }
     Task { await open() }
   }
+  @ObservationIgnored private var openPause: Task<Void, Never>?
 
   /// The core, opened now if it is not open: awaited up to `seconds` while `still` holds (a cold start, a push).
   func clientSoon(seconds: Int, while still: () -> Bool = { true }) async -> YoClient? {
@@ -367,7 +374,10 @@ final class AccountStore {
           unavailableTries = 0
         }
         accountLog.notice("open: not now: \(String(describing: error), privacy: .public)")
-        try? await Task.sleep(for: .seconds(pause))
+        let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(pause)) }
+        openPause = wait
+        await wait.value
+        openPause = nil
         pause = min(pause * 2, 30)
       }
     }

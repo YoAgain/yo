@@ -215,10 +215,7 @@ final class HubTransport: HttpTransport {
   /// Signed and anonymous requests never share a connection, cookies, cache or credentials (spec 1).
   /// The two lines' sessions, replaced by `reconnect`: a session from before a suspension (or another network) may
   /// keep connections that are dead without saying so; new sessions start from nothing.
-  private static let sessions = Mutex((signed: URLSession(configuration: plain()),
-                                       anonymous: URLSession(configuration: plain())))
-  private static var signedSession: URLSession { sessions.withLock { $0.signed } }
-  private static var anonymousSession: URLSession { sessions.withLock { $0.anonymous } }
+  private static let sessions = HubSessions { plain() }
 
   /// The inbox's waits under way; cut off by `reconnect`.
   private static let polls = Mutex<[URLSessionTask]>([])
@@ -230,13 +227,7 @@ final class HubTransport: HttpTransport {
     if tooOld.exchange(false, ordering: .relaxed) {
       Task { @MainActor in AppUpdate.shared.cleared() }
     }
-    // New sessions; the old ones' requests are cancelled (each caller gets its failure and tries again on a new one).
-    let old = sessions.withLock { sessions in
-      defer { sessions = (URLSession(configuration: plain()), URLSession(configuration: plain())) }
-      return sessions
-    }
-    old.signed.invalidateAndCancel()
-    old.anonymous.invalidateAndCancel()
+    sessions.replace()
     dropPolls()
   }
 
@@ -245,17 +236,28 @@ final class HubTransport: HttpTransport {
     for task in polls.withLock({ polls in defer { polls.removeAll() }; return polls }) { task.cancel() }
   }
 
-  /// A public, account-free request primes the same pool used by sealed deliveries.
+  /// A public, account-free request primes the same pool used by sealed deliveries. It also says whether the hub can be
+  /// reached (`Availability`): "Offline" goes as soon as the hub answers, whatever else waits meanwhile.
   static func warmAnonymous() async {
     var request = URLRequest(url: Hub.url, timeoutInterval: 10)
     request.httpMethod = "HEAD"
-    _ = try? await anonymousSession.data(for: request)
+    let started = ContinuousClock.now
+    do {
+      let (_, response) = try await sessions.anonymousData(for: request)
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if status > 0 && status < 500 { Availability.reached(started: started) }
+      else { Availability.network(true, clock: false, started: started, hub: status >= 500) }
+    } catch {
+      // Cut off by `reconnect` or the phase's end (cancelled): says nothing about the hub.
+      guard (error as? URLError)?.code != .cancelled else { return }
+      Availability.network(true, clock: badDates(error as NSError), started: started)
+    }
   }
 
   /// An account-free request of the app's own (the hub's `.well-known` files) on the anonymous line's warm
   /// connection, never a session of its own.
   static func publicData(for request: URLRequest) async throws -> (Data, URLResponse) {
-    try await anonymousSession.data(for: request)
+    try await sessions.anonymousData(for: request)
   }
 
   /// One session per line for the process: its HTTP/2 connection stays open between requests (no new TCP+TLS for the
@@ -321,7 +323,13 @@ final class HubTransport: HttpTransport {
     if let access, !longPoll {
       request.timeoutInterval = access.requestTimeout(timeout)
     }
-    let task = (anonymous ? Self.anonymousSession : Self.signedSession).dataTask(with: request)
+    // The inbox without waiting (the look after a failure, back in front, a push's pass) answers at once, a few
+    // envelopes at most: 15 s, not the long wait's 70. One on a connection dead without saying so held the inbox's
+    // next look for 85 s.
+    if method == "GET", path.hasPrefix("/v1/inbox?wait=0") {
+      request.timeoutInterval = min(request.timeoutInterval, 15)
+    }
+    let task = Self.sessions.task(request, anonymous: anonymous)
     let diagnosticUpload = path == "/v1/help/error" || path == "/v1/help/crash"
     let attestation = route == "/v1/attest" || route == "/v1/attest/challenge"
     // Only static route components: never account, blob, group or username path values.
@@ -374,7 +382,7 @@ final class HubTransport: HttpTransport {
       Diagnostics.record(NSError(domain: "HTTP", code: Int(status)), place: codePlace)
     }
     Availability.network(answer.result.status == 0 || answer.result.status >= 500,
-      clock: answer.result.error?.hasPrefix("clock: ") == true, started: started)
+      clock: answer.result.error?.hasPrefix("clock: ") == true, started: started, hub: answer.result.status >= 500)
     if answer.result.status > 0 && answer.result.status < 500 { Self.answered?() }
     if Perf.on {
       let ms = (CACurrentMediaTime() - start) * 1000
@@ -661,6 +669,9 @@ final class Availability {
   private var pending: Task<Void, Never>?
   /// When the newest request that succeeded started: a failure of an older one says nothing any more.
   @ObservationIgnored private var lastSuccess: ContinuousClock.Instant?
+  /// When the newest answered probe started (`reached`), and whether the last failure was the hub's own (5xx).
+  @ObservationIgnored private var reachedAt: ContinuousClock.Instant?
+  @ObservationIgnored private var hubFailed = false
   @ObservationIgnored private var front = true
   @ObservationIgnored private var since = ContinuousClock.now
 
@@ -692,13 +703,29 @@ final class Availability {
       self.offline = self.local || self.remote
     }
   }
-  nonisolated static func network(_ failed: Bool, clock: Bool, started: ContinuousClock.Instant) {
+  /// `hub`: the hub answered with its own error (5xx), the network is fine.
+  nonisolated static func network(_ failed: Bool, clock: Bool, started: ContinuousClock.Instant, hub: Bool = false) {
     Task { @MainActor in
       if failed && (!shared.front || started < shared.since) { return }
       if failed, let last = shared.lastSuccess, started < last { return }
+      // The hub was reached since this one started: its failure was its connection's (one dead after the suspension).
+      if failed, !hub, let reachedAt = shared.reachedAt, started < reachedAt { return }
       if !failed { shared.lastSuccess = max(started, shared.lastSuccess ?? started) }
+      shared.hubFailed = failed && hub
       shared.clock = failed && clock
       shared.remote = failed
+    }
+  }
+
+  /// The hub's probe (`HubTransport.warmAnonymous`) was answered: the network reaches it. "Offline" for the network
+  /// goes now, also while the inbox's own request still waits on a connection from before; the hub's own errors stand
+  /// until one of its requests succeeds.
+  nonisolated static func reached(started: ContinuousClock.Instant) {
+    Task { @MainActor in
+      shared.reachedAt = max(started, shared.reachedAt ?? started)
+      guard shared.remote, !shared.hubFailed else { return }
+      shared.clock = false
+      shared.remote = false
     }
   }
 }
