@@ -1098,17 +1098,31 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val pushSession by repo.pushSession.collectAsStateWithLifecycle()
     val relay by HubTransport.viaOhttp.collectAsStateWithLifecycle()
     val pushReady = pushSession == repo.sessionId
-    // floss: the kept connection, or UnifiedPush once the hub took its endpoint (named by its distributor, "ntfy").
+    // floss: the kept connection, or UnifiedPush once the hub took its endpoint.
     val ready = if (BuildConfig.FLOSS) pushReady || s.keepConnection else pushReady
-    val distributor = remember(pushSession, s.keepConnection) { if (BuildConfig.FLOSS) Push.distributorLabel(context) else null }
-    val notificationStatus = when {
-        !notifications -> stringResource(R.string.status_not_allowed)
-        BuildConfig.FLOSS && s.keepConnection -> stringResource(R.string.status_ready_via, stringResource(R.string.status_connection))
-        BuildConfig.FLOSS && pushReady && distributor != null -> stringResource(R.string.status_ready_via, distributor)
-        ready -> stringResource(R.string.status_ready)
-        BuildConfig.FLOSS -> stringResource(R.string.ui_waiting)
-        else -> stringResource(R.string.status_no_token)
-    }
+    // floss, Push Via: the distributor ("ntfy") once the hub has its endpoint, else the kept connection. A tap lists
+    // the distributors installed (several and none the default: the user picks); `picks` reads them again after.
+    var picks by remember { mutableIntStateOf(0) }
+    var choosing by remember { mutableStateOf(false) }
+    val distributor = remember(pushSession, s.keepConnection, picks) { if (BuildConfig.FLOSS) Push.distributorLabel(context) else null }
+    val distributors = remember(picks) { Push.distributors(context) }
+    val via = if (pushReady && !s.keepConnection) distributor ?: "UnifiedPush" else stringResource(R.string.status_connection)
+    if (choosing) AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text(stringResource(R.string.status_push_via)) },
+        text = {
+            Column {
+                distributors.forEach { (name, label) ->
+                    ListItem(headlineContent = { Text(label) }, trailingContent = { RadioButton(label == distributor, onClick = null) },
+                        modifier = Modifier.selectable(label == distributor) {
+                            choosing = false; Push.use(context, name); picks++
+                        })
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.ui_cancel)) } },
+    )
     val top = s.byFriend.maxByOrNull { it.value }
     val mostYos = top?.let { most -> s.friends.firstOrNull { it.key == most.key }?.name } ?: "—"
     Section(stringResource(R.string.status_crashes), null,
@@ -1125,9 +1139,16 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     )
     Section(stringResource(R.string.status_server), null,
         Setting(stringResource(R.string.status_notifications), Icons.Default.Notifications,
-            notificationStatus,
+            stringResource(when {
+                !notifications -> R.string.status_not_allowed
+                ready -> R.string.status_ready
+                BuildConfig.FLOSS -> R.string.ui_waiting
+                else -> R.string.status_no_token
+            }),
             good = if (!notifications) false else if (ready) true else null,
             onClick = if (notifications) null else { { openNotificationSettings(context) } }),
+        if (!BuildConfig.FLOSS) null else Setting(stringResource(R.string.status_push_via), Icons.Default.CellTower, via,
+            onClick = if (distributors.isEmpty()) null else { { picks++; choosing = true } }),
         // As Signal's: a new token to the hub. What failed is said on the row as well: the red banner is under this sheet.
         // The failure under the title: as the row's value it took the title's width ("Registrat-ion" broke in two).
         if (BuildConfig.FLOSS) null else Setting(copy(ProductText.RENEW_PUSH), supporting = renewFailed, good = renewFailed?.let { false },

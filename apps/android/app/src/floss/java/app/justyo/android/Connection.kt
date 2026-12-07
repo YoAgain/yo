@@ -42,12 +42,14 @@ internal object Push {
     @Suppress("UNUSED_PARAMETER")
     fun init(app: Application) {}
 
-    /** The distributor's endpoint, the token the hub is given (platform 4). */
+    /** The token the hub is given (platform 4, spec 4.2): `ENDPOINT P256DH AUTH`, the distributor's endpoint and the
+     *  Web Push key and auth secret the hub encrypts each wake to. */
     @Suppress("UNUSED_PARAMETER")
     fun token(context: Context, renew: Boolean = false): String? = prefs(context).getString(ENDPOINT, null)
 
     /** At sign-in and every foreground: (re)registers with the distributor, which answers in `YoUnifiedPushService`. */
     @Synchronized fun register(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(HINT)
         if (distributor(context) == null) {
             if (forget(context)) YoWork.enqueue(context, "token")
             startService(context)
@@ -75,12 +77,25 @@ internal object Push {
     }
 
     /** The distributor's name for Status ("ntfy"). */
-    fun distributorLabel(context: Context): String? = UnifiedPush.getSavedDistributor(context)?.let { name ->
-        runCatching {
-            val apps = context.packageManager
-            apps.getApplicationLabel(apps.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0))).toString()
-        }.getOrNull()
+    fun distributorLabel(context: Context): String? = UnifiedPush.getSavedDistributor(context)?.let { label(context, it) }
+
+    /** The distributors installed besides Yo (package, name): Status › Push Via offers them. */
+    fun distributors(context: Context): List<Pair<String, String>> =
+        UnifiedPush.getDistributors(context).filter { it != context.packageName }.map { it to (label(context, it) ?: it) }
+
+    /** The user's choice in Status › Push Via: Yo registers there and the old one lets go; the connection runs until
+     *  the hub took the new endpoint. Our own list, not the library's `tryPickDistributor`: picking in Android's
+     *  chooser for `unifiedpush://link` took the whole system down on Android 16 (seen on the emulator). */
+    fun use(context: Context, distributor: String) {
+        forget(context)
+        UnifiedPush.saveDistributor(context, distributor)
+        register(context)
     }
+
+    private fun label(context: Context, name: String): String? = runCatching {
+        val apps = context.packageManager
+        apps.getApplicationLabel(apps.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0))).toString()
+    }.getOrNull()
 
     /** Endpoint gone (distributor uninstalled, registration refused or ended): true if there was one. */
     @Synchronized internal fun forget(context: Context): Boolean {
@@ -89,17 +104,37 @@ internal object Push {
         return had
     }
 
-    @Synchronized internal fun newEndpoint(context: Context, url: String) {
-        prefs(context).edit { putString(ENDPOINT, url) }
-        if (url != prefs(context).getString(ACCEPTED, null)) startService(context)
+    @Synchronized internal fun newEndpoint(context: Context, token: String) {
+        prefs(context).edit { putString(ENDPOINT, token) }
+        if (token != prefs(context).getString(ACCEPTED, null)) startService(context)
         YoWork.enqueue(context, "token")
     }
 
-    internal fun startService(context: Context) {
-        // Refused in the background (Android's limits on starting a foreground service): the next foreground starts it.
-        try { context.startForegroundService(Intent(context, YoConnectionService::class.java)) }
-        catch (_: ForegroundServiceStartNotAllowedException) {}
+    /** False when Android refuses it (a foreground service started from the background): the next foreground does. */
+    internal fun startService(context: Context): Boolean =
+        try { context.startForegroundService(Intent(context, YoConnectionService::class.java)); true }
+        catch (_: ForegroundServiceStartNotAllowedException) { false }
+
+    /** The distributor dropped Yo in the background and the connection could not start: nothing wakes Yo until it is
+     *  opened, so say so. Opening Yo (`register`) takes it away. */
+    internal fun showHint(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(connectionChannel(context))
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(HINT, Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_yo_monochrome)
+            .setContentTitle(context.getString(R.string.push_hint))
+            .setContentIntent(open).setAutoCancel(true).build())
     }
+
+    internal const val CHANNEL = "connection"
+    internal const val HINT = 3
+
+    internal fun connectionChannel(context: Context) =
+        NotificationChannel(CHANNEL, context.getString(R.string.connection_channel), NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null)
+            setShowBadge(false)
+        }
 
     internal fun stopService(context: Context) {
         context.stopService(Intent(context, YoConnectionService::class.java))
@@ -113,26 +148,37 @@ internal object Push {
             ?.also { UnifiedPush.saveDistributor(context, it) }
 }
 
-/** The hub's wake (`{"yo":1,"urgent":true}`, spec 4.2): urgent unless it says otherwise. Any message wakes. */
-internal fun unifiedPushUrgent(content: ByteArray): Boolean = !content.decodeToString().contains("\"urgent\":false")
+/** The hub's wake (`{"yo":1,"urgent":true}`, spec 4.2), opened with the Web Push keys: urgent unless it says
+ *  otherwise. A message that did not open (not the hub's) still fetches, but never counts as urgent. */
+internal fun unifiedPushUrgent(content: ByteArray, decrypted: Boolean): Boolean =
+    decrypted && !content.decodeToString().contains("\"urgent\":false")
+
+/** The hub's token for an endpoint: none without the Web Push keys, since the hub sends only encrypted wakes. */
+internal fun unifiedPushToken(url: String, pubKey: String?, auth: String?): String? =
+    if (pubKey.isNullOrEmpty() || auth.isNullOrEmpty() || ' ' in url) null else "$url $pubKey $auth"
 
 class YoUnifiedPushService : PushService() {
-    override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) = Push.newEndpoint(this, endpoint.url)
+    override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
+        val token = unifiedPushToken(endpoint.url, endpoint.pubKeySet?.pubKey, endpoint.pubKeySet?.auth)
+        if (token == null) lost() else Push.newEndpoint(this, token)
+    }
 
     override fun onMessage(message: PushMessage, instance: String) {
-        YoWork.enqueue(this, "inbox", urgent = unifiedPushUrgent(message.content), expedited = true)
+        YoWork.enqueue(this, "inbox", urgent = unifiedPushUrgent(message.content, message.decrypted), expedited = true)
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) = lost()
 
     override fun onUnregistered(instance: String) = lost()
 
-    override fun onTempUnavailable(instance: String) = Push.startService(this)
+    override fun onTempUnavailable(instance: String) {
+        Push.startService(this)
+    }
 
     /** No endpoint any more: the hub forgets it, the connection takes over. */
     private fun lost() {
         if (Push.forget(this)) YoWork.enqueue(this, "token")
-        Push.startService(this)
+        if (!Push.startService(this)) Push.showHint(this)
     }
 }
 
@@ -159,10 +205,8 @@ class YoConnectionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val channel = NotificationChannel("connection", getString(R.string.connection_channel), NotificationManager.IMPORTANCE_LOW)
-        channel.setSound(null, null)
-        channel.setShowBadge(false)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val channel = Push.connectionChannel(this)
+        getSystemService(NotificationManager::class.java).run { createNotificationChannel(channel); cancel(Push.HINT) }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, channel.id)
             .setSmallIcon(R.drawable.ic_yo_monochrome)

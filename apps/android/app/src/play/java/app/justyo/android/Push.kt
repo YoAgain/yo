@@ -34,6 +34,12 @@ internal object Push {
     @Suppress("UNUSED_PARAMETER")
     fun distributorLabel(context: Context): String? = null
 
+    @Suppress("UNUSED_PARAMETER")
+    fun distributors(context: Context): List<Pair<String, String>> = emptyList()
+
+    @Suppress("UNUSED_PARAMETER")
+    fun use(context: Context, distributor: String) {}
+
     fun token(context: Context, renew: Boolean = false): String? {
         if (FirebaseApp.getApps(context).isEmpty()) {
             if (renew) error("no Firebase in this build")
