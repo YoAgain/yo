@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- Source of yo-pq-status-vN.png (issue #20). Render: chromium --headless --hide-scrollbars --force-device-scale-factor=2
+     --window-size=1000,1200 --screenshot=yo-pq-status-vN.png yo-pq-status.html (then trim the bottom). -->
+<html><head><meta charset="utf-8"><style>
+body { margin: 0; background: #14111a; color: #eee; font-family: "Liberation Sans", Arial, sans-serif; }
+main { padding: 36px 42px 40px; width: 916px; }
+h1 { color: #b27ad8; font-size: 32px; margin: 0 0 22px; }
+h2 { color: #b27ad8; font-size: 22px; margin: 26px 0 10px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+th { color: #b27ad8; text-align: left; padding: 8px 6px; border-bottom: 1px solid #3a3544; }
+td { padding: 9px 6px; border-bottom: 1px solid #3a3544; vertical-align: top; }
+td.s { width: 44px; text-align: center; font-size: 16px; }
+.g { color: #7fcf8a; } .r { color: #e8897a; } .y { color: #f0d060; } .b { color: #8fb3ff; }
+.legend { border-left: 3px solid #b27ad8; padding: 2px 10px; margin-top: 12px; color: #aaa; font-size: 12.5px; line-height: 1.5; }
+.cap { color: #aaa; font-size: 11px; letter-spacing: .12em; margin: 14px 0 6px; }
+.cards { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+.card { border: 1.5px solid #b27ad8; border-radius: 9px; padding: 12px 13px; background: #1c1824; }
+.card.m { border-color: #6f8fd8; }
+.card .k { color: #aaa; font-size: 10px; letter-spacing: .12em; }
+.card .t { font-size: 18px; font-weight: bold; margin: 4px 0 6px; }
+.card .d { color: #ccc; font-size: 12.5px; line-height: 1.45; }
+</style></head><body><main>
+<h1>Where Yo stands (7 Dec 2026)</h1>
+<table>
+<tr><th></th><th>Part</th><th>Before</th><th>Now / target</th></tr>
+<tr><td class="s g">✓</td><td>Messages and photos</td><td class="g">PQXDH (Kyber-1024) + SPQR, mandatory</td><td class="g">stays as libsignal does it</td></tr>
+<tr><td class="s g">✓</td><td>OHTTP (hides requests from the Cloudflare TLS proxy)</td><td class="r">X25519 (kept for older apps until the next minimum version)</td><td class="g">pure ML-KEM-1024, live; smallest request bucket 3 KiB</td></tr>
+<tr><td class="s g">✓</td><td>TLS hub ↔ hub, Murmur</td><td class="r">X25519</td><td class="g">pure ML-KEM-1024, authenticated by ML-DSA-87 node keys, live</td></tr>
+<tr><td class="s g">✓</td><td>Murmur nodes, joins</td><td class="r">Ed25519, invite keys, mesh CA</td><td class="g">ML-DSA-87 node key, joins signed by the operator, live</td></tr>
+<tr><td class="s b">→</td><td>Account data (contacts, groups)</td><td class="r">key derived from the EC account key</td><td class="g">random vault key, opened by doors: dry run in Yo 1.1, then live</td></tr>
+<tr><td class="s b">→</td><td>Account identity</td><td class="r">Curve25519 (XEdDSA)</td><td class="g">ML-DSA-87 in the vault, binds the libsignal identity: with the vault</td></tr>
+<tr><td class="s b">→</td><td>Device login</td><td class="r">Curve25519 signature</td><td class="g">random password, hub keeps its hash (symmetric)</td></tr>
+<tr><td class="s b">→</td><td>Admin</td><td class="r">admin token</td><td class="g">the local admin socket on the node: no token, no key (Oy v0.6.3)</td></tr>
+<tr><td class="s b">→</td><td>Stats read key</td><td class="r">a key of its own</td><td class="g">derived from the service seed (oy/stats-read/v1), Oy v0.6.3</td></tr>
+<tr><td class="s y">–</td><td>Groups (zkgroup)</td><td class="y">Ristretto255</td><td class="y">waits for Signal</td></tr>
+</table>
+<div class="legend"><span class="g">✓ live</span> · <span class="b">→ on main, ships with Yo 1.1 / Oy v0.6.3</span> · <span class="y">– vendor-bound</span> &nbsp;|&nbsp;
+<span class="g">green</span> post-quantum · <span class="r">red</span> 256-bit ECC only, affected by the NSA advisory of 2 Dec 2026 · <span class="y">yellow</span> no PQ replacement yet</div>
+<h2>Target: one secret per role</h2>
+<div class="cap">KEPT WHERE THEY ARE USED</div>
+<div class="cards">
+<div class="card"><div class="k">PER USER</div><div class="t">Recovery Key</div><div class="d">opens the vault with the account identity and all account data. Passkeys and the synced keychain are further doors.</div></div>
+<div class="card"><div class="k">PER DEVICE</div><div class="t">State Key</div><div class="d">one copy, in the keychain (iOS: the App Group's); encrypts the local database with the hub password and the prekeys.</div></div>
+<div class="card m"><div class="k">PER MACHINE · MURMUR</div><div class="t">Node key</div><div class="d">ML-DSA-87, a root-only file, never copied; the nodes trust each other through the member list. The admin is the node's local socket, no key.</div></div>
+</div>
+<div class="cap">IN THE OPERATOR'S PASSWORD MANAGER</div>
+<div class="cards">
+<div class="card"><div class="k">PER SERVICE · YO</div><div class="t">Yo service seed</div><div class="d">the operator's machine derives the OHTTP, sealed-sender, zkgroup and stats read keys; no hub holds the seed.</div></div>
+<div class="card"><div class="k">PER SERVICE · YO</div><div class="t">Yo spare seed</div><div class="d">offline; the apps already pin its public keys, so a leaked seed is replaced without an app update.</div></div>
+<div class="card m"><div class="k">MURMUR</div><div class="t">Operator key</div><div class="d">ML-DSA-87; signs "this node may join". No spare: if lost, a new public key goes into each node's config over SSH.</div></div>
+</div>
+</main></body></html>
