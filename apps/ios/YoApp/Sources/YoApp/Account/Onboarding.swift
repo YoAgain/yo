@@ -668,7 +668,7 @@ private struct SignInCard: View {
     } message: {
       Text("It’s taken out of your iCloud Keychain on all your devices. Without a passkey or recovery key, you can’t sign in to it again.")
     }
-    .presentationDetents([.height(height)])
+    .sheetDetents([.height(height)])
     .presentationBackground(Color.amethyst)
     .presentationDragIndicator(.visible)
     .preferredColorScheme(.dark)

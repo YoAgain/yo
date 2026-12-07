@@ -200,6 +200,8 @@ struct YoApp: App {
           FriendList().transition(.opacity)
         }
       }
+      // A status bar at the side (the closed iPhone Duo): every sheet at full height (sheetDetents).
+      .readsSideStatusBar()
       // The list shows it over its own controls (FriendList).
       .overlay(alignment: .bottom) {
         if accounts.account == nil || accounts.updating { NoticeBar().padding(.bottom, 10) }

@@ -71,4 +71,41 @@ struct RowMetrics: Equatable {
 
 extension EnvironmentValues {
   @Entry var rowMetrics: RowMetrics = .base
+  /// A compact window whose status bar stands in a column at its side (the closed iPhone Duo's outer display): a
+  /// horizontal safe area. Set once at the root (`readsSideStatusBar`).
+  @Entry var sideStatusBar = false
+}
+
+extension View {
+  /// At the root: whether the window keeps its status bar at the side, for every view and sheet under it.
+  func readsSideStatusBar() -> some View { modifier(SideStatusBarReader()) }
+
+  /// A sheet's heights. With the status bar at the side every sheet opens at full height, as the system's own sheets
+  /// there (Contacts' New Contact): the clock then stands in the sheet's own side column, over its buttons and beside
+  /// its rows, never across a lower sheet's top edge.
+  func sheetDetents(_ detents: Set<PresentationDetent>) -> some View { modifier(SheetDetents(detents: detents)) }
+}
+
+private struct SideStatusBarReader: ViewModifier {
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  @State private var sideInset = false
+
+  func body(content: Content) -> some View {
+    content
+      .background {
+        Color.clear.onGeometryChange(for: Bool.self) { $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing > 0 } action: {
+          sideInset = $0
+        }
+      }
+      .environment(\.sideStatusBar, sideInset && sizeClass == .compact)
+  }
+}
+
+private struct SheetDetents: ViewModifier {
+  @Environment(\.sideStatusBar) private var sideStatusBar
+  let detents: Set<PresentationDetent>
+
+  func body(content: Content) -> some View {
+    content.presentationDetents(sideStatusBar ? [.large] : detents)
+  }
 }

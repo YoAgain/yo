@@ -223,7 +223,7 @@ struct SettingsView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         // The scanner is a half-height card; every other full page at full height.
-        .presentationDetents(page == .scan ? [.medium] : [.large])
+        .sheetDetents(page == .scan ? [.medium] : [.large])
         .presentationBackground(Color(.systemGroupedBackground))
         .systemAppearance().appObjects()
       }
@@ -239,7 +239,7 @@ struct SettingsView: View {
     // Just the height of the groups of rows (and the empty bar above them), on any screen: a fraction of the screen would
     // cut them off on a small iPhone and leave space under them on a large one. A full page opens as a sheet of its
     // own on top. With larger text the rows no longer fit: the full height, scrolling.
-    .presentationDetents(typeSize > .large ? [.large] : [.custom(SettingsDetent.self)])
+    .sheetDetents(typeSize > .large ? [.large] : [.custom(SettingsDetent.self)])
     // The grabber on every page: toggled with the path, it moved the bar mid-push (the pushed page's back button and
     // title began at the grabber's height, then dropped into place).
     .presentationDragIndicator(.visible)

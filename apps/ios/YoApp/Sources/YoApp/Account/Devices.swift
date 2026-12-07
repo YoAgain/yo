@@ -225,7 +225,7 @@ struct DevicesPage: View {
     .sheet(isPresented: $scanning, onDismiss: { Task { await load() } }) {
       // Half height: the camera in a card.
       NavigationStack { ScanPage(close: { scanning = false }, done: { scanning = false }) }
-        .presentationDetents([.medium])
+        .sheetDetents([.medium])
         .presentationBackground(Color(.systemGroupedBackground))  // opaque, as Settings: no see-through glass
         .systemAppearance().appObjects()
     }
@@ -433,7 +433,7 @@ struct LinkConfirmSheet: View {
     }
     .padding(.horizontal, 24)
     .padding(.bottom, 16)
-    .presentationDetents([.medium])
+    .sheetDetents([.medium])
     .presentationDragIndicator(.visible)
     .interactiveDismissDisabled(busy)
   }
@@ -512,7 +512,7 @@ struct DeviceLinkedBar: View {
               ToolbarItem(placement: .topBarLeading) { Button(role: .close) { showingDevices = false } }
             }
           }
-          .presentationDetents([.medium, .large])
+          .sheetDetents([.medium, .large])
           .systemAppearance().appObjects()
         }
       }
