@@ -322,28 +322,15 @@ enum Diagnostics {
   /// One queued report (its JSON, as any earlier build queued it) to the hub by the install id: true when done with it
   /// (taken, or refused for good: a 4xx but 426 and 429), false to keep it for later (no answer, 426, 429, 5xx).
   static func upload(_ text: String, crash: Bool) -> Bool {
-    // One at a time (errors and crashes go from queues of their own): what a report told is what it forgets.
-    // Turned off while it waited for the other: kept, not sent (the install id stays forgotten).
-    uploading.withLock { reportsOn ? send(text, crash: crash) : false }
-  }
-  private static let uploading = NSLock()
-
-  private static func send(_ text: String, crash: Bool) -> Bool {
-    // Those dropped before told in this one (`Dropped`); forgotten once the hub took it.
-    let dropped = Dropped.all()
-    let told = dropped.isEmpty ? nil : diagnosticWithDropped(report: text, dropped: dropped)
     // Plain text from the first builds the core sends as the same report in JSON.
     guard
-      let status = try? helpDiagnostic(
-        transport: Hub.transport, install: InstallID.current, crash: crash, report: told ?? text)
+      let status = try? helpDiagnostic(transport: Hub.transport, install: InstallID.current, crash: crash, report: text)
     else { return false }
-    if status == 204 {
-      if told != nil { Dropped.forget(dropped) }
-      return true
-    }
+    if status == 204 { return true }
     let refused = (400..<500).contains(status) && status != 426 && status != 429
-    // Turned off meanwhile: nothing counted any more.
-    if refused, reportsOn { Dropped.add(status) }
+    // Counted for the day's own report (`Dropped`); never that report itself (it would tell of itself for ever), nor
+    // once reports were turned off meanwhile.
+    if refused, reportsOn, !Dropped.isOwn(text) { Dropped.add(status) }
     return refused
   }
 
@@ -353,6 +340,14 @@ enum Diagnostics {
   }
 
   private static func send(epoch: String?) {
+    // The reports dropped before, told in one of their own once a day, through this queue (its retries).
+    if reportsOn, UserDefaults.standard.string(forKey: generation) == epoch, let told = Dropped.take() {
+      let payload = ["uuid": UUID().uuidString, "domain": Dropped.domain, "code": Dropped.code, "place": "Diagnostics.upload",
+        "details": told, "app": AppUpdate.header, "os": ProcessInfo.processInfo.operatingSystemVersionString, "model": model]
+      if let data = try? JSONSerialization.data(withJSONObject: payload), let text = String(data: data, encoding: .utf8) {
+        append(text, kind: "error", epoch: epoch)
+      }
+    }
     while let text = pending("error").first {
       guard reportsOn,
         UserDefaults.standard.string(forKey: generation) == epoch else { return }
@@ -366,10 +361,15 @@ enum Diagnostics {
 }
 
 /// Reports the hub refused for good (a 4xx but 426 and 429), dropped from the queue: counted a day (UTC) with the last
-/// status, and told in the next report it takes (`diagnosticWithDropped`), so a refusal never hides. A week at most;
-/// gone with the reports when they are turned off (`Diagnostics.clear`). Android mirrors it (`CrashReports.Dropped`).
+/// status, and told once a day in a report of their own ("Diagnostics"/"dropped": "N on DAY, last 4xx: X"), so a
+/// refusal never hides; forgotten once that report is queued. A week at most; gone when reports are turned off.
+/// Android mirrors it (`CrashReports.Dropped`).
 enum Dropped {
+  static let domain = "Diagnostics"
+  static let code = "dropped"
   private static let key = "diagnostics.dropped"
+  /// The day the last own report was queued.
+  private static let toldKey = "diagnostics.dropped.told"
   private static let lock = NSLock()
   private static let days = 7
 
@@ -382,19 +382,13 @@ enum Dropped {
   /// The oldest day still kept: a week by age, today included.
   private static var oldest: String { day(Date().addingTimeInterval(-Double(days - 1) * 86_400)) }
 
-  /// `[day: [count, last status]]`.
-  private static var stored: [String: [Int]] {
-    get { UserDefaults.standard.dictionary(forKey: key) as? [String: [Int]] ?? [:] }
-    set { UserDefaults.standard.set(newValue.isEmpty ? nil : newValue, forKey: key) }
+  /// `[day: [count, last status]]`, the last week's.
+  static var counts: [String: [Int]] {
+    lock.withLock { stored }
   }
-
-  static func all() -> [DroppedReports] {
-    lock.withLock {
-      stored.sorted { $0.key < $1.key }.compactMap { day, value in
-        guard value.count == 2, day >= oldest else { return nil }
-        return DroppedReports(day: day, count: UInt32(clamping: value[0]), lastStatus: UInt16(clamping: value[1]))
-      }
-    }
+  private static var stored: [String: [Int]] {
+    get { (UserDefaults.standard.dictionary(forKey: key) as? [String: [Int]] ?? [:]).filter { $0.key >= oldest && $0.value.count == 2 } }
+    set { UserDefaults.standard.set(newValue.isEmpty ? nil : newValue, forKey: key) }
   }
 
   static func add(_ status: UInt16) {
@@ -402,27 +396,35 @@ enum Dropped {
     NSLog("Yo diagnostics: a report dropped, the hub answered %d", Int(status))
     lock.withLock {
       var days = stored
-      let count = (days[today]?.first ?? 0) + 1
-      days[today] = [count, Int(status)]
-      stored = days.filter { $0.key >= oldest }
-    }
-  }
-
-  /// The ones a report told of: those dropped meanwhile stay for the next.
-  static func forget(_ told: [DroppedReports]) {
-    lock.withLock {
-      var days = stored
-      for day in told {
-        guard let value = days[day.day], value.count == 2 else { continue }
-        let left = value[0] - Int(day.count)
-        days[day.day] = left > 0 ? [left, value[1]] : nil
-      }
+      days[today] = [(days[today]?.first ?? 0) + 1, Int(status)]
       stored = days
     }
   }
 
+  /// The own report's details, at most once a day and only with drops counted: "N on DAY, last 4xx: X; …". The
+  /// counts are forgotten with it.
+  static func take() -> String? {
+    lock.withLock {
+      let days = stored
+      guard !days.isEmpty, UserDefaults.standard.string(forKey: toldKey) != today else { return nil }
+      stored = [:]
+      UserDefaults.standard.set(today, forKey: toldKey)
+      return days.sorted { $0.key < $1.key }.map { "\($0.value[0]) on \($0.key), last 4xx: \($0.value[1])" }
+        .joined(separator: "; ")
+    }
+  }
+
+  /// Whether a queued report is the own one.
+  static func isOwn(_ text: String) -> Bool {
+    guard let fields = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return false }
+    return fields["domain"] as? String == domain && fields["code"] as? String == code
+  }
+
   static func clear() {
-    lock.withLock { stored = [:] }
+    lock.withLock {
+      stored = [:]
+      UserDefaults.standard.removeObject(forKey: toldKey)
+    }
   }
 }
 

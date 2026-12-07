@@ -1181,45 +1181,6 @@ pub fn help_diagnostic(
     Ok(yo_core::help::send_diagnostic(&*wire(transport), &install, kind, report.as_bytes())?)
 }
 
-/// A day's diagnostics reports the app dropped because the hub refused them for good (a 4xx but 426 and 429).
-#[derive(uniffi::Record)]
-pub struct DroppedReports {
-    /// `YYYY-MM-DD`, UTC.
-    pub day: String,
-    pub count: u32,
-    pub last_status: u16,
-}
-
-/// `report` with the reports dropped so far told at the end of its `details` ("dropped: N on DAY, last 4xx: X"), so a
-/// refusal never goes unseen; the app forgets them once this report is taken. `None` when it cannot carry them: not a
-/// JSON object (a first build's plain-text crash), an "expected" report (the hub keeps it as a count only), or past the
-/// hub's size; the app keeps them for the next.
-#[uniffi::export]
-pub fn diagnostic_with_dropped(report: String, dropped: Vec<DroppedReports>) -> Option<String> {
-    const MAX_DIAGNOSTIC: usize = 60 * 1024; // the hub's
-    if dropped.is_empty() {
-        return None;
-    }
-    let mut value: serde_json::Value = serde_json::from_str(&report).ok()?;
-    let fields = value.as_object_mut()?;
-    if fields.contains_key("severity") {
-        return None;
-    }
-    let note = dropped
-        .iter()
-        .map(|d| format!("dropped: {} on {}, last 4xx: {}", d.count, d.day, d.last_status))
-        .collect::<Vec<_>>()
-        .join("; ");
-    let details = match fields.get("details") {
-        None => note,
-        Some(serde_json::Value::String(text)) if text.is_empty() => note,
-        Some(serde_json::Value::String(text)) => format!("{text}\n{note}"),
-        Some(_) => return None,
-    };
-    fields.insert("details".into(), details.into());
-    Some(value.to_string()).filter(|text| text.len() <= MAX_DIAGNOSTIC)
-}
-
 /// What may be typed as a username (spec 2.2), so the app's field can never disagree with the hub.
 #[uniffi::export]
 pub fn username_canonical(typed: String) -> String {

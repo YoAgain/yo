@@ -4,12 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.yo.diagnosticWithDropped
 
-/** Reports the hub refused for good: counted a day with the last status, told in the next one taken, then forgotten. */
+/** Reports the hub refused for good: counted a day with the last status, told once a day in a report of their own. */
 class DroppedTest {
-    private fun apply(stored: MutableMap<String, Any?>, changes: Map<String, String?>) {
-        for ((key, value) in changes) if (value == null) stored.remove(key) else stored[key] = value
+    private fun apply(stored: MutableMap<String, Any?>, changes: Map<String, String?>?) {
+        for ((key, value) in changes.orEmpty()) if (value == null) stored.remove(key) else stored[key] = value
     }
 
     @Test fun countedADayWithTheLastStatus() {
@@ -17,8 +16,7 @@ class DroppedTest {
         apply(stored, Dropped.add(stored, "2026-12-07", 400))
         apply(stored, Dropped.add(stored, "2026-12-07", 413))
         apply(stored, Dropped.add(stored, "2026-12-08", 404))
-        assertEquals(listOf(Triple("2026-12-07", 2u, 413.toUShort()), Triple("2026-12-08", 1u, 404.toUShort())),
-            Dropped.reports(stored).map { Triple(it.day, it.count, it.lastStatus) })
+        assertEquals(listOf(Dropped.Day("2026-12-07", 2, 413), Dropped.Day("2026-12-08", 1, 404)), Dropped.days(stored))
         assertEquals("other counts untouched", 3L, stored["fallback:20794:x"])
     }
 
@@ -26,29 +24,32 @@ class DroppedTest {
         val stored = mutableMapOf<String, Any?>()
         apply(stored, Dropped.add(stored, "2026-10-01", 400))
         apply(stored, Dropped.add(stored, "2026-12-01", 400))
-        assertEquals("months old: gone", listOf("2026-12-01"), Dropped.reports(stored).map { it.day })
+        assertEquals("months old: gone", listOf("2026-12-01"), Dropped.days(stored).map { it.day })
         for (day in 2..9) apply(stored, Dropped.add(stored, "2026-12-0$day", 400))
-        assertEquals((3..9).map { "2026-12-0$it" }, Dropped.reports(stored).map { it.day })
-        assertEquals("not told once old", (5..9).map { "2026-12-0$it" }, Dropped.reports(stored, "2026-12-11").map { it.day })
+        assertEquals((3..9).map { "2026-12-0$it" }, Dropped.days(stored).map { it.day })
+        assertEquals("not told once old", (5..9).map { "2026-12-0$it" }, Dropped.days(stored, "2026-12-11").map { it.day })
     }
 
-    @Test fun toldInTheNextReportThenForgotten() {
+    @Test fun toldOnceADayInAReportOfTheirOwn() {
         val stored = mutableMapOf<String, Any?>()
+        assertNull("nothing dropped: nothing to tell", Dropped.take(stored, "2026-12-07"))
+        apply(stored, Dropped.add(stored, "2026-12-06", 413))
         apply(stored, Dropped.add(stored, "2026-12-07", 400))
-        val told = Dropped.reports(stored)
-        val report = diagnosticWithDropped("""{"app":"android/1","domain":"D","code":"c","place":"p"}""", told)!!
-        assertTrue(report, report.contains("dropped: 1 on 2026-12-07, last 4xx: 400"))
-        // One more dropped while that report was on its way: it stays for the next.
+        apply(stored, Dropped.add(stored, "2026-12-07", 400))
+        apply(stored, Dropped.take(stored, "2026-12-07"))
+        assertEquals("1 on 2026-12-06, last 4xx: 413; 2 on 2026-12-07, last 4xx: 400", stored[Dropped.REPORT])
+        assertTrue("queued: forgotten", Dropped.days(stored).isEmpty())
+        // Dropped again the same day: told tomorrow.
         apply(stored, Dropped.add(stored, "2026-12-07", 404))
-        apply(stored, Dropped.forget(stored, told))
-        assertEquals(listOf(1u), Dropped.reports(stored).map { it.count })
-        apply(stored, Dropped.forget(stored, Dropped.reports(stored)))
-        assertTrue(Dropped.reports(stored).isEmpty())
-        assertNull("nothing to tell", diagnosticWithDropped("{}", emptyList()))
+        assertNull(Dropped.take(stored, "2026-12-07"))
+        apply(stored, Dropped.take(stored, "2026-12-08"))
+        assertEquals("1 on 2026-12-07, last 4xx: 404", stored[Dropped.REPORT])
     }
 
     @Test fun turnedOffForgotten() {
         val stored = mutableMapOf<String, Any?>("enabled" to true)
+        apply(stored, Dropped.add(stored, "2026-12-07", 400))
+        apply(stored, Dropped.take(stored, "2026-12-07"))
         apply(stored, Dropped.add(stored, "2026-12-07", 400))
         apply(stored, Dropped.clear(stored))
         assertEquals(mapOf<String, Any?>("enabled" to true), stored)

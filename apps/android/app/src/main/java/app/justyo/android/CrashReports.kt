@@ -8,8 +8,6 @@ import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.oy.HttpTransport
-import uniffi.yo.DroppedReports
-import uniffi.yo.diagnosticWithDropped
 import uniffi.yo.helpDiagnostic
 import java.util.UUID
 
@@ -147,13 +145,22 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
         }
     }
 
-    /** A report to the hub, with those dropped before told in it (`Dropped`), forgotten once the hub took it. */
-    private fun upload(text: String, crash: Boolean): Int {
-        val dropped = synchronized(this) { Dropped.reports(preferences.all, Dropped.today()) }
-        val told = if (dropped.isEmpty()) null else diagnosticWithDropped(text, dropped)
-        val status = helpDiagnostic(transport, InstallId.current(context), crash, told ?: text).toInt()
-        if (status in 200..299 && told != null) synchronized(this) { save(Dropped.forget(preferences.all, dropped)) }
-        return status
+    private fun upload(text: String, crash: Boolean): Int =
+        helpDiagnostic(transport, InstallId.current(context), crash, text).toInt()
+
+    /** The reports dropped before, told once a day in one of their own ("Diagnostics"/"dropped"), kept until the hub
+     *  answers it. Refused for good, it goes uncounted: never a report about itself for ever. */
+    private fun flushDropped() {
+        synchronized(this) { Dropped.take(preferences.all, Dropped.today())?.let(::save) }
+        val told = preferences.getString(Dropped.REPORT, null) ?: return
+        val body = JSONObject()
+            .put("uuid", UUID.randomUUID().toString()).put("app", BuildConfig.YO_APP).put("os", "Android ${Build.VERSION.SDK_INT}")
+            .put("model", "Android").put("domain", Dropped.DOMAIN).put("code", Dropped.CODE).put("place", "CrashReports.upload")
+            .put("details", told)
+        val status = upload(body.toString(), crash = false)
+        if (status in 200..299 || status in 400..499 && status != 426 && status != 429) {
+            synchronized(this) { preferences.edit(commit = true) { remove(Dropped.REPORT) } }
+        }
     }
     /** Done with a report: taken, or refused for good (a 4xx but 426 and 429), then dropped and counted (`Dropped`),
      *  never kept at the queue's head for ever. Else (no answer, 426, 429, 5xx) kept for the next flush. */
@@ -212,6 +219,7 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
             preferences.edit { putLong("through",exit.timestamp) }
         }
         if(!enabled) return
+        flushDropped()
         flushCountedErrors()
         flushErrors()
         val rows=rows()
@@ -229,46 +237,56 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
 
 /**
  * Reports the hub refused for good, dropped from the queue: counted a day (UTC, `dropped:DAY` = "COUNT LAST") with the
- * last status, and told in the next report it takes (`diagnosticWithDropped`), so a refusal never hides. A week at
- * most. As iOS's `Dropped`. Each gives the preferences' changes (null: removed).
+ * last status, and told once a day in a report of their own ("Diagnostics"/"dropped": "N on DAY, last 4xx: X"), so a
+ * refusal never hides; forgotten once that report is queued (`REPORT`). A week at most. As iOS's `Dropped`. Each gives
+ * the preferences' changes (null: removed).
  */
 internal object Dropped {
+    const val DOMAIN = "Diagnostics"
+    const val CODE = "dropped"
+    /** The own report's details, waiting for the hub's answer. */
+    const val REPORT = "droppedReport"
+    /** The day the last own report was queued. */
+    private const val TOLD = "droppedTold"
     private const val PREFIX = "dropped:"
     private const val DAYS = 7
+
+    data class Day(val day: String, val count: Int, val last: Int)
 
     fun today(): String = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString()
 
     /** The oldest day still kept on [today]: a week by age, today included. */
     private fun oldest(today: String) = java.time.LocalDate.parse(today).minusDays(DAYS - 1L).toString()
 
-    /** The days kept; with [today], only those of the last week. */
-    fun reports(stored: Map<String, *>, today: String? = null): List<DroppedReports> = stored.mapNotNull { (key, value) ->
+    /** The days counted, oldest first; with [today], only those of the last week. */
+    fun days(stored: Map<String, *>, today: String? = null): List<Day> = stored.mapNotNull { (key, value) ->
         if (!key.startsWith(PREFIX)) return@mapNotNull null
-        if (today != null && key.removePrefix(PREFIX) < oldest(today)) return@mapNotNull null
+        val day = key.removePrefix(PREFIX)
+        if (today != null && day < oldest(today)) return@mapNotNull null
         val (count, last) = (value as? String)?.split(' ')?.takeIf { it.size == 2 } ?: return@mapNotNull null
-        DroppedReports(key.removePrefix(PREFIX), count.toUIntOrNull() ?: return@mapNotNull null,
-            last.toUShortOrNull() ?: return@mapNotNull null)
+        Day(day, count.toIntOrNull() ?: return@mapNotNull null, last.toIntOrNull() ?: return@mapNotNull null)
     }.sortedBy { it.day }
 
     fun add(stored: Map<String, *>, day: String, status: Int): Map<String, String?> {
-        val known = reports(stored)
-        val count = (known.firstOrNull { it.day == day }?.count ?: 0u) + 1u
+        val known = days(stored)
+        val count = (known.firstOrNull { it.day == day }?.count ?: 0) + 1
         val changes: MutableMap<String, String?> =
             known.filter { it.day < oldest(day) }.associateTo(mutableMapOf()) { (PREFIX + it.day) to null }
         changes[PREFIX + day] = "$count $status"
         return changes
     }
 
-    /** Reports turned off: forgotten with them. */
-    fun clear(stored: Map<String, *>): Map<String, String?> = stored.keys.filter { it.startsWith(PREFIX) }.associateWith { null }
-
-    /** The ones a report told of: those dropped meanwhile stay for the next. */
-    fun forget(stored: Map<String, *>, told: List<DroppedReports>): Map<String, String?> {
-        val now = reports(stored).associateBy { it.day }
-        return told.mapNotNull { day ->
-            val known = now[day.day] ?: return@mapNotNull null
-            val left = known.count.toInt() - day.count.toInt()
-            PREFIX + day.day to (if (left > 0) "$left ${known.lastStatus}" else null)
-        }.toMap()
+    /** The own report queued, at most once a day and only with drops counted; the counts forgotten with it. */
+    fun take(stored: Map<String, *>, today: String): Map<String, String?>? {
+        val counted = days(stored, today)
+        if (counted.isEmpty() || stored[TOLD] == today) return null
+        val changes: MutableMap<String, String?> = stored.keys.filter { it.startsWith(PREFIX) }.associateWithTo(mutableMapOf()) { null }
+        changes[TOLD] = today
+        changes[REPORT] = counted.joinToString("; ") { "${it.count} on ${it.day}, last 4xx: ${it.last}" }
+        return changes
     }
+
+    /** Reports turned off: forgotten with them. */
+    fun clear(stored: Map<String, *>): Map<String, String?> =
+        stored.keys.filter { it.startsWith(PREFIX) || it == TOLD || it == REPORT }.associateWith { null }
 }

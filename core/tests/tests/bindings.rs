@@ -1740,22 +1740,3 @@ fn sign_out_stops_the_pushes_at_once_or_from_the_state_kept_aside() {
     assert!(!c.push_off());
 }
 
-/// Reports the app dropped for a 4xx are told in the next one the hub takes (`diagnostic_with_dropped`), at the end of
-/// its details; never on an "expected" one (a count only at the hub) or on what is not a JSON object.
-#[test]
-fn dropped_reports_are_told_in_the_next_one() {
-    let day = |day: &str, count, last_status| yo::DroppedReports { day: day.into(), count, last_status };
-    let dropped = || vec![day("2026-12-06", 1, 413), day("2026-12-07", 3, 400)];
-    let told = yo::diagnostic_with_dropped(r#"{"app":"ios/1","domain":"D","code":"c","place":"p"}"#.into(), dropped())
-        .unwrap();
-    let told: serde_json::Value = serde_json::from_str(&told).unwrap();
-    assert_eq!(told["details"], "dropped: 1 on 2026-12-06, last 4xx: 413; dropped: 3 on 2026-12-07, last 4xx: 400");
-    assert_eq!(told["code"], "c", "the report itself unchanged");
-    let after = yo::diagnostic_with_dropped(r#"{"details":"trail"}"#.into(), vec![day("2026-12-07", 2, 404)]).unwrap();
-    assert!(after.contains(r#""details":"trail\ndropped: 2 on 2026-12-07, last 4xx: 404""#), "{after}");
-    assert!(yo::diagnostic_with_dropped(r#"{"details":"x"}"#.into(), vec![]).is_none(), "nothing dropped");
-    assert!(yo::diagnostic_with_dropped(r#"{"severity":"expected"}"#.into(), dropped()).is_none());
-    assert!(yo::diagnostic_with_dropped("legacy crash text".into(), dropped()).is_none());
-    let big = format!(r#"{{"details":"{}"}}"#, "x".repeat(60 * 1024 - 20));
-    assert!(yo::diagnostic_with_dropped(big, dropped()).is_none(), "past the hub's size");
-}
