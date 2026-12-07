@@ -104,6 +104,10 @@ fn main() {
             }
             drawn
         }),
+        wait: help::wait(&name).or_else(|| {
+            eprintln!("no wait picture: a sender over a limit hears nothing");
+            None
+        }),
         partner: header.bridge.as_ref().map(partner),
         header,
         name,

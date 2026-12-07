@@ -7,4 +7,4 @@ pub mod limits;
 
 pub use action::{Action, Asked};
 pub use header::{Header, Trigger};
-pub use limits::Limits;
+pub use limits::{Limits, Verdict};

@@ -1,4 +1,5 @@
 //! How often, the same for every service: a token bucket per sender, a pause per group, an amount an hour in all.
+//! A sender over a limit hears "Wait a moment" once (never in a group), then nothing until it is taken again.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -9,19 +10,69 @@ const GROUP_PAUSE: Duration = Duration::from_secs(30);
 /// Senders, or groups, at once. No active one is forgotten for a new one: a flood of fresh ones resets no limit.
 const MAX: usize = 1000;
 const HOUR: Duration = Duration::from_secs(3600);
+/// "Wait a moment" notes an hour, at most: one per sender while a limit holds them, and never more than this.
+const WAITS_PER_HOUR: usize = 200;
 
 pub struct Limits {
     senders: HashMap<String, (Instant, f64)>,
     groups: HashMap<String, Instant>,
     hour: VecDeque<Instant>,
     per_hour: usize,
+    /// Senders told to wait, and when: told once, quiet then until they are taken again.
+    told: HashMap<String, Instant>,
+    waits: VecDeque<Instant>,
+}
+
+/// What becomes of what a sender sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Taken,
+    /// Over a limit, quietly: in a group, told already, or no room for a note.
+    Refused,
+    /// Over a limit, the first time while it holds: the sender gets one "wait a moment".
+    Tell,
 }
 
 impl Limits {
     /// `sent`: how many went out in the last hour already (before a restart).
     pub fn new(per_hour: usize, sent: usize, now: Instant) -> Limits {
         let hour = std::iter::repeat_n(now, sent.min(per_hour)).collect();
-        Limits { senders: HashMap::new(), groups: HashMap::new(), hour, per_hour }
+        Limits {
+            senders: HashMap::new(),
+            groups: HashMap::new(),
+            hour,
+            per_hour,
+            told: HashMap::new(),
+            waits: VecDeque::new(),
+        }
+    }
+
+    /// `take`, and whether a sender over a limit (its own, or the service's hour) is told to wait: once, alone (never
+    /// in a group), until it is taken again. One who keeps sending stays told; one gone quiet for an hour is forgotten.
+    /// `may_tell`: whether a note could go at all (a probe's never does): if not, nothing of the notes changes.
+    pub fn verdict(&mut self, sender: &str, group: Option<&str>, may_tell: bool, now: Instant) -> Verdict {
+        self.told.retain(|_, at| now - *at < HOUR);
+        let taken = self.room(now) && self.take(sender, group, now);
+        if taken {
+            self.told.remove(sender);
+            return Verdict::Taken;
+        }
+        if !may_tell {
+            return Verdict::Refused;
+        }
+        if let Some(at) = self.told.get_mut(sender) {
+            *at = now;
+            return Verdict::Refused;
+        }
+        while self.waits.front().is_some_and(|t| now - *t >= HOUR) {
+            self.waits.pop_front();
+        }
+        if group.is_some() || self.told.len() >= MAX || self.waits.len() >= WAITS_PER_HOUR {
+            return Verdict::Refused;
+        }
+        self.told.insert(sender.to_owned(), now);
+        self.waits.push_back(now);
+        Verdict::Tell
     }
 
     /// Whether what came from `sender` (in `group`) is taken.
@@ -79,6 +130,34 @@ mod tests {
         assert!(limits.take("d", Some("g"), now + Duration::from_secs(30)));
         assert_eq!((0..5).filter(|_| limits.send(now)).count(), 2);
         assert!(limits.send(now + HOUR));
+    }
+
+    #[test]
+    fn a_sender_over_its_limit_is_told_once_until_it_is_taken_again() {
+        let (mut limits, now) = (Limits::new(100, 0, Instant::now()), Instant::now());
+        let verdicts: Vec<Verdict> = (0..6).map(|_| limits.verdict("a", None, true, now)).collect();
+        use Verdict::*;
+        assert_eq!(verdicts, [Taken, Taken, Taken, Tell, Refused, Refused]);
+        // The limit frees up: taken, and told again the next time it holds.
+        assert_eq!(limits.verdict("a", None, true, now + Duration::from_secs(1)), Taken);
+        assert_eq!(limits.verdict("a", None, true, now + Duration::from_secs(1)), Tell);
+        // In a group nobody is told.
+        assert_eq!(limits.verdict("b", Some("g"), true, now), Taken);
+        assert_eq!(limits.verdict("c", Some("g"), true, now), Refused);
+    }
+
+    #[test]
+    fn the_service_s_hour_full_tells_each_sender_once() {
+        let (mut limits, now) = (Limits::new(2, 2, Instant::now()), Instant::now());
+        assert_eq!(limits.verdict("a", None, true, now), Verdict::Tell);
+        assert_eq!(limits.verdict("a", None, true, now), Verdict::Refused);
+        assert_eq!(limits.verdict("b", None, true, now), Verdict::Tell);
+        // The notes have an hour's limit of their own.
+        for i in 0..WAITS_PER_HOUR {
+            limits.verdict(&format!("s{i}"), None, true, now);
+        }
+        assert_eq!(limits.verdict("late", None, true, now), Verdict::Refused);
+        assert_eq!(limits.verdict("a", None, true, now + HOUR), Verdict::Taken);
     }
 
     #[test]

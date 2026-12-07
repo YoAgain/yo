@@ -2,7 +2,7 @@
 //! goes, does it, and keeps the book. The script decides nothing but the answer, and never learns whom it is for.
 
 use crate::book::{Book, Reminder};
-use crate::gatekeeper::{action, Action, Asked, Header, Limits, Trigger};
+use crate::gatekeeper::{action, Action, Asked, Header, Limits, Trigger, Verdict};
 use crate::partner::{Call, Partner};
 use crate::script::Script;
 use crate::yo::{Failure, Yo};
@@ -60,6 +60,8 @@ pub struct Executor {
     pub partner: Option<Partner>,
     /// What a user who is not connected gets back.
     pub help: Option<Vec<u8>>,
+    /// The picture for a sender over a limit: "Wait a moment" (drawn once at the start).
+    pub wait: Option<Vec<u8>>,
 }
 
 /// An answer to a decision.
@@ -184,11 +186,23 @@ impl Executor {
         }
         let group = text("group").filter(|_| !probe);
         let to = if group.is_some() { text("reply_to")? } else { user };
-        if !locked(&self.limits).take(user, group, Instant::now()) {
-            count(&self.counts.limited);
-            return None;
+        // Over a limit: dropped; the first time while it holds, the sender is told to wait (a picture, not the script's
+        // answer), once.
+        let may_tell = !probe && self.wait.is_some();
+        let kind = match locked(&self.limits).verdict(user, group, may_tell, Instant::now()) {
+            Verdict::Taken => kind,
+            Verdict::Tell => {
+                count(&self.counts.limited);
+                "wait"
+            }
+            Verdict::Refused => {
+                count(&self.counts.limited);
+                return None;
+            }
+        };
+        if kind != "wait" {
+            count(&self.counts.taken);
         }
-        count(&self.counts.taken);
         let at = now();
         let media = if probe { text("token") } else { event["media"]["ref"].as_str() };
         Some(Job {
@@ -357,7 +371,7 @@ impl Executor {
         };
         let came = match job.trigger {
             // A probe is no Yo: nothing is kept of it, not even that it was.
-            Trigger::Yo if job.kind != "probe" => self.book.received(job.at).ok(),
+            Trigger::Yo if !matches!(job.kind.as_str(), "probe" | "wait") => self.book.received(job.at).ok(),
             _ => None,
         };
         if let (Some(row), false, Some(_)) = (came, job.group(), self.out(job)) {
@@ -415,6 +429,10 @@ impl Executor {
     }
 
     fn answer(&self, job: &Job) -> Result<Vec<Action>, Failure> {
+        // Told to wait: the note, nothing of the script.
+        if job.kind == "wait" {
+            return Ok(self.wait.iter().map(|jpeg| Action::Drawn(jpeg.clone())).collect());
+        }
         let private = !job.group() && job.kind != "probe";
         let remembered = private && self.header.remembers() && self.book.remembers(&job.user, job.at).unwrap_or(false);
         if let Some(jpeg) = self.help.as_ref().filter(|_| self.unconnected(job)) {
@@ -507,8 +525,10 @@ impl Executor {
             count(&self.counts.limited);
             Err(Failure { code: 1, retryable: true })
         };
+        // A note to wait counts against its own hour (`Limits::verdict`), not the service's.
+        let note = job.kind == "wait";
         // Nothing is fetched that could not go.
-        if !locked(&self.limits).room(Instant::now()) {
+        if !note && !locked(&self.limits).room(Instant::now()) {
             return limited();
         }
         let fetched = match action {
@@ -518,7 +538,7 @@ impl Executor {
         if Executor::late(job) {
             return Err(Failure { code: 1, retryable: true });
         }
-        if !locked(&self.limits).send(Instant::now()) {
+        if !note && !locked(&self.limits).send(Instant::now()) {
             return limited();
         }
         let media = || job.media.as_deref().ok_or(Failure { code: 1, retryable: false });
@@ -531,7 +551,10 @@ impl Executor {
             _ => self.yo.send(&job.to)?,
         }
         count(&self.counts.sent);
-        let _ = self.book.sent(now());
+        // A note to wait is not in the service's hour, not after a restart either.
+        if !note {
+            let _ = self.book.sent(now());
+        }
         Ok(())
     }
 

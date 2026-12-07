@@ -35,6 +35,18 @@ pub fn draw(name: &str, url: &str, logo: Option<&[u8]>) -> Option<Vec<u8>> {
     (jpeg.len() <= MAX_PICTURE).then_some(jpeg)
 }
 
+/// The picture for a sender over a limit (Oy #13 / limits B): "Wait a moment", once while the limit holds them.
+pub fn wait(name: &str) -> Option<Vec<u8>> {
+    let font = FontRef::try_from_slice(FONT).ok()?;
+    let mut picture = RgbImage::from_pixel(WIDTH, HEIGHT, AMETHYST);
+    text(&mut picture, &font, "Wait", 820, 220.0);
+    text(&mut picture, &font, "a moment", 1060, 150.0);
+    text(&mut picture, &font, name, 1700, 80.0);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 85).encode_image(&picture).ok()?;
+    (jpeg.len() <= MAX_PICTURE).then_some(jpeg)
+}
+
 fn read(png: &[u8]) -> Option<RgbImage> {
     let mut reader = image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
@@ -100,6 +112,15 @@ fn text(picture: &mut RgbImage, font: &FontRef, text: &str, y: u32, size: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_picture_is_a_jpeg_small_enough_to_send() {
+        let jpeg = wait("YoGPT").unwrap();
+        assert!(jpeg.starts_with(b"\xff\xd8\xff") && jpeg.len() <= MAX_PICTURE);
+        if let Ok(path) = std::env::var("HELP_SAMPLE") {
+            std::fs::write(format!("{path}-wait.jpg"), &jpeg).unwrap();
+        }
+    }
 
     #[test]
     fn a_picture_is_drawn_with_a_logo_a_broken_one_or_none() {
