@@ -297,7 +297,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
     }
     fun start() = scope.launch(Dispatchers.IO) {
-        stuck.start()
+        // Made now: the hooks of its trail set, and an episode the last run was ended in reported.
+        stuck.trail.note("repository started")
         scope.launch(Dispatchers.IO) { updateSenderWidgets(context, state) }
         // An action's problem in the banner, and gone from it again.
         scope.launch { Problems.text.collect { connection.show() } }
@@ -350,7 +351,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 val db = file.database(key)
                 // A kept sign-in of `migrate` saved before the hub answered is finished by `finishMigration`.
                 if (db.hasState() && (vault.read("migration") == null || db.registered())) {
-                    try { YoClient.openDb(transport, db, key, false, null) }
+                    try { YoClient.openDb(transport, db, key, false, null).also { stuck.trail.note("account opened") } }
                     catch (_: YoException.DeviceLimit) { null } // Pending registration. Sign In can resume it with a choice.
                 } else null
             } else null

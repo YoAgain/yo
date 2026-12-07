@@ -59,8 +59,8 @@ class OfflineTrail(private val capacity: Int = 30, private val clock: () -> Long
 
     @Synchronized fun entries(): List<Entry> = entries.toList()
 
-    /** The requests under way, longest first, as events of their start ("…": still waiting). */
-    @Synchronized fun running(): List<Entry> = running.values.sortedBy { it.at }.map { Entry(it.at, it.text + " …") }
+    /** The requests under way, longest first, as events of their start ("…": still waiting); the oldest 10 at most. */
+    @Synchronized fun running(): List<Entry> = running.values.sortedBy { it.at }.take(10).map { Entry(it.at, it.text + " …") }
 
     companion object {
         /** One line, short; never a separator of the report's text or the saved form. */
@@ -74,7 +74,8 @@ class OfflineTrail(private val capacity: Int = 30, private val clock: () -> Long
             val base = parts[0].split('/').filter { it.isNotEmpty() }.take(2).joinToString("/")
             var route = "$method $base"
             if (base == "v1/inbox" && parts.size == 2) {
-                parts[1].split('&').firstOrNull { it.startsWith("wait=") }?.let { route += " " + it.take(12) }
+                parts[1].split('&').firstOrNull { it.startsWith("wait=") }
+                    ?.let { route += " wait=" + it.drop(5).takeWhile { c -> c in '0'..'9' }.take(4) }
             }
             return route
         }
@@ -90,13 +91,15 @@ data class OfflineEpisode(
     var network: String = "",
     var flags: String = "",
     var trail: List<OfflineTrail.Entry> = emptyList(),
+    /** The requests under way when last saved: a stuck one never ends, so never shows in [trail]. */
+    var running: List<OfflineTrail.Entry> = emptyList(),
 ) {
     enum class Action { SAVE, REPORT }
 
     /** [elapsed] more seconds with "Offline" on the screen: saved past 15 s (each tick while it stays), reported
-     *  once past 30 s. */
+     *  once past 30 s. One tick counts [TICK_MOST] at most (one that spans a suspension no more than its own time). */
     fun tick(elapsed: Double): List<Action> {
-        shown += maxOf(0.0, elapsed)
+        shown += elapsed.coerceIn(0.0, TICK_MOST)
         val actions = mutableListOf<Action>()
         if (shown >= SAVE_AFTER) actions += Action.SAVE
         if (shown >= REPORT_AFTER && !reported) { reported = true; actions += Action.REPORT }
@@ -117,18 +120,22 @@ data class OfflineEpisode(
         return lines.joinToString("\n")
     }
 
-    /** Saved form: the fields, then the trail, a line each ("at\ttext"; texts never hold a tab or line break). */
+    /** Saved form: the fields, then the trail and the requests under way, a line each ("at\ttext", "!" before a request;
+     *  texts never hold a tab or line break). */
     fun encode(): String = (listOf("$since", "$shown", "$reported", opened, network, flags).map(OfflineTrail::clean) +
-        trail.map { "${it.at}\t${it.text}" }).joinToString("\n")
+        trail.map { "${it.at}\t${it.text}" } + running.map { "!${it.at}\t${it.text}" }).joinToString("\n")
 
     companion object {
         const val SAVE_AFTER = 15.0
         const val REPORT_AFTER = 30.0
+        const val TICK_MOST = 6.0
 
         fun decode(text: String): OfflineEpisode? = runCatching {
             val lines = text.split('\n')
+            fun entry(line: String) = line.removePrefix("!").split('\t', limit = 2).let { (at, text) -> OfflineTrail.Entry(at.toLong(), text) }
+            val rest = lines.drop(6)
             OfflineEpisode(lines[0].toLong(), lines[1].toDouble(), lines[2].toBooleanStrict(), lines[3], lines[4], lines[5],
-                lines.drop(6).map { val (at, entry) = it.split('\t', limit = 2); OfflineTrail.Entry(at.toLong(), entry) })
+                rest.filter { !it.startsWith("!") }.map(::entry), rest.filter { it.startsWith("!") }.map(::entry))
         }.getOrNull()
     }
 }
@@ -162,12 +169,14 @@ class StuckOffline(context: Context, private val crashes: CrashReports, private 
     /** Whether the state or the hub is why (the banner's `Connection`). */
     var flags: () -> String = { "" }
 
-    /** At launch: an episode the last run left saved (ended in it: force-stopped or killed). */
-    fun start() {
+    /** Made at launch (`Repository`): an episode the last run left saved (ended in it: force-stopped or killed), read
+     *  before anything in front can forget it. */
+    init {
         trail.note("launch")
-        val saved = preferences.getString("episode", null) ?: return
-        preferences.edit(commit = true) { remove("episode") }
-        OfflineEpisode.decode(saved)?.takeIf { it.worthReportingAfterRelaunch }?.let { report(it, "relaunched", emptyList()) }
+        preferences.getString("episode", null)?.let { saved ->
+            preferences.edit(commit = true) { remove("episode") }
+            OfflineEpisode.decode(saved)?.takeIf { it.worthReportingAfterRelaunch }?.let { report(it, "relaunched", it.running) }
+        }
     }
 
     @Synchronized fun tapped() { lastTap = System.currentTimeMillis(); trail.note("notification tapped") }
@@ -228,21 +237,23 @@ class StuckOffline(context: Context, private val crashes: CrashReports, private 
         current.network = network
         current.flags = flags()
         current.trail = trail.entries()
+        current.running = trail.running()
         if (OfflineEpisode.Action.SAVE in actions) preferences.edit { putString("episode", current.encode()) }
         if (OfflineEpisode.Action.REPORT in actions) report(current, "running", trail.running())
     }
 
-    /** Into the crash reports' queue (sent as the Send Crashes choice says), at most 3 a day. */
+    /** Into the crash reports' queue (sent as the Send Crashes choice says), at most 3 a day. Queued off this object's
+     *  lock: the crash reports hold theirs over a request, whose answer comes back here (`Connection`). */
     private fun report(episode: OfflineEpisode, kind: String, running: List<OfflineTrail.Entry>) {
         val now = System.currentTimeMillis()
         val sent = preferences.getString("sent", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toMutableList()
         if (!OfflineReportLimit.allow(sent, now)) return
         preferences.edit(commit = true) { putString("sent", sent.joinToString(",")) }
-        crashes.queueError(JSONObject()
+        val report = JSONObject()
             .put("uuid", UUID.randomUUID().toString()).put("app", BuildConfig.YO_APP).put("os", "Android ${Build.VERSION.SDK_INT}")
             .put("model", "Android").put("domain", "StuckOffline").put("code", kind).put("place", "Connection")
-            .put("details", episode.details(kind, now, running)).toString())
-        scope.launch(Dispatchers.IO) { runCatching { crashes.flush() } }
+            .put("details", episode.details(kind, now, running)).toString()
+        scope.launch(Dispatchers.IO) { runCatching { crashes.queueError(report); crashes.flush() } }
     }
 
     companion object {

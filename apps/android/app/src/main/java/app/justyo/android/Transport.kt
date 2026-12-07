@@ -62,8 +62,6 @@ class HubTransport(
             traced = (inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path))
                 .let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
             client.newCall(request.build()).execute().use { response ->
-                traced?.let { HubTrail.ended?.invoke(it, "${response.code}") }
-                traced = null
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
                     if (response.code == 426) { stopped.set(true); unsupported() }
@@ -82,6 +80,9 @@ class HubTransport(
                     }
                     output.toByteArray()
                 }
+                // Ended once the answer is read whole: a body that stalls stays "under way".
+                traced?.let { HubTrail.ended?.invoke(it, "${response.code}") }
+                traced = null
                 HttpResult(response.code.toUShort(), bytes, null, response.headers.map { (name, value) -> Header(name, value) })
             }
         } catch (e: Exception) {

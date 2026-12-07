@@ -19,6 +19,7 @@ class StuckOfflineTest {
     @Test fun routesWithoutIds() {
         assertEquals("GET v1/inbox wait=25", OfflineTrail.route("GET", "/v1/inbox?wait=25"))
         assertEquals("GET v1/inbox wait=0", OfflineTrail.route("GET", "/v1/inbox?split=1&wait=0"))
+        assertEquals("GET v1/inbox wait=25", OfflineTrail.route("GET", "/v1/inbox?wait=25abc"))
         assertEquals("GET v1/blobs", OfflineTrail.route("GET", "/v1/blobs/0a1b2c?ticket=secret"))
         assertEquals("GET v1/username", OfflineTrail.route("GET", "/v1/username/alice"))
     }
@@ -41,10 +42,14 @@ class StuckOfflineTest {
         assertEquals(emptyList<OfflineEpisode.Action>(), episode.tick(5.0) + episode.tick(5.0))
         assertEquals(listOf(OfflineEpisode.Action.SAVE), episode.tick(5.0))
         assertTrue(episode.worthReportingAfterRelaunch)
-        assertEquals(listOf(OfflineEpisode.Action.SAVE), episode.tick(10.0))
+        assertEquals(listOf(OfflineEpisode.Action.SAVE), episode.tick(5.0))
+        assertEquals(listOf(OfflineEpisode.Action.SAVE), episode.tick(5.0))
         assertEquals(listOf(OfflineEpisode.Action.SAVE, OfflineEpisode.Action.REPORT), episode.tick(5.0))
         assertEquals(listOf(OfflineEpisode.Action.SAVE), episode.tick(5.0))
         assertFalse(OfflineEpisode(now, shown = 14.0).worthReportingAfterRelaunch)
+        val suspended = OfflineEpisode(now)
+        suspended.tick(3600.0)
+        assertEquals(OfflineEpisode.TICK_MOST, suspended.shown, 0.0)
     }
 
     @Test fun savedAndFoundAgainAndTold() {
@@ -52,8 +57,10 @@ class StuckOfflineTest {
         val running = trail.started("GET v1/inbox wait=0 [signed]")
         now += 2_000
         trail.note("Offline shown")
-        val episode = OfflineEpisode(now, 35.0, true, "notification tap", "cellular", "local 0, remote 1", trail.entries())
-        assertEquals(episode, OfflineEpisode.decode(episode.encode()))
+        val episode = OfflineEpisode(now, 35.0, true, "notification tap", "cellular", "local 0, remote 1", trail.entries(), trail.running())
+        val found = OfflineEpisode.decode(episode.encode())
+        assertEquals(episode, found)
+        assertEquals(listOf("GET v1/inbox wait=0 [signed] …"), found!!.running.map { it.text })
         assertNull(OfflineEpisode.decode("not saved"))
         now += 10_000
         val lines = episode.details("relaunched", now, trail.running()).split('\n')

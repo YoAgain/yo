@@ -29,7 +29,7 @@ enum StuckOffline {
     if let data = defaults.data(forKey: savedKey) {
       defaults.removeObject(forKey: savedKey)
       if let saved = try? JSONDecoder().decode(OfflineEpisode.self, from: data), saved.worthReportingAfterRelaunch {
-        report(saved, kind: "relaunched", running: [])
+        report(saved, kind: "relaunched", running: saved.running)
       }
     }
   }
@@ -94,6 +94,7 @@ enum StuckOffline {
         current.network = Reconnect.network
         current.flags = "local \(Availability.shared.local ? 1 : 0), remote \(Availability.shared.remote ? 1 : 0)"
         current.trail = trail.entries
+        current.running = trail.running
         episode = current
         if actions.contains(.save), let data = try? JSONEncoder().encode(current) {
           UserDefaults.standard.set(data, forKey: savedKey)

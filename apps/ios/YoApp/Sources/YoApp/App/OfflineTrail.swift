@@ -54,9 +54,11 @@ final class OfflineTrail: Sendable {
 
   var entries: [Entry] { state.withLock { $0.entries } }
 
-  /// The requests under way, longest first, as events of their start ("…": still waiting).
+  /// The requests under way, longest first, as events of their start ("…": still waiting); the oldest 10 at most.
   var running: [Entry] {
-    state.withLock { $0.running.values.sorted { $0.since < $1.since }.map { Entry(at: $0.since, text: $0.text + " …") } }
+    state.withLock {
+      $0.running.values.sorted { $0.since < $1.since }.prefix(10).map { Entry(at: $0.since, text: $0.text + " …") }
+    }
   }
 
   /// One line, short; never a separator of the report's text.
@@ -72,7 +74,7 @@ final class OfflineTrail: Sendable {
     var route = "\(method) \(base)"
     if base == "v1/inbox", parts.count == 2,
       let wait = parts[1].split(separator: "&").first(where: { $0.hasPrefix("wait=") }) {
-      route += " " + wait.prefix(12)
+      route += " wait=" + wait.dropFirst(5).prefix { $0.isASCII && $0.isNumber }.prefix(4)
     }
     return route
   }
@@ -89,16 +91,19 @@ struct OfflineEpisode: Codable, Equatable {
   var network = ""
   var flags = ""
   var trail: [OfflineTrail.Entry] = []
+  /// The requests under way when last saved: a stuck one never ends, so never shows in `trail`.
+  var running: [OfflineTrail.Entry] = []
 
   static let saveAfter = 15.0
   static let reportAfter = 30.0
+  static let tickMost = 6.0
 
   enum Action: Equatable { case save, report }
 
   /// `elapsed` more seconds passed with "Offline" on the screen: save past 15 s (each tick while it stays), report once
-  /// past 30 s.
+  /// past 30 s. One tick counts `tickMost` at most: a tick that spans a suspension counts no more than its own time.
   mutating func tick(_ elapsed: Double) -> [Action] {
-    shown += max(0, elapsed)
+    shown += min(max(0, elapsed), Self.tickMost)
     var actions: [Action] = []
     if shown >= Self.saveAfter { actions.append(.save) }
     if shown >= Self.reportAfter, !reported {

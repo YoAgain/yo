@@ -15,6 +15,7 @@ precondition(!trail.entries.last!.text.contains("\n") && trail.entries.last!.tex
 // Routes without ids, user names or queries; the inbox's wait kept.
 precondition(OfflineTrail.route("GET", "/v1/inbox?wait=25") == "GET v1/inbox wait=25")
 precondition(OfflineTrail.route("GET", "/v1/inbox?split=1&wait=0") == "GET v1/inbox wait=0")
+precondition(OfflineTrail.route("GET", "/v1/inbox?wait=25abc") == "GET v1/inbox wait=25", "the wait's digits only")
 precondition(OfflineTrail.route("GET", "/v1/blobs/0a1b2c3d?ticket=secret") == "GET v1/blobs")
 precondition(OfflineTrail.route("GET", "/v1/username/alice") == "GET v1/username")
 precondition(OfflineTrail.route("POST", "/v1/groups/abcdef/members") == "POST v1/groups")
@@ -33,18 +34,22 @@ precondition(trail.entries.last?.text == "PUT v1/push [signed] → 200 2.5 s")
 var episode = OfflineEpisode(since: clock.now)
 precondition(episode.tick(5) == [] && episode.tick(5) == [])
 precondition(episode.tick(5) == [.save] && episode.worthReportingAfterRelaunch)
-precondition(episode.tick(10) == [.save])
+precondition(episode.tick(5) == [.save] && episode.tick(5) == [.save])
 precondition(episode.tick(5) == [.save, .report], "past 30 s: reported")
 precondition(episode.tick(5) == [.save], "once per episode")
 precondition(!OfflineEpisode(since: clock.now, shown: 14).worthReportingAfterRelaunch, "a short one is not worth it")
+var suspended = OfflineEpisode(since: clock.now)
+precondition(suspended.tick(3600) == [] && suspended.shown == OfflineEpisode.tickMost, "a suspension counts no more")
 
 // Saved and found again at the next launch as it was.
 episode.opened = "notification tap"
 episode.network = "cellular"
 episode.trail = trail.entries
+episode.running = trail.running
 let saved = try JSONEncoder().encode(episode)
 let found = try JSONDecoder().decode(OfflineEpisode.self, from: saved)
-precondition(found == episode)
+precondition(found == episode && found.running.map(\.text) == ["GET v1/inbox wait=0 [signed,ohttp] …"],
+  "the stuck request saved for the relaunch's report")
 
 // The report's text: the facts first, then the trail with each event's age, then what is still under way.
 clock.now += 10
