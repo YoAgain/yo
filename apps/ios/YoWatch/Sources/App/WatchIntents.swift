@@ -29,7 +29,13 @@ struct FriendQuery: EntityStringQuery {
 
 private enum SendError: Error, CustomLocalizedStringResourceConvertible {
   case notSent
-  var localizedStringResource: LocalizedStringResource { "Not Sent" }
+  case noPhone
+  var localizedStringResource: LocalizedStringResource {
+    switch self {
+    case .notSent: "Not Sent"
+    case .noPhone: "Couldn't Yo"
+    }
+  }
 }
 
 struct SendYoIntent: AppIntent {
@@ -39,8 +45,11 @@ struct SendYoIntent: AppIntent {
   @Parameter(title: "Friend") var friend: FriendEntity
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    guard await WatchLink.shared.send(to: friend.id, back: false) else { throw SendError.notSent }
-    return .result(dialog: "Sent Yo!")
+    switch await WatchLink.shared.send(to: friend.id, back: false) {
+    case .sent: return .result(dialog: "Sent Yo!")
+    case .notSent: throw SendError.notSent
+    case .noPhone: throw SendError.noPhone
+    }
   }
 }
 

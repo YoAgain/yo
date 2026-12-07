@@ -27,8 +27,8 @@ import WatchKit
         WKInterfaceDevice.current().play(.failure)
         return
       }
-      let sent = await link.send(to: to, back: true)
-      WKInterfaceDevice.current().play(sent ? .success : .failure)
+      let outcome = await link.send(to: to, back: true)
+      WKInterfaceDevice.current().play(outcome == .sent ? .success : .failure)
     }
   }
 

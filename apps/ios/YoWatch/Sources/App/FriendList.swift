@@ -41,6 +41,8 @@ struct FriendList: View {
                       .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  // No iPhone to send through: dimmed, a tap still tries (and says "Couldn't Yo").
+                  .opacity(link.phoneAway ? 0.5 : 1)
                   // Double tap (thumb and finger, Series 9 and Ultra 2 on) sends to the underlined row.
                   .handGestureShortcut(.primaryAction, isEnabled: index == selected)
                 }
@@ -87,9 +89,9 @@ struct FriendList: View {
   private func send(to: String, back: Bool) {
     WKInterfaceDevice.current().play(.click)
     Task {
-      let sent = await link.send(to: to, back: back)
-      WKInterfaceDevice.current().play(sent ? .success : .failure)
-      let result = Feedback(text: sent ? "Sent Yo!" : "Not Sent")
+      let outcome = await link.send(to: to, back: back)
+      WKInterfaceDevice.current().play(outcome == .sent ? .success : .failure)
+      let result = Feedback(text: outcome.text)
       feedback[to] = result
       if back { overlayTarget = to }
       try? await Task.sleep(for: .seconds(2))
