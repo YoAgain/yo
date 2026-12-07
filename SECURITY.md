@@ -20,7 +20,7 @@ Design and threat model: [OyIP](https://github.com/chriopter/Oy/blob/main/protoc
 
 - **Hub** ([Oy](https://github.com/chriopter/Oy)): message content only as ciphertext; deleted on ack, else after 14 days. [§4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#4-net)
 - **Admin:** Cloudflare Access + login, read-only.
-- **Services:** **not end-to-end** with the service; hashed codes, last 50 items ≤ 7 days. [YoIP, Services](core/SPEC.md#services)
+- **Services:** **not end-to-end** with the service; hashed codes, last 50 items ≤ 7 days. [YoIP §3.5](core/SPEC.md#35-services)
 
 ## Reporting
 
