@@ -197,7 +197,8 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 
 ### On your phone
 
-- [Local state encrypted; key in the iOS Keychain, wrapped by the Android Keystore](https://github.com/chriopter/Oy/blob/main/client/src/statedb/cipher.rs)
+- [Yo's data on the phone is stored encrypted](https://github.com/chriopter/Oy/blob/main/client/src/statedb/cipher.rs)
+- [Its key stays on the phone, guarded by the system's keystore](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#12-threat-model)
 
 ### Code
 
