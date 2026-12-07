@@ -77,7 +77,7 @@ class StuckOfflineTest {
         val sent = mutableListOf<Long>()
         assertTrue(OfflineReportLimit.allow(sent, now) && OfflineReportLimit.allow(sent, now + 1) && OfflineReportLimit.allow(sent, now + 2))
         assertFalse(OfflineReportLimit.allow(sent, now + 3))
-        assertTrue(OfflineReportLimit.allow(sent, now + 86_400_001))
-        assertEquals(3, sent.size)
+        assertTrue("a day after the last one, again", OfflineReportLimit.allow(sent, now + 2 + 86_400_000))
+        assertEquals("only the last day kept", 1, sent.size)
     }
 }

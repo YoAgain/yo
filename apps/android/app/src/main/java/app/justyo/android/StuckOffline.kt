@@ -253,7 +253,10 @@ class StuckOffline(context: Context, private val crashes: CrashReports, private 
             .put("uuid", UUID.randomUUID().toString()).put("app", BuildConfig.YO_APP).put("os", "Android ${Build.VERSION.SDK_INT}")
             .put("model", "Android").put("domain", "StuckOffline").put("code", kind).put("place", "Connection")
             .put("details", episode.details(kind, now, running)).toString()
-        scope.launch(Dispatchers.IO) { runCatching { crashes.queueError(report); crashes.flush() } }
+        scope.launch(Dispatchers.IO) {
+            crashes.queueError(report)
+            try { crashes.flush() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+        }
     }
 
     companion object {
