@@ -74,14 +74,15 @@ struct AccountPage: View {
         .tint(Color(.label))
         .disabled(deletingAccount)
         .accessibilityIdentifier("account.signOut")
-        // On the row, so its popover points at Sign Out (on the page it pointed at the title).
-        .confirmDestructive(
-          $signingOut, title: { _ in tr("Sign Out?") },
-          message: {
-            let safe = $0.secured || (accounts.hasVault && !accounts.vaultPasskeys.isEmpty)
-            return safe ? "" : tr("Your account isn’t secured. Set up recovery methods to access your account.")
-          },
-          action: { _ in tr("Sign Out") }, cancel: tr("Cancel"), run: { _ in reset() })
+        // An alert with Cancel on every screen: iOS 26 shows a confirmation dialog as a popover at its row, without
+        // Cancel (closed only by a tap beside it), on the iPhone Duo and wide windows as well.
+        .alert(tr("Sign Out?"), isPresented: $signingOut.isPresent, presenting: signingOut) { _ in
+          Button(tr("Sign Out"), role: .destructive) { reset() }
+          Button(tr("Cancel"), role: .cancel) {}
+        } message: { account in
+          let safe = account.secured || (accounts.hasVault && !accounts.vaultPasskeys.isEmpty)
+          if !safe { Text(tr("Your account isn’t secured. Set up recovery methods to access your account.")) }
+        }
       } footer: {
         // A footer link as iOS Settings writes them, still easy to find (App Review 5.1.1(v)).
         Button {

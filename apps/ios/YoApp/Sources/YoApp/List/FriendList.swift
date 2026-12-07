@@ -460,9 +460,15 @@ struct FriendList: View {
     )
   }
 
+  /// The bars' widest: on a wide window (iPad, the open iPhone Duo) one readable column in the middle, Amethyst to its
+  /// sides, as the system's readable content width (UIKit's readableContentGuide at the default text size). Phones and
+  /// narrow windows keep the bars from edge to edge.
+  static let readableWidth: CGFloat = 672
+
   var listNavigation: some View {
     let rows = shadedFriends
-    let scale = RowMetrics.scale(width: listViewport.width)
+    let column = min(listViewport.width, Self.readableWidth)
+    let scale = RowMetrics.scale(width: column)
     let base = RowMetrics.base.height * scale
     // Each request has a choice bar. Before the first friend, Group and Invite always show below “+”.
     let count = rows.reduce(1) { $0 + ($1.friend.request ? 2 : 1) }
@@ -474,7 +480,7 @@ struct FriendList: View {
     let height = base
     // A short list keeps its place as the camera replaces the notifications button.
     let cameraSpace = cameraOn && notificationsDenied ? min(base, max(0, room - CGFloat(count) * height)) : 0
-    let fontScale = RowMetrics.fontScale(width: listViewport.width, height: height)
+    let fontScale = RowMetrics.fontScale(width: column, height: height)
     let rowMetrics = RowMetrics(height: height, font: RowMetrics.base.font * fontScale, smallFont: RowMetrics.base.smallFont * fontScale,
       baseHeight: base)
     return NavigationStack {
@@ -509,7 +515,12 @@ struct FriendList: View {
         }
         .scrollTargetLayout()
         .environment(\.rowMetrics, rowMetrics)
+        .frame(maxWidth: Self.readableWidth)
+        .frame(maxWidth: .infinity)
       }
+      // The bars run from edge to edge of the window, under a side status bar as under the top one (the closed iPhone
+      // Duo keeps its clock in a column on the right, a horizontal safe area): no Amethyst strip beside them.
+      .ignoresSafeArea(.container, edges: .horizontal)
       // Measure down to the window edge, behind the floating toolbar and the keyboard.
       .background {
         Color.clear
