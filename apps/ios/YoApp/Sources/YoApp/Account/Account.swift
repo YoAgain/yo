@@ -552,16 +552,19 @@ final class AccountStore {
     let mode = await DeviceLinking.vaultMode()
     if !held, mode == .notShown { return }
     // The dry run (issue #20) until the hub has the old path off: the iCloud Keychain item of before stays as it is.
-    if mode != .notShown { _ = try? await hub { try $0.setVaultMode(mode: mode) } }
+    if mode != .notShown {
+      let off = mode == .enforced
+      _ = try? await hub { try $0.setVaultMode(mode: off ? .enforced : .dryRun) }
+    }
     let enforced = (try? await hub { $0.vaultEnforced() }) ?? false
     let recovery = RecoveryWords.load()
     switch try? await hub({ try $0.migrateToVault(recoveryKey: recovery) }) {
-    case .made(let keychain):
+    case .some(.made(let keychain)):
       // Handed out again at the next start until saved.
       let saved =
         enforced ? SyncedAccount.saveDoor(account, door: keychain) : SyncedAccount.saveDoorAside(account, door: keychain)
       if saved { _ = try? await hub { try $0.keychainDoorSaved() } }
-    case .done where enforced:
+    case .some(.done) where enforced:
       // Day X: the door kept aside in the dry run takes the place of the account key, while it is the vault's.
       if let door = SyncedAccount.doorAside(account.userID) {
         let current = (try? await hub { $0.keychainDoorCurrent(secret: door) }) ?? false
