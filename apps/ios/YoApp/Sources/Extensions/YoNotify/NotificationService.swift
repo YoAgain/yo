@@ -27,7 +27,7 @@ final class NotificationService: UNNotificationServiceExtension {
     // half a second after the fetch, so no Yo waits on a slow answer. The badge is the core's count (YoClient.unread).
     let listing = Listing()
     UNUserNotificationCenter.current().getDeliveredNotifications { listing.set($0) }
-    DispatchQueue.global(qos: .userInitiated).async {
+    CoreThreads.start {
       pending.lifetime.run {
         switch Self.newest() {
         case .failure(let reason):

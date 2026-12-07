@@ -220,9 +220,7 @@ final class ShareModel {
       guard !cancelled else { return }
       let stop = stop
       let lifetime = lifetime
-      let outcome = await Task.detached(priority: .userInitiated) {
-        lifetime.run { Self.send(made, to: friend, owner: owner, stop: stop) }
-      }.value
+      let outcome = await CoreThreads.run { lifetime.run { Self.send(made, to: friend, owner: owner, stop: stop) } }
       if outcome.sent > 0 { IntentSent.note(to: friend.to, back: false) }
       if outcome.failed > 0 || made.isEmpty {
         feedback[friend.to] = .failed

@@ -288,9 +288,7 @@ struct OpenYoIntent: AppIntent {
 enum YoSend {
   static func send(to target: String, owner: String) async throws {
     let lifetime = SharedAccess.Lifetime()
-    let outcome = await Task.detached(priority: .userInitiated) {
-      lifetime.run { sendNow(to: target, owner: owner) }
-    }.value
+    let outcome = await CoreThreads.run { lifetime.run { sendNow(to: target, owner: owner) } }
     lifetime.stop()
     if outcome == nil { IntentSent.note(to: target, back: true) }
     if let outcome { throw outcome }
@@ -321,9 +319,7 @@ enum YoSend {
     // The intent's own request keeps the process up while it runs; its end (or ours) revokes the turn.
     @Sendable func sendHere() async -> YoIntentError? {
       let lifetime = SharedAccess.Lifetime()
-      let outcome = await Task.detached(priority: .userInitiated) {
-        lifetime.run { sendNow(to: target, owner: owner) }
-      }.value
+      let outcome = await CoreThreads.run { lifetime.run { sendNow(to: target, owner: owner) } }
       lifetime.stop()
       went(outcome)
       await YoSentActivity.finish(box.activity, failed: outcome != nil)
@@ -341,7 +337,7 @@ enum YoSend {
           return YoSentActivity.finishWaiting(box.activity, failed: true)
         }
         guard begun.first(true) else { return }
-        let outcome = lifetime.run { sendNow(to: target, owner: owner) }
+        let outcome = CoreThreads.wait { lifetime.run { sendNow(to: target, owner: owner) } }
         lifetime.stop()
         went(outcome)
         YoSentActivity.finishWaiting(box.activity, failed: outcome != nil)

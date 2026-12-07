@@ -81,11 +81,11 @@ enum Hub {
     return texts.compactMap { Data(base64URL: $0) }.filter { $0.count == 32 }
   }
 
-  /// A blocking core call on threads of its own: blocked on Swift's few shared threads, a burst of calls would stall
-  /// everything else async (the inbox's long wait too).
+  /// A blocking core call on a core thread (CoreThreads): blocked on Swift's few shared threads, a burst of calls would
+  /// stall everything else async (the inbox's long wait too).
   static func run<T: Sendable>(reportErrors: Bool = true, file: String = #fileID, line: Int = #line, place: String = #function, _ work: @escaping @Sendable () throws -> T) async throws -> T {
     try await withCheckedThrowingContinuation { done in
-      queue.async {
+      CoreThreads.start {
         do { done.resume(returning: try work()) }
         catch {
           if reportErrors { Diagnostics.recordUnreported(error, file: file, line: line, place: place) }
@@ -94,8 +94,6 @@ enum Hub {
       }
     }
   }
-
-  private static let queue = DispatchQueue(label: "app.justyo.hub", qos: .userInitiated, attributes: .concurrent)
 
   /// The user id's 32 hex digits as 16 bytes (a passkey's user handle, the backup's id, spec 2.4).
   static func bytes(_ id: String) -> Data? {
