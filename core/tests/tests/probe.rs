@@ -140,8 +140,9 @@ fn warm_probe_reuses_session_without_catch_up() {
     let mut ping = register(Http::new(hub.url()), "PING", None);
     alice.maintenance().unwrap();
     let user = alice.user_id().to_owned();
+    let (settled, first_round) = std::sync::mpsc::channel();
     let responder = std::thread::spawn(move || {
-        for _ in 0..2 {
+        for round in 0..2 {
             loop {
                 ping.sync(10).unwrap();
                 if let Some((sender, token)) = ping.take_probe_requests().pop() {
@@ -150,11 +151,24 @@ fn warm_probe_reuses_session_without_catch_up() {
                     break;
                 }
             }
+            if round == 0 {
+                // What PING owes ALICE from the first contact (its key) goes with the echo or with its next sync.
+                ping.sync(0).unwrap();
+                settled.send(()).unwrap();
+            }
         }
     });
     assert!(alice.round_trip_probe("PING", 3000).unwrap().is_some());
-    // Drain the first answer's ack outside the measurement, as an ordinary sync would.
-    alice.sync(0).unwrap();
+    // The first round settled outside the measurement, as ordinary syncs would: everything PING sent is at the hub,
+    // and ALICE syncs until one sync has nothing to acknowledge and nothing to send, only its fetch.
+    first_round.recv().unwrap();
+    for _ in 0..5 {
+        http.sent.lock().unwrap().clear();
+        alice.sync(0).unwrap();
+        if http.sent.lock().unwrap().iter().all(|(method, _, _)| method == "GET") {
+            break;
+        }
+    }
     http.sent.lock().unwrap().clear();
     let ms = alice.round_trip_probe("PING", 3000).unwrap().unwrap();
     responder.join().unwrap();
