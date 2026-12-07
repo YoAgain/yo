@@ -408,6 +408,21 @@ internal class WatchSession(private val context: Context) {
                 ?: sender.take(8)
         }
         c.acknowledge(events)
+        // Photos and videos: this watch never shows them, so its fetch of each is done at once at the hub, else every
+        // one to an account with a watch stayed there until its time ran out (a 1:1 one waits for each device).
+        for (event in events) {
+            val kind = when (event) {
+                is YoEvent.Message -> event.kind
+                is YoEvent.GroupMessage -> event.kind
+                else -> null
+            }
+            val media = when (kind) {
+                is MessageKind.Photo -> kind.media
+                is MessageKind.Video -> kind.media
+                else -> null
+            } ?: continue
+            runCatching { c.ackMedia(media.id) }
+        }
         mutable.update { state ->
             state.copy(
                 friends = refreshed,

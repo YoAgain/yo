@@ -61,6 +61,8 @@ class MediaQueue(
     private val gate = Mutex()
     private val flushGate = Mutex()
     private val flushRequested = AtomicBoolean()
+    /** Received photos and videos stored here, to acknowledge at the hub (`MediaAcks`). */
+    private val acks = MediaAcks({ vault.read(MediaAcks.NAME) }, { if (it == null) vault.delete(MediaAcks.NAME) else vault.write(MediaAcks.NAME, it) })
     /** A received photo's fetch that failed: its tries and when (elapsed ms) to try again (`Backoff`). Not saved. */
     private val fetchWaits = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
     private var outgoing = listOf<Outgoing>()
@@ -266,7 +268,7 @@ class MediaQueue(
                     // One refused for good waits for a tap; it holds back what came after it to the same target.
                     val items = gate.withLock { outgoing }
                     val pending = gate.withLock { incoming.filter { !it.ready && !it.consumed } }
-                    if (items.none { !it.failed && it.owner == c.userId() } && pending.isEmpty()) break
+                    if (items.none { !it.failed && it.owner == c.userId() } && pending.isEmpty() && !acks.pending()) break
                     var progress = false
                     val now = SystemClock.elapsedRealtime()
                     // Upload independently, but emit messages below in manifest/target order.
@@ -324,6 +326,8 @@ class MediaQueue(
                                     if(thumbnail!=null) vault.write("in-thumb-${item.id}",thumbnail)
                                     vault.write(receivedFile(item.id),bytes)
                                     incoming = incoming.map { if (it.id == item.id) it.copy(ready=true) else it }; saveIn()
+                                    // Stored: now its fetch is acknowledged at the hub (never before; `MediaAcks`).
+                                    acks.add(item.media.id.hex())
                                 }
                             } else gate.withLock { incoming = incoming.filter { it.id != item.id }; saveIn() }
                             fetchWaits.remove(item.id)
@@ -334,6 +338,7 @@ class MediaQueue(
                             fetchWaits[item.id] = tries to SystemClock.elapsedRealtime() + Backoff.waitMs(tries)
                         }
                     }
+                    if (c === client() && version == generation && acks.send(SystemClock.elapsedRealtime()) { c.ackMedia(it.hexBytes()) }) progress = true
                     if (progress) pause=1000 else pause=(pause*2).coerceAtMost(30000)
                     if (withTimeoutOrNull(pause) { nudge.receive() } != null) pause=1000
                 }
@@ -417,3 +422,43 @@ class MediaQueue(
         fun mediaFrom(j: JSONObject) = YoMedia(Repository.decode(j.getString("id")),Repository.decode(j.getString("key")),Repository.decode(j.getString("sha")),j.getLong("size").toUInt(),j.getInt("width").toUShort(),j.getInt("height").toUShort())
     }
 }
+
+/**
+ * Received photos and videos acknowledged at the hub once stored here (as iOS's `Prefetch.retryAcks`): each fetch
+ * counts there, and the blob goes after the last (a 1:1 photo at once, a group's after every member's). Android never
+ * did: every photo to an Android phone stayed on the hub until its time ran out. Kept (`NAME`, blob ids in hex, one
+ * a line) until the hub answered; a try that failed waits (`Backoff`), one the hub refuses for good is done, a blob
+ * already gone (404, 410) too. Added only after the file is stored.
+ */
+internal class MediaAcks(private val read: () -> ByteArray?, private val write: (ByteArray?) -> Unit) {
+    private val waits = HashMap<String, Pair<Int, Long>>()
+
+    @Synchronized fun ids(): List<String> = read()?.let { String(it).lines().filter(String::isNotBlank) }.orEmpty()
+    @Synchronized fun add(id: String) { val now = ids(); if (id !in now) save(now + id) }
+    fun pending() = ids().isNotEmpty()
+
+    @Synchronized private fun save(ids: List<String>) = write(ids.takeIf { it.isNotEmpty() }?.joinToString("\n")?.toByteArray())
+    @Synchronized private fun done(id: String) { save(ids() - id); waits.remove(id) }
+
+    /** Each one due acknowledged by [ack] (`now`: elapsed ms); true when any is done. */
+    fun send(now: Long, ack: (String) -> Unit): Boolean {
+        var any = false
+        for (id in ids()) {
+            if ((synchronized(this) { waits[id]?.second } ?: 0L) > now) continue
+            try {
+                ack(id)
+            } catch (e: Exception) {
+                // Later (no connection, the hub busy): it waits, longer each time. Refused for good: done with it.
+                if (e !is YoException || retryLater(e)) {
+                    synchronized(this) { val tries = (waits[id]?.first ?: 0) + 1; waits[id] = tries to now + Backoff.waitMs(tries) }
+                    continue
+                }
+            }
+            done(id); any = true
+        }
+        return any
+    }
+
+    companion object { const val NAME = "media-acks" }
+}
+

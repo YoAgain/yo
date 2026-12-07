@@ -1739,3 +1739,39 @@ fn sign_out_stops_the_pushes_at_once_or_from_the_state_kept_aside() {
     c.close();
     assert!(!c.push_off());
 }
+
+/// A received photo acknowledged by each device once it is stored (spec 4.3), as the apps do: a group's stays for the
+/// members that have not yet, goes after the last; an acknowledgement again (a lost answer) is no error.
+#[test]
+fn the_app_layer_acknowledges_a_stored_group_photo_per_member() {
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
+    let a = client(&hub, &pa, "ALICE", Disk::new());
+    let b = client(&hub, &pb, "BOB", Disk::new());
+    let c = client(&hub, &pc, "CARL", Disk::new());
+    let id = a.create_group("FAMILY".into(), vec![b.user_id(), c.user_id()]).unwrap().id;
+    drain(&b);
+    drain(&c);
+    let photo = b"JPEG".repeat(1000);
+    let sealed = yo::seal_media(photo.clone(), 40, 30).unwrap();
+    let group = || yo::SendTarget::Group { id: id.clone() };
+    a.upload_media_to(group(), sealed.media.clone(), sealed.ciphertext).unwrap();
+    a.send(group(), MessageKind::Photo { media: sealed.media.clone() }).unwrap();
+    let received = |x: &YoClient| {
+        drain(x)
+            .into_iter()
+            .find_map(|e| match e {
+                YoEvent::GroupMessage { kind: MessageKind::Photo { media }, .. } => Some(media),
+                _ => None,
+            })
+            .expect("the group's photo")
+    };
+    let (for_b, for_c) = (received(&b), received(&c));
+    assert_eq!(b.fetch_media(for_b.clone()).unwrap(), Some(photo.clone()));
+    b.ack_media(for_b.id.clone()).unwrap();
+    assert_eq!(c.fetch_media(for_c.clone()).unwrap(), Some(photo), "one member's acknowledgement: still there");
+    c.ack_media(for_c.id.clone()).unwrap();
+    assert_eq!(b.fetch_media(for_b.clone()).unwrap(), None, "acknowledged by every member: gone");
+    b.ack_media(for_b.id).unwrap();
+}

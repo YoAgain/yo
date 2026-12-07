@@ -460,6 +460,21 @@ final class StandaloneSession {
         ?? String(sender.prefix(8))
     }
     client.acknowledge(events: events)
+    // Photos and videos: this watch never shows them, so its fetch of each is done at once at the hub, else every one
+    // to an account with a watch stayed there until its time ran out (one is fetched by each device). Best effort.
+    for event in events {
+      let kind: MessageKind? = switch event {
+      case .message(_, _, let kind): kind
+      case .groupMessage(_, _, _, let kind): kind
+      default: nil
+      }
+      let media: YoMedia? = switch kind {
+      case .photo(let media): media
+      case .video(let media, _): media
+      default: nil
+      }
+      if let media { _ = try? client.ackMedia(id: media.id) }
+    }
     return Absorbed(friends: refreshed, receivedFrom: receivedFrom)
   }
 
