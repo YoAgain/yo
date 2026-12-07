@@ -129,24 +129,27 @@ final class StandaloneTransport: HttpTransport {
 
     let done = DispatchSemaphore(value: 0)
     let answer = Answer()
-    let current = session.withLock { $0 }
-    let task = current.dataTask(with: request) { data, response, error in
-      if let error {
-        answer.set(HttpResult(status: 0, body: Data(), error: error.localizedDescription, headers: []))
-      } else {
-        let http = response as? HTTPURLResponse
-        let responseHeaders = (http?.allHeaderFields ?? [:]).compactMap { key, value -> Header? in
-          guard let name = key as? String else { return nil }
-          return Header(name: name, value: String(describing: value))
+    // Made under the session's lock, as `reconnect` invalidates under it: a task made on an invalidated session throws
+    // (the app ended on its way back to the front).
+    let task = session.withLock { session in
+      session.dataTask(with: request) { data, response, error in
+        if let error {
+          answer.set(HttpResult(status: 0, body: Data(), error: error.localizedDescription, headers: []))
+        } else {
+          let http = response as? HTTPURLResponse
+          let responseHeaders = (http?.allHeaderFields ?? [:]).compactMap { key, value -> Header? in
+            guard let name = key as? String else { return nil }
+            return Header(name: name, value: String(describing: value))
+          }
+          answer.set(HttpResult(
+            status: UInt16(http?.statusCode ?? 0),
+            body: data ?? Data(),
+            error: nil,
+            headers: responseHeaders
+          ))
         }
-        answer.set(HttpResult(
-          status: UInt16(http?.statusCode ?? 0),
-          body: data ?? Data(),
-          error: nil,
-          headers: responseHeaders
-        ))
+        done.signal()
       }
-      done.signal()
     }
 
     if longPoll { polls.withLock { $0.append(task) } }
@@ -178,11 +181,11 @@ final class StandaloneTransport: HttpTransport {
   /// Replaces the URLSession so dead sockets from before a suspension are not reused.
   func reconnect() {
     stopped.withLock { $0 = false }
-    let previous = session.withLock { current -> URLSession in
-      defer { current = Self.makeSession(timeout: timeout) }
-      return current
+    // Invalidated and replaced under one lock: no request ever makes its task on the old one after this.
+    session.withLock { current in
+      current.invalidateAndCancel()
+      current = Self.makeSession(timeout: timeout)
     }
-    previous.invalidateAndCancel()
     cancelPolls()
   }
 

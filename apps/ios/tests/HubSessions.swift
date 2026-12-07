@@ -93,10 +93,30 @@ for thread in 0..<8 {
     made.leave()
   }
 }
-made.enter()
-Thread.detachNewThread {
-  for _ in 0..<400 { sessions.replace() }
-  made.leave()
+// The hub's probe (`warmAnonymous`, every 20 s in front and at each return) the same way: awaited requests on the
+// anonymous line started from Swift tasks while `reconnect` runs; each ends (cancelled with its session), none traps.
+// Five rounds; the old way (the session read, then its task made) trapped here in some runs, not all: timing.
+final class Probes: @unchecked Sendable { let lock = NSLock(); var ended = 0 }
+for _ in 0..<5 {
+  let probes = Probes()
+  let round = DispatchGroup()
+  for _ in 0..<200 {
+    round.enter()
+    Task.detached {
+      _ = try? await sessions.anonymousData(for: silent)
+      probes.lock.withLock { probes.ended += 1 }
+      round.leave()
+    }
+  }
+  round.enter()
+  Thread.detachNewThread {
+    for _ in 0..<400 { sessions.replace() }
+    round.leave()
+  }
+  // The probes started on the last sessions (the silent hub never answers) end with a replace after them.
+  let until = Date.now + 30
+  while round.wait(timeout: .now() + 0.2) == .timedOut, Date.now < until { sessions.replace() }
+  precondition(probes.lock.withLock { probes.ended } == 200, "every probe ended")
 }
 precondition(made.wait(timeout: .now() + 120) == .success, "no task waits on the sessions' lock for good")
 print("hub-sessions: ok")
