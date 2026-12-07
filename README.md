@@ -141,8 +141,6 @@ Protocol, client core and server come from [Oy](https://github.com/chriopter/Oy)
 <a id="encryption"></a>
 ## How Yo's encryption works
 
-In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the protocol, and [YoIP](core/SPEC.md), what Yo adds.
-
 <details>
 <summary>Details</summary>
 
@@ -217,6 +215,8 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 - [Cover traffic](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#52-planned)
 - [A separate OHTTP relay: the server sees your IP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 - [TLS pinning, on purpose: the apps pin the OHTTP keys instead](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+
+In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the protocol, and [YoIP](core/SPEC.md), what Yo adds.
 
 </details>
 
