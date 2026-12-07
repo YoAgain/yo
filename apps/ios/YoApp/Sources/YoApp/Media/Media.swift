@@ -34,7 +34,23 @@ enum MediaStorage {
   static func isQuarantined(_ name: String) -> Bool { name.contains(".unreadable-") }
 
   static func write(_ data: Data, to url: URL, _ protection: Data.WritingOptions) async -> Bool {
-    await Task.detached(priority: .utility) { (Diagnostics.attempt({ try data.write(to: url, options: [.atomic, protection]) })) != nil }.value
+    await Task.detached(priority: .utility) {
+      do {
+        try data.write(to: url, options: [.atomic, protection])
+        return true
+      } catch let error as NSError
+        where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteNoPermissionError
+        && protection.contains(.completeFileProtection)
+      {
+        // The phone locked while it came: a file under complete protection waits for the unlock (the caller keeps
+        // the data and writes it again). Counted, not a problem.
+        CountedErrors.record(domain: error.domain, place: "Media.swift write", code: String(error.code), expected: true)
+        return false
+      } catch {
+        Diagnostics.record(error)
+        return false
+      }
+    }.value
   }
 
   static func clearAll() async {

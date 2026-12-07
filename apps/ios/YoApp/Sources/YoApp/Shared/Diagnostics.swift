@@ -40,8 +40,9 @@ enum Noise {
       if route == "/v1/lookup" || route == "/v1/group-credential" { return status == 404 }
       // A name too short or taken at sign-up: the person picks another.
       if route == "/v1/register" { return status == 400 || status == 409 }
-      // The account was deleted ("Not on Yo") or its device changed (send again to the one named).
-      if route.hasPrefix("/v1/inbox/"), route != "/v1/inbox/ack" { return status == 404 || status == 409 }
+      // The account was deleted ("Not on Yo") or its device changed (send again to the one named), or the key shown
+      // is not the recipient's any more or they take no requests (403: the core sends it again identified).
+      if route.hasPrefix("/v1/inbox/"), route != "/v1/inbox/ack" { return [403, 404, 409].contains(status) }
       // Removed from the group or it ended (403, 404), or another member changed it (apply to that revision).
       return route.hasPrefix("/v1/groups/") && [403, 404, 409].contains(status)
     default: return false

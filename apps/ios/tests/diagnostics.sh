@@ -60,6 +60,10 @@ precondition(Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorSecureConn
 precondition(!Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed, badDates: false, refused: true))
 precondition(Noise.urlError(domain: NSPOSIXErrorDomain, code: 80, badDates: false) && Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorCannotParseResponse, badDates: false))
 precondition(Noise.status(404, method: "POST", route: "/v1/lookup", signed: true))
+// A delivery refused for its key or a recipient taking no requests: the core sends it again identified.
+precondition(Noise.status(403, method: "POST", route: "/v1/inbox/abc", signed: true))
+precondition(!Noise.status(403, method: "POST", route: "/v1/inbox/ack", signed: true))
+precondition(!Noise.status(403, method: "GET", route: "/v1/vault", signed: true))
 precondition(!Noise.status(404, method: "GET", route: "/v1/support", signed: true))
 precondition(!Noise.status(500, method: "GET", route: "/v1/inbox", signed: true))
 precondition(Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, badDates: false))
