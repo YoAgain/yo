@@ -113,6 +113,9 @@ struct YoApp: App {
     let foreground = ForegroundTurns()
     StateStorage.access = StateAccessTime(application, front: { foreground.isFront })
     Launch.start()
+    // A stuck "Offline" reported with the trail of the way to the hub (and one the last run was ended in).
+    StuckOffline.start()
+    Availability.shared.changed = { StuckOffline.offline($0, local: $1, remote: $2) }
     // Only once Yo is in front, never in a background launch (Action button, silent push).
     Launch.whenActive { MediaSignWarmup.start() }
     // Every turn is revocable, by leaving the foreground or by background time expiring.
@@ -465,6 +468,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
       return DispatchQueue.main.async { completionHandler() }
     }
     Task { @MainActor [inbox] in
+      StuckOffline.tapped()
       inbox.received(id: id, from: sender, senderName: senderName)
       completionHandler()
     }
@@ -685,15 +689,30 @@ enum Reconnect {
   }
 
   static func phase(active: Bool, background: Bool) {
+    let name = background ? "background" : active ? "active" : "inactive"
+    if name != lastPhase {
+      lastPhase = name
+      StuckOffline.trail.note("phase \(name)" + (active && away ? " (back in front)" : ""))
+    }
     if background {
       away = true
       Availability.shared.background()
       HubTransport.dropPolls()
     } else if active, away {  // not after Control Center or a notification pulled over Yo: the wait goes on
       away = false
+      StuckOffline.returned()
       Availability.shared.foreground()
       now()
     }
+  }
+  private static var lastPhase = ""
+
+  /// The network the phone uses now, as the path monitor last said: "wifi", "cellular", "wired", "other", "none".
+  static var network: String {
+    guard let path else { return "unknown" }
+    guard path.0 == .satisfied else { return "none" }
+    let names: [NWInterface.InterfaceType: String] = [.wifi: "wifi", .cellular: "cellular", .wiredEthernet: "wired"]
+    return path.1.compactMap { names[$0] }.first ?? "other"
   }
 
   static func now() {
@@ -713,6 +732,9 @@ enum Reconnect {
       let status = update.status
       Task { @MainActor in
         defer { path = (status, types) }
+        if let old = path, old.0 != status || old.1 != types {
+          StuckOffline.trail.note("network \(status == .satisfied ? types.map { "\($0)" }.joined(separator: "+") : "none")")
+        }
         guard let old = path, old.0 != status || old.1 != types, status == .satisfied,
           UIApplication.shared.applicationState != .background
         else { return }

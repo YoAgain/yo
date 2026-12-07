@@ -45,6 +45,7 @@ class HubTransport(
         else if (path.startsWith("/v1/") && !path.startsWith("/v1/ohttp") && !path.startsWith("/v1/blobs/t/") &&
             !path.startsWith("/v1/help/") && !path.startsWith("/v1/admin")) viaOhttp.value = false
         if (stopped.get()) return HttpResult(426u, byteArrayOf(), null, emptyList())
+        var traced: Int? = null
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
             val request = Request.Builder().url(Hub.url + path).header("Yo-App", YO_APP_WIRE)
@@ -57,7 +58,12 @@ class HubTransport(
                 else -> signed
             }
             val started = System.nanoTime()
+            val kind = listOfNotNull(if (client === anonymous) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
+            traced = (inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path))
+                .let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
             client.newCall(request.build()).execute().use { response ->
+                traced?.let { HubTrail.ended?.invoke(it, "${response.code}") }
+                traced = null
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
                     if (response.code == 426) { stopped.set(true); unsupported() }
@@ -79,6 +85,7 @@ class HubTransport(
                 HttpResult(response.code.toUShort(), bytes, null, response.headers.map { (name, value) -> Header(name, value) })
             }
         } catch (e: Exception) {
+            traced?.let { HubTrail.ended?.invoke(it, e.javaClass.simpleName) } ?: HubTrail.note?.invoke("request failed: ${e.javaClass.simpleName}")
             // TLS refused the hub's certificate for its dates: the phone's clock is off (the core's `clock:`), not the
             // connection: it must not say "Offline".
             val dates = refusedForDates(e)
@@ -96,6 +103,7 @@ class HubTransport(
      *  writes to it, which Android refuses there (NetworkOnMainThreadException, rethrown by OkHttp: a crash). [now]:
      *  done before returning, for a caller off the main thread whose next request must not take an old one. */
     fun forgetConnections(now: Boolean = false) {
+        HubTrail.note?.invoke("connections dropped")
         val evict = { listOf(signed, anonymous).forEach { it.connectionPool.evictAll() } }
         if (now) runCatching(evict) else offMain(evict)
     }

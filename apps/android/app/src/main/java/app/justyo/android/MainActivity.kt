@@ -50,6 +50,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
     /** yo://camera: the list opens in camera mode (as iOS's Yo Camera). */
     val openCamera = MutableStateFlow(false)
     fun intent(intent: Intent) {
+        if (intent.getBooleanExtra(StuckOffline.OPENED_BY_NOTIFICATION, false)) repository.stuck.tapped()
         if (intent.action == ACTION_SEND_YO || intent.action == YoBackReceiver.ACTION) {
             if (intent.component?.className != SHORTCUT_ACTIVITY) return
             repository.command {

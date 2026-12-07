@@ -10,12 +10,12 @@ import Synchronization
 /// made on an invalidated session. One made there throws (CFNetwork; Linux's Foundation traps): the app ended when a
 /// request on its way back to the front read the old session just before `reconnect` invalidated it (RC6).
 final class HubSessions: Sendable {
-  private let sessions: Mutex<(signed: URLSession, anonymous: URLSession)>
+  private let sessions: Mutex<(signed: URLSession, anonymous: URLSession, generation: Int)>
   private let configuration: @Sendable () -> URLSessionConfiguration
 
   init(_ configuration: @escaping @Sendable () -> URLSessionConfiguration) {
     self.configuration = configuration
-    sessions = Mutex((URLSession(configuration: configuration()), URLSession(configuration: configuration())))
+    sessions = Mutex((URLSession(configuration: configuration()), URLSession(configuration: configuration()), 1))
   }
 
   /// A task on the line's current session (resumed by the caller).
@@ -61,12 +61,19 @@ final class HubSessions: Sendable {
     }
   }
 
-  /// New sessions; the old ones' tasks are cancelled (each caller gets its failure and tries again on a new one).
-  func replace() {
+  /// New sessions; the old ones' tasks are cancelled (each caller gets its failure and tries again on a new one). The
+  /// new sessions' generation (the first ones are 1).
+  @discardableResult
+  func replace() -> Int {
     sessions.withLock { sessions in
       sessions.signed.invalidateAndCancel()
       sessions.anonymous.invalidateAndCancel()
-      sessions = (URLSession(configuration: configuration()), URLSession(configuration: configuration()))
+      sessions = (URLSession(configuration: configuration()), URLSession(configuration: configuration()),
+        sessions.generation + 1)
+      return sessions.generation
     }
   }
+
+  /// The current sessions' generation.
+  var generation: Int { sessions.withLock { $0.generation } }
 }

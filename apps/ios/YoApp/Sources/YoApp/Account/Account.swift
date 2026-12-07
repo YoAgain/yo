@@ -322,6 +322,7 @@ final class AccountStore {
               failures = 0
               let userID = account?.userID
               opening = true
+              StuckOffline.trail.note("account state: reopened after 3 failed reads")
               self.client = nil
               do {
                 try await openOnce()
@@ -375,6 +376,7 @@ final class AccountStore {
         }
         Availability.shared.local = false
         accountLog.notice("opened")
+        StuckOffline.trail.note("account opened")
         return
       } catch YoError.Replaced {
         accountLog.error("open: replaced")
@@ -413,6 +415,7 @@ final class AccountStore {
           unavailableTries = 0
         }
         accountLog.notice("open: not now: \(String(describing: error), privacy: .public)")
+        StuckOffline.trail.note("account open: not now (\(StuckOffline.kind(of: error))), again in \(Int(pause)) s")
         let seconds = pause
         let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(seconds)) }
         openPause = wait

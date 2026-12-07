@@ -89,6 +89,7 @@ internal class YoNotifications(private val context: Context) {
         val line = if (anonymous) productAndroidNotificationLine(null, null, listKind, Words)
             else productNotificationConversationLine(kinds, name ?: copy(ProductText.SOMEONE), group, false, Words)
         val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(StuckOffline.OPENED_BY_NOTIFICATION, true)
         val pending = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, alert)
             .setSmallIcon(R.drawable.ic_yo_monochrome)
@@ -161,7 +162,8 @@ internal class YoNotifications(private val context: Context) {
             .setSmallIcon(R.drawable.ic_yo_monochrome)
             .setStyle(lines)
             .setContentIntent(PendingIntent.getActivity(context, 0,
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(StuckOffline.OPENED_BY_NOTIFICATION, true), PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true)
             .setNumber(conversations.sumOf { it.notification.extras.getStringArray(IDS)?.size ?: 1 })
             .setGroup(GROUP)

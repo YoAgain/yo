@@ -93,6 +93,25 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
         preferences.edit(commit = true) { putLong(key, count + 1) }
     }
 
+    /** An error report of its own (a stuck "Offline": StuckOffline), sent by [flush] with the others. */
+    @Synchronized internal fun queueError(text: String) {
+        preferences.edit(commit = true) { putString("errors", JSONArray((errors() + text).takeLast(16)).toString()) }
+    }
+    private fun errors(): List<String> = runCatching {
+        val array = JSONArray(preferences.getString("errors", "[]")); (0 until array.length()).map { array.getString(it) }
+    }.getOrDefault(emptyList())
+    private fun flushErrors() {
+        while (enabled) {
+            val text = synchronized(this) { errors().firstOrNull() } ?: return
+            val status = helpDiagnostic(transport, InstallId.current(context), false, text).toInt()
+            // Taken, or refused for good (a 4xx but 426 and 429): done with it; else kept for the next flush.
+            if (status !in 200..299 && (status !in 400..499 || status == 426 || status == 429)) return
+            synchronized(this) {
+                preferences.edit(commit = true) { putString("errors", JSONArray(errors().filter { it != text }).toString()) }
+            }
+        }
+    }
+
     @Synchronized internal fun countStateFailure(kind: String) {
         val day = System.currentTimeMillis() / 86_400_000L
         val key = "state:$day:$kind"
@@ -171,6 +190,7 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
         }
         if(!enabled) return
         flushCountedErrors()
+        flushErrors()
         val rows=rows()
         for(row in rows) {
             if(!enabled) break

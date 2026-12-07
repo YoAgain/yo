@@ -61,7 +61,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private inner class Connection {
         @Volatile var local = false
         @Volatile var remote = false
+        /** Told to [stuck]: a long or killed-in episode is reported. */
         @Volatile var offline = false
+            set(value) { field = value; stuck.offline(value) }
         private var pending: Job? = null
         fun reached(ok: Boolean) {
             // Any answer of the hub counts for Status' "Connected" (a long poll answers only after 25 s).
@@ -84,6 +86,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         fun show() = present { connectivity(it, offline, Problems.text.value) }
     }
     private val connection by lazy { Connection() }
+    /** A stuck "Offline" reported with the trail of the way to the hub. */
+    val stuck by lazy {
+        StuckOffline(context, crashes, scope).also { stuck ->
+            stuck.flags = { "local ${if (connection.local) 1 else 0}, remote ${if (connection.remote) 1 else 0}" }
+            HubTrail.note = { stuck.trail.note(it) }
+            HubTrail.started = { method, path, kind -> stuck.trail.started("${OfflineTrail.route(method, path)} [$kind]") }
+            HubTrail.ended = { token, outcome -> stuck.trail.ended(token, outcome) }
+        }
+    }
     private var backgroundSince = 0L
     @Volatile private var client: YoClient? = null
     @Volatile var sessionId: Long = 0
@@ -270,6 +281,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 .registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: android.net.Network) {
                         // Another network: connections of the one before cannot carry anything any more.
+                        HubTrail.note?.invoke("network available")
                         transport.forgetConnections()
                         connection.network(true)
                         online.trySend(Unit)
@@ -277,11 +289,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         if (client != null && state.value.pendingInvite != null) command { consumeInvite() }
                         if (foreground && client != null) media.wake()
                     }
-                    override fun onLost(network: android.net.Network) { connection.network(false) }
+                    override fun onLost(network: android.net.Network) {
+                        HubTrail.note?.invoke("network lost")
+                        connection.network(false)
+                    }
                 })
         }
     }
     fun start() = scope.launch(Dispatchers.IO) {
+        stuck.start()
         scope.launch(Dispatchers.IO) { updateSenderWidgets(context, state) }
         // An action's problem in the banner, and gone from it again.
         scope.launch { Problems.text.collect { connection.show() } }
@@ -880,6 +896,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .apply { setReferenceCounted(false) }
     }.getOrNull()
     fun active(on: Boolean) {
+        stuck.active(on)
         foreground = on
         runCatching { if (on) lowLatency?.acquire() else lowLatency?.release() }
         if (on) {

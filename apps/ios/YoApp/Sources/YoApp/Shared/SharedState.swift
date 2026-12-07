@@ -77,7 +77,10 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
       guard !Thread.isMainThread else { return false }
       let budget = min(seconds, 10)
       let start = ProcessInfo.processInfo.systemUptime
-      guard inProcess.wait(timeout: .now() + budget) == .success else { return false }
+      guard inProcess.wait(timeout: .now() + budget) == .success else {
+        HubTrail.note?(String(format: "state turn: this process busy %.1f s", budget))
+        return false
+      }
       // Retry a refused grant/open once, within the same total wait budget.
       for attempt in 0..<2 {
         let remaining = max(0, budget - (ProcessInfo.processInfo.systemUptime - start))
@@ -87,12 +90,15 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
             valid: { generation == knownGeneration },
             repair: { if generation == knownGeneration { rotateLock() } }) {
           access = turn
+          let waited = ProcessInfo.processInfo.systemUptime - start
+          if waited > 0.5 { HubTrail.note?(String(format: "state turn after %.1f s", waited)) }
           return true
         }
         if attempt == 0, ProcessInfo.processInfo.systemUptime - start < budget { usleep(10_000) }
         else { break }
       }
       inProcess.signal()
+      HubTrail.note?(String(format: "state turn refused after %.1f s", ProcessInfo.processInfo.systemUptime - start))
       return false
     }
   }

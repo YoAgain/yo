@@ -145,6 +145,15 @@ final class AppUpdate {
   func cleared() { needed = false }
 }
 
+/// The app's trail of its way to the hub for a stuck "Offline" report (StuckOffline, OfflineTrail): set by the app, nil
+/// in the extensions. Routes without ids, statuses and error classes only.
+enum HubTrail {
+  nonisolated(unsafe) static var note: (@Sendable (String) -> Void)?
+  /// A request starts (method, path: the trail keeps the route without ids, kind): its token for `ended`.
+  nonisolated(unsafe) static var started: (@Sendable (String, String, String) -> Int)?
+  nonisolated(unsafe) static var ended: (@Sendable (Int, String) -> Void)?
+}
+
 /// Blocking HTTP for the core (which runs off the main actor, `Hub.run`).
 final class HubTransport: HttpTransport {
   /// After a 426 nothing more is sent by this process; retry loops stop on `unsupported`.
@@ -241,8 +250,9 @@ final class HubTransport: HttpTransport {
     if tooOld.exchange(false, ordering: .relaxed) {
       Task { @MainActor in AppUpdate.shared.cleared() }
     }
-    sessions.replace()
+    let generation = sessions.replace()
     dropPolls()
+    HubTrail.note?("reconnect: sessions \(generation)")
   }
 
   /// Out of front: the inbox's wait is cut off, not carried open into the suspension.
@@ -351,12 +361,13 @@ final class HubTransport: HttpTransport {
     // Only static route components: never account, blob, group or username path values.
     let codePlace = "HubTransport.request \(method) " + path.split(separator: "/").prefix(2).joined(separator: "/")
     // Cut off past the largest answer: a hostile hub never fills an extension's 24 MB.
-    task.delegate = Limited(diagnosticPlace: diagnosticUpload || attestation ? nil : codePlace) { data, response, error in
+    task.delegate = Limited(diagnosticPlace: diagnosticUpload || attestation ? nil : codePlace) { data, response, error, failure in
       let http = response as? HTTPURLResponse
       let headers = http?.allHeaderFields.compactMap { key, value -> Header? in
         guard let name = key as? String else { return nil }
         return Header(name: name, value: String(describing: value))
       } ?? []
+      answer.failure = failure
       answer.result =
         if let error {
           HttpResult(status: 0, body: Data(), error: error, headers: [])
@@ -371,19 +382,30 @@ final class HubTransport: HttpTransport {
       done.signal()
     }
     if longPoll { Self.polls.withLock { $0.append(task) } }
+    // The trail (HubTrail): the route without ids, how it went (signed or anonymous, OHTTP, a long wait, in a turn).
+    let kind = [anonymous ? "anon" : "signed", inner != nil ? "ohttp" : nil, longPoll ? "wait" : nil,
+      access != nil ? "turn \(Int(request.timeoutInterval)) s" : nil].compactMap { $0 }.joined(separator: ",")
+    let traced = HubTrail.started?(method, path, kind)
     do {
       if let access { try access.start(task) }
       else { task.resume() }
     } catch {
       task.cancel()
       if longPoll { Self.polls.withLock { $0.removeAll { $0 === task } } }
+      if let traced { HubTrail.ended?(traced, "turn ended") }
       return HttpResult(status: 0, body: Data(), error: "shared storage time ended", headers: [])
     }
     // Never waits for good: past its timeout and a margin the task is cancelled (its answer then comes as an error);
     // one that still says nothing is a failure here, and the caller tries again.
+    var cut = false
     if done.wait(timeout: .now() + request.timeoutInterval + 10) == .timedOut {
+      cut = true
       task.cancel()
       _ = done.wait(timeout: .now() + 5)
+    }
+    if let traced {
+      let status = answer.result.status
+      HubTrail.ended?(traced, (cut ? "cut off, " : "") + (status > 0 ? "\(status)" : answer.failure ?? "no answer"))
     }
     let took = started.duration(to: .now).components
     turn?.note(codePlace, seconds: Double(took.seconds) + Double(took.attoseconds) / 1e18)
@@ -417,6 +439,8 @@ final class HubTransport: HttpTransport {
   /// Written once before the semaphore is signalled.
   private final class Answer: @unchecked Sendable {
     var result = HttpResult(status: 0, body: Data(), error: "no answer", headers: [])
+    /// The failure's class for the trail ("NSURLErrorDomain -1001"), never its text.
+    var failure: String?
   }
 
   /// A 10 MiB blob with tag and padding is the largest answer (spec 4.1, 4.3).
@@ -428,9 +452,10 @@ final class HubTransport: HttpTransport {
     private var response: URLResponse?
     private var tooLarge = false
     private let diagnosticPlace: String?
-    private let done: (Data, URLResponse?, String?) -> Void
+    /// The answer, the error's text (the core's), and its class (the trail's: domain and code only).
+    private let done: (Data, URLResponse?, String?, String?) -> Void
 
-    init(diagnosticPlace: String?, done: @escaping (Data, URLResponse?, String?) -> Void) {
+    init(diagnosticPlace: String?, done: @escaping (Data, URLResponse?, String?, String?) -> Void) {
       self.done = done
       self.diagnosticPlace = diagnosticPlace
     }
@@ -466,9 +491,10 @@ final class HubTransport: HttpTransport {
       }
       if tooLarge {
         if let diagnosticPlace { Diagnostics.record(NSError(domain: "HubTransport", code: 413), place: diagnosticPlace) }
-        done(Data(), nil, "answer too large")
+        done(Data(), nil, "answer too large", "too large")
       } else {
-        done(data, response, error.map { (dates ? "clock: " : "") + $0.localizedDescription })
+        done(data, response, error.map { (dates ? "clock: " : "") + $0.localizedDescription },
+          (error as NSError?).map { "\($0.domain) \($0.code)" })
       }
     }
   }
@@ -679,11 +705,20 @@ extension Data {
 @MainActor @Observable
 final class Availability {
   static let shared = Availability()
-  var local = false { didSet { settle() } }
+  var local = false {
+    didSet {
+      if local != oldValue { HubTrail.note?(local ? "account state not readable" : "account state readable") }
+      settle()
+    }
+  }
   /// A request asked since Yo came to the front failed. One from before (cut off or hung by the suspension) is no sign.
   var remote = false { didSet { settle() } }
   /// Only after a moment unreachable (a launch's or a return's first try is not "offline").
-  private(set) var offline = false
+  private(set) var offline = false {
+    didSet { if offline != oldValue { changed?(offline, local, remote) } }
+  }
+  /// "Offline" shown or gone (StuckOffline; nil in the extensions): with whether the state or the hub is why.
+  @ObservationIgnored var changed: ((Bool, Bool, Bool) -> Void)?
   /// The last request failed because TLS refused the hub's certificate for its dates: the phone's clock is off.
   private(set) var clock = false
   /// Unreachable for the phone's clock, not its network: the banner says to check the date and time, not "Offline".
