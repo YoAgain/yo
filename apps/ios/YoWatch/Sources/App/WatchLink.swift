@@ -63,6 +63,7 @@ private final class SessionDelegate: NSObject, WCSessionDelegate {
   fileprivate func activated(_ success: Bool, cached: WatchState?) {
     activating = false
     guard success else {
+      reachable(false)
       completeBackgroundTasks()
       return
     }
