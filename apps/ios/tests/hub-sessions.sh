@@ -9,4 +9,5 @@ trap 'rm -rf "$tmp"' EXIT
 cp "$here/HubSessions.swift" "$tmp/main.swift"
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 \
   "$here/../YoApp/Sources/YoApp/Shared/HubSessions.swift" "$tmp/main.swift" -o "$tmp/check"
-"$tmp/check"
+# A deadlock on the sessions' lock would block for good: ended from outside where `timeout` is there (Linux).
+if command -v timeout > /dev/null; then timeout 300 "$tmp/check"; else "$tmp/check"; fi
