@@ -276,6 +276,16 @@ fn first_turn(lock: &Option<Arc<dyn StateLock>>) -> Result<Option<Turn<'_>>, YoE
 /// The hub the app talks to (`use_hub`): over Oblivious HTTP to its pinned key (spec 4.1) unless direct.
 static HUB: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
+/// The app's `Yo-App` (`use_app`), named inside every wrapped request: the hub takes the one inside first, and the
+/// TLS proxy may change the outer one (spec 4.1).
+static APP: Mutex<Option<String>> = Mutex::new(None);
+
+/// Sets the app's `Yo-App` ("yo/ios/BUILD VERSION"), as its transport names it on direct requests.
+#[uniffi::export]
+pub fn use_app(wire: String) {
+    *APP.lock().unwrap_or_else(PoisonError::into_inner) = Some(wire);
+}
+
 /// Sets the hub's address. Every later request to a hub with a pinned OHTTP key (`yo_core::ohttp::PINNED`) goes
 /// wrapped to `/v1/ohttp`, never falling back to direct requests; `direct` (debug builds only) sends them as before.
 /// Before it is called, or for a hub without a pinned key, requests go direct.
@@ -295,7 +305,11 @@ fn wire(transport: Arc<dyn HttpTransport>) -> Arc<dyn yo_core::Transport> {
         return Arc::new(Http(transport));
     }
     let line = |anonymous| -> Arc<dyn yo_core::Transport> { Arc::new(Line { app: transport.clone(), anonymous }) };
-    Arc::new(Wrapped { app: transport.clone(), ohttp: yo_core::ohttp::Ohttp::new(line(false), line(true), keys) })
+    let mut ohttp = yo_core::ohttp::Ohttp::new(line(false), line(true), keys);
+    if let Some(app) = APP.lock().unwrap_or_else(PoisonError::into_inner).as_deref() {
+        ohttp = ohttp.with_app(app);
+    }
+    Arc::new(Wrapped { app: transport.clone(), ohttp })
 }
 
 /// On a wrapped request (`POST /v1/ohttp`) only, for the app and never sent: which connection it takes

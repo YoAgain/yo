@@ -144,4 +144,4 @@ internal fun yoAppWire(app: String, version: String, source: String): String {
     return "$named $tagged"
 }
 
-private val YO_APP_WIRE = yoAppWire(BuildConfig.YO_APP, BuildConfig.YO_VERSION, BuildConfig.SOURCE)
+internal val YO_APP_WIRE = yoAppWire(BuildConfig.YO_APP, BuildConfig.YO_VERSION, BuildConfig.SOURCE)

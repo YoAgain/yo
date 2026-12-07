@@ -383,7 +383,8 @@ pub(crate) fn transport(config: &Config) -> Result<Arc<dyn Transport>, Failure> 
     };
     // None pinned for this hub: every request fails (never direct), until `--ohttp-key` or `--direct` is given.
     yo_core::timing::note("transport: built");
-    Ok(Arc::new(Named(yo_core::ohttp::Ohttp::new(Arc::new(signed), Arc::new(anonymous), keys))))
+    let ohttp = yo_core::ohttp::Ohttp::new(Arc::new(signed), Arc::new(anonymous), keys).with_app(&app_header());
+    Ok(Arc::new(Named(ohttp)))
 }
 
 /// Its build on a signed request, inside the wrapping, as `Http` does directly.
