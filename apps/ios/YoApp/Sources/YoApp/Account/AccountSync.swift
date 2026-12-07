@@ -14,16 +14,16 @@ struct AccountSyncRow: View {
   @Binding var failed: Bool
   @State private var savedNow = false
   @State private var justSaved = false
-  @State private var savedTime = "Not Saved"
+  @State private var savedTime = trKey("Not Saved")
 
   var body: some View {
     Button { Task { await save() } } label: {
       LabeledContent {
         HStack(spacing: 8) {
           if failed {
-            Text("Failed").foregroundStyle(.orange)
+            Text(tr("Failed")).foregroundStyle(.orange)
           } else {
-            Text(unavailable ? "Unavailable" : justSaved ? "Just now" : savedTime)
+            Text(unavailable ? tr("Unavailable") : justSaved ? tr("Just now") : tr(savedTime))
               .foregroundStyle(.secondary)
           }
           let check = unavailable || savedAt == nil || failed ? Check.waiting : Check.ok
@@ -32,7 +32,7 @@ struct AccountSyncRow: View {
         }
       } label: {
         Label {
-          Text("Account Backup")
+          Text(tr("Account Backup"))
         } icon: {
           Image(systemName: "icloud.fill")
         }
@@ -41,7 +41,7 @@ struct AccountSyncRow: View {
     }
     .foregroundStyle(.primary)
     .disabled(client == nil || saving || savedNow)
-    .accessibilityHint("Backs up your account now")
+    .accessibilityHint(tr("Backs up your account now"))
     .sensoryFeedback(.success, trigger: savedNow) { _, now in now }
     .sensoryFeedback(.error, trigger: failed) { _, now in now }
     .task(id: justSaved) {
@@ -69,11 +69,11 @@ struct AccountSyncRow: View {
       savedTime =
         savedAt.map { date in
           if Calendar.current.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
+            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(SettingsLanguage.shared.locale))
           }
-          if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
-          return date.formatted(.dateTime.day().month(.abbreviated))
-        } ?? "Pending"
+          if Calendar.current.isDateInYesterday(date) { return trKey("Yesterday") }
+          return date.formatted(.dateTime.day().month(.abbreviated).locale(SettingsLanguage.shared.locale))
+        } ?? trKey("Pending")
       unavailable = false
     } catch { unavailable = true }
   }

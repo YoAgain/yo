@@ -13,7 +13,7 @@ struct BlockedPage: View {
   /// Laid out like iOS Settings › Blocked.
   var body: some View {
     Form { sections }
-      .navigationTitle("Blocked")
+      .navigationTitle(tr("Blocked"))
       .navigationBarTitleDisplayMode(.inline)
       .task(id: accounts.client.map(ObjectIdentifier.init)) {
         guard let client = accounts.client else { return }
@@ -24,23 +24,23 @@ struct BlockedPage: View {
   @ViewBuilder private var sections: some View {
     Section {
       Toggle(
-        "Allow Yo Requests",
+        tr("Allow Yo Requests"),
         isOn: Binding(get: { requestsOpen ?? true }, set: { setRequestsOpen($0) })
       )
       .disabled(requestsOpen == nil)
       NavigationLink {
         pickToBlock
       } label: {
-        Text("Block Contact…")
+        Text(tr("Block Contact…"))
       }
       .accessibilityIdentifier("blocked.add")
     }
-    Section("Blocked Contacts") {
+    Section(tr("Blocked Contacts")) {
       if friends.blocked.isEmpty {
-        Text("No Blocked Contacts").foregroundStyle(.secondary)
+        Text(tr("No Blocked Contacts")).foregroundStyle(.secondary)
       } else {
         ForEach(friends.blocked) { friend in
-          ContactRow(friend: friend, action: "Unblock", run: unblock)
+          ContactRow(friend: friend, action: tr("Unblock"), question: { tr("Unblock %@?", $0) }, run: unblock)
         }
       }
     }
@@ -64,15 +64,17 @@ struct BlockedPage: View {
       Section {
         let candidates = friends.contacts.filter { !$0.blocked && $0.group == nil }
         if candidates.isEmpty {
-          Text("No Contacts").foregroundStyle(.secondary)
+          Text(tr("No Contacts")).foregroundStyle(.secondary)
         } else {
           ForEach(candidates) { friend in
-            ContactRow(friend: friend, action: "Block", message: "You won’t get their Yos.", run: block)
+            ContactRow(
+              friend: friend, action: tr("Block"), question: { tr("Block %@?", $0) }, message: tr("You won’t get their Yos."),
+              run: block)
           }
         }
       }
     }
-    .navigationTitle("Block Contact")
+    .navigationTitle(tr("Block Contact"))
     .navigationBarTitleDisplayMode(.inline)
   }
 
@@ -103,6 +105,8 @@ struct BlockedPage: View {
 private struct ContactRow: View {
   let friend: Friend
   let action: String
+  /// The confirmation's title for a name.
+  let question: (String) -> String
   var message: String? = nil
   let run: (Friend) -> Void
   @State private var confirming: Friend?
@@ -118,7 +122,7 @@ private struct ContactRow: View {
     }
     .tint(Color(.label))
     .confirmDestructive(
-      $confirming, title: { "\(action) \($0.name)?" }, message: { _ in message ?? "" },
-      action: { _ in action }, run: run)
+      $confirming, title: { question($0.name) }, message: { _ in message ?? "" },
+      action: { _ in action }, cancel: tr("Cancel"), run: run)
   }
 }

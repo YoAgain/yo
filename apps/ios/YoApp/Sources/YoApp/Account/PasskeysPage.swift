@@ -25,7 +25,7 @@ struct PasskeysPage: View {
       Section {
         Button { Task { await add() } } label: {
           HStack {
-            Label("Add Passkey", systemImage: "plus").labelStyle(Tile(.amethyst))
+            Label(tr("Add Passkey"), systemImage: "plus").labelStyle(Tile(.amethyst))
             Spacer(minLength: 0)
             if adding { ProgressView() }
           }
@@ -35,12 +35,12 @@ struct PasskeysPage: View {
         .accessibilityIdentifier("passkeys.add")
       } header: {
         Text(
-          "Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use."
+          tr("Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use.")
         )
         .textCase(nil)
       } footer: {
         if atLimit {
-          Text("You can have up to \(Self.limit) passkeys. Remove one to add another.")
+          Text(tr("You can have up to %lld passkeys. Remove one to add another.", Self.limit))
         }
       }
       if !passkeys.isEmpty {
@@ -49,8 +49,8 @@ struct PasskeysPage: View {
             HStack {
               Label {
                 VStack(alignment: .leading, spacing: 2) {
-                  Text(passkey.displayName)
-                  Text("Added \(passkey.addedText)")
+                  Text(passkey.settingsName)
+                  Text(tr("Added %@", passkey.settingsAddedText))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 }
@@ -60,11 +60,11 @@ struct PasskeysPage: View {
               .labelStyle(Tile(.amethyst))
               Spacer(minLength: 0)
               Menu {
-                Button("Rename", systemImage: "pencil") {
+                Button(tr("Rename"), systemImage: "pencil") {
                   newName = passkey.name ?? ""
                   renaming = passkey
                 }
-                Button("Remove", systemImage: "trash", role: .destructive) {
+                Button(tr("Remove"), systemImage: "trash", role: .destructive) {
                   removing = passkey
                 }
               } label: {
@@ -75,13 +75,13 @@ struct PasskeysPage: View {
               .buttonStyle(.borderless)
               .tint(.secondary)
               .disabled(busy)
-              .accessibilityLabel("Actions for \(passkey.displayName)")
+              .accessibilityLabel(tr("Actions for %@", passkey.settingsName))
             }
           }
         }
       }
     }
-    .navigationTitle("Passkeys")
+    .navigationTitle(tr("Passkeys"))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
     .listSectionSpacing(.compact)
@@ -89,46 +89,46 @@ struct PasskeysPage: View {
     .accessibilityIdentifier("passkeys.page")
     .task { await accounts.refreshVault(sync: true) }
     .refreshable { await accounts.refreshVault(sync: true) }
-    .alert("Rename Passkey", isPresented: $renaming.isPresent) {
-      TextField("Name", text: $newName)
-      Button("Save") {
+    .alert(tr("Rename Passkey"), isPresented: $renaming.isPresent) {
+      TextField(tr("Name"), text: $newName)
+      Button(tr("Save")) {
         if let passkey = renaming {
           let name = String(newName.prefix(32))
           Task { await rename(passkey, to: name) }
         }
       }
-      Button("Cancel", role: .cancel) { renaming = nil }
+      Button(tr("Cancel"), role: .cancel) { renaming = nil }
     } message: {
-      Text("Only your devices can read it.")
+      Text(tr("Only your devices can read it."))
     }
     .onChange(of: newName) { _, value in
       if value.count > 32 { newName = String(value.prefix(32)) }
     }
-    .alert("Remove \(removing?.displayName ?? "")?", isPresented: $removing.isPresent) {
-      Button("Remove", role: .destructive) {
+    .alert(tr("Remove %@?", removing?.settingsName ?? ""), isPresented: $removing.isPresent) {
+      Button(tr("Remove"), role: .destructive) {
         if let passkey = removing { Task { await remove(passkey) } }
       }
-      Button("Remove and New Recovery Key", role: .destructive) {
+      Button(tr("Remove and New Recovery Key"), role: .destructive) {
         if let passkey = removing { Task { await remove(passkey, newRecoveryKey: true) } }
       }
-      Button("Cancel", role: .cancel) { removing = nil }
+      Button(tr("Cancel"), role: .cancel) { removing = nil }
     } message: {
       Text(removeMessage)
     }
     .sheet(isPresented: $showingRecoveryKey) {
       RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects()
     }
-    .problemAlert($problem)
+    .settingsProblemAlert($problem)
   }
 
   /// Whoever opened the vault through a passkey may know what it holds, the recovery key too: removing the passkey
   /// stops it from now on, a new recovery key stops what it may have seen.
   private var removeMessage: String {
-    let suspicion = "If someone might have used it: also make a new Recovery Key."
+    let suspicion = tr("If someone might have used it: also make a new Recovery Key.")
     if passkeys.count == 1 && !accounts.vaultRecoveryKeyConfirmed {
-      return "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first. \(suspicion)"
+      return tr("Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first.") + " " + suspicion
     }
-    return "It can’t bring your account back any more. Delete it in your password manager or on the security key too. \(suspicion)"
+    return tr("It can’t bring your account back any more. Delete it in your password manager or on the security key too.") + " " + suspicion
   }
 
   private func add() async {
@@ -147,11 +147,11 @@ struct PasskeysPage: View {
     } catch {
       if Passkeys.isCancellation(error) { return }
       if Passkeys.isExcluded(error) {
-        problem = "This password manager or key already has a passkey for your account."
+        problem = tr("This password manager or key already has a passkey for your account.")
       } else if error is AccountError || error is YoError || (error as NSError).domain == NSURLErrorDomain {
         problem = Problems.words(for: error)
       } else if (error as NSError).domain == ASAuthorizationError.errorDomain {
-        problem = "Couldn’t add passkey. Try again."
+        problem = tr("Couldn’t add passkey. Try again.")
       } else {
         problem = Problems.words(for: error)
       }
@@ -186,8 +186,18 @@ struct PasskeysPage: View {
       showingRecoveryKey = true
     } catch {
       // The passkey is out already: said so, and where the new key is made by hand.
-      problem = "The passkey is removed, but no new recovery key was made: \(Problems.words(for: error)) "
-        + "Turn the recovery key off and on again in Security to make one."
+      problem = tr("The passkey is removed, but no new recovery key was made: %@", Problems.words(for: error)) + " "
+        + tr("Turn the recovery key off and on again in Security to make one.")
     }
+  }
+}
+
+extension VaultPasskey {
+  /// `displayName` in Settings' language.
+  @MainActor var settingsName: String { name ?? tr("Passkey") }
+
+  /// `addedText` in Settings' language.
+  @MainActor var settingsAddedText: String {
+    created.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(SettingsLanguage.shared.locale))
   }
 }

@@ -67,10 +67,10 @@ struct AppIconPage: View {
       if phase == .active { current = UIApplication.shared.alternateIconName }
     }
     .scrollBounceBehavior(.basedOnSize)
-    .navigationTitle("App Icon")
+    .navigationTitle(tr("App Icon"))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
-    .problemAlert("Icon Couldn’t Be Changed", $iconError)
+    .problemAlert(tr("Icon Couldn’t Be Changed"), $iconError, ok: tr("OK"))
   }
 
   private func picture(_ asset: String, side: CGFloat) -> some View {

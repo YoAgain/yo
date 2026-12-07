@@ -19,6 +19,9 @@ resources:
   # Siri and Shortcuts in German (Info.plist CFBundleLocalizations): the App Shortcuts' phrases (YoShortcuts.swift)
   # in German, which Siri reads from the bundle's de.lproj.
   - Resources/de.lproj
+  # Settings' languages (#39): Settings/<code>.strings, a folder at the bundle's root (SettingsLanguage.swift reads
+  # them itself; not lproj, so the rest of the app stays English).
+  - Resources/Settings
   # The app icons to choose from in Appearance (Info.plist CFBundleAlternateIcons; loose PNGs at the root, 60 pt):
   # the negative (purple Yo on white), the icon purple alone (Full Color), OG 2014 (a plain Amethyst square, the App
   # Store icon of 2014) and 2015 (plain Lilac, the App Store icon of 2015 to 2021);

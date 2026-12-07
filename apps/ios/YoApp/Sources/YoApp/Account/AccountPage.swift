@@ -33,10 +33,10 @@ struct AccountPage: View {
             if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) {
               RecoveryBadge()
             } else {
-              Image(systemName: Check.ok.symbol).foregroundStyle(Check.ok.color).accessibilityLabel("Set Up")
+              Image(systemName: Check.ok.symbol).foregroundStyle(Check.ok.color).accessibilityLabel(tr("Set Up"))
             }
           } label: {
-            Label("Security", systemImage: "shield.fill").labelStyle(Tile(.amethyst))
+            Label(tr("Security"), systemImage: "shield.fill").labelStyle(Tile(.amethyst))
           }
         }
         .accessibilityIdentifier("account.security")
@@ -52,7 +52,7 @@ struct AccountPage: View {
               DisclosureChevron()
             }
           } label: {
-            Label("Contacts", systemImage: "person.2.fill").labelStyle(Tile(.green))
+            Label(tr("Contacts"), systemImage: "person.2.fill").labelStyle(Tile(.green))
           }
         }
         .tint(Color(.label))
@@ -60,7 +60,7 @@ struct AccountPage: View {
         NavigationLink {
           BlockedPage()
         } label: {
-          Label("Blocked", systemImage: "hand.raised.fill").labelStyle(Tile(.red))
+          Label(tr("Blocked"), systemImage: "hand.raised.fill").labelStyle(Tile(.red))
         }
         .accessibilityIdentifier("account.blocked")
       }
@@ -69,31 +69,31 @@ struct AccountPage: View {
         Button {
           signingOut = account
         } label: {
-          Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right").labelStyle(Tile(.gray))
+          Label(tr("Sign Out"), systemImage: "rectangle.portrait.and.arrow.right").labelStyle(Tile(.gray))
         }
         .tint(Color(.label))
         .disabled(deletingAccount)
         .accessibilityIdentifier("account.signOut")
         // On the row, so its popover points at Sign Out (on the page it pointed at the title).
         .confirmDestructive(
-          $signingOut, title: { _ in "Sign Out?" },
+          $signingOut, title: { _ in tr("Sign Out?") },
           message: {
             let safe = $0.secured || (accounts.hasVault && !accounts.vaultPasskeys.isEmpty)
-            return safe ? "" : "Your account isn’t secured. Set up recovery methods to access your account."
+            return safe ? "" : tr("Your account isn’t secured. Set up recovery methods to access your account.")
           },
-          action: { _ in "Sign Out" }, run: { _ in reset() })
+          action: { _ in tr("Sign Out") }, cancel: tr("Cancel"), run: { _ in reset() })
       } footer: {
         // A footer link as iOS Settings writes them, still easy to find (App Review 5.1.1(v)).
         Button {
           showingDelete = true
         } label: {
-          (Text("Leaving Yo for good? ").foregroundStyle(.secondary)
-            + Text("Delete Your Account").foregroundStyle(Color.amethyst))
+          (Text(tr("Leaving Yo for good?") + " ").foregroundStyle(.secondary)
+            + Text(tr("Delete Your Account")).foregroundStyle(Color.amethyst))
             .font(.footnote)
         }
         .buttonStyle(.plain)
         .disabled(deletingAccount)
-        .accessibilityLabel("Delete Your Account")
+        .accessibilityLabel(tr("Delete Your Account"))
         .accessibilityIdentifier("account.delete")
       }
     }
@@ -111,7 +111,7 @@ struct AccountPage: View {
         deletePage(account)
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel", systemImage: "xmark") { showingDelete = false }
+              Button(tr("Cancel"), systemImage: "xmark") { showingDelete = false }
             }
           }
       }
@@ -153,7 +153,7 @@ struct AccountPage: View {
               .font(.system(size: 56))
               .foregroundStyle(Color.red)
               .accessibilityHidden(true)
-            Text("Delete Your Account")
+            Text(tr("Delete Your Account"))
               .font(.largeTitle.bold())
               .multilineTextAlignment(.center)
           }
@@ -163,15 +163,15 @@ struct AccountPage: View {
           .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         }
         Section {
-          Label("Username “\(account.username)” is free again.", systemImage: "person.crop.circle.badge.xmark")
-          Label("Friends can’t reach you anymore.", systemImage: "person.2.slash")
-          Label("Can’t be undone.", systemImage: "exclamationmark.triangle")
+          Label(tr("Username “%@” is free again.", account.username), systemImage: "person.crop.circle.badge.xmark")
+          Label(tr("Friends can’t reach you anymore."), systemImage: "person.2.slash")
+          Label(tr("Can’t be undone."), systemImage: "exclamationmark.triangle")
           if accounts.hasVault ? !accounts.vaultPasskeys.isEmpty : account.byPasskey {
-            Label("Delete the passkey yourself.", systemImage: "key")
+            Label(tr("Delete the passkey yourself."), systemImage: "key")
           }
         }
         Section {
-          TextField("Type \(account.username) to confirm.", text: $deleteTyped)
+          TextField(tr("Type %@ to confirm.", account.username), text: $deleteTyped)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.go)
@@ -186,7 +186,7 @@ struct AccountPage: View {
             if deletingAccount {
               ProgressView().frame(maxWidth: .infinity)
             } else {
-              Text("Delete Account").frame(maxWidth: .infinity)
+              Text(tr("Delete Account")).frame(maxWidth: .infinity)
             }
           }
           .tint(Color.red)
@@ -199,16 +199,16 @@ struct AccountPage: View {
         withAnimation { proxy.scrollTo(Self.deleteButton, anchor: .bottom) }
       }
     }
-    .navigationTitle("Delete Account")
+    .navigationTitle(tr("Delete Account"))
     .navigationBarTitleDisplayMode(.inline)
     .onDisappear { deleteTyped = "" }
-    .problemAlert("Unable to Delete Account", $deleteProblem)
+    .problemAlert(tr("Unable to Delete Account"), $deleteProblem, ok: tr("OK"))
   }
 
   private static let deleteButton = "account.deleteButton"
 
   private func deleteAccount() async {
-    guard await authenticated("Delete your account.") else { return }
+    guard await authenticated(tr("Delete your account.")) else { return }
     deletingAccount = true
     defer { deletingAccount = false }
     do {
@@ -224,9 +224,12 @@ struct AccountPage: View {
   }
 
   private func reset() {
+    // Settings' language belongs to this device, not to the account: it stays.
+    let language = UserDefaults.standard.string(forKey: SettingsLanguage.key)
     if let domain = Bundle.main.bundleIdentifier {
       UserDefaults.standard.removePersistentDomain(forName: domain)
     }
+    UserDefaults.standard.set(language, forKey: SettingsLanguage.key)
     Onboarding.signedOutThisRun = true  // no silent sign-in until the next cold start
     dismissSettings()
     accounts.signOut()
@@ -264,7 +267,7 @@ struct AccountSecurityPage: View {
             set: { if $0 { showingRecoveryKey = true } else { turningOffKey = true } })
         ) {
           HStack(spacing: 8) {
-            Label(ProductText.recoveryKey.english, systemImage: "key.fill").labelStyle(Tile(.amethyst))
+            Label(tr(ProductText.recoveryKey.english), systemImage: "key.fill").labelStyle(Tile(.amethyst))
             if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) { RecoveryBadge() }
             // While on, the eye left of the switch opens the key's screen again, to show or save it.
             if keySaved {
@@ -275,14 +278,14 @@ struct AccountSecurityPage: View {
               }
                 .buttonStyle(.borderless)
                 .tint(.amethyst)
-                .accessibilityLabel(ProductText.showOrSaveKey.english)
+                .accessibilityLabel(tr(ProductText.showOrSaveKey.english))
                 .accessibilityIdentifier("security.showKey")
             }
           }
         }
         .accessibilityIdentifier("security.recoveryKey")
         .accessibilityActions {
-          if keySaved { Button(ProductText.showOrSaveKey.english) { showingRecoveryKey = true } }
+          if keySaved { Button(tr(ProductText.showOrSaveKey.english)) { showingRecoveryKey = true } }
         }
         if accounts.hasVault {
           // Vault accounts hold several passkeys on a page of their own (Oy spec 2.6).
@@ -290,10 +293,10 @@ struct AccountSecurityPage: View {
             PasskeysPage()
           } label: {
             LabeledContent {
-              Text(accounts.vaultPasskeys.isEmpty ? "Off" : "\(accounts.vaultPasskeys.count)")
+              Text(accounts.vaultPasskeys.isEmpty ? tr("Off") : "\(accounts.vaultPasskeys.count)")
                 .foregroundStyle(.secondary)
             } label: {
-              Label("Passkeys", systemImage: "faceid").labelStyle(Tile(.amethyst))
+              Label(tr("Passkeys"), systemImage: "faceid").labelStyle(Tile(.amethyst))
             }
           }
           .accessibilityIdentifier("security.passkeys")
@@ -304,27 +307,27 @@ struct AccountSecurityPage: View {
               get: { passkeyOn },
               set: { if $0 { showingPasskey = true } else { turningOffPasskey = true } })
           ) {
-            Label(ProductText.passkey.english, systemImage: "faceid").labelStyle(Tile(.amethyst))
+            Label(tr(ProductText.passkey.english), systemImage: "faceid").labelStyle(Tile(.amethyst))
           }
           .accessibilityIdentifier("security.passkey")
         }
         // Follows the iCloud Keychain in iOS Settings; Yo has no switch of its own for it.
         Toggle(isOn: .constant(accounts.keychainRecoveryActive)) {
-          Label("iCloud Keychain", systemImage: "icloud.fill").labelStyle(Tile(.amethyst))
+          Label(tr("iCloud Keychain"), systemImage: "icloud.fill").labelStyle(Tile(.amethyst))
         }
         .disabled(true)
         .accessibilityIdentifier("security.keychainRecovery")
       } header: {
         HStack {
-          Text(ProductText.accountRecovery.english)
+          Text(tr(ProductText.accountRecovery.english))
           Spacer()
-          Button("How Account Recovery Works", systemImage: "info.circle") { showingRecoveryHelp = true }
+          Button(tr("How Account Recovery Works"), systemImage: "info.circle") { showingRecoveryHelp = true }
             .labelStyle(.iconOnly)
             .contentShape(.rect.inset(by: -13))  // 18 pt drawn, 44 pt to touch, without a taller header
             .accessibilityIdentifier("security.howRecoveryWorks")
         }
       } footer: {
-        Text("The recovery key or a passkey brings your account back on a new phone.")
+        Text(tr("The recovery key or a passkey brings your account back on a new phone."))
       }
       .disabled(busy)
     }
@@ -333,32 +336,32 @@ struct AccountSecurityPage: View {
     .contentMargins(.top, 8, for: .scrollContent)
     .scrollBounceBehavior(.basedOnSize)
     .accessibilityIdentifier("security.page")
-    .navigationTitle("Security")
+    .navigationTitle(tr("Security"))
     .task { await accounts.refreshVault(sync: true) }
     .sheet(isPresented: $showingRecoveryHelp) { RecoveryHelpSheet().systemAppearance().appObjects() }
     .sheet(isPresented: $showingRecoveryKey) { RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects() }
     .sheet(isPresented: $showingPasskey) { PasskeySheet(close: { showingPasskey = false }).systemAppearance().appObjects() }
-    .alert("Turn Off Recovery Key?", isPresented: $turningOffKey) {
-      Button("Turn Off", role: .destructive) { change { _ = try await accounts.newRecoveryKey() } }
-      Button("Cancel", role: .cancel) {}
+    .alert(tr("Turn Off Recovery Key?"), isPresented: $turningOffKey) {
+      Button(tr("Turn Off"), role: .destructive) { change { _ = try await accounts.newRecoveryKey() } }
+      Button(tr("Cancel"), role: .cancel) {}
     } message: {
       Text(
         passkeyOn
-          ? "Your saved recovery key will stop working."
-          : "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account."
+          ? tr("Your saved recovery key will stop working.")
+          : tr("Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account.")
       )
     }
-    .alert("Turn Off Passkey?", isPresented: $turningOffPasskey) {
-      Button("Turn Off", role: .destructive) { change { try await accounts.removePasskey() } }
-      Button("Cancel", role: .cancel) {}
+    .alert(tr("Turn Off Passkey?"), isPresented: $turningOffPasskey) {
+      Button(tr("Turn Off"), role: .destructive) { change { try await accounts.removePasskey() } }
+      Button(tr("Cancel"), role: .cancel) {}
     } message: {
       Text(
         accounts.wordsSaved
-          ? "Delete the passkey in your password manager too."
-          : "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too."
+          ? tr("Delete the passkey in your password manager too.")
+          : tr("Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too.")
       )
     }
-    .problemAlert($problem)
+    .settingsProblemAlert($problem)
   }
 
   /// One change at a time; the switches wait meanwhile.

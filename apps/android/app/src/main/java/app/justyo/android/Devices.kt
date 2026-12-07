@@ -25,22 +25,22 @@ import uniffi.yo.*
 internal fun parseLinkOffer(text: String): YoLinkOffer? = runCatching { linkOffer(text) }.getOrNull()
 
 internal fun devicePlatform(app: String): Int = when (app.substringBefore('/').lowercase()) {
-    "android" -> R.string.md_android
-    "ios" -> R.string.md_iphone
-    "watchos", "watch" -> R.string.md_apple_watch
-    "wearos" -> R.string.md_wear_os
-    "linux" -> R.string.md_linux
-    else -> R.string.md_computer
+    "android" -> R.string.settings_md_android
+    "ios" -> R.string.settings_md_iphone
+    "watchos", "watch" -> R.string.settings_md_apple_watch
+    "wearos" -> R.string.settings_md_wear_os
+    "linux" -> R.string.settings_md_linux
+    else -> R.string.settings_md_computer
 }
 
 private fun YoDevice.platform() = devicePlatform(app)
 
 @Composable private fun DeviceIcon(device: YoDevice) {
     when (device.platform()) {
-        R.string.md_android -> Icon(Icons.Default.Smartphone, null, tint = Color(0xff2ecc71))
-        R.string.md_iphone -> Icon(Icons.Default.Smartphone, null, tint = Color(0xff3498db))
-        R.string.md_apple_watch -> Icon(Icons.Default.Watch, null, tint = Color(0xff3498db))
-        R.string.md_wear_os -> Icon(Icons.Default.Watch, null, tint = Color(0xff2ecc71))
+        R.string.settings_md_android -> Icon(Icons.Default.Smartphone, null, tint = Color(0xff2ecc71))
+        R.string.settings_md_iphone -> Icon(Icons.Default.Smartphone, null, tint = Color(0xff3498db))
+        R.string.settings_md_apple_watch -> Icon(Icons.Default.Watch, null, tint = Color(0xff3498db))
+        R.string.settings_md_wear_os -> Icon(Icons.Default.Watch, null, tint = Color(0xff2ecc71))
         else -> Icon(Icons.Default.Laptop, null)
     }
 }
@@ -89,7 +89,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     }
     if (loadError != null) {
         Text(loadError)
-        TextButton(onClick = refresh) { Text(stringResource(R.string.retry)) }
+        TextButton(onClick = refresh) { Text(stringResource(R.string.settings_retry)) }
     }
     if (devices == null) {
         if (loadError == null) CircularProgressIndicator()
@@ -105,7 +105,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                         TextButton(onClick = { naming = device.name.orEmpty() }) { Text(stringResource(R.string.ways_rename)) }
                     } }
                 } else { {
-                    TextButton(onClick = { removeError = null; removing = device }) { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { removeError = null; removing = device }) { Text(stringResource(R.string.settings_remove), color = MaterialTheme.colorScheme.error) }
                 } })
         }.toTypedArray())
     ServicesSection(repo)
@@ -128,7 +128,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                     catch (e: Exception) { removeError = friendlyError(context, e); naming = null }
                 }
             }) { Text(stringResource(R.string.ways_save)) } },
-            dismissButton = { TextButton(onClick = { naming = null }) { Text(stringResource(R.string.ui_cancel)) } })
+            dismissButton = { TextButton(onClick = { naming = null }) { Text(stringResource(R.string.settings_cancel)) } })
     }
     removing?.let { device ->
         AlertDialog(onDismissRequest = { if (!busy) removing = null },
@@ -155,8 +155,8 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                         } else removeError = friendlyError(context, e)
                     } finally { busy = false }
                 }
-            }) { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { removing = null }) { Text(stringResource(R.string.ui_cancel)) } })
+            }) { Text(stringResource(R.string.settings_remove), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { removing = null }) { Text(stringResource(R.string.settings_cancel)) } })
     }
 }
 
@@ -178,7 +178,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                 if (dead) {
                     Button(onClick = onCancel) { Text(stringResource(R.string.md_scan_again)) }
                 } else {
-                    TextButton(onClick = onCancel, enabled = !busy) { Text(stringResource(R.string.ui_cancel)) }
+                    TextButton(onClick = onCancel, enabled = !busy) { Text(stringResource(R.string.settings_cancel)) }
                     Button(onClick = {
                         busy = true
                         error = null
@@ -197,7 +197,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                                 }
                             } finally { busy = false }
                         }
-                    }, enabled = !busy) { Text(stringResource(R.string.code_link)) }
+                    }, enabled = !busy) { Text(stringResource(R.string.settings_link)) }
                 }
             }
         }
@@ -246,7 +246,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
         else if (!paste) TextButton(onClick = { paste = true; error = null }) { Text(stringResource(R.string.md_paste_code)) }
         else {
             OutlinedTextField(input, { input = it }, singleLine = true, label = { Text(stringResource(R.string.md_paste_code)) })
-            Button(onClick = { read(input) }, enabled = input.isNotBlank()) { Text(stringResource(R.string.code_link)) }
+            Button(onClick = { read(input) }, enabled = input.isNotBlank()) { Text(stringResource(R.string.settings_link)) }
         }
     }
     offer?.let { pending ->
@@ -261,11 +261,12 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                 onFriendAdded()
                 repo.command { add(name) }
             }) { Text(stringResource(R.string.md_add)) } },
-            dismissButton = { TextButton(onClick = { friend = null }) { Text(stringResource(R.string.ui_cancel)) } })
+            dismissButton = { TextButton(onClick = { friend = null }) { Text(stringResource(R.string.settings_cancel)) } })
     }
 }
 
-@Composable internal fun ReplaceDevice(request: Repository.Replacement) {
+// settings-l10n: off (a new device linking past the limit: the core, English)
+@Composable internal fun ReplaceDevice(request: Repository.Replacement) = English {
     var picked by remember(request) { mutableStateOf<UByte?>(null) }
     androidx.compose.ui.window.Dialog(onDismissRequest = { request.choice.complete(null) },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -289,4 +290,15 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
             }
         }
     }
+}
+
+/** The core's own words stay English whatever Settings' language is (#39), also those it shares with Settings (the
+ *  devices' names, "active today"): its content with English resources. */
+@Composable private fun English(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val english = remember(context, configuration) {
+        context.createConfigurationContext(android.content.res.Configuration(configuration).apply { setLocale(java.util.Locale.ENGLISH) })
+    }
+    CompositionLocalProvider(LocalContext provides english, androidx.compose.ui.platform.LocalResources provides english.resources, content = content)
 }

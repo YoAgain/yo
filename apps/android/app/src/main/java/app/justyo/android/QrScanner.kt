@@ -47,13 +47,14 @@ internal fun readQr(image: ImageProxy): com.google.zxing.Result {
     return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)),mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
 }
 
-@Composable internal fun QrScanner(onClose: ()->Unit,onCode: (ScannedQr)->Unit) {
+/** `title`, `cancel`: Settings' own words (#39); the sign-in's scanner keeps the core's English. */
+@Composable internal fun QrScanner(onClose: ()->Unit,onCode: (ScannedQr)->Unit,title: String=stringResource(R.string.scan_qr),cancel: String=stringResource(R.string.ui_cancel)) {
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.scan_qr),style=MaterialTheme.typography.titleLarge)
-                    TextButton(onClick=onClose){Text(stringResource(R.string.ui_cancel))}
+                    Text(title,style=MaterialTheme.typography.titleLarge)
+                    TextButton(onClick=onClose){Text(cancel)}
                 }
                 QrCamera(Modifier.fillMaxWidth().weight(1f), onCode = onCode)
             }

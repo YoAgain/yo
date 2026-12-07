@@ -2,6 +2,7 @@
 // until it is told to stop, so a person or a script can tap through the app step by step and look at each screen.
 // The folder is YO_DRIVER_DIR (xcodebuild passes TEST_RUNNER_YO_DRIVER_DIR). A command is `cmd.json`, its answer
 // `out.json`, both {"id": n, ...}.
+import UIKit
 import XCTest
 
 @MainActor final class Driver: XCTestCase {
@@ -228,6 +229,20 @@ import XCTest
     case "sleep":
       Thread.sleep(forTimeInterval: c["seconds"] as? Double ?? 1)
       return [:]
+    case "fit":
+      // Every text on screen with the width its words take on one line in the system font at 17 pt (`need17`; it
+      // scales with the size), for dev/settings-l10n-shots.py to tell a text that wraps or is cut (Settings' languages).
+      var texts: [[String: Any]] = []
+      func walk(_ s: XCUIElementSnapshot) {
+        if [.staticText, .button, .textField].contains(s.elementType), !s.label.isEmpty {
+          let f = s.frame
+          let need = (s.label as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 17)]).width
+          texts.append(["type": s.elementType.rawValue, "label": s.label, "frame": [f.minX, f.minY, f.width, f.height], "need17": need])
+        }
+        for child in s.children { walk(child) }
+      }
+      walk(try chosen(c).snapshot())
+      return ["texts": texts]
     case "shot":
       let path = c["path"] as? String ?? "/tmp/yo-driver.png"
       try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: path))

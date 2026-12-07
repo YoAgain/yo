@@ -8,23 +8,23 @@ struct LicensesPage: View {
     Form {
       // The legal texts first.
       Section {
-        Link("Terms", destination: URL(string: "https://justyo.co/p/terms")!)
+        Link(tr("Terms"), destination: URL(string: "https://justyo.co/p/terms")!)
           .accessibilityIdentifier("about.terms")
-        Link("Privacy Policy", destination: URL(string: "https://justyo.co/p/privacy")!)
+        Link(tr("Privacy Policy"), destination: URL(string: "https://justyo.co/p/privacy")!)
           .accessibilityIdentifier("about.privacy")
       }
       Section {
         Link("Yo by Or Arbel", destination: URL(string: "https://justyo.co/p/imprint")!)
-        LabeledContent("Version", value: HelpPage.shownVersion)
+        LabeledContent(tr("Version"), value: HelpPage.shownVersion)
         Text("Operated by Christopher Eller").foregroundStyle(.secondary)
-        Link(destination: URL(string: "https://justyo.co")!) { LabeledContent("Website", value: "justyo.co") }
+        Link(destination: URL(string: "https://justyo.co")!) { LabeledContent(tr("Website"), value: "justyo.co") }
       }
       Section {
         if let source = content?.source {
-          Link(destination: source) { LabeledContent("Source", value: String(source.lastPathComponent.prefix(12))) }
+          Link(destination: source) { LabeledContent(tr("Source"), value: String(source.lastPathComponent.prefix(12))) }
         }
       } footer: {
-        Text("Yo: MIT. libsignal: AGPL-3.0. Complete source: the commit above.")
+        Text(tr("Yo: MIT. libsignal: AGPL-3.0. Complete source: the commit above."))
       }
       Section {
         if let content {
@@ -48,7 +48,7 @@ struct LicensesPage: View {
         content = LicenseContent.loaded
       }
     }
-    .navigationTitle("About & Legal")
+    .navigationTitle(tr("About & Legal"))
     .navigationBarTitleDisplayMode(.inline)
   }
 }

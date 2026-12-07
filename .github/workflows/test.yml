@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  # What may not be committed: a [patch] (dev/oy-local.sh is for local work), an Oy commit no tag names; and Yo's
-  # app section for Oy's server.
+  # What may not be committed: a [patch] (dev/oy-local.sh is for local work), an Oy commit no tag names; Yo's
+  # app section for Oy's server; and Settings with a text not in every language (#39).
   deps:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: python3 -I dev/check-deps.py
       - run: python3 -I dev/check-app-section.py
+      - run: python3 -I dev/check-settings-l10n.py
 
   test:
     runs-on: ubuntu-latest
