@@ -24,10 +24,23 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** `missed`: a try failed and it is tried again; `failed`: the hub refused it for good, kept until a tap retries it. */
+/** `missed`: a try failed and it is tried again (`tries` so far, not before `next`, elapsed ms); `failed`: the hub
+ *  refused it for good, or its last try went (`Backoff`), kept until a tap retries it. */
 private data class Outgoing(val id: String, val owner: String, val target: String, val media: YoMedia,
     val video: Boolean, val duration: Int, val held: Boolean = true, val uploaded: Boolean = false,
-    val missed: Boolean = false, val failed: Boolean = false)
+    val missed: Boolean = false, val failed: Boolean = false, val tries: Int = 0, val next: Long = 0)
+
+/**
+ * The waits between tries the hub must never see hammered: one blob was put 50 times in a row (Cloudflare, 7.12.).
+ * As iOS's `Backoff`: an upload that may go later waits 30 s, doubling to half an hour, and after its last try a tap;
+ * a received photo's fetch the same, without an end.
+ */
+internal object Backoff {
+    const val UPLOAD_TRIES = 8
+    /** The wait (ms) after the `tries`-th failed try. */
+    fun waitMs(tries: Int): Long = (30_000L shl (tries - 1).coerceIn(0, 6)).coerceAtMost(1_800_000L)
+    fun givesUp(tries: Int) = tries >= UPLOAD_TRIES
+}
 data class UndoStack(
     val count: Int, val until: Long, val duration: Long, val video: Boolean = false,
     val kind: ListKind = ListKind.YO, val pausedRemaining: Long? = null,
@@ -48,6 +61,8 @@ class MediaQueue(
     private val gate = Mutex()
     private val flushGate = Mutex()
     private val flushRequested = AtomicBoolean()
+    /** A received photo's fetch that failed: its tries and when (elapsed ms) to try again (`Backoff`). Not saved. */
+    private val fetchWaits = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
     private var outgoing = listOf<Outgoing>()
     private var incoming = listOf<Received>()
     private var loaded = false
@@ -83,7 +98,7 @@ class MediaQueue(
         outgoing = vault.read("outbox")?.let { data -> JSONArray(String(data)).objects().map { j ->
             Outgoing(j.getString("id"), j.getString("owner"), j.getString("target"), mediaFrom(j.getJSONObject("media")),
                 j.getBoolean("video"), j.getInt("duration"), j.getBoolean("held"), j.getBoolean("uploaded"),
-                j.optBoolean("missed"), j.optBoolean("failed"))
+                j.optBoolean("missed"), j.optBoolean("failed"), j.optInt("tries"))
         } }.orEmpty()
         incoming = vault.read("received")?.let { data -> JSONArray(String(data)).objects().map { j ->
             Received(j.getString("id"), j.getString("target"), j.getString("sender"), mediaFrom(j.getJSONObject("media")),
@@ -100,7 +115,7 @@ class MediaQueue(
         check(loaded)
         vault.write("outbox", JSONArray(outgoing.map { item -> JSONObject().put("id",item.id).put("owner",item.owner)
             .put("target",item.target).put("media",mediaJson(item.media)).put("video",item.video).put("duration",item.duration)
-            .put("held",item.held).put("uploaded",item.uploaded).put("missed",item.missed).put("failed",item.failed) }).toString().toByteArray())
+            .put("held",item.held).put("uploaded",item.uploaded).put("missed",item.missed).put("failed",item.failed).put("tries",item.tries) }).toString().toByteArray())
     }
     private fun saveIn() {
         check(loaded)
@@ -213,8 +228,9 @@ class MediaQueue(
     suspend fun retry(target: String? = null) {
         load()
         gate.withLock {
-            if (outgoing.none { it.failed && (target == null || it.target == target) }) return@withLock
-            outgoing = outgoing.map { if (it.failed && (target == null || it.target == target)) it.copy(failed = false) else it }
+            val waiting = { o: Outgoing -> (o.failed || o.missed) && (target == null || o.target == target) }
+            if (outgoing.none(waiting)) return@withLock
+            outgoing = outgoing.map { if (waiting(it)) it.copy(failed = false, tries = 0, next = 0) else it }
             saveOut()
         }
         nudge.trySend(Unit); wake()
@@ -226,7 +242,12 @@ class MediaQueue(
         val passing = productProblemPassing(problem)
         gate.withLock {
             if (version != generation) return@withLock
-            outgoing = outgoing.map { if (it.id == item.id) it.copy(missed = true, failed = !passing) else it }
+            // One that may go later is tried again with a growing wait; after its last try it waits for a tap.
+            outgoing = outgoing.map {
+                if (it.id != item.id) it
+                else (it.tries + 1).let { tries -> it.copy(missed = true, failed = !passing || Backoff.givesUp(tries), tries = tries,
+                    next = SystemClock.elapsedRealtime() + Backoff.waitMs(tries)) }
+            }
             saveOut(); publishUnsent()
         }
         Problems.report(problem) { scope.launch { retry() } }
@@ -247,10 +268,11 @@ class MediaQueue(
                     val pending = gate.withLock { incoming.filter { !it.ready && !it.consumed } }
                     if (items.none { !it.failed && it.owner == c.userId() } && pending.isEmpty()) break
                     var progress = false
+                    val now = SystemClock.elapsedRealtime()
                     // Upload independently, but emit messages below in manifest/target order.
                     val slots = Semaphore(3)
                     coroutineScope {
-                        items.filter { !it.uploaded && !it.failed && it.owner == c.userId() }.map { item ->
+                        items.filter { !it.uploaded && !it.failed && it.next <= now && it.owner == c.userId() }.map { item ->
                             async(Dispatchers.IO) { slots.withPermit {
                                 if(c !== client() || version != generation) return@withPermit
                                 try {
@@ -258,7 +280,7 @@ class MediaQueue(
                                     absorb(c, c.uploadMediaTo(sendTarget(item.target), item.media, data))
                                     gate.withLock {
                                         if(c === client() && version == generation) {
-                                            outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true) else it }; saveOut()
+                                            outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, tries=0, next=0) else it }; saveOut()
                                         }
                                     }
                                 } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version) }
@@ -271,7 +293,7 @@ class MediaQueue(
                         try {
                             if (item.owner != c.userId()) continue
                             val latest = gate.withLock { outgoing.firstOrNull { it.id == item.id } }
-                            if (latest == null || latest.held || !latest.uploaded || latest.failed) { blockedTargets += item.target; continue }
+                            if (latest == null || latest.held || !latest.uploaded || latest.failed || latest.next > now) { blockedTargets += item.target; continue }
                             val events = c.send(sendTarget(item.target),
                                 if (item.video) MessageKind.Video(item.media, item.duration.toUInt()) else MessageKind.Photo(item.media))
                             absorb(c, events)
@@ -291,6 +313,7 @@ class MediaQueue(
                     }
                     for (item in pending) {
                         if (c !== client() || version != generation) break
+                        if ((fetchWaits[item.id]?.second ?: 0L) > now) continue
                         try {
                             val bytes = c.fetchMedia(item.media)
                             if (c !== client() || version != generation) break
@@ -303,8 +326,13 @@ class MediaQueue(
                                     incoming = incoming.map { if (it.id == item.id) it.copy(ready=true) else it }; saveIn()
                                 }
                             } else gate.withLock { incoming = incoming.filter { it.id != item.id }; saveIn() }
+                            fetchWaits.remove(item.id)
                             downloadChanges.update { it + 1 }; progress = true; changed()
-                        } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("YoMedia", "fetch failed", e) }
+                        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                            android.util.Log.w("YoMedia", "fetch failed", e)
+                            val tries = (fetchWaits[item.id]?.first ?: 0) + 1
+                            fetchWaits[item.id] = tries to SystemClock.elapsedRealtime() + Backoff.waitMs(tries)
+                        }
                     }
                     if (progress) pause=1000 else pause=(pause*2).coerceAtMost(30000)
                     if (withTimeoutOrNull(pause) { nudge.receive() } != null) pause=1000

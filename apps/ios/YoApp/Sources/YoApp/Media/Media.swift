@@ -469,7 +469,12 @@ final class MediaOutbox {
     case .later:
       items[at].missed = true
       items[at].tries += 1
-      items[at].next = .now + min(1800, 30 * pow(2, Double(min(items[at].tries - 1, 6))))
+      // Tried again with a growing wait (`Backoff`); after its last try it waits for a tap, as one refused.
+      if let wait = Backoff.upload(tries: items[at].tries) {
+        items[at].next = .now + wait
+      } else {
+        items[at].failed = true
+      }
     case .held:
       items[at].next = .now + Self.heldSeconds
     case .replaced:
@@ -509,6 +514,7 @@ final class MediaOutbox {
     for at in items.indices where to == nil || items[at].to == to {
       items[at].next = .distantPast
       items[at].failed = nil
+      items[at].tries = 0
     }
     save()
     if let accounts { flush(accounts: accounts) }

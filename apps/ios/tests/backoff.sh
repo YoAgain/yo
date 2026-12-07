@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The waits between tries (Backoff.swift), on Linux: an upload's grow to half an hour and end at its last try; the
+# inbox's after 429s grow to a minute.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/main.swift" <<'SWIFT'
+func check(_ ok: Bool, _ what: String) { if !ok { fatalError(what) } }
+check(Backoff.upload(tries: 1) == 30 && Backoff.upload(tries: 2) == 60 && Backoff.upload(tries: 3) == 120, "doubling")
+check(Backoff.upload(tries: 7) == 1800, "half an hour at most")
+check(Backoff.upload(tries: Backoff.uploadTries) == nil, "then a tap")
+let waited = (1..<Backoff.uploadTries).compactMap { Backoff.upload(tries: $0) }.reduce(0, +)
+check(waited > 3600 && waited < 3 * 3600, "an hour or two of tries, never 50 in a row")
+check(Backoff.limited(1) == 5 && Backoff.limited(2) == 10 && Backoff.limited(5) == 60 && Backoff.limited(50) == 60, "429s")
+print("Backoff: uploads to half an hour and a tap after the last try, the inbox after 429s to a minute passed")
+SWIFT
+swiftc -module-cache-path "$tmp/modules" -swift-version 6 "$here/../YoApp/Sources/YoApp/Shared/Backoff.swift" "$tmp/main.swift" -o "$tmp/check"
+"$tmp/check"

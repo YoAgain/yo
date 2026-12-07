@@ -450,6 +450,7 @@ final class Inbox {
     // "Offline" goes as soon as the hub answers, not only at the end of a 25 s wait.
     var failed = false
     var failures = 0
+    var limited = 0  // `429`s in a row: the hub's limit, never asked again at once
     while !Task.isCancelled {
       // This build too old (426): waits, asked again once `reconnect` lets requests go (in front, another network).
       if HubTransport.unsupported {
@@ -496,6 +497,7 @@ final class Inbox {
         let (events, contacts) = try await Hub.run(reportErrors: false) { try Perf.timed("inbox.listen.sync.core") { (try client.sync(waitS: wait), client.contacts()) } }
         failed = false
         failures = 0
+        limited = 0
         lastSync = .now
         Perf.mark("listen.events \(events.count)")
         guard client === accounts.client else { continue }  // signed out meanwhile: not for this account
@@ -525,8 +527,15 @@ final class Inbox {
         }
         // Signed out meanwhile: the old client's wait fails with `State`, as expected.
         if client === accounts.client { Diagnostics.recordUnreported(error) }
-        // The first failure is tried again soon, before "Offline" shows; later ones every 5 s.
-        await nap(again ? 5 : 1)
+        // The hub's limit (`429`): a growing wait (`Backoff.limited`). Else the first failure is tried again soon,
+        // before "Offline" shows; later ones every 5 s.
+        if case YoError.Refused(429) = error {
+          limited += 1
+          await nap(Backoff.limited(limited))
+        } else {
+          limited = 0
+          await nap(again ? 5 : 1)
+        }
       }
     }
   }
