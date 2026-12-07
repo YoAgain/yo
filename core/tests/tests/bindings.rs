@@ -1739,4 +1739,3 @@ fn sign_out_stops_the_pushes_at_once_or_from_the_state_kept_aside() {
     c.close();
     assert!(!c.push_off());
 }
-

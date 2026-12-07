@@ -153,6 +153,8 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
     private fun flushDropped() {
         synchronized(this) { Dropped.take(preferences.all, Dropped.today())?.let(::save) }
         val told = preferences.getString(Dropped.REPORT, null) ?: return
+        // Turned off meanwhile: not sent (the install id stays forgotten).
+        if (!enabled) return
         val body = JSONObject()
             .put("uuid", UUID.randomUUID().toString()).put("app", BuildConfig.YO_APP).put("os", "Android ${Build.VERSION.SDK_INT}")
             .put("model", "Android").put("domain", Dropped.DOMAIN).put("code", Dropped.CODE).put("place", "CrashReports.upload")
@@ -279,7 +281,8 @@ internal object Dropped {
     /** The own report queued, at most once a day and only with drops counted; the counts forgotten with it. */
     fun take(stored: Map<String, *>, today: String): Map<String, String?>? {
         val counted = days(stored, today)
-        if (counted.isEmpty() || stored[TOLD] == today) return null
+        // One waiting for the hub's answer goes first: these counts wait for the next.
+        if (counted.isEmpty() || stored[TOLD] == today || stored[REPORT] != null) return null
         val changes: MutableMap<String, String?> = stored.keys.filter { it.startsWith(PREFIX) }.associateWithTo(mutableMapOf()) { null }
         changes[TOLD] = today
         changes[REPORT] = counted.joinToString("; ") { "${it.count} on ${it.day}, last 4xx: ${it.last}" }

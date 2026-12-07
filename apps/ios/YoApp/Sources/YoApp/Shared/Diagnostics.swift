@@ -309,7 +309,16 @@ enum Diagnostics {
   static func setReportsOn(_ on: Bool) {
     UserDefaults.standard.set(on, forKey: onKey)
     InstallID.defaults.set(on, forKey: onKey)
-    if !on { InstallID.forget(); Dropped.clear() }
+    if !on {
+      InstallID.forget()
+      Dropped.clear()
+      // The own report of dropped ones goes with the counts; the others stay on the phone.
+      storage.withLock {
+        let rows = reports()
+        let kept = rows.filter { $0["sent"] == "1" || !Dropped.isOwn($0["text"] ?? "") }
+        if kept != rows { UserDefaults.standard.set(kept, forKey: pendingKey) }
+      }
+    }
   }
 
   /// The extensions learn a choice made before they read the App Group's copy.

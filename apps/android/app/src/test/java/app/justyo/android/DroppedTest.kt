@@ -39,9 +39,11 @@ class DroppedTest {
         apply(stored, Dropped.take(stored, "2026-12-07"))
         assertEquals("1 on 2026-12-06, last 4xx: 413; 2 on 2026-12-07, last 4xx: 400", stored[Dropped.REPORT])
         assertTrue("queued: forgotten", Dropped.days(stored).isEmpty())
-        // Dropped again the same day: told tomorrow.
+        // Dropped again the same day: told tomorrow, and only once the one before was answered.
         apply(stored, Dropped.add(stored, "2026-12-07", 404))
         assertNull(Dropped.take(stored, "2026-12-07"))
+        assertNull("the one before still waits", Dropped.take(stored, "2026-12-08"))
+        stored.remove(Dropped.REPORT)
         apply(stored, Dropped.take(stored, "2026-12-08"))
         assertEquals("1 on 2026-12-07, last 4xx: 404", stored[Dropped.REPORT])
     }

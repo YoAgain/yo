@@ -219,12 +219,17 @@ Diagnostics.flush()
 eventually { Transport.state.withLock { $0.calls } > refusedCalls && Diagnostics.pending("error").isEmpty }
 precondition(Dropped.counts.isEmpty)
 Transport.state.withLock { $0.refuse = false }
-// Send Crashes turned off: the counts go with it.
+// Send Crashes turned off: the counts go with it, and an own report still queued.
 Transport.state.withLock { $0.refuse = true }
 Diagnostics.record(NSError(domain: "refused", code: 8))
 eventually { !Dropped.counts.isEmpty }
+Transport.state.withLock { $0.online = false }
+defaults.removeObject(forKey: "diagnostics.dropped.told")
+Diagnostics.flush()
+eventually { Diagnostics.pending("error").contains(where: Dropped.isOwn) }
 Diagnostics.setReportsOn(false)
-precondition(Dropped.counts.isEmpty)
+precondition(Dropped.counts.isEmpty && !Diagnostics.pending("error").contains(where: Dropped.isOwn))
+Transport.state.withLock { $0.online = true }
 Diagnostics.setReportsOn(true)
 Transport.state.withLock { $0.refuse = false }
 struct OldCrash: Codable { let id: UUID; let date: Date; let text: String }
