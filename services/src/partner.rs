@@ -124,8 +124,14 @@ fn one(executor: &Executor, mut stream: UnixStream) -> io::Result<()> {
     let mut line = String::new();
     BufReader::new((&stream).take(MAX_LINE)).read_line(&mut line)?;
     let asked: Asked = serde_json::from_str(&line)?;
-    let Some(partner) = &executor.partner else { return Ok(()) };
-    let answer = match asked.path.as_str() {
+    let Some(answer) = answer(executor, asked) else { return Ok(()) };
+    stream.write_all(format!("{}\n", json!(answer)).as_bytes())
+}
+
+/// What the other side asked, answered: from the entrance, or on an Oy mesh from a web call (`mesh::hooks`).
+pub fn answer(executor: &Executor, asked: Asked) -> Option<Answer> {
+    let partner = executor.partner.as_ref()?;
+    Some(match asked.path.as_str() {
         "token" if asked.method == "POST" => token(executor, partner, &asked),
         "token" => refused(405, "POST only"),
         "connect" if asked.method == "GET" => connect(executor, partner, &asked),
@@ -133,8 +139,97 @@ fn one(executor: &Executor, mut stream: UnixStream) -> io::Result<()> {
         "allowed" if asked.method == "POST" => allowed(executor, partner, &asked),
         "allowed" => refused(405, "POST only"),
         _ => called(executor, partner, asked),
+    })
+}
+
+/// A web call as Oy hands it on (Oy spec 4.5), answered as the entrance answers it: the connect page's `allowed`
+/// waits up to 18 s for the user, its preflight is answered here, the rest goes to `answer`.
+pub fn hooked(executor: &Executor, call: &Value) -> Value {
+    let text = |key: &str| call[key].as_str().unwrap_or_default().to_owned();
+    let (method, path) = (text("method"), text("path"));
+    let headers: std::collections::HashMap<String, String> = call["headers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect();
+    let body = text("body");
+    let kind = headers.get("content-type").cloned().unwrap_or_default();
+    let pairs = |text: &str| -> std::collections::HashMap<String, String> {
+        text.split('&')
+            .filter_map(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                (!k.is_empty()).then(|| (decode(k), decode(v)))
+            })
+            .collect()
     };
-    stream.write_all(format!("{}\n", json!(answer)).as_bytes())
+    let form = if kind.starts_with("application/x-www-form-urlencoded") {
+        pairs(&body)
+    } else if method == "GET" {
+        pairs(call["query"].as_str().unwrap_or_default())
+    } else {
+        Default::default()
+    };
+    let cors = |mut headers: serde_json::Map<String, Value>| {
+        if path == "allowed" {
+            headers.insert("access-control-allow-origin".into(), json!("https://justyo.co"));
+        }
+        headers.insert("referrer-policy".into(), json!("no-referrer"));
+        Value::Object(headers)
+    };
+    if path == "allowed" && method == "OPTIONS" {
+        let mut more = serde_json::Map::new();
+        more.insert("access-control-allow-methods".into(), json!("POST"));
+        more.insert("access-control-allow-headers".into(), json!("content-type"));
+        more.insert("access-control-max-age".into(), json!("3600"));
+        return json!({ "status": 204, "headers": cors(more) });
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(18);
+    let asked = || Asked {
+        method: method.clone(),
+        path: path.clone(),
+        headers: headers.clone(),
+        body: body.clone(),
+        form: form.clone(),
+        until_ms: crate::executor::now_ms() + 15_000,
+    };
+    let answer = loop {
+        let Some(answer) = answer(executor, asked()) else {
+            return json!({ "status": 404, "body": "" });
+        };
+        let again = answer.status == 503 || answer.body["request"] == "waiting";
+        if path != "allowed" || !again || std::time::Instant::now() + Duration::from_secs(1) > end {
+            break answer;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    };
+    let nothing = answer.body.is_null() || answer.body.as_object().is_some_and(|o| o.is_empty());
+    json!({
+        "status": answer.status,
+        "content_type": "application/json; charset=utf-8",
+        "body": if nothing { String::new() } else { answer.body.to_string() },
+        "location": answer.location,
+        "headers": cors(serde_json::Map::new()),
+    })
+}
+
+/// A form's or query's part, percent-decoded (`+` a space).
+fn decode(text: &str) -> String {
+    let bytes = text.replace('+', " ").into_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&String::from_utf8_lossy(&bytes[i + 1..i + 3]), 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn refused(status: u16, why: &str) -> Answer {

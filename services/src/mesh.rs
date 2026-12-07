@@ -44,10 +44,14 @@ fn ask(socket: &Path, method: &str, path: &str, body: Option<&Value>) -> (u16, V
     }
 }
 
-/// The claim of a Yo, until it is decided: the round this instance holds, or None (another did it, or it is too old).
-pub fn claim(socket: &Path, id: &str) -> Option<i64> {
+/// The claim of a trigger, until it is decided: the round this instance holds, or None (another did it, or it is too
+/// old). With what Oy needs to know of it: a Yo's inbox id (`{"inbox": …}`, when `yo listen` knows it: the node it
+/// came in at claims it first), or a reminder's occurrence (`{"timer": {"id", "generation"}}`).
+pub fn claim_with(socket: &Path, id: &str, trigger: Value) -> Option<i64> {
+    let mut body = trigger;
+    body["id"] = json!(id);
     loop {
-        let (status, answer) = ask(socket, "POST", "/claim", Some(&json!({ "id": id })));
+        let (status, answer) = ask(socket, "POST", "/claim", Some(&body));
         match status {
             200 if answer["done"] == true => return None,
             200 => return answer["round"].as_i64(),
@@ -78,13 +82,105 @@ pub fn renewing<T>(socket: &Path, id: &str, round: i64, work: impl FnOnce() -> T
 
 /// The claim marked done before the answer goes: false when another instance's round took it over.
 pub fn done(socket: &Path, id: &str, round: i64) -> bool {
-    ask(socket, "POST", "/claim/done", Some(&json!({ "id": id, "round": round }))).0 == 204
+    done_with(socket, id, round, json!([]))
+}
+
+/// `done`, ending or moving timers in the same write (a reminder's own occurrence).
+pub fn done_with(socket: &Path, id: &str, round: i64, timers: Value) -> bool {
+    ask(socket, "POST", "/claim/done", Some(&json!({ "id": id, "round": round, "timers": timers }))).0 == 204
+}
+
+/// A state row (Oy spec 4.5): its value and version (0: never written).
+pub fn state(socket: &Path, key: &str) -> (Option<Value>, i64) {
+    let (status, answer) = ask(socket, "GET", &format!("/state/{key}"), None);
+    let version = answer["version"].as_i64().unwrap_or(0);
+    let value = answer["value"].as_str().filter(|_| status == 200).and_then(|v| serde_json::from_str(v).ok());
+    (value, version)
+}
+
+/// Changes a state row as `change` says, compare and set, again as long as another write comes between: `change`
+/// gets the row as it is and answers what it is to be (`Some(None)`: gone) or None (as it is). What it answered last.
+pub fn update<T>(
+    socket: &Path,
+    key: &str,
+    mut change: impl FnMut(Option<&Value>) -> (Option<Option<Value>>, T),
+) -> Result<T, String> {
+    loop {
+        let (value, version) = state(socket, key);
+        let (new, out) = change(value.as_ref());
+        let Some(new) = new else { return Ok(out) };
+        if new.is_none() && value.is_none() {
+            return Ok(out);
+        }
+        let body = json!({ "value": new.map(|v| v.to_string()), "version": version });
+        match ask(socket, "PUT", &format!("/state/{key}"), Some(&body)).0 {
+            200 => return Ok(out),
+            409 => continue,
+            // Not written (over the service's limits, too large): said, never taken for done.
+            status => return Err(format!("the shared state refused {key}: {status}")),
+        }
+    }
+}
+
+/// The keys of state rows that start with `prefix` (at most 1000).
+pub fn keys(socket: &Path, prefix: &str) -> Vec<String> {
+    let (_, answer) = ask(socket, "GET", &format!("/state?prefix={prefix}"), None);
+    answer["keys"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_owned)).collect()
+}
+
+/// A timer set (a new occurrence, replacing one of the same id) or removed.
+pub fn set_timer(socket: &Path, id: &str, due_ms: i64, data: &str) {
+    ask(socket, "PUT", &format!("/timers/{id}"), Some(&json!({ "due": due_ms, "data": data })));
+}
+
+pub fn remove_timer(socket: &Path, id: &str) {
+    ask(socket, "DELETE", &format!("/timers/{id}"), None);
+}
+
+/// The timer occurrences this instance may claim now.
+pub fn due(socket: &Path) -> Vec<Value> {
+    let (status, answer) = ask(socket, "GET", "/timers/due", None);
+    match status {
+        200 => answer["timers"].as_array().cloned().unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Web calls to this service at this node (`/v1/svc/NAME/hook/…`), each answered by `answer` once its claim is done:
+/// runs until the process ends.
+pub fn hooks(socket: &Path, answer: impl Fn(&Value) -> Value + Send + Sync + 'static) -> ! {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Each call in a thread of its own (a connect page's waits 18 s), 16 at once; more wait at Oy.
+    let answer = std::sync::Arc::new(answer);
+    let running = std::sync::Arc::new(AtomicUsize::new(0));
+    loop {
+        if running.load(Ordering::SeqCst) >= 16 {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        let (status, call) = ask(socket, "GET", "/hook?wait=20", None);
+        let (Some(id), Some(round)) = (call["id"].as_str().filter(|_| status == 200), call["round"].as_i64()) else {
+            continue;
+        };
+        let (id, socket, answer, running) = (id.to_owned(), socket.to_owned(), answer.clone(), running.clone());
+        running.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let mut reply = answer(&call);
+            if done(&socket, &id, round) {
+                reply["round"] = json!(round);
+                ask(&socket, "POST", &format!("/hook/{id}"), Some(&reply));
+            }
+            running.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
 }
 
 /// No account in `state` yet: linked through this node (`yo signin --link`, its code offered to the mesh), as a new
 /// device of the account. Waits until it is.
 pub fn link(socket: &Path, yo: &Path, state: &Path) -> Result<(), String> {
-    let mut child = Command::new(yo)
+    let mut command = Command::new(yo);
+    crate::yo::hub_from_oy(&mut command);
+    let mut child = command
         .args(["signin", "--link"])
         .env("YO_STATE", state)
         .env("YO_JSON", "1")
@@ -157,9 +253,12 @@ mod tests {
             "HTTP/1.1 202 Accepted\r\ncontent-length: 15\r\n\r\n{\"retry_ms\":50}",
             "HTTP/1.1 409 Conflict\r\ncontent-length: 13\r\n\r\n{\"done\":true}",
         ]);
-        assert_eq!(super::claim(&path, "ab"), None);
+        assert_eq!(super::claim_with(&path, "ab", json!({ "inbox": 7 })), None);
         let asked = asked.join().unwrap();
-        assert!(asked[0].starts_with("POST /claim HTTP/1.1") && asked[0].ends_with(&json!({"id": "ab"}).to_string()));
+        assert!(
+            asked[0].starts_with("POST /claim HTTP/1.1")
+                && asked[0].ends_with(&json!({"inbox": 7, "id": "ab"}).to_string())
+        );
         assert_eq!(asked.len(), 2);
     }
 
@@ -170,7 +269,7 @@ mod tests {
             "HTTP/1.1 204 No Content\r\n\r\n",
             "HTTP/1.1 409 Conflict\r\ncontent-length: 13\r\n\r\n{\"lost\":true}",
         ]);
-        assert_eq!(super::claim(&path, "cd"), Some(2));
+        assert_eq!(super::claim_with(&path, "cd", json!({ "inbox": null })), Some(2));
         assert!(super::done(&path, "cd", 2));
         assert!(!super::done(&path, "cd", 2), "another round took it over: nothing is sent");
         assert!(asked.join().unwrap()[1].contains("\"round\":2"));

@@ -113,12 +113,22 @@ impl Yo {
     }
 }
 
+/// On an Oy mesh the hub is this node's (`OY_SVC_HUB`), unless `YO_HUB` says otherwise.
+pub fn hub_from_oy(command: &mut Command) {
+    if crate::mesh::socket().is_some() && std::env::var_os("YO_HUB").is_none() {
+        if let Some(hub) = std::env::var_os("OY_SVC_HUB").filter(|h| !h.is_empty()) {
+            command.env("YO_HUB", hub);
+        }
+    }
+}
+
 /// `yo listen`, ended with the executor.
 pub struct Listener(Child);
 
 impl Listener {
     pub fn start(yo: &Path, state: &Path, drain_media: bool) -> io::Result<Listener> {
         let mut command = Command::new(yo);
+        hub_from_oy(&mut command);
         command.arg("listen").env("YO_STATE", state).stdin(Stdio::null()).stdout(Stdio::piped());
         if drain_media {
             command.arg("--drain-media");

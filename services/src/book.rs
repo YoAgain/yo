@@ -75,6 +75,20 @@ const INDEXES: &str = "
 pub struct Book {
     db: Mutex<Connection>,
     bot: String,
+    /// On an Oy mesh (`on_mesh`): who is connected, the requests to connect, what connected users sent and the
+    /// reminders are the mesh's (its shared state and timers, Oy spec 4.5); here only the counts stay.
+    mesh: Option<std::path::PathBuf>,
+    /// The reminder occurrences handed out by `due`, by the id they have here.
+    occurrences: Mutex<std::collections::HashMap<i64, Occurrence>>,
+}
+
+/// A reminder of the mesh as Oy hands it out: its timer, that timer's occurrence, and the claim id of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Occurrence {
+    pub timer: String,
+    pub generation: i64,
+    pub claim: String,
+    due_s: i64,
 }
 
 /// What became of a request to connect.
@@ -101,6 +115,8 @@ pub struct Kept {
 pub struct Reminder {
     pub id: i64,
     pub user: String,
+    /// On a mesh: the timer occurrence to claim before it is sent.
+    pub occurrence: Option<Occurrence>,
 }
 
 impl Book {
@@ -156,7 +172,16 @@ impl Book {
         }
         db.execute("INSERT INTO services_salts (bot, salt) VALUES (?1, randomblob(32)) ON CONFLICT DO NOTHING", [bot])?;
         db.execute_batch("COMMIT")?;
-        Ok(Book { db: Mutex::new(db), bot: bot.to_owned() })
+        Ok(Book { db: Mutex::new(db), bot: bot.to_owned(), mesh: None, occurrences: Mutex::default() })
+    }
+
+    /// From now on what is the users' lives in the mesh, through Oy's socket of this service.
+    pub fn on_mesh(&mut self, socket: std::path::PathBuf) {
+        self.mesh = Some(socket);
+    }
+
+    fn occurrences(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<i64, Occurrence>> {
+        self.occurrences.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -181,6 +206,11 @@ impl Book {
 
     /// A Yo that came is a connected user's: it is kept with them.
     pub fn keep(&self, row: i64, user: &str, kind: &str) -> rusqlite::Result<()> {
+        if let Some(socket) = &self.mesh {
+            let _ = row;
+            mesh_book::keep(socket, user, kind, crate::executor::now());
+            return Ok(());
+        }
         let query = "UPDATE services_yos SET user = ?3, kind = ?4 WHERE id = ?2 AND bot = ?1 AND EXISTS
             (SELECT 1 FROM services_secrets WHERE bot = ?1 AND user = ?3)";
         self.db().execute(query, params![self.bot, row, user, kind]).map(drop)
@@ -188,6 +218,9 @@ impl Book {
 
     /// What a connected user sent, the newest first.
     pub fn kept(&self, user: &str, now: i64) -> rusqlite::Result<Vec<Kept>> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::kept(socket, user, now));
+        }
         let db = self.db();
         let mut rows = db.prepare_cached(
             "SELECT id, kind, at FROM services_yos WHERE bot = ?1 AND user = ?2 AND kind IS NOT NULL AND at > ?3
@@ -202,6 +235,9 @@ impl Book {
     /// A request to connect: the code the app will send, the hash of what the connect page asks with, the other side's
     /// state. False: too many wait.
     pub fn request(&self, link: &str, poll: &[u8; 32], state: &str, now: i64) -> rusqlite::Result<bool> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::request(socket, link, poll, state, now));
+        }
         let changed = self.db().execute(
             "INSERT INTO services_requests (bot, link, poll, salt, state, at) SELECT ?1, ?2, ?3, randomblob(32), ?4, ?5
              WHERE (SELECT count(*) FROM services_requests WHERE bot = ?1) < ?6",
@@ -212,6 +248,9 @@ impl Book {
 
     /// `user` allowed a request: theirs from now on, whoever allows it too. Not one there is not, or that is over.
     pub fn allow(&self, user: &str, link: &str, now: i64) -> rusqlite::Result<bool> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::allow(socket, user, link, now));
+        }
         let changed = self.db().execute(
             "UPDATE services_requests SET user = ?2
              WHERE bot = ?1 AND link = ?3 AND at > ?4 AND declined = 0 AND (user IS NULL OR user = ?2)
@@ -224,6 +263,10 @@ impl Book {
 
     /// A request was declined, by whoever opened its link first: nobody allows it any more.
     pub fn decline(&self, link: &str, now: i64) -> rusqlite::Result<()> {
+        if let Some(socket) = &self.mesh {
+            mesh_book::decline(socket, link, now);
+            return Ok(());
+        }
         let query =
             "UPDATE services_requests SET declined = 1 WHERE bot = ?1 AND link = ?2 AND at > ?3 AND user IS NULL";
         self.db().execute(query, params![self.bot, link, now - REQUEST_S]).map(drop)
@@ -232,6 +275,9 @@ impl Book {
     /// What became of a request, by what the connect page asks with. Once allowed its code, the same each time: an answer
     /// lost, or asked for twice, is no harm, and it becomes a key once.
     pub fn asked(&self, poll: &str, now: i64) -> rusqlite::Result<Request> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::asked(socket, poll, now));
+        }
         let mut db = self.db();
         let tx = db.transaction()?;
         let hash: [u8; 32] = Sha256::digest(poll).into();
@@ -265,6 +311,9 @@ impl Book {
     /// `user` is connected no more, and nothing is kept of theirs but a reminder.
     /// Whether they were, or had allowed it.
     pub fn disconnect(&self, user: &str) -> rusqlite::Result<bool> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::disconnect(socket, user));
+        }
         let mut db = self.db();
         let tx = db.transaction()?;
         let who = params![self.bot, user];
@@ -282,6 +331,9 @@ impl Book {
     /// The code of a request becomes its user's key, once: the user, and the code the app sent. What the other side
     /// knows them by stays the same, also after an end.
     pub fn exchange(&self, code: &str, key: &[u8; 32], now: i64) -> rusqlite::Result<Option<(String, String)>> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::exchange(socket, code, key, now));
+        }
         let mut db = self.db();
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let found: Option<(String, String)> = tx
@@ -313,12 +365,18 @@ impl Book {
 
     /// Whom a call with this key is for, and what the other side knows them by.
     pub fn connected_by(&self, key: &[u8; 32]) -> rusqlite::Result<Option<(String, String)>> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::connected_by(socket, key));
+        }
         let query = "SELECT user, out FROM services_secrets WHERE bot = ?1 AND key = ?2";
         self.db().query_row(query, params![self.bot, key], |r| Ok((r.get(0)?, r.get(1)?))).optional()
     }
 
     /// What the other side knows `user` by, if connected.
     pub fn out(&self, user: &str) -> rusqlite::Result<Option<String>> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::out(socket, user));
+        }
         let query = "SELECT out FROM services_secrets WHERE bot = ?1 AND user = ?2";
         self.db().query_row(query, params![self.bot, user], |r| r.get(0)).optional()
     }
@@ -334,6 +392,11 @@ impl Book {
 
     /// A reminder of `user`, on the row of the Yo that asked for it, instead of one that waits.
     pub fn remind(&self, row: i64, user: &str, due: i64) -> rusqlite::Result<()> {
+        if let Some(socket) = &self.mesh {
+            let _ = row;
+            mesh_book::remind(socket, user, due);
+            return Ok(());
+        }
         let mut db = self.db();
         let tx = db.transaction()?;
         unremind(&tx, &self.bot, user)?;
@@ -347,6 +410,9 @@ impl Book {
 
     /// Whether a reminder of `user` waits.
     pub fn remembers(&self, user: &str, now: i64) -> rusqlite::Result<bool> {
+        if let Some(socket) = &self.mesh {
+            return Ok(mesh_book::remembers(socket, user, now));
+        }
         self.db().query_row(
             "SELECT EXISTS (SELECT 1 FROM services_yos WHERE bot = ?1 AND user = ?2 AND cron_done IS NULL AND cron_due > ?3)",
             params![self.bot, user, now - TOO_LATE_S],
@@ -356,18 +422,33 @@ impl Book {
 
     /// Waiting reminders whose time has come, the oldest first.
     pub fn due(&self, now: i64) -> rusqlite::Result<Vec<Reminder>> {
+        if let Some(socket) = &self.mesh {
+            let due = mesh_book::due(socket, now);
+            let mut occurrences = self.occurrences();
+            occurrences.retain(|id, _| due.iter().any(|(n, _)| n == id));
+            for (id, reminder) in &due {
+                if let Some(occurrence) = &reminder.occurrence {
+                    occurrences.insert(*id, occurrence.clone());
+                }
+            }
+            return Ok(due.into_iter().map(|(_, r)| r).collect());
+        }
         let db = self.db();
         let mut rows = db.prepare_cached(
             "SELECT id, user FROM services_yos WHERE bot = ?1 AND cron_due > ?2 AND cron_due <= ?3 AND cron_done IS NULL
              AND user IS NOT NULL ORDER BY cron_due LIMIT 1000",
         )?;
-        let reminders = rows
-            .query_map(params![self.bot, now - TOO_LATE_S, now], |r| Ok(Reminder { id: r.get(0)?, user: r.get(1)? }))?;
+        let reminders = rows.query_map(params![self.bot, now - TOO_LATE_S, now], |r| {
+            Ok(Reminder { id: r.get(0)?, user: r.get(1)?, occurrence: None })
+        })?;
         reminders.collect()
     }
 
     /// Whether a reminder still waits (not forgotten or replaced meanwhile).
     pub fn waits(&self, id: i64) -> rusqlite::Result<bool> {
+        if self.mesh.is_some() {
+            return Ok(self.occurrences().contains_key(&id));
+        }
         let query =
             "SELECT EXISTS (SELECT 1 FROM services_yos WHERE id = ?1 AND user IS NOT NULL AND cron_done IS NULL)";
         self.db().query_row(query, [id], |r| r.get(0))
@@ -375,13 +456,37 @@ impl Book {
 
     /// A reminder was sent.
     pub fn done(&self, id: i64, now: i64) -> rusqlite::Result<()> {
+        if let Some(socket) = &self.mesh {
+            let _ = now;
+            // The occurrence was ended in its claim's done write; its marker goes unless a new reminder came.
+            if let Some(occurrence) = self.occurrences().remove(&id) {
+                let user = occurrence.timer.trim_start_matches("remind:").to_owned();
+                mesh_book::sent(socket, &user, &occurrence);
+            }
+            return Ok(());
+        }
         let query =
             "UPDATE services_yos SET cron_done = ?2 WHERE id = ?1 AND cron_due IS NOT NULL AND cron_done IS NULL";
         self.db().execute(query, [id, now]).map(drop)
     }
 
+    /// A reminder whose send failed: on the mesh, its occurrence ended with its claim, so it is set again (the SQLite
+    /// book keeps it waiting by itself).
+    pub fn again(&self, id: i64, now: i64) {
+        if let Some(socket) = &self.mesh {
+            if let Some(occurrence) = self.occurrences().remove(&id) {
+                let user = occurrence.timer.trim_start_matches("remind:").to_owned();
+                mesh_book::again(socket, &user, &occurrence, now);
+            }
+        }
+    }
+
     /// Nothing of `user` is left.
     pub fn forget(&self, user: &str) -> rusqlite::Result<()> {
+        if let Some(socket) = &self.mesh {
+            mesh_book::forget(socket, user);
+            return Ok(());
+        }
         let mut db = self.db();
         let tx = db.transaction()?;
         unremind(&tx, &self.bot, user)?;
@@ -391,6 +496,9 @@ impl Book {
 
     /// What is over for `KEPT_S` loses its user.
     pub fn tidy(&self, now: i64) -> rusqlite::Result<()> {
+        if let Some(socket) = &self.mesh {
+            mesh_book::tidy(socket, now);
+        }
         self.db().execute(
             "UPDATE services_yos SET user = NULL
              WHERE bot = ?1 AND user IS NOT NULL AND coalesce(cron_done, cron_due + ?3, at) < ?2",
@@ -412,6 +520,351 @@ fn unremind(db: &Connection, bot: &str, user: &str) -> rusqlite::Result<()> {
         params![bot, user],
     )?;
     Ok(())
+}
+
+/// The mesh's form of the book (Oy spec 4.5): a row of shared state per thing, each changed by compare and set.
+///   conn:USER    {key, out}       a connected user: the hash of their key, what the other side knows them by
+///   key:HASH     USER             whom a key is of
+///   req:LINK     {poll, salt, state, at, user, declined, code, code_at}   a request to connect
+///   poll:HASH    LINK, code:HASH  LINK   the request a connect page or a code asks for
+///   ureq:USER    [LINK]           the requests a user allowed
+///   kept:USER    [{id, kind, at}] what a connected user sent, the newest first
+///   rem:USER     DUE              a reminder waits (its timer: remind:USER)
+///   gone:USER    WHEN             disconnected then: no request of before is exchanged
+///   salt                          what the other side's names of the users are made with
+mod mesh_book {
+    use super::*;
+    use crate::mesh;
+    use serde_json::{json, Value};
+    use std::path::Path;
+
+    pub fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len() / 2).filter_map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()).collect()
+    }
+
+    pub fn random_hex(n: usize) -> String {
+        let mut bytes = vec![0u8; n];
+        let _ = getrandom::fill(&mut bytes);
+        hex(&bytes)
+    }
+
+    fn get(socket: &Path, key: &str) -> Option<Value> {
+        mesh::state(socket, key).0
+    }
+
+    /// Sets a row whatever it was.
+    fn set(socket: &Path, key: &str, value: Option<Value>) -> bool {
+        match mesh::update(socket, key, |_| (Some(value.clone()), ())) {
+            Ok(()) => true,
+            Err(why) => {
+                eprintln!("{why}");
+                false
+            }
+        }
+    }
+
+    /// `mesh::update`, its failure said and answered by `or`.
+    fn change<T>(socket: &Path, key: &str, or: T, f: impl FnMut(Option<&Value>) -> (Option<Option<Value>>, T)) -> T {
+        mesh::update(socket, key, f).unwrap_or_else(|why| {
+            eprintln!("{why}");
+            or
+        })
+    }
+
+    /// When `user` was last disconnected: a request made before it is never exchanged, whatever raced with it.
+    fn gone(socket: &Path, user: &str) -> i64 {
+        get(socket, &format!("gone:{user}")).and_then(|v| v.as_i64()).unwrap_or(i64::MIN)
+    }
+
+    pub fn keep(socket: &Path, user: &str, kind: &str, now: i64) {
+        if get(socket, &format!("conn:{user}")).is_none() {
+            return;
+        }
+        let item = json!({ "id": random_hex(8), "kind": kind, "at": now });
+        change(socket, &format!("kept:{user}"), (), |old| {
+            let mut list: Vec<Value> = old.and_then(Value::as_array).cloned().unwrap_or_default();
+            list.retain(|k| k["at"].as_i64().is_some_and(|at| at > now - KEPT_S));
+            list.insert(0, item.clone());
+            list.truncate(ASKED as usize);
+            (Some(Some(Value::Array(list))), ())
+        });
+    }
+
+    pub fn kept(socket: &Path, user: &str, now: i64) -> Vec<Kept> {
+        let list = get(socket, &format!("kept:{user}")).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        list.iter()
+            .filter_map(|k| {
+                let at = k["at"].as_i64().filter(|at| *at > now - KEPT_S)?;
+                Some(Kept { id: k["id"].as_str()?.to_owned(), kind: k["kind"].as_str()?.to_owned(), at })
+            })
+            .take(ASKED as usize)
+            .collect()
+    }
+
+    pub fn request(socket: &Path, link: &str, poll: &[u8; 32], state: &str, now: i64) -> bool {
+        let made = change(socket, &format!("req:{link}"), false, |old| match old {
+            Some(_) => (None, false),
+            None => {
+                let request = json!({ "poll": hex(poll), "salt": random_hex(32), "state": state, "at": now,
+                                      "user": null, "declined": false, "code": null, "code_at": null });
+                (Some(Some(request)), true)
+            }
+        });
+        made && set(socket, &format!("poll:{}", hex(poll)), Some(json!(link)))
+    }
+
+    pub fn allow(socket: &Path, user: &str, link: &str, now: i64) -> bool {
+        let allowed = change(socket, &format!("req:{link}"), false, |old| {
+            let Some(request) = old.filter(|r| {
+                r["at"].as_i64().unwrap_or(0) > now - REQUEST_S
+                    && r["declined"] != true
+                    && (r["user"].is_null() || r["user"] == user)
+            }) else {
+                return (None, false);
+            };
+            let mut request = request.clone();
+            request["user"] = json!(user);
+            (Some(Some(request)), true)
+        });
+        if allowed {
+            // For `disconnect` to say it was allowed; what it revokes rests on `gone:`, not on this list.
+            change(socket, &format!("ureq:{user}"), (), |old| {
+                let mut links: Vec<Value> = old.and_then(Value::as_array).cloned().unwrap_or_default();
+                if !links.contains(&json!(link)) {
+                    links.push(json!(link));
+                }
+                let len = links.len();
+                (Some(Some(Value::Array(links.split_off(len.saturating_sub(64))))), ())
+            });
+        }
+        allowed
+    }
+
+    pub fn decline(socket: &Path, link: &str, now: i64) {
+        change(socket, &format!("req:{link}"), (), |old| match old {
+            Some(r) if r["at"].as_i64().unwrap_or(0) > now - REQUEST_S && r["user"].is_null() => {
+                let mut r = r.clone();
+                r["declined"] = json!(true);
+                (Some(Some(r)), ())
+            }
+            _ => (None, ()),
+        });
+    }
+
+    pub fn asked(socket: &Path, poll: &str, now: i64) -> Request {
+        let hash: [u8; 32] = Sha256::digest(poll).into();
+        let Some(link) = get(socket, &format!("poll:{}", hex(&hash))).and_then(|v| v.as_str().map(str::to_owned))
+        else {
+            return Request::Over;
+        };
+        let asked = change(socket, &format!("req:{link}"), Request::Over, |old| {
+            let Some(r) = old else { return (None, Request::Over) };
+            if r["user"].as_str().is_some_and(|user| gone(socket, user) >= r["at"].as_i64().unwrap_or(0)) {
+                return (None, Request::Over);
+            }
+            let live = match r["code_at"].as_i64() {
+                Some(at) => at + CODE_S > now,
+                None => r["at"].as_i64().unwrap_or(0) + REQUEST_S > now,
+            };
+            let state = r["state"].as_str().unwrap_or_default().to_owned();
+            if !live {
+                return (None, Request::Over);
+            }
+            if r["declined"] == true {
+                return (None, Request::Declined(state));
+            }
+            if r["user"].is_null() {
+                return (None, Request::Waits);
+            }
+            let salt = unhex(r["salt"].as_str().unwrap_or_default());
+            let code = URL_SAFE_NO_PAD.encode(Sha256::new().chain_update(salt).chain_update(poll).finalize());
+            if !r["code"].is_null() {
+                return (None, Request::Allowed(code, state));
+            }
+            let mut r = r.clone();
+            r["code"] = json!(hex(&Sha256::digest(&code)));
+            r["code_at"] = json!(now);
+            (Some(Some(r)), Request::Allowed(code, state))
+        });
+        // The code finds its request by this, as the SQLite book by its column.
+        if let Request::Allowed(code, _) = &asked {
+            if !set(socket, &format!("code:{}", hex(&Sha256::digest(code))), Some(json!(link))) {
+                return Request::Over;
+            }
+        }
+        asked
+    }
+
+    pub fn exchange(socket: &Path, code: &str, key: &[u8; 32], now: i64) -> Option<(String, String)> {
+        let hash = hex(&Sha256::digest(code));
+        let link = get(socket, &format!("code:{hash}"))?.as_str()?.to_owned();
+        // The request of this code, taken once: whoever deletes it first has it.
+        let taken = change(socket, &format!("req:{link}"), None, |old| match old {
+            Some(r) if r["code"] == hash.as_str() && r["code_at"].as_i64().is_some_and(|at| at > now - CODE_S) => {
+                let user = r["user"].as_str().unwrap_or_default().to_owned();
+                (Some(None), Some((user, r["poll"].clone(), r["at"].as_i64().unwrap_or(0))))
+            }
+            _ => (None, None),
+        });
+        let (user, poll, at) = taken?;
+        set(socket, &format!("poll:{}", poll.as_str().unwrap_or_default()), None);
+        set(socket, &format!("code:{hash}"), None);
+        if gone(socket, &user) >= at {
+            return None;
+        }
+        let salt = change(socket, "salt", None, |old| match old.and_then(Value::as_str) {
+            Some(salt) => (None, Some(salt.to_owned())),
+            None => {
+                let salt = random_hex(32);
+                (Some(Some(json!(salt))), Some(salt))
+            }
+        })?;
+        let out = URL_SAFE_NO_PAD.encode(Sha256::new().chain_update(unhex(&salt)).chain_update(&user).finalize());
+        // The index first: a key handed out is always found (an index without its connection finds nothing).
+        if !set(socket, &format!("key:{}", hex(key)), Some(json!(user))) {
+            return None;
+        }
+        let old_key = mesh::update(socket, &format!("conn:{user}"), |old| {
+            let before = old.and_then(|c| c["key"].as_str().map(str::to_owned));
+            (Some(Some(json!({ "key": hex(key), "out": out }))), before)
+        })
+        .ok()?;
+        if let Some(old) = old_key.filter(|k| *k != hex(key)) {
+            set(socket, &format!("key:{old}"), None);
+        }
+        // A disconnect that came meanwhile wins: what this wrote goes again.
+        if gone(socket, &user) >= at {
+            disconnect(socket, &user);
+            return None;
+        }
+        Some((user, link))
+    }
+
+    pub fn connected_by(socket: &Path, key: &[u8; 32]) -> Option<(String, String)> {
+        let user = get(socket, &format!("key:{}", hex(key)))?.as_str()?.to_owned();
+        let connection = get(socket, &format!("conn:{user}"))?;
+        // The index may be older than the connection: only the key the connection has now counts.
+        if connection["key"] != hex(key).as_str() {
+            return None;
+        }
+        Some((user, connection["out"].as_str()?.to_owned()))
+    }
+
+    pub fn out(socket: &Path, user: &str) -> Option<String> {
+        get(socket, &format!("conn:{user}"))?["out"].as_str().map(str::to_owned)
+    }
+
+    pub fn disconnect(socket: &Path, user: &str) -> bool {
+        set(socket, &format!("gone:{user}"), Some(json!(crate::executor::now())));
+        let key = change(socket, &format!("conn:{user}"), None, |old| match old {
+            Some(c) => (Some(None), Some(c["key"].as_str().unwrap_or_default().to_owned())),
+            None => (None, None),
+        });
+        if let Some(key) = &key {
+            set(socket, &format!("key:{key}"), None);
+        }
+        let links = change(socket, &format!("ureq:{user}"), Vec::new(), |old| match old {
+            Some(l) => (Some(None), l.as_array().cloned().unwrap_or_default()),
+            None => (None, Vec::new()),
+        });
+        let mut allowed = false;
+        for link in links.iter().filter_map(Value::as_str) {
+            allowed |= change(socket, &format!("req:{link}"), false, |old| match old {
+                Some(r) if r["user"] == user => (Some(None), true),
+                _ => (None, false),
+            });
+        }
+        set(socket, &format!("kept:{user}"), None);
+        key.is_some() || allowed
+    }
+
+    pub fn remind(socket: &Path, user: &str, due: i64) {
+        set(socket, &format!("rem:{user}"), Some(json!(due)));
+        mesh::set_timer(socket, &format!("remind:{user}"), due * 1000, user);
+    }
+
+    pub fn remembers(socket: &Path, user: &str, now: i64) -> bool {
+        get(socket, &format!("rem:{user}")).and_then(|d| d.as_i64()).is_some_and(|due| due > now - TOO_LATE_S)
+    }
+
+    /// The reminders of the mesh this instance may send now, each with its occurrence.
+    pub fn due(socket: &Path, now: i64) -> Vec<(i64, Reminder)> {
+        let mut out = Vec::new();
+        for timer in mesh::due(socket) {
+            let (Some(id), Some(generation), Some(claim), Some(due), Some(user)) = (
+                timer["id"].as_str().filter(|id| id.starts_with("remind:")),
+                timer["generation"].as_i64(),
+                timer["claim"].as_str(),
+                timer["due"].as_i64(),
+                timer["data"].as_str(),
+            ) else {
+                continue;
+            };
+            // Far too late (every instance was down a day): not sent any more.
+            if due / 1000 <= now - TOO_LATE_S {
+                mesh::remove_timer(socket, id);
+                continue;
+            }
+            let number = i64::from_str_radix(&claim[..15], 16).unwrap_or(0);
+            let occurrence =
+                Occurrence { timer: id.to_owned(), generation, claim: claim.to_owned(), due_s: due / 1000 };
+            out.push((number, Reminder { id: number, user: user.to_owned(), occurrence: Some(occurrence) }));
+        }
+        out
+    }
+
+    /// Sent: the reminder waits no more, unless a new one came meanwhile.
+    pub fn sent(socket: &Path, user: &str, occurrence: &Occurrence) {
+        change(socket, &format!("rem:{user}"), (), |old| match old.and_then(Value::as_i64) {
+            Some(due) if due == occurrence.due_s => (Some(None), ()),
+            _ => (None, ()),
+        });
+    }
+
+    /// Not sent after all (its send failed): again in 10 minutes, unless a new reminder came meanwhile.
+    pub fn again(socket: &Path, user: &str, occurrence: &Occurrence, now: i64) {
+        // The marker moves with it, only if it is still this reminder's (one set meanwhile wins).
+        let moved = change(socket, &format!("rem:{user}"), false, |old| match old.and_then(Value::as_i64) {
+            Some(due) if due == occurrence.due_s => (Some(Some(json!(now + 600))), true),
+            _ => (None, false),
+        });
+        if moved {
+            mesh::set_timer(socket, &occurrence.timer, (now + 600) * 1000, user);
+        }
+    }
+
+    pub fn forget(socket: &Path, user: &str) {
+        mesh::remove_timer(socket, &format!("remind:{user}"));
+        set(socket, &format!("rem:{user}"), None);
+        set(socket, &format!("kept:{user}"), None);
+    }
+
+    /// Requests that are over go.
+    pub fn tidy(socket: &Path, now: i64) {
+        for name in mesh::keys(socket, "req:") {
+            let gone = change(socket, &name, None, |old| match old {
+                Some(r) => {
+                    let over = match r["code_at"].as_i64() {
+                        Some(at) => at + CODE_S <= now,
+                        None => r["at"].as_i64().unwrap_or(0) + REQUEST_S <= now,
+                    };
+                    (over.then_some(None), over.then(|| (r["poll"].clone(), r["code"].clone())))
+                }
+                None => (None, None),
+            });
+            // Its indexes go with it.
+            if let Some((poll, code)) = gone {
+                set(socket, &format!("poll:{}", poll.as_str().unwrap_or_default()), None);
+                if let Some(code) = code.as_str() {
+                    set(socket, &format!("code:{code}"), None);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -447,7 +900,7 @@ mod tests {
         assert_eq!(count(&book, "1"), 1, "on the Yo's own row");
         assert!(book.remembers("a", 50).unwrap() && !book.remembers("b", 50).unwrap());
         assert_eq!(book.due(99).unwrap(), []);
-        assert_eq!(book.due(100).unwrap(), [Reminder { id: row, user: "a".into() }]);
+        assert_eq!(book.due(100).unwrap(), [Reminder { id: row, user: "a".into(), occurrence: None }]);
         book.done(row, 101).unwrap();
         book.done(row, 102).unwrap();
         assert_eq!(count(&book, "cron_done = 101"), 1);
@@ -612,7 +1065,7 @@ mod tests {
         Connection::open(&path).unwrap().execute_batch(old).unwrap();
         for _ in 0..2 {
             let book = Book::open(&path, "DST").unwrap();
-            assert_eq!(book.due(60).unwrap(), [Reminder { id: 7, user: "a".into() }]);
+            assert_eq!(book.due(60).unwrap(), [Reminder { id: 7, user: "a".into(), occurrence: None }]);
             assert_eq!(book.connected_by(&[0; 32]).unwrap(), Some(("a".into(), "o".into())));
             assert_eq!(book.out("b").unwrap(), None);
             let _ = book.request("l", &Sha256::digest("p").into(), "s", 1);
@@ -640,5 +1093,141 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+}
+
+#[cfg(test)]
+mod on_a_mesh {
+    use super::*;
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+
+    /// Each key's value (None: removed) and version.
+    type Rows = HashMap<String, (Option<String>, i64)>;
+
+    /// Oy's service socket as far as the book uses it: state with compare and set, timers taken and forgotten.
+    fn oy() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("book-mesh-{}-{}.sock", std::process::id(), rand_n()));
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let state: Arc<Mutex<Rows>> = Arc::default();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut request = Vec::new();
+                let mut buf = [0u8; 65536];
+                loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    request.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .and_then(|l| l.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if body.len() >= length || n == 0 {
+                            break;
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+                let mut words = head.split(' ');
+                let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+                let mut rows = state.lock().unwrap();
+                let (status, answer) = match (method, path) {
+                    ("GET", p) if p.starts_with("/state?prefix=") => {
+                        let prefix = &p["/state?prefix=".len()..];
+                        let keys: Vec<&String> =
+                            rows.keys().filter(|k| k.starts_with(prefix) && rows[*k].0.is_some()).collect();
+                        (200, serde_json::json!({ "keys": keys }))
+                    }
+                    ("GET", p) if p.starts_with("/state/") => match rows.get(&p[7..]) {
+                        Some((Some(v), version)) => (200, serde_json::json!({ "value": v, "version": version })),
+                        Some((None, version)) => (404, serde_json::json!({ "version": version })),
+                        None => (404, serde_json::json!({ "version": 0 })),
+                    },
+                    ("PUT", p) if p.starts_with("/state/") => {
+                        let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+                        let row = rows.entry(p[7..].to_owned()).or_insert((None, 0));
+                        if asked["version"].as_i64() == Some(row.1) {
+                            *row = (asked["value"].as_str().map(str::to_owned), row.1 + 1);
+                            (200, serde_json::json!({ "version": row.1 }))
+                        } else {
+                            (409, serde_json::json!({ "value": row.0, "version": row.1 }))
+                        }
+                    }
+                    ("GET", "/timers/due") => (200, serde_json::json!({ "timers": [] })),
+                    _ => (204, serde_json::Value::Null),
+                };
+                let body = if answer.is_null() { String::new() } else { answer.to_string() };
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+        path
+    }
+
+    fn rand_n() -> u64 {
+        let mut n = [0u8; 8];
+        getrandom::fill(&mut n).unwrap();
+        u64::from_le_bytes(n)
+    }
+
+    fn book() -> Book {
+        let db = std::env::temp_dir().join(format!("book-mesh-{}-{}.sqlite", std::process::id(), rand_n()));
+        let mut book = Book::open(&db, "IFTTT").unwrap();
+        book.on_mesh(oy());
+        book
+    }
+
+    #[test]
+    fn a_connection_is_made_once_and_ends_with_a_disconnect() {
+        let (one, two) = (book(), book());
+        let two = Book { mesh: one.mesh.clone(), ..two }; // two instances, one mesh
+        let now = 1_800_000_000;
+        assert!(one.request("LINK", &Sha256::digest("POLL").into(), "STATE", now).unwrap());
+        assert_eq!(two.asked("POLL", now).unwrap(), Request::Waits);
+        assert!(two.allow("alice", "LINK", now).unwrap());
+        assert!(!one.allow("bob", "LINK", now).unwrap(), "theirs once allowed");
+        let Request::Allowed(code, state) = one.asked("POLL", now).unwrap() else { panic!("not allowed") };
+        assert_eq!(state, "STATE");
+        assert_eq!(two.asked("POLL", now).unwrap(), Request::Allowed(code.clone(), state), "the same code again");
+        let key = [7u8; 32];
+        let (user, link) = two.exchange(&code, &key, now).unwrap().unwrap();
+        assert_eq!((user.as_str(), link.as_str()), ("alice", "LINK"));
+        assert_eq!(one.exchange(&code, &[8u8; 32], now).unwrap(), None, "a code becomes a key once");
+        let out = one.out("alice").unwrap().unwrap();
+        assert_eq!(two.connected_by(&key).unwrap(), Some(("alice".into(), out)));
+        assert_eq!(one.connected_by(&[8u8; 32]).unwrap(), None);
+        assert!(two.disconnect("alice").unwrap());
+        assert_eq!((one.connected_by(&key).unwrap(), one.out("alice").unwrap()), (None, None));
+    }
+
+    #[test]
+    fn a_request_allowed_before_a_disconnect_is_never_exchanged() {
+        let book = book();
+        let now = 1_800_000_000;
+        assert!(book.request("L2", &Sha256::digest("P2").into(), "S", now).unwrap());
+        assert!(book.allow("carol", "L2", now).unwrap());
+        let Request::Allowed(code, _) = book.asked("P2", now).unwrap() else { panic!("not allowed") };
+        // carol disconnects after allowing, before the other side turns the code into a key.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        book.disconnect("carol").unwrap();
+        assert_eq!(book.exchange(&code, &[9u8; 32], crate::executor::now()).unwrap(), None);
+        assert_eq!(book.connected_by(&[9u8; 32]).unwrap(), None);
+    }
+
+    #[test]
+    fn what_a_connected_user_sent_is_kept_and_a_reminder_remembered() {
+        let book = book();
+        let now = crate::executor::now();
+        book.keep(1, "dave", "yo").unwrap();
+        assert!(book.kept("dave", now).unwrap().is_empty(), "only of a connected user");
+        assert!(!book.remembers("dave", now).unwrap());
+        book.remind(1, "dave", now + 60).unwrap();
+        assert!(book.remembers("dave", now).unwrap());
+        book.forget("dave").unwrap();
+        assert!(!book.remembers("dave", now).unwrap());
     }
 }

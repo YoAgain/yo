@@ -71,8 +71,12 @@ fn main() {
         Err(_) => header.names[0].clone(),
     };
     let state = PathBuf::from(env("YO_STATE"));
-    let book =
+    let mut book =
         book::Book::open(Path::new(&env("SERVICES_DB")), &name).unwrap_or_else(|e| fail(1, &format!("the book: {e}")));
+    // On an Oy mesh what is the users' is the mesh's: no node keeps it alone.
+    if let Some(socket) = mesh::socket() {
+        book.on_mesh(socket);
+    }
     let per_hour = match std::env::var("SERVICES_PER_HOUR") {
         Ok(n) => n.parse().unwrap_or_else(|_| fail(USAGE, "SERVICES_PER_HOUR: a number")),
         Err(_) => PER_HOUR,
@@ -107,7 +111,11 @@ fn main() {
 
     let answering = executor.clone();
     std::thread::spawn(move || answering.answer_all(to_answer));
-    if executor.partner.is_some() {
+    // On an Oy mesh the other side's calls come as web calls through any node (Oy spec 4.5), not the entrance.
+    if let (Some(socket), true) = (mesh::socket(), executor.partner.is_some()) {
+        let executor = executor.clone();
+        std::thread::spawn(move || mesh::hooks(&socket, move |call| partner::hooked(&executor, call)));
+    } else if executor.partner.is_some() {
         let listener = partner::listen(Path::new(&env("SERVICES_SOCKET")))
             .unwrap_or_else(|e| fail(1, &format!("SERVICES_SOCKET: {e}")));
         let executor = executor.clone();

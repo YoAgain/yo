@@ -94,8 +94,11 @@ pub struct Job {
     reminder: Option<i64>,
     /// The other side called.
     call: Option<Call>,
-    /// On an Oy mesh (`mesh`): the Yo's claim id, from `yo listen`.
+    /// On an Oy mesh (`mesh`): the claim id (a Yo's from `yo listen`, a reminder's from Oy), and what Oy needs to
+    /// know of it: the Yo's inbox id, or the reminder's timer occurrence.
     claim: Option<String>,
+    inbox: Option<u64>,
+    timer: Option<(String, i64)>,
 }
 
 impl Job {
@@ -104,7 +107,11 @@ impl Job {
     }
 
     fn reminder(reminder: Reminder, now: i64) -> Job {
+        let occurrence = reminder.occurrence.clone();
         Job {
+            claim: occurrence.as_ref().map(|o| o.claim.clone()),
+            inbox: None,
+            timer: occurrence.map(|o| (o.timer, o.generation)),
             trigger: Trigger::Cron,
             kind: "cron".into(),
             to: reminder.user.clone(),
@@ -113,7 +120,6 @@ impl Job {
             at: now,
             reminder: Some(reminder.id),
             call: None,
-            claim: None,
         }
     }
 }
@@ -195,6 +201,8 @@ impl Executor {
             reminder: None,
             call: None,
             claim: text("claim").filter(|_| crate::mesh::socket().is_some()).map(str::to_owned),
+            inbox: event["inbox"].as_u64(),
+            timer: None,
         })
     }
 
@@ -282,6 +290,8 @@ impl Executor {
             reminder: None,
             call: Some(call),
             claim: None,
+            inbox: None,
+            timer: None,
         };
         let done = self.answer(&job).and_then(|actions| {
             self.act(&job, None, &actions)?;
@@ -337,6 +347,14 @@ impl Executor {
         if self.forgotten(job) {
             return self.put_off(job);
         }
+        // On an Oy mesh: claimed first; one another instance answers is left to it (no put_off, no answer).
+        let claimed = match (&job.claim, crate::mesh::socket()) {
+            (Some(id), Some(socket)) => match crate::mesh::claim_with(&socket, id, self.trigger(job)) {
+                Some(round) => Some((socket, id, round)),
+                None => return,
+            },
+            _ => None,
+        };
         let came = match job.trigger {
             // A probe is no Yo: nothing is kept of it, not even that it was.
             Trigger::Yo if job.kind != "probe" => self.book.received(job.at).ok(),
@@ -345,14 +363,6 @@ impl Executor {
         if let (Some(row), false, Some(_)) = (came, job.group(), self.out(job)) {
             let _ = self.book.keep(row, &job.user, &job.kind);
         }
-        // On an Oy mesh: claimed first; one another instance answers is left to it (no put_off, no answer).
-        let claimed = match (&job.claim, crate::mesh::socket()) {
-            (Some(id), Some(socket)) => match crate::mesh::claim(&socket, id) {
-                Some(round) => Some((socket, id, round)),
-                None => return,
-            },
-            _ => None,
-        };
         // The claim is renewed while the script thinks (it may take up to its 45 s), so no other instance takes it over.
         let answered = match &claimed {
             Some((socket, id, round)) => crate::mesh::renewing(socket, id, *round, || self.answer(job)),
@@ -360,16 +370,34 @@ impl Executor {
         };
         let done = answered.and_then(|actions| match &claimed {
             // Done before anything goes: a round taken over meanwhile sends nothing.
-            Some((socket, id, round)) if !crate::mesh::done(socket, id, *round) => Ok(()),
+            Some((socket, id, round)) if !crate::mesh::done_with(socket, id, *round, Self::ends(job)) => Ok(()),
             _ => self.act(job, came, &actions),
         });
         match (&done, job.reminder) {
             (Ok(()), Some(id)) if self.book.done(id, now()).is_ok() => drop(locked(&self.under_way).remove(&id)),
+            // On the mesh its occurrence ended with the claim: set again, not lost.
+            (Err(_), Some(id)) if claimed.is_some() => self.book.again(id, now()),
             _ => self.put_off(job),
         }
         if let Err(failure) = done {
             count(&self.counts.failed);
             eprintln!("failed: {}", failure.code);
+        }
+    }
+
+    /// What Oy needs to know of a job's trigger to claim it: the Yo's inbox id, or the reminder's occurrence.
+    fn trigger(&self, job: &Job) -> serde_json::Value {
+        match &job.timer {
+            Some((id, generation)) => json!({ "timer": { "id": id, "generation": generation } }),
+            None => json!({ "inbox": job.inbox }),
+        }
+    }
+
+    /// A reminder's occurrence ends with its claim's done write.
+    fn ends(job: &Job) -> serde_json::Value {
+        match &job.timer {
+            Some((id, generation)) => json!([{ "id": id, "due": null, "generation": generation }]),
+            None => json!([]),
         }
     }
 
@@ -614,11 +642,11 @@ mod tests {
                 keyed: false,
                 until_ms,
             };
-            let mut job = Job::reminder(Reminder { id: 1, user: "u".into() }, 1);
+            let mut job = Job::reminder(Reminder { id: 1, user: "u".into(), occurrence: None }, 1);
             job.call = Some(call);
             job
         };
         assert!(Executor::late(&job(now_ms())) && !Executor::late(&job(now_ms() + 2 * MARGIN_MS)));
-        assert!(!Executor::late(&Job::reminder(Reminder { id: 1, user: "u".into() }, 1)));
+        assert!(!Executor::late(&Job::reminder(Reminder { id: 1, user: "u".into(), occurrence: None }, 1)));
     }
 }
