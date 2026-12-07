@@ -271,6 +271,7 @@ enum Diagnostics {
     case .Protocol(let message):
       "Protocol/" + (message.hasPrefix("session") ? "session" : String(message.prefix(60)))
     case .State: "State"
+    case .Closed: "Closed"
     case .Save(let message): "Save/" + saveKind(message)
     }
   }

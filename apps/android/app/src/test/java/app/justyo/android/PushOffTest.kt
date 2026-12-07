@@ -17,6 +17,7 @@ class PushOffTest {
         override fun read(name: String) = values[name]
         override fun write(name: String, value: ByteArray) { values[name] = value }
         override fun delete(name: String) { values.remove(name) }
+        override fun names() = values.keys.toList()
     }
     private val quiet = object : StateDiagnostics { override fun failure(kind: String) {} }
     private val key = ByteArray(32) { 7 }
@@ -54,7 +55,7 @@ class PushOffTest {
         assertTrue(off.park(state(dir), key))
         assertTrue(off.park(state(dir), key))
         assertEquals("a second sign-out never drops the first one's", 2, secrets.values.keys.count { it.startsWith(PushOff.KEY) })
-        assertEquals(2, File(dir, "yo-pushoff").listFiles().orEmpty().count { it.name.endsWith(".sqlite") })
+        assertEquals("one snapshot file each", 2, File(dir, "yo-pushoff").listFiles().orEmpty().size)
         dir.deleteRecursively()
     }
 
@@ -66,6 +67,20 @@ class PushOffTest {
         secrets.values.keys.filter { it.startsWith(PushOff.KEY) }.forEach { secrets.delete(it) }
         off.retry(unasked)
         assertFalse(off.pending)
+        dir.deleteRecursively()
+    }
+
+    @Test fun aKeyOfNoEntryIsTidiedAway() {
+        val dir = Files.createTempDirectory("pushoff").toFile()
+        val secrets = Map()
+        val off = PushOff(dir, secrets, quiet)
+        // A park cut off after its key, before its entry was in place.
+        secrets.write(PushOff.KEY + "cut-off", key)
+        File(dir, "yo-pushoff").mkdirs()
+        File(dir, "yo-pushoff/cut-off.part").writeBytes(byteArrayOf(1))
+        off.retry(unasked)
+        assertTrue(secrets.values.keys.none { it.startsWith(PushOff.KEY) })
+        assertFalse(File(dir, "yo-pushoff/cut-off.part").exists())
         dir.deleteRecursively()
     }
 

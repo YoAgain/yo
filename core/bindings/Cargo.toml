@@ -28,3 +28,5 @@ oyip = { workspace = true }
 uniffi = { workspace = true, features = ["cli"] }
 qrcode = { workspace = true, features = ["std"] }
 thiserror = { workspace = true }
+# A consistent copy of the state database (`state_snapshot`); the same SQLite the client core links.
+rusqlite = { workspace = true }

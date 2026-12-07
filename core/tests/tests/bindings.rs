@@ -872,12 +872,12 @@ fn the_app_layer_closes_a_client_whose_shared_state_went_away() {
     disk.db().clear().unwrap();
     let other = shared_client(transport(), &disk, &username(n + 2), None);
     let saved = disk.word();
-    assert!(matches!(g.send_yo(pb.clone()), Err(yo::YoError::State)));
-    assert!(matches!(g.sync(0), Err(yo::YoError::State)), "closed for good");
+    assert!(matches!(g.send_yo(pb.clone()), Err(yo::YoError::Closed)));
+    assert!(matches!(g.sync(0), Err(yo::YoError::Closed)), "closed for good");
     assert!(g.is_closed(), "the app can tell a closed client from a state that does not open");
     assert!(g.contacts().is_empty());
     assert!(!a.is_closed(), "closed only at its next step");
-    assert!(matches!(a.sync(0), Err(yo::YoError::State)), "the app's old client too");
+    assert!(matches!(a.sync(0), Err(yo::YoError::Closed)), "the app's old client too");
     assert!(a.is_closed());
     // Opened again, the app's client is the account now on the state: the other one, working.
     let reopened = YoClient::open_db(transport(), disk.db(), vec![7; 32], false, Some(Process::new(&disk))).unwrap();
@@ -887,7 +887,7 @@ fn the_app_layer_closes_a_client_whose_shared_state_went_away() {
     assert_eq!(disk.word(), saved, "nothing saved over the other account's state");
     // A client whose state is gone (signed out): closed too.
     disk.db().clear().unwrap();
-    assert!(matches!(other.send_yo(pb.clone()), Err(yo::YoError::State)));
+    assert!(matches!(other.send_yo(pb.clone()), Err(yo::YoError::Closed)));
     assert!(matches!(other.friends().len(), 0));
     assert_eq!(disk.word(), None, "and nothing made again");
     assert!(drain(&b).iter().all(|e| !matches!(e, YoEvent::Message { user, .. } if *user == other.user_id())));
@@ -1090,8 +1090,8 @@ fn a_closed_client_saves_nothing_and_does_nothing() {
     assert!(!a.is_closed());
     a.close();
     assert!(a.is_closed());
-    assert!(matches!(a.sync(0), Err(yo::YoError::State)), "every step fails");
-    assert!(matches!(a.send_yo("yogpt"), Err(yo::YoError::State)));
+    assert!(matches!(a.sync(0), Err(yo::YoError::Closed)), "every step fails");
+    assert!(matches!(a.send_yo("yogpt"), Err(yo::YoError::Closed)));
     assert_eq!(file.word(), saved, "and nothing is written over the state");
 }
 
@@ -1714,13 +1714,10 @@ fn sign_out_stops_the_pushes_at_once_or_from_the_state_kept_aside() {
     b.set_push(oyip::net::api::PUSH_APNS, "b1b2b3".into()).unwrap();
     let offline = YoClient::open_db(dead(), disk.db(), vec![7; 32], false, Some(Process::new(&disk))).unwrap();
     assert!(!offline.push_off(), "offline: not confirmed");
+    // A consistent snapshot while the app's client still has the database open (WAL and all).
     let aside = Disk::new();
-    for end in ["", "-wal", "-shm"] {
-        let from = format!("{}{end}", disk.path());
-        if std::path::Path::new(&from).exists() {
-            std::fs::copy(&from, format!("{}{end}", aside.path())).unwrap();
-        }
-    }
+    yo::state_snapshot(disk.path(), aside.path()).unwrap();
+    assert!(!std::path::Path::new(&format!("{}-wal", aside.path())).exists(), "one file");
     assert!(!yo::push_off_parked(dead(), aside.db(), vec![7; 32]), "still offline: kept");
     a.send_yo(pb.clone()).unwrap();
     assert_eq!(woken("b1b2b3", 1), 1, "the hub still wakes it");

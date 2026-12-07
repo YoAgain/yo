@@ -10,16 +10,15 @@ enum PushOff {
   /// The folder in the App Group the sign-out leaves (`LocalReset.wipe`); an entry per sign-out in it.
   static let folderName = "yo-pushoff"
   static var folder: URL? { ShareBridge.container?.appending(path: folderName, directoryHint: .isDirectory) }
-  private static let files = ["tables.sqlite", "tables.sqlite-wal", "tables.sqlite-shm"]
-  /// An entry being written: never read, and gone at the next parking.
+  /// An entry: a snapshot of the state, one file. Written under the partial name, then moved into place.
+  private static let entrySuffix = ".sqlite"
   private static let partial = ".part"
 
-  /// The entries complete (their database there).
+  /// The entries complete.
   private static var entries: [URL] {
     guard let folder else { return [] }
-    let manager = FileManager.default
-    return ((try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-      .filter { !$0.lastPathComponent.hasSuffix(partial) && manager.fileExists(atPath: $0.appending(path: files[0]).path) }
+    return ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+      .filter { $0.lastPathComponent.hasSuffix(entrySuffix) }
   }
 
   static var pending: Bool { !entries.isEmpty }
@@ -39,16 +38,15 @@ enum PushOff {
     }
   }
 
-  /// The shared state's files copied aside as a new entry (earlier sign-outs' entries stay), after the sign-out
-  /// retired the lock generation (writers fenced) and before it clears them. Database, then its WAL: a checkpoint in
-  /// between leaves an older state, never a mixed one. Written under a partial name, then moved into place, so a retry
-  /// never reads half an entry.
+  /// A consistent snapshot of the shared state (`stateSnapshot`: one read transaction, whatever another process
+  /// writes or checkpoints meanwhile) as a new entry, before the sign-out clears the state; earlier sign-outs' entries
+  /// stay. Written under a partial name, then moved into place: a retry never reads half an entry.
   @discardableResult
   static func park() -> Bool {
     guard let folder, let state = SharedStateFile.folder else { return false }
     let manager = FileManager.default
     let name = UUID().uuidString
-    let writing = folder.appending(path: name + partial, directoryHint: .isDirectory)
+    let writing = folder.appending(path: name + partial)
     do {
       try manager.createDirectory(at: folder, withIntermediateDirectories: true,
         attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -56,11 +54,8 @@ enum PushOff {
       // Half entries of a sign-out that ended meanwhile.
       for stale in (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
       where stale.lastPathComponent.hasSuffix(partial) { try? manager.removeItem(at: stale) }
-      try manager.createDirectory(at: writing, withIntermediateDirectories: true)
-      for file in files where manager.fileExists(atPath: state.appending(path: file).path) {
-        try manager.copyItem(at: state.appending(path: file), to: writing.appending(path: file))
-      }
-      try manager.moveItem(at: writing, to: folder.appending(path: name, directoryHint: .isDirectory))
+      try stateSnapshot(from: state.appending(path: "tables.sqlite").path, to: writing.path)
+      try manager.moveItem(at: writing, to: folder.appending(path: name + entrySuffix))
       return true
     } catch {
       Diagnostics.recordUnreported(error)
@@ -82,7 +77,7 @@ enum PushOff {
     do {
       guard let found = try StateKey.shared() else {
         // No key: no entry ever opens.
-        for entry in entries { try? FileManager.default.removeItem(at: entry) }
+        for entry in entries { remove(entry) }
         return
       }
       key = found
@@ -92,16 +87,20 @@ enum PushOff {
     for entry in entries {
       let done: Bool
       do {
-        let db = try StateDb.openFresh(
-          path: entry.appending(path: files[0]).path, stateKey: key, diagnostics: StateFailureCounts())
+        let db = try StateDb.openFresh(path: entry.path, stateKey: key, diagnostics: StateFailureCounts())
         done = pushOffParked(transport: HubTransport(base: Hub.url, timeout: 15), db: db, stateKey: key)
       } catch YoError.State {
         done = true  // not this key's state: it never opens
       } catch {
         done = false  // the file not readable now (a passing failure): later
       }
-      if done { try? FileManager.default.removeItem(at: entry) }
+      if done { remove(entry) }
     }
+  }
+
+  /// An entry and what SQLite may have put beside it while it was open.
+  private static func remove(_ entry: URL) {
+    for end in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: entry.path + end) }
   }
 
   /// Taken once: the first of the answer and the time.

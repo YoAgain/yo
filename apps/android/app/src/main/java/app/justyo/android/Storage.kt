@@ -22,6 +22,8 @@ interface Secrets {
     fun read(name: String): ByteArray?
     fun write(name: String, value: ByteArray)
     fun delete(name: String)
+    /** The names kept. */
+    fun names(): List<String>
 }
 
 /** Every caller runs on Dispatchers.IO. A failed read is never treated as an empty vault. */
@@ -60,6 +62,8 @@ class Vault(private val context: Context) : Secrets {
     @Synchronized fun secret(name: String): ByteArray = read(name) ?: randomBytes(32).also { write(name, it) }
     @Synchronized fun has(name: String) = File(directory, name).exists()
     @Synchronized override fun delete(name: String) = AtomicFile(File(directory, name)).delete()
+    @Synchronized override fun names(): List<String> =
+        directory.listFiles().orEmpty().map { it.name.removeSuffix(".bak") }.distinct()
     /** Signed out: everything but what outlives an account on this phone (`KEPT`). */
     @Synchronized fun clear() { directory.listFiles().orEmpty().filterNot { keeps(it.name) }.forEach { it.delete() } }
 
@@ -141,48 +145,49 @@ class CoreState(context: Context, private val diagnostics: StateDiagnostics) {
 class PushOff(dir: File, private val vault: Secrets, private val diagnostics: StateDiagnostics) {
     private val folder = File(dir, "yo-pushoff")
 
-    /** The entries complete: their database there (written under a partial name, then moved into place). */
+    /** The entries complete: one snapshot file each (written under a partial name, then moved into place). */
     private fun entries(): List<String> = folder.listFiles().orEmpty()
-        .map { it.name }.filter { it.endsWith(".sqlite") && !it.contains(PARTIAL) }.map { it.removeSuffix(".sqlite") }
+        .map { it.name }.filter { it.endsWith(ENTRY) }.map { it.removeSuffix(ENTRY) }
 
     val pending: Boolean get() = entries().isNotEmpty()
 
     /**
-     * The state's files (`state`: its database) copied aside as a new entry, its client shut, before the sign-out deletes
-     * them; earlier sign-outs' entries stay. Its WAL and index first under partial names, its key, then the database
-     * moved into place last: a retry never reads half an entry.
+     * A consistent snapshot of the state (`state`: its database; `stateSnapshot`, one read transaction) as a new entry,
+     * its client shut, before the sign-out deletes it; earlier sign-outs' entries stay. The snapshot under a partial
+     * name, its key, then moved into place: a retry never reads half an entry.
      */
     @Synchronized fun park(state: File, key: ByteArray): Boolean {
         val id = java.util.UUID.randomUUID().toString()
+        val writing = File(folder, "$id$PARTIAL")
         return runCatching {
             folder.mkdirs()
-            folder.listFiles().orEmpty().filter { it.name.contains(PARTIAL) }.forEach { it.delete() }
-            for (end in listOf("", "-wal", "-shm")) {
-                val from = File(state.path + end)
-                if (from.exists()) from.copyTo(File(folder, "$id$PARTIAL.sqlite$end"), overwrite = true)
-            }
+            tidy()
+            uniffi.yo.stateSnapshot(state.path, writing.path)
             vault.write(KEY + id, key)
-            for (end in listOf("-wal", "-shm", "")) {
-                val part = File(folder, "$id$PARTIAL.sqlite$end")
-                if (part.exists()) check(part.renameTo(File(folder, "$id.sqlite$end")))
-            }
+            check(writing.renameTo(File(folder, "$id$ENTRY")))
             true
         }.getOrElse { remove(id); false }
     }
 
     @Synchronized private fun remove(id: String) {
-        for (end in listOf("", "-wal", "-shm")) {
-            File(folder, "$id.sqlite$end").delete()
-            File(folder, "$id$PARTIAL.sqlite$end").delete()
-        }
+        for (end in listOf("", "-journal", "-wal", "-shm")) File(folder, "$id$ENTRY$end").delete()
+        File(folder, "$id$PARTIAL").delete()
         vault.delete(KEY + id)
+    }
+
+    /** What a park cut off left: partial files, and keys of no entry. */
+    private fun tidy() {
+        folder.listFiles().orEmpty().filter { it.name.endsWith(PARTIAL) }.forEach { it.delete() }
+        val ids = entries().toSet()
+        vault.names().filter { it.startsWith(KEY) && it.removePrefix(KEY) !in ids }.forEach { vault.delete(it) }
     }
 
     /** Each entry asks again; each goes once the hub confirmed (or it never will). On Dispatchers.IO. */
     @Synchronized fun retry(transport: uniffi.oy.HttpTransport) {
+        tidy()
         for (id in entries()) {
             val key = runCatching { vault.read(KEY + id) }.getOrNull() ?: run { remove(id); null } ?: continue // never opens
-            val db = try { StateDb.openFresh(File(folder, "$id.sqlite").path, key, diagnostics) }
+            val db = try { StateDb.openFresh(File(folder, "$id$ENTRY").path, key, diagnostics) }
                 catch (_: uniffi.yo.YoException.State) { remove(id); continue } // not this key's state
                 catch (_: Exception) { continue } // not readable now: later
             if (uniffi.yo.pushOffParked(transport, db, key)) remove(id)
@@ -192,6 +197,7 @@ class PushOff(dir: File, private val vault: Secrets, private val diagnostics: St
     companion object {
         /** An entry's key in the vault, by the entry's id; kept through the vault's clearing (`Vault.keeps`). */
         const val KEY = "pushoff-key-"
+        private const val ENTRY = ".sqlite"
         private const val PARTIAL = ".part"
     }
 }

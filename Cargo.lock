@@ -6421,6 +6421,7 @@ dependencies = [
  "oy-client",
  "oyip",
  "qrcode",
+ "rusqlite",
  "thiserror 2.0.21",
  "uniffi",
  "yo-core",

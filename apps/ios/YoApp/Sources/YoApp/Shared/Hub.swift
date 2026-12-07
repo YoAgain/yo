@@ -90,9 +90,9 @@ enum Hub {
         catch {
           if reportErrors {
             let report: @Sendable () -> Void = { Diagnostics.recordUnreported(error, file: file, line: line, place: place) }
-            // `State` from a client closed under the app (its state another device's or account's now): the account
-            // store opens it again first, and reports it only if that fails (`AccountStore.reopenClosed`).
-            if case YoError.State = error, let closed = onState { closed(report) } else { report() }
+            // A client closed under the app (its state another device's or account's now): the account store opens
+            // it again first, and reports it only if that fails (`AccountStore.reopenClosed`).
+            if case YoError.Closed = error, let closed = onClosed { closed(report) } else { report() }
           }
           done.resume(throwing: error)
         }
@@ -100,9 +100,9 @@ enum Hub {
     }
   }
 
-  /// Installed by the account store (the app; extensions have none): what a `State` from `run` does before it is
+  /// Installed by the account store (the app; extensions have none): what a `Closed` from `run` does before it is
   /// reported, given the report to make if the client could not be opened again.
-  nonisolated(unsafe) static var onState: (@Sendable (_ report: @escaping @Sendable () -> Void) -> Void)?
+  nonisolated(unsafe) static var onClosed: (@Sendable (_ report: @escaping @Sendable () -> Void) -> Void)?
 
 
   /// The user id's 32 hex digits as 16 bytes (a passkey's user handle, the backup's id, spec 2.4).

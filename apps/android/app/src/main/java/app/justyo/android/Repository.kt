@@ -481,26 +481,22 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .put("sent", s.sent).put("received", s.received).put("invite", s.pendingInvite).put("removed", JSONArray(removedUsers.toList()))
             .put("googleBackup", s.googleBackup).toString().toByteArray())
     }
-    /** When `reopenClosed` last opened the state again (elapsed ms): the steps that found the old client closed meanwhile
-     *  are no problem either. */
-    @Volatile private var reopenedAt = 0L
     /**
      * The client closed under the app (its state written by another client of this account meanwhile, or gone: every
-     * step fails with `State`): opened again from the state as it is now, as iOS's `AccountStore.reopenClosed`, in the
+     * step fails with `Closed`): opened again from the state as it is now, as iOS's `AccountStore.reopenClosed`, in the
      * account's turn (a sign-out or sign-in meanwhile wins). Only the same account: another one on the state is an
-     * account's change, not a reopening. True when a working client is there (now, or opened again a moment ago);
-     * false: the `State` is a problem as before.
+     * account's change, not a reopening. True when a working client is there; false: the `Closed` is a problem.
+     * (`Closed` comes only from a closed client: with the current one open, it was an older client's, opened again.)
      */
     private suspend fun reopenClosed(): Boolean = accountTurn.withLock {
         val closed = client ?: return@withLock false
-        if (!closed.isClosed()) return@withLock android.os.SystemClock.elapsedRealtime() - reopenedAt < 10_000
+        if (!closed.isClosed()) return@withLock true
         val key = vault.read("state-key") ?: return@withLock false
         val db = runCatching { file.database(key) }.getOrNull()?.takeIf { runCatching { it.hasState() }.getOrDefault(false) }
             ?: return@withLock false
         val opened = runCatching { YoClient.openDb(transport, db, key, false, null) }.getOrNull() ?: return@withLock false
         if (opened.userId() != closed.userId()) { opened.shutdown(); return@withLock false }
         pin(opened); client = opened
-        reopenedAt = android.os.SystemClock.elapsedRealtime()
         true
     }
     /** A user action: what the hub did not do goes to the banner (`Problems`); this phone's own words to the snackbar,
@@ -509,8 +505,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) }
     }
     private suspend fun failed(e: Exception) {
-        // A client closed under the app (its state another device's or account's now): opened again, no problem then.
-        if (e is YoException.State && reopenClosed()) return
+        // A client closed under the app (its state written by another client meanwhile): opened again, no problem then.
+        if (e is YoException.Closed && reopenClosed()) return
         if (e is YoException.Replaced) signOut(replaced = true)
         else if (client != null && (e is YoException || e is java.io.IOException)) Problems.report(e)
         else mutable.update { it.copy(error = friendlyError(context,e)) }
@@ -951,7 +947,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     media.wake(); pause = 1000
                 } catch (e: CancellationException) { throw e }
                 catch (e: YoException.Replaced) { withContext(NonCancellable) { signOut(replaced = true) }; break }
-                catch (e: YoException.State) { if (!reopenClosed()) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) } }
+                catch (e: YoException.Closed) { if (!reopenClosed()) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) } }
                 catch (_: Exception) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) }
             }
         }
@@ -1630,7 +1626,7 @@ fun friendlyError(context: Context,error: Exception): String = when (error) {
         400 -> context.getString(R.string.ui_check_the_name_or_choose_a_longer_one)
         else -> context.getString(R.string.hub_refused,error.status.toInt())
     }
-    is YoException.State -> context.getString(R.string.account_unavailable)
+    is YoException.State, is YoException.Closed -> context.getString(R.string.account_unavailable)
     // The core's own words (a save "Busy", an internal step) are for the error log, never the screen.
     is YoException -> { android.util.Log.w("Yo", "core error: ${error::class.simpleName}"); context.getString(R.string.generic_failure) }
     else -> error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.generic_failure)

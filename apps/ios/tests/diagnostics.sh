@@ -7,7 +7,7 @@ trap 'rm -rf "$out"' EXIT
 cat > "$out/YoCore.swift" <<'SWIFT'
 public enum YoError: Error {
   case Network(message: String), Refused(status: UInt16), NotOnYo, Blocked, GroupEmpty, Outdated, Unconfirmed, Replaced
-  case Clock, Protocol(message: String), State, Save(message: String), DeviceLimit
+  case Clock, Protocol(message: String), State, Save(message: String), DeviceLimit, Closed
 }
 SWIFT
 swiftc -module-cache-path "$out/modules" -swift-version 6 -emit-library -emit-module -module-name YoCore "$out/YoCore.swift" -o "$out/libYoCore.so"

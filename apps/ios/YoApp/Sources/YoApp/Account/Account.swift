@@ -237,8 +237,8 @@ final class AccountStore {
       Launch.whenScene { [weak self] in self?.openNow() }
     }
     Launch.whenActive { [weak self] in self?.openNow() }
-    // A `State` of a closed client: opened again at once; reported only if that fails.
-    Hub.onState = { [weak self] report in
+    // A closed client: opened again at once; its `Closed` reported only if that fails.
+    Hub.onClosed = { [weak self] report in
       Task { @MainActor in
         guard let self, await self.reopenClosed() else { return report() }
       }
@@ -246,19 +246,16 @@ final class AccountStore {
   }
 
   @ObservationIgnored private var reopening: Task<Bool, Never>?
-  /// When `reopenClosed` last opened a client again: the old client's steps reported a moment later are no problem.
-  @ObservationIgnored private var reopenedAt: ContinuousClock.Instant?
 
   /// The client closed under the app: its state another device's or account's now (a second registration in this
   /// process, as an interrupted sign-up tried again) or gone. Opened again from the state as it is now, at once rather
   /// than after `watchState`'s probes; one opening for all the steps that found it closed. True when a client is open
-  /// again: their `State` was no problem.
+  /// again: their `Closed` was no problem. (`Closed` comes only from a closed client: with the current one open, it was
+  /// an older client's, opened again already.)
   func reopenClosed() async -> Bool {
     if let reopening { return await reopening.value }
-    if let open = client, !open.isClosed(), let reopenedAt, ContinuousClock.now - reopenedAt < .seconds(10) {
-      return true
-    }
-    guard let closed = client, closed.isClosed(), account != nil, !opening else { return false }
+    if let open = client, !open.isClosed() { return true }
+    guard let closed = client, account != nil, !opening else { return false }
     let task = Task { @MainActor () -> Bool in
       let userID = account?.userID
       opening = true
@@ -275,7 +272,6 @@ final class AccountStore {
     reopening = task
     let opened = await task.value
     reopening = nil
-    if opened { reopenedAt = .now }
     return opened
   }
 
@@ -315,7 +311,7 @@ final class AccountStore {
           }
         } catch YoError.Save(message: "Busy") {
           // iOS gave no time for this access. Try on the next probe.
-        } catch YoError.State where client.isClosed() && client === self.client {
+        } catch YoError.Closed where client === self.client {
           // Closed under the app: opened again now (the step's report goes only if that fails), not after 3 probes.
           if await reopenClosed() { failures = 0 }
         } catch {

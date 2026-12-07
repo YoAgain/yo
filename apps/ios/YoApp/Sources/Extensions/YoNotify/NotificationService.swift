@@ -133,7 +133,7 @@ final class NotificationService: UNNotificationServiceExtension {
       return .failure(message == SharedAccess.unavailableMessage ? .busy : .network)
     } catch YoError.Refused(let status) {
       return .failure(.hubStatus(status))
-    } catch YoError.Protocol, YoError.State {
+    } catch YoError.Protocol, YoError.State, YoError.Closed {
       return .failure(.decrypt)
     } catch {
       return .failure(.other)

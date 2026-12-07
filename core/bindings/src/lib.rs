@@ -61,6 +61,10 @@ pub enum YoError {
     Protocol { message: String },
     #[error("state")]
     State,
+    /// This client is closed (`close`, or at a step its state was gone or another device's or account's): every step
+    /// fails so. The app opens the state again (a new client); never a fault of the state itself (`State`).
+    #[error("closed")]
+    Closed,
     /// The state could not be saved: nothing that needed it left.
     #[error("save: {message}")]
     Save { message: String },
@@ -804,6 +808,22 @@ pub fn push_off_parked(transport: Arc<dyn HttpTransport>, db: Arc<StateDb>, stat
     }
 }
 
+/// A consistent copy of the state database at `from` in a new file `to`: SQLite's `VACUUM INTO`, one read transaction
+/// over the database and its WAL, so a write or checkpoint of another process meanwhile never mixes two states. What
+/// a sign-out keeps aside for `push_off_parked`. `Save` when it could not be made.
+#[uniffi::export]
+pub fn state_snapshot(from: String, to: String) -> Result<(), YoError> {
+    let failed = |_| YoError::Save { message: "Snapshot".into() };
+    let conn = rusqlite::Connection::open_with_flags(
+        &from,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(failed)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(failed)?;
+    conn.execute("VACUUM INTO ?1", [&to]).map_err(failed)?;
+    Ok(())
+}
+
 /// Whether a push unregistration that failed with `error` is tried again later: the network, the hub away or busy,
 /// a save that did not go. Anything else ends it (the device gone or replaced at the hub, a state that does not open).
 fn push_off_retried(error: &YoError) -> bool {
@@ -1204,11 +1224,11 @@ impl YoClient {
     }
 
     /// The client unless closed; with `catch_up`, on the database's current state. A client whose state is gone or
-    /// another account's is closed: it stops saving and every step fails with `State`.
+    /// another account's is closed: it stops saving and every step fails with `Closed`.
     fn client(&self, catch_up: bool) -> Result<MutexGuard<'_, Client>, YoError> {
         let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
         if self.closed.load(Ordering::Relaxed) {
-            return Err(YoError::State);
+            return Err(YoError::Closed);
         }
         if !catch_up {
             return Ok(client);
@@ -1229,7 +1249,7 @@ impl YoClient {
             client.stop_persisting();
             store.took(None);
             self.closed.store(true, Ordering::Relaxed);
-            return Err(YoError::State);
+            return Err(YoError::Closed);
         }
         Ok(client)
     }
@@ -1237,7 +1257,7 @@ impl YoClient {
     /// One step that may write. The turn comes before the client's mutex, so local readers run while the writer waits.
     fn with<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
         if self.closed.load(Ordering::Relaxed) {
-            return Err(YoError::State);
+            return Err(YoError::Closed);
         }
         let shared = &self.shared;
         let _turn = shared.lock.as_deref().map(|lock| Turn::take(lock, Some(shared.store.clone()))).transpose()?;
@@ -1331,19 +1351,19 @@ impl YoClient {
     pub fn push_off(&self) -> bool {
         match self.set_push(0, String::new()) {
             Ok(()) => true,
-            // Closed meanwhile (`State`): not asked; the copy of the state asks.
-            Err(YoError::State) => false,
+            // Closed meanwhile: not asked; the copy of the state asks.
+            Err(YoError::Closed) => false,
             Err(error) => !push_off_retried(&error),
         }
     }
 
     /// Whether the client is closed (`close`, or its state gone or another device's or account's at a step): every
-    /// step fails with `State`; the app opens the state again rather than taking that `State` for a problem.
+    /// step fails with `Closed`; the app opens the state again rather than taking that for a problem.
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
     }
 
-    /// Signed out: the client stops after the step under way and every later step fails with `State`.
+    /// Signed out: the client stops after the step under way and every later step fails with `Closed`.
     pub fn close(&self) {
         let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
         client.stop_persisting();
