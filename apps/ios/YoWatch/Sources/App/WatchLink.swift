@@ -58,6 +58,8 @@ private final class SessionDelegate: NSObject, WCSessionDelegate {
     activating = true
     session.delegate = delegate
     session.activate()
+    // Without a paired iPhone no callback may come at all: dimmed unless one says reachable soon.
+    reachable(session.isReachable)
   }
 
   fileprivate func activated(_ success: Bool, cached: WatchState?) {
