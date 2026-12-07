@@ -566,7 +566,8 @@ final class AccountStore {
       if saved { _ = try? await hub { try $0.keychainDoorSaved() } }
     case .some(.done) where enforced:
       // Day X: the door kept aside in the dry run takes the place of the account key, while it is the vault's.
-      if let door = SyncedAccount.doorAside(account.userID) {
+      // The vault as the hub has it now first: a sibling may have renewed the door since. Not known: next start.
+      if let door = SyncedAccount.doorAside(account.userID), (try? await hub { try $0.vaultSync() }) != nil {
         let current = (try? await hub { $0.keychainDoorCurrent(secret: door) }) ?? false
         if current, SyncedAccount.saveDoor(account, door: door) { SyncedAccount.deleteDoorAside(account.userID) }
       }

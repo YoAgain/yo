@@ -101,7 +101,8 @@ pub enum YoVaultMode {
 /// `migrate_to_vault`.
 #[uniffi::export]
 pub fn vault_mode(transport: Arc<dyn HttpTransport>) -> Result<YoVaultMode, YoError> {
-    Ok(match Client::vault_mode(wire(transport).as_ref())? {
+    // Direct, never through OHTTP (which carries only `/v1/`): the app's transport names its `Yo-App`.
+    Ok(match Client::vault_mode(&crate::Http(transport))? {
         None => YoVaultMode::NotShown,
         Some(false) => YoVaultMode::DryRun,
         Some(true) => YoVaultMode::Enforced,

@@ -691,7 +691,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             passkeyBackup, code != null, code != null, passkeyBackup, code, null, syncedItemVersion(), null)
         // With the vault, once the old path is off: the keychain door's secret in place of the account key and the
         // recovery key (Oy spec 2.6), while it is the vault's door. In the dry run the item stays as before.
-        val door = vault.read("keychain-door")?.takeIf { c.hasVault() && c.vaultEnforced() && c.keychainDoorCurrent(it) }
+        val enforcedVault = c.hasVault() && c.vaultEnforced()
+        val door = vault.read("keychain-door")?.takeIf { enforcedVault && c.keychainDoorCurrent(it) }
+        // Once the old path is off the account key never goes back into the item: without a current door, nothing
+        // is written now (the next start tries again).
+        if (enforcedVault && door == null) return
         val written = door?.let { syncedItemWithDoor(item, it) } ?: item
         val cloud = runCatching { synced.write(written, state.value.googleBackup) }.getOrDefault(false)
         val missing = if (cloud || !state.value.googleBackup) null else synced.missing()
