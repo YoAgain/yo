@@ -1,6 +1,6 @@
 # Agents
 
-- Layout: `core/` (Rust core, YoIP; tests in `core/tests/`), `apps/ios/`, `apps/android/`, `apps/cli/`, `services/`, `dev/`. The server
+- Layout: `core/` (Rust core, YoIP; tests in `core/tests/`), `apps/ios/`, `apps/android/`, `apps/cli/`, `dev/`. The server
   is Oy (github.com/chriopter/Oy), as are the protocol (OyIP) and the client core: change them there. For work across
   both, `dev/oy-local.sh on`; never commit a `[patch]`.
 - Wire strings (headers `yo-*`, well-known paths, HKDF labels, type numbers) never change.

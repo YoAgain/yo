@@ -6488,29 +6488,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "yo-services"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "axum",
- "base64 0.23.1",
- "getrandom 0.4.3",
- "image",
- "oy-hub",
- "oyip",
- "qrcode",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "yo-core",
- "yo-tests",
-]
-
-[[package]]
 name = "yo-tests"
 version = "0.1.0"
 dependencies = [

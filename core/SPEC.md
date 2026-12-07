@@ -15,7 +15,7 @@ side. Each section says how Yo uses OyIP's:
 - **Not used:** Yo does not use it, with the reason.
 
 Yo-only matters without an OyIP section are in [6. Yo only](#6-yo-only). Code: [`src/content.rs`](src/content.rs) is
-the content, [`ui/src/list.rs`](ui/src/list.rs) the app's list, [`../services`](../services) the services; Oy's
+the content, [`ui/src/list.rs`](ui/src/list.rs) the app's list, [yo-services](https://github.com/YoAgain/yo-services) the services (Oy runs them); Oy's
 crates (`oyip`, `oy-client`, `oy-hub`) are pinned by tag in [`../Cargo.toml`](../Cargo.toml). Keywords are BCP 14's,
 as in OyIP §1.3.
 
@@ -229,7 +229,7 @@ not who you are. To the Oy server they are ordinary clients (OyIP §3.5).
 
 ```
 Yo        phone ◄─encrypted─► hub ◄─► executor ◄─► script
-Bridge    other service ──► api.justyo.app/NAME/… ──► entrance ──► executor ──► script
+Bridge    other service ──► Oy: /v1/svc/NAME/hook/… ──► executor ──► script
 ```
 
 - The executor MUST keep per Yo only service, direction and time. It MAY keep the user id only while a reminder waits
@@ -359,8 +359,8 @@ config (oy-deploy merges both). No secrets in it.
 ### 4.5 Services
 
 **Adopted** ([OyIP §4.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#45-services)). Yo's services run on the mesh as OyIP §4.5 says: every node runs each
-pinned service in its sandboxed runner, each instance a linked device of the service's account. Yo's executor
-([`services/src/mesh.rs`](../services/src/mesh.rs)) claims a Yo before it answers, keeps its book (connections,
+pinned service in its sandboxed runner, each instance a linked device of the service's account. Oy's service host
+([`svc-host`](https://github.com/chriopter/Oy/tree/main/svc-host)) claims a Yo before it answers, keeps its book (connections,
 reminders) in Oy's shared state and its reminders as Oy's timers, and takes bridge calls as web calls
 (`/v1/svc/NAME/hook/…`). Without Oy's socket (`OY_SVC_SOCKET`) it runs as a plain client (§3.5).
 

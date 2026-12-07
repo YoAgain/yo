@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "core/bindings", "core/ui", "core/tests", "apps/cli", "services"]
+members = ["core", "core/bindings", "core/ui", "core/tests", "apps/cli"]
 # Fuzz targets build with nightly and cargo-fuzz: dev/fuzz.
 exclude = ["core/tests/fuzz"]
 

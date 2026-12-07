@@ -1,5 +1,0 @@
-[Unit]
-Description=All Yo executors
-
-[Slice]
-MemoryMax=512M

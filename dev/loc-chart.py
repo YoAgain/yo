@@ -25,9 +25,8 @@ SOURCE = {".rs", ".swift", ".kt", ".kts", ".py", ".sh", ".bash", ".c", ".h", ".c
           ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".sql", ".proto"}
 TITLE = "Lines of code per day, without tests"
 # Today's parts, in the bar's order, and the brackets over them.
-GROUPS = (("Apps", ("Core", "iOS", "Android", "CLI")), ("Services", ("Services",)), ("Tests", ("Tests",)))
-COLORS = {"Core": "#9b59b6", "iOS": "#e67e22", "Android": "#2ecc71", "CLI": "#f1c40f", "Services": "#3498db",
-          "Tests": "#59636e"}
+GROUPS = (("Apps", ("Core", "iOS", "Android", "CLI")), ("Tests", ("Tests",)))
+COLORS = {"Core": "#9b59b6", "iOS": "#e67e22", "Android": "#2ecc71", "CLI": "#f1c40f", "Tests": "#59636e"}
 # Commits marked on the line: (commit, label).
 MARKS = (("c6d64bb1", "Oy split out"),)
 BANDS = ()
@@ -36,15 +35,15 @@ BANDS = ()
 def part(path):
     """Which part a source file belongs to, or None (development scripts in dev/ and the like are not counted).
     Today's layout first; then the layouts of before, which count in the line only (Earlier): the apps in app/
-    and at the top, the server, hub and admin, the protocol in protocol/ and yoip/."""
+    and at the top, the server, hub and admin, the protocol in protocol/ and yoip/, the services' executor in services/
+    (now in yo-services)."""
     if Path(path).suffix.lower() not in SOURCE:
         return None
-    for prefix, name in (("core/", "Core"), ("apps/ios/", "iOS"), ("apps/android/", "Android"), ("apps/cli/", "CLI"),
-                         ("services/", "Services")):
+    for prefix, name in (("core/", "Core"), ("apps/ios/", "iOS"), ("apps/android/", "Android"), ("apps/cli/", "CLI")):
         if path.startswith(prefix):
             return "Tests" if is_test(path) else name
     if path.split("/", 1)[0] in ("app", "ios", "android", "cli", "server", "hub", "admin", "protocol", "yoip",
-                                 "tests", "fuzz"):
+                                 "tests", "fuzz", "services"):
         return "Tests" if is_test(path) else "Earlier"
     return None
 
