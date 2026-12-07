@@ -94,9 +94,8 @@ enum ManifestSeal {
     if let cached = cache.withLock({ $0.key }) { return cached }
     let generation = cache.withLock { $0.generation }
     return try Perf.timed("media.manifest.key") {
-      var state: Data?
-      if SharedStateFile.available { state = try StateKey.shared() }
-      if state == nil { state = try StateKey.load() }
+      // The group's key only, where there is a group (issue #20: one copy); a build without one, its own.
+      let state = SharedStateFile.available ? try StateKey.shared() : try StateKey.load()
       guard let state else { return nil }
       let key = HKDF<SHA256>.deriveKey(
         inputKeyMaterial: SymmetricKey(data: state), info: Data("yo media manifest v1".utf8), outputByteCount: 32)

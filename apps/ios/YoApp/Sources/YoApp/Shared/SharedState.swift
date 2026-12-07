@@ -264,6 +264,8 @@ enum Guest {
       return .failure(.restore(error))
     }
     Hub.pin(client)
+    // This extension opened the state with the group's key: noted for the app's one-time step (StateKeyOneCopy).
+    StateKey.noteRead(key)
     return .success(client)
   }
 }

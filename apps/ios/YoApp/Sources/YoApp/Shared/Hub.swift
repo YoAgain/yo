@@ -1,5 +1,6 @@
 // The hub through the Rust core (spec 4): which hub, HTTP for the core, the state file and its key. Every core call
 // blocks (the core does one at a time): `Hub.run` takes it off the main actor.
+import CryptoKit
 import Foundation
 import Observation
 import os
@@ -545,6 +546,51 @@ enum StateKey {
 
   /// The group's key, as `load`.
   static func shared() throws -> Data? { try read(inGroup) }
+
+  /// The copy in one access group named (the app's own, StateKeyOneCopy): never the group's by chance.
+  static func copy(in group: String) throws -> Data? {
+    try read(query.merging([kSecAttrAccessGroup as String: group]) { $1 })
+  }
+
+  /// The group's item added, never replacing one there (one added meanwhile is left as it is).
+  static func addShared(_ key: Data) throws {
+    let add = inGroup.merging([
+      kSecValueData as String: key, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]) { $1 }
+    let status = SecItemAdd(add as CFDictionary, nil)
+    guard status == errSecSuccess || status == errSecDuplicateItem else { throw Keychain.Failure(status: status) }
+  }
+
+  /// The copy in one access group named deleted (the app's own); none there is fine.
+  static func deleteCopy(in group: String) throws {
+    let status = SecItemDelete(query.merging([kSecAttrAccessGroup as String: group]) { $1 } as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else { throw Keychain.Failure(status: status) }
+  }
+
+  /// An extension read the group's key: its fingerprint noted in the group's defaults for the app, which deletes its
+  /// own copy only once an extension read the group's (StateKeyOneCopy). Changed only when it changed.
+  static func noteRead(_ key: Data) {
+    guard let kind = Bundle.main.object(forInfoDictionaryKey: "CFBundleExecutable") as? String, kind != "YoApp",
+      let defaults = UserDefaults(suiteName: ShareBridge.group)
+    else { return }
+    let value = fingerprint(key)
+    if defaults.string(forKey: seenPrefix + kind) != value { defaults.set(value, forKey: seenPrefix + kind) }
+  }
+
+  /// What each extension noted (`noteRead`): its executable's name → the fingerprint.
+  static func seenByExtensions() -> [String: String] {
+    guard let defaults = UserDefaults(suiteName: ShareBridge.group) else { return [:] }
+    var seen: [String: String] = [:]
+    for kind in ["YoNotify", "YoShare", "YoControls"] { seen[kind] = defaults.string(forKey: seenPrefix + kind) }
+    return seen
+  }
+
+  /// A key's fingerprint, never the key: 8 bytes of its SHA-256, hex.
+  static func fingerprint(_ key: Data) -> String {
+    SHA256.hash(data: key).prefix(8).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static let seenPrefix = "state-key.seen."
 
   private static func read(_ query: [String: Any]) throws -> Data? {
     guard let key = try Keychain.read(query) else { return nil }

@@ -470,6 +470,8 @@ final class AccountStore {
   nonisolated private static func openShared(_ transport: HubTransport) throws -> (YoClient, Data) {
     try Perf.timed("launch.core.open") { () throws -> (YoClient, Data) in
       if SharedStateFile.app {
+        // The app's own copy from before the App Group into the group where it has none (issue #20; deletes nothing).
+        StateKeyOneCopy.beforeOpening()
         // Shared with the extensions: opened without the turn; each step that may write takes it (SharedState.swift).
         guard let key = try StateKey.shared() else { throw Unopened.gone }
         let db = try SharedStateFile.database()
@@ -521,6 +523,8 @@ final class AccountStore {
     }
     Task { await addAuthKeys() }
     Task { await vaultStep() }
+    // The state opened with the group's key: the app's own copy from before the App Group goes, once (issue #20).
+    Task.detached(priority: .utility) { StateKeyOneCopy.atStart() }
   }
 
   private struct VaultState: Sendable {
