@@ -548,6 +548,9 @@ struct FriendList: View {
         .frame(maxWidth: .infinity)
       }
       .ignoresSafeArea(.container, edges: wide ? .horizontal : [])
+      // The column is laid out here: none of the margins iPadOS gives a scroll view's content on its own (a readable
+      // width, centred in portrait but at the leading edge in landscape, Amethyst on the right).
+      .contentMargins(.horizontal, 0, for: .scrollContent)
       // Measure down to the window edge, behind the floating toolbar and the keyboard.
       .background {
         Color.clear
