@@ -71,6 +71,7 @@ impl Device {
             storage_fetched: false,
             storage_dirty: false,
             legacy_storage_key: None,
+            storage_key_before: None,
             storage_locked: false,
             storage_saved_at: 0,
             request_wait: Default::default(),
