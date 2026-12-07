@@ -60,8 +60,9 @@ android {
         versionName = yoVersionName
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         buildConfigField("String", "HUB", "\"https://dev.justyo.app\"")  // debug and the device QA build: the dev hub
-        // Debug and QA builds say "android/dev<build>": not a Play build, so the admin never takes one as the newest.
-        buildConfigField("String", "YO_APP", "\"android/dev$yoBuild\"")
+        // Debug and QA builds say "android/0<build>": digits (OyIP 4.1), 13 of them, not a Play build's minute, so the
+        // admin never takes one as the newest; min_build compares its minute.
+        buildConfigField("String", "YO_APP", "\"android/0$yoBuild\"")
         buildConfigField("String", "YO_BUILD", "\"$yoBuild\"")
         // A release's version (the tag, "1.0.0-RC36"), sent after the build in Yo-App (spec 4.1); other builds: "",
         // except the floss release, which F-Droid builds from a release tag with plain Gradle: version.properties'.

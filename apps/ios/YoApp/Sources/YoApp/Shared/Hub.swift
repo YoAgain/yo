@@ -116,15 +116,17 @@ final class AppUpdate {
   static let shared = AppUpdate()
   private(set) var needed = false
 
-  /// "ios/202611140619".
+  /// "ios/202611140619": the build as crash reports name it.
   nonisolated static let header = "ios/" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0")
-  /// What goes on the wire: the header and, for a release, its version ("ios/202611241344 1.0.0-RC36"). CI writes
-  /// YoVersion from the release tag into the app's Info.plist; an extension reads its app's. Builds of main have none.
+  /// What goes on the wire (OyIP 4.1, YoIP 4.1): the app `yo`, the header and, for a release, its version
+  /// ("yo/ios/202611241344 1.0.0-RC36"). CI writes YoVersion from the release tag into the app's Info.plist; an
+  /// extension reads its app's. Builds of main have none.
   nonisolated static let wire: String = {
     let app = Bundle.main.bundleURL.pathExtension == "appex"
       ? Bundle(url: Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()) : Bundle.main
-    guard let version = app?.object(forInfoDictionaryKey: "YoVersion") as? String, !version.isEmpty else { return header }
-    return header + " " + version
+    let named = "yo/" + header
+    guard let version = app?.object(forInfoDictionaryKey: "YoVersion") as? String, !version.isEmpty else { return named }
+    return named + " " + version
   }()
 
   nonisolated static func tooOld() {
