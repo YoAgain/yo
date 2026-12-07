@@ -93,12 +93,19 @@ impl Yo {
     }
 
     fn run(&self, command: &[&str]) -> Result<Value, Failure> {
-        let lost = |_| Failure { code: 1, retryable: true };
-        let answer = self.exchange(command).map_err(lost)?;
+        let answer = match self.exchange(command) {
+            Ok(answer) => answer,
+            Err(_) => {
+                let lost = json!({ "code": 1, "out": { "error": "no answer from yo listen", "retryable": true } });
+                eprintln!("{}", failure_line(command, &lost));
+                return Err(Failure { code: 1, retryable: true });
+            }
+        };
         let code = answer["code"].as_i64().unwrap_or(1) as i32;
         if code == 0 {
             return Ok(answer["out"].clone());
         }
+        eprintln!("{}", failure_line(command, &answer));
         Err(Failure { code, retryable: answer["out"]["retryable"] == true })
     }
 
@@ -111,6 +118,33 @@ impl Yo {
         BufReader::new(stream.take(MAX_ANSWER)).read_line(&mut line)?;
         Ok(serde_json::from_str(&line)?)
     }
+}
+
+/// Why a command of `yo listen` failed, for the log: its verb (always one of this file's), code, whether it may be
+/// tried again, and the error's kind as a fixed label of the client's errors; never its arguments (who), never the
+/// error's own words (they may name a path, a user or a handle): anything not known is "other".
+fn failure_line(command: &[&str], answer: &Value) -> String {
+    let verb = command.first().copied().unwrap_or("?");
+    let error = answer["out"]["error"].as_str().unwrap_or_default();
+    let (head, rest) = error.split_once(": ").unwrap_or((error, ""));
+    let kind = match head {
+        "refused" if (1..=3).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("refused {rest}")
+        }
+        "network" | "refused" | "protocol" | "session" | "save" | "internal" => head.to_owned(),
+        "state" | "blocked" | "busy" => head.to_owned(),
+        "the phone's clock is off" => "clock".into(),
+        "no such account" => "no-account".into(),
+        "the group is empty" => "empty-group".into(),
+        "the contact must update Yo" => "outdated".into(),
+        "identity not confirmed" => "unconfirmed".into(),
+        "the account has the most devices" => "device-limit".into(),
+        "this device was replaced" => "replaced".into(),
+        "no answer from yo listen" => "lost".into(),
+        _ => "other".into(),
+    };
+    let retryable = if answer["out"]["retryable"] == true { ", retryable" } else { "" };
+    format!("yo {verb}: failed (code {}, {kind}{retryable})", answer["code"].as_i64().unwrap_or(1))
 }
 
 /// On an Oy mesh the hub is this node's (`OY_SVC_HUB`), unless `YO_HUB` says otherwise.
@@ -155,5 +189,34 @@ impl Drop for Listener {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_logged_by_its_kind_never_by_whom_or_its_words() {
+        let answer = |error: &str, retryable| json!({ "code": 3, "out": { "error": error, "retryable": retryable } });
+        let who = "0123456789abcdef0123456789abcdef";
+        let line = failure_line(&["send", who, "--photo", "picture"], &answer("network: no connection", true));
+        assert_eq!(line, "yo send: failed (code 3, network, retryable)");
+        assert_eq!(failure_line(&["send"], &answer("refused: 413", false)), "yo send: failed (code 3, refused 413)");
+        assert_eq!(failure_line(&["send"], &answer("no such account", false)), "yo send: failed (code 3, no-account)");
+        // Anything else is "other": a path (a relative one too), a handle, a user id, what a refusal says in words.
+        for leaky in [
+            "picture: No such file or directory",
+            "/home/someone/state: permission denied",
+            "alice",
+            who,
+            "refused: alice is blocked",
+            "network",
+            "",
+        ] {
+            let line = failure_line(&["send", who, "--photo", "picture"], &answer(leaky, false));
+            assert!(!line.contains(who) && !line.contains("picture") && !line.contains("alice"), "{line}");
+        }
+        assert_eq!(failure_line(&["send"], &answer("picture: gone", false)), "yo send: failed (code 3, other)");
     }
 }
