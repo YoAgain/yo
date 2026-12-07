@@ -70,6 +70,9 @@ final class Camera: NSObject, @unchecked Sendable {
   private var input: AVCaptureDeviceInput?
   private var microphone: AVCaptureDeviceInput?
   private var photos: [Int64: CheckedContinuation<Data?, Never>] = [:]
+  /// Photos asked for while one is being taken: one at a time, the next when it is done. AVFoundation refuses more
+  /// than a few in flight (-11830), and a quick second tap's photo was lost without a word.
+  private var photosWaiting: [CheckedContinuation<Data?, Never>] = []
   private var movie: CheckedContinuation<URL?, Never>?
   /// A video that hit the length limit before the name was let go; `stopVideo()` hands it over then.
   private var finishedAlone: URL?
@@ -256,17 +259,23 @@ final class Camera: NSObject, @unchecked Sendable {
   func photo() async -> Data? {
     await withCheckedContinuation { continuation in
       queue.async { [self] in
-        // No camera in the Simulator: capturing without one raises.
-        guard session.isRunning, photoOutput.connection(with: .video) != nil else {
-          return continuation.resume(returning: nil)
-        }
-        orient()
-        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-        settings.photoQualityPrioritization = .speed
-        photos[settings.uniqueID] = continuation
-        photoOutput.capturePhoto(with: settings, delegate: self)
+        guard photos.isEmpty else { return photosWaiting.append(continuation) }
+        capture(continuation)
       }
     }
+  }
+
+  /// On `queue`: one photo taken, its data handed to `continuation` (nil without a running camera).
+  private func capture(_ continuation: CheckedContinuation<Data?, Never>) {
+    // No camera in the Simulator: capturing without one raises.
+    guard session.isRunning, photoOutput.connection(with: .video) != nil else {
+      return continuation.resume(returning: nil)
+    }
+    orient()
+    let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+    settings.photoQualityPrioritization = .speed
+    photos[settings.uniqueID] = continuation
+    photoOutput.capturePhoto(with: settings, delegate: self)
   }
 
   func startVideo() {
@@ -485,6 +494,8 @@ extension Camera: AVCapturePhotoCaptureDelegate {
     let id = photo.resolvedSettings.uniqueID
     queue.async { [self] in
       photos.removeValue(forKey: id)?.resume(returning: data)
+      // The next one asked for meanwhile.
+      if photos.isEmpty, !photosWaiting.isEmpty { capture(photosWaiting.removeFirst()) }
     }
   }
 }

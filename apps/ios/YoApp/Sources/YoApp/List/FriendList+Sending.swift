@@ -142,7 +142,12 @@ extension FriendList {
       }
     } else {
       run(friend, BarSendText.sentPhoto, origin: origin, placeholder: camera.previewThumbnail()) { thumbnail in
-        guard let taken = await camera.photo(), !Task.isCancelled else { return nil }
+        guard let taken = await camera.photo() else {
+          // Not taken (the camera stopped, or failed): told, never dropped without a word (#16).
+          if !Task.isCancelled { Problems.shared.say(PhotoEncoding.unsentText(unsentPhotos.add(at: Date.now.timeIntervalSince1970))) }
+          return nil
+        }
+        guard !Task.isCancelled else { return nil }
         Perf.mark("thumb.capture.done")
         if let image = await Self.outgoingThumbnail(taken) { thumbnail(image) }
         guard !Task.isCancelled, let file = await Task.detached(operation: { MediaFile.photo(taken) }).value,
