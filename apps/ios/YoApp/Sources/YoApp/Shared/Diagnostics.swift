@@ -309,7 +309,7 @@ enum Diagnostics {
   static func setReportsOn(_ on: Bool) {
     UserDefaults.standard.set(on, forKey: onKey)
     InstallID.defaults.set(on, forKey: onKey)
-    if !on { InstallID.forget() }
+    if !on { InstallID.forget(); Dropped.clear() }
   }
 
   /// The extensions learn a choice made before they read the App Group's copy.
@@ -322,6 +322,12 @@ enum Diagnostics {
   /// One queued report (its JSON, as any earlier build queued it) to the hub by the install id: true when done with it
   /// (taken, or refused for good: a 4xx but 426 and 429), false to keep it for later (no answer, 426, 429, 5xx).
   static func upload(_ text: String, crash: Bool) -> Bool {
+    // One at a time (errors and crashes go from queues of their own): what a report told is what it forgets.
+    uploading.withLock { send(text, crash: crash) }
+  }
+  private static let uploading = NSLock()
+
+  private static func send(_ text: String, crash: Bool) -> Bool {
     // Those dropped before told in this one (`Dropped`); forgotten once the hub took it.
     let dropped = Dropped.all()
     let told = dropped.isEmpty ? nil : diagnosticWithDropped(report: text, dropped: dropped)
@@ -335,7 +341,8 @@ enum Diagnostics {
       return true
     }
     let refused = (400..<500).contains(status) && status != 426 && status != 429
-    if refused { Dropped.add(status) }
+    // Turned off meanwhile: nothing counted any more.
+    if refused, reportsOn { Dropped.add(status) }
     return refused
   }
 
@@ -365,11 +372,14 @@ enum Dropped {
   private static let lock = NSLock()
   private static let days = 7
 
-  private static var today: String {
+  private static func day(_ date: Date) -> String {
     let format = ISO8601DateFormatter()
     format.formatOptions = [.withFullDate]
-    return format.string(from: Date())
+    return format.string(from: date)
   }
+  private static var today: String { day(Date()) }
+  /// The oldest day still kept: a week by age, today included.
+  private static var oldest: String { day(Date().addingTimeInterval(-Double(days - 1) * 86_400)) }
 
   /// `[day: [count, last status]]`.
   private static var stored: [String: [Int]] {
@@ -380,7 +390,7 @@ enum Dropped {
   static func all() -> [DroppedReports] {
     lock.withLock {
       stored.sorted { $0.key < $1.key }.compactMap { day, value in
-        guard value.count == 2 else { return nil }
+        guard value.count == 2, day >= oldest else { return nil }
         return DroppedReports(day: day, count: UInt32(clamping: value[0]), lastStatus: UInt16(clamping: value[1]))
       }
     }
@@ -393,7 +403,7 @@ enum Dropped {
       var days = stored
       let count = (days[today]?.first ?? 0) + 1
       days[today] = [count, Int(status)]
-      stored = Dictionary(uniqueKeysWithValues: days.sorted { $0.key > $1.key }.prefix(Self.days).map { ($0.key, $0.value) })
+      stored = days.filter { $0.key >= oldest }
     }
   }
 

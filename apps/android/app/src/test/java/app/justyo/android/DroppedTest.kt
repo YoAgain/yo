@@ -22,10 +22,14 @@ class DroppedTest {
         assertEquals("other counts untouched", 3L, stored["fallback:20794:x"])
     }
 
-    @Test fun aWeekAtMost() {
+    @Test fun aWeekAtMostByAge() {
         val stored = mutableMapOf<String, Any?>()
-        for (day in 1..9) apply(stored, Dropped.add(stored, "2026-12-0$day", 400))
+        apply(stored, Dropped.add(stored, "2026-10-01", 400))
+        apply(stored, Dropped.add(stored, "2026-12-01", 400))
+        assertEquals("months old: gone", listOf("2026-12-01"), Dropped.reports(stored).map { it.day })
+        for (day in 2..9) apply(stored, Dropped.add(stored, "2026-12-0$day", 400))
         assertEquals((3..9).map { "2026-12-0$it" }, Dropped.reports(stored).map { it.day })
+        assertEquals("not told once old", (5..9).map { "2026-12-0$it" }, Dropped.reports(stored, "2026-12-11").map { it.day })
     }
 
     @Test fun toldInTheNextReportThenForgotten() {

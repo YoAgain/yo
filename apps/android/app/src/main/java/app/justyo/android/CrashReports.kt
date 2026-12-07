@@ -149,7 +149,7 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
 
     /** A report to the hub, with those dropped before told in it (`Dropped`), forgotten once the hub took it. */
     private fun upload(text: String, crash: Boolean): Int {
-        val dropped = synchronized(this) { Dropped.reports(preferences.all) }
+        val dropped = synchronized(this) { Dropped.reports(preferences.all, Dropped.today()) }
         val told = if (dropped.isEmpty()) null else diagnosticWithDropped(text, dropped)
         val status = helpDiagnostic(transport, InstallId.current(context), crash, told ?: text).toInt()
         if (status in 200..299 && told != null) synchronized(this) { save(Dropped.forget(preferences.all, dropped)) }
@@ -161,7 +161,8 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
         if (status in 200..299) return true
         if (status !in 400..499 || status == 426 || status == 429) return false
         android.util.Log.w("Yo", "diagnostics: a report dropped, the hub answered $status")
-        synchronized(this) { save(Dropped.add(preferences.all, Dropped.today(), status)) }
+        // Turned off meanwhile: nothing counted any more.
+        synchronized(this) { if (enabled) save(Dropped.add(preferences.all, Dropped.today(), status)) }
         return true
     }
     private fun save(changes: Map<String, String?>) = preferences.edit(commit = true) {
@@ -237,8 +238,13 @@ internal object Dropped {
 
     fun today(): String = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString()
 
-    fun reports(stored: Map<String, *>): List<DroppedReports> = stored.mapNotNull { (key, value) ->
+    /** The oldest day still kept on [today]: a week by age, today included. */
+    private fun oldest(today: String) = java.time.LocalDate.parse(today).minusDays(DAYS - 1L).toString()
+
+    /** The days kept; with [today], only those of the last week. */
+    fun reports(stored: Map<String, *>, today: String? = null): List<DroppedReports> = stored.mapNotNull { (key, value) ->
         if (!key.startsWith(PREFIX)) return@mapNotNull null
+        if (today != null && key.removePrefix(PREFIX) < oldest(today)) return@mapNotNull null
         val (count, last) = (value as? String)?.split(' ')?.takeIf { it.size == 2 } ?: return@mapNotNull null
         DroppedReports(key.removePrefix(PREFIX), count.toUIntOrNull() ?: return@mapNotNull null,
             last.toUShortOrNull() ?: return@mapNotNull null)
@@ -247,8 +253,8 @@ internal object Dropped {
     fun add(stored: Map<String, *>, day: String, status: Int): Map<String, String?> {
         val known = reports(stored)
         val count = (known.firstOrNull { it.day == day }?.count ?: 0u) + 1u
-        val days = (known.map { it.day } + day).distinct().sortedDescending()
-        val changes: MutableMap<String, String?> = days.drop(DAYS).associateTo(mutableMapOf()) { (PREFIX + it) to null }
+        val changes: MutableMap<String, String?> =
+            known.filter { it.day < oldest(day) }.associateTo(mutableMapOf()) { (PREFIX + it.day) to null }
         changes[PREFIX + day] = "$count $status"
         return changes
     }

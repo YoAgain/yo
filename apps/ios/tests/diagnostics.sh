@@ -209,6 +209,14 @@ precondition(Dropped.all().isEmpty, "told: forgotten")
 Diagnostics.record(NSError(domain: "taken", code: 7))
 eventually { Transport.state.withLock { $0.bodies.count } == 20 }
 precondition(!String(decoding: Transport.state.withLock { $0.bodies.last! }, as: UTF8.self).contains("dropped"))
+// Send Crashes turned off: the counts go with it.
+Transport.state.withLock { $0.refuse = true }
+Diagnostics.record(NSError(domain: "refused", code: 8))
+eventually { !Dropped.all().isEmpty }
+Diagnostics.setReportsOn(false)
+precondition(Dropped.all().isEmpty)
+Diagnostics.setReportsOn(true)
+Transport.state.withLock { $0.refuse = false }
 struct OldCrash: Codable { let id: UUID; let date: Date; let text: String }
 let old = OldCrash(id: UUID(), date: Date(timeIntervalSince1970: 1), text: "already sent")
 defaults.set(try! JSONEncoder().encode([old]), forKey: "crashReports.history")
