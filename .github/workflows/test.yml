@@ -20,6 +20,25 @@ jobs:
       - run: python3 -I dev/check-app-section.py
       - run: python3 -I dev/check-settings-l10n.py
 
+  # The iOS app's own logic that runs without a device or the Rust FFI (apps/ios/tests, Swift on Linux): every script
+  # but strip.sh, which needs macOS's tools (it runs in TestFlight's build).
+  ios-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift --version
+      - name: apps/ios/tests
+        run: |
+          fail=0
+          for t in apps/ios/tests/*.sh; do
+            [ "$(basename "$t")" = strip.sh ] && continue
+            echo "::group::$t"
+            bash "$t" || { echo "::error::$t failed"; fail=1; }
+            echo "::endgroup::"
+          done
+          exit $fail
+
   test:
     runs-on: ubuntu-latest
     steps:

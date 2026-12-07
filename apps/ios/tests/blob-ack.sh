@@ -30,6 +30,8 @@ final class YoClient {
 }
 enum Prefetch {
 ''' + next(line + '\n' for line in source.splitlines() if 'private static var directory:' in line) + helpers + journal + '''}
+// Background time as the app has it in front: granted, never taken back during the test.
+SharedAccess.hold = { _ in {} }
 let directory = ShareBridge.container!
 try? FileManager.default.removeItem(at: directory)
 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -69,5 +71,12 @@ try FileManager.default.removeItem(at: directory)
 print("Blob ack journal: storage ordering, failed ack, file handoff, viewing and duplicate suppression passed")
 ''')
 PY
-swiftc -module-cache-path "$out/modules" -swift-version 6 "$out/main.swift" -o "$out/check"
-"$out/check" "$out/files"
+# The ack journal takes its turn in the shared container through SharedAccess: the real file, its YoCore stubbed.
+cat > "$out/YoCore.swift" <<'SWIFT'
+public enum YoError: Error { case Network(message: String) }
+SWIFT
+swiftc -module-cache-path "$out/modules" -swift-version 6 -emit-library -emit-module -module-name YoCore \
+  "$out/YoCore.swift" -o "$out/libYoCore.so"
+swiftc -module-cache-path "$out/modules" -swift-version 6 -I "$out" -L "$out" -lYoCore \
+  "$here/../YoApp/Sources/YoApp/Shared/SharedAccess.swift" "$out/main.swift" -o "$out/check"
+LD_LIBRARY_PATH="$out${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$out/check" "$out/files"

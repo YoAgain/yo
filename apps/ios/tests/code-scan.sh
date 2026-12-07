@@ -16,7 +16,14 @@ enum Username {
   static func skeleton(_ name: String) -> String { name.lowercased() }
 }
 SWIFT
+cat > "$tmp/Connect.swift" <<'SWIFT'
+import Foundation
+// Connect.link as in App/Connect.swift (the rest of Connect is the app's, with Observation).
+enum Connect {
+  static func link(_ url: URL) -> Bool { url.scheme?.lowercased() == "yo" && url.host()?.lowercased() == "services" }
+}
+SWIFT
 cp "$here/CodeScan.swift" "$tmp/main.swift"
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
-  "$app/App/Invite.swift" "$app/List/CodeSightings.swift" "$tmp/Username.swift" "$tmp/main.swift" -o "$tmp/check"
+  "$app/App/Invite.swift" "$app/List/CodeSightings.swift" "$tmp/Username.swift" "$tmp/Connect.swift" "$tmp/main.swift" -o "$tmp/check"
 LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"
