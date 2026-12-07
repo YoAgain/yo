@@ -5,8 +5,8 @@
 # release goes out with only GitHub's generated changelog.
 # Bumps apps/android/version.properties (versionCode +1, versionName the version) in one signed commit on top of
 # origin/main, pushes it to main, publishes the GitHub release v<version> on it (pre-release for -RC), which runs the
-# release workflows, and sends the release card from the sibling yo-hub checkout (release-yo) when it is there.
-# YO_GH_USER picks the gh account that pushes and releases (default: gh's active one); YO_HUB_DIR the yo-hub checkout.
+# release workflows.
+# YO_GH_USER picks the gh account that pushes and releases (default: gh's active one).
 # The same commit adds the notes as F-Droid's changelog (apps/android/app/fastlane/metadata/android/en-US/changelogs/<versionCode>.txt,
 # plain text, at most 500 characters), and for a stable version (x.y.z, which testflight.yml submits to the App Store)
 # as its What's New (apps/ios/release-notes/<version>.txt) unless that file is there already. Only these files are
@@ -64,6 +64,3 @@ prerelease=()
 [[ "$version" == *-RC* ]] && prerelease=(--prerelease)
 GH_TOKEN=$token gh release create "$tag" --repo YoAgain/yo --target "$sha" --title "$tag" --notes-file "$notes" --generate-notes "${prerelease[@]}"
 echo "released $tag (versionCode $code) on $sha"
-
-hub=${YO_HUB_DIR:-../yo-hub}
-if [ -x "$hub/release-yo" ]; then (cd "$hub" && ./release-yo "$tag"); else echo "no $hub/release-yo: release card not sent"; fi
