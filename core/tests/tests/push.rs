@@ -8,7 +8,7 @@ use yo_core::SendYo;
 use yo_core::{Client, Push};
 use yo_tests::{random_u64, register, username, Http, TestHub};
 
-fn hub() -> TestHub {
+pub(crate) fn hub() -> TestHub {
     let mut config = Config::for_tests();
     config.yo_mut().apns = Some(ApnsConfig {
         key_pem: include_str!("../fixtures/test-apns.p8").into(),

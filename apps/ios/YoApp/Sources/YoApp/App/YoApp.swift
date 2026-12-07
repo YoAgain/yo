@@ -700,6 +700,8 @@ enum Reconnect {
     HubTransport.reconnect()
     inbox?()
     accounts?()
+    // A sign-out the hub did not confirm: asked again now, in front or on a network (`PushOff`).
+    if PushOff.pending { Task.detached(priority: .utility) { PushOff.retry() } }
   }
 
   /// A network that comes or changes (Wi-Fi to cellular, out of a dead spot) while in front: asked again at once.

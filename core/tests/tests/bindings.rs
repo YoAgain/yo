@@ -874,8 +874,16 @@ fn the_app_layer_closes_a_client_whose_shared_state_went_away() {
     let saved = disk.word();
     assert!(matches!(g.send_yo(pb.clone()), Err(yo::YoError::State)));
     assert!(matches!(g.sync(0), Err(yo::YoError::State)), "closed for good");
+    assert!(g.is_closed(), "the app can tell a closed client from a state that does not open");
     assert!(g.contacts().is_empty());
+    assert!(!a.is_closed(), "closed only at its next step");
     assert!(matches!(a.sync(0), Err(yo::YoError::State)), "the app's old client too");
+    assert!(a.is_closed());
+    // Opened again, the app's client is the account now on the state: the other one, working.
+    let reopened = YoClient::open_db(transport(), disk.db(), vec![7; 32], false, Some(Process::new(&disk))).unwrap();
+    assert!(!reopened.is_closed());
+    assert_eq!(reopened.user_id(), other.user_id());
+    reopened.sync(0).unwrap();
     assert_eq!(disk.word(), saved, "nothing saved over the other account's state");
     // A client whose state is gone (signed out): closed too.
     disk.db().clear().unwrap();
@@ -1079,7 +1087,9 @@ fn a_closed_client_saves_nothing_and_does_nothing() {
     let file = Disk::new();
     let a = client(&hub, &username(random_u64() % 1_000_000_000), "A", file.clone());
     let saved = file.word();
+    assert!(!a.is_closed());
     a.close();
+    assert!(a.is_closed());
     assert!(matches!(a.sync(0), Err(yo::YoError::State)), "every step fails");
     assert!(matches!(a.send_yo("yogpt"), Err(yo::YoError::State)));
     assert_eq!(file.word(), saved, "and nothing is written over the state");
@@ -1674,4 +1684,61 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
     assert!(new.has_vault());
     old.vault_sync().unwrap();
     assert_eq!(old.own_devices().unwrap().len(), 2);
+}
+
+/// Sign-out's "stop waking this phone" (`YoClient::push_off`, `push_off_parked`): unconfirmed offline, the state kept
+/// aside asks again until the hub confirms; then no push comes for the signed-out device.
+#[test]
+fn sign_out_stops_the_pushes_at_once_or_from_the_state_kept_aside() {
+    let hub = crate::push::hub();
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
+    let live = || Arc::new(App(Http::new(hub.url())));
+    let dead = || Arc::new(App(Http::new("http://127.0.0.1:9".into())));
+    let a = client(&hub, &pa, "A", Disk::new());
+    let pushes_to = |token: &str| {
+        let url = format!("https://api.push.apple.com/3/device/{token}");
+        hub.push.sent.lock().unwrap().iter().filter(|r| r.url == url).count()
+    };
+    let woken = |token: &str, count: usize| {
+        let start = std::time::Instant::now();
+        while pushes_to(token) < count && start.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        pushes_to(token)
+    };
+    // B: an iPhone signing out offline (APNs tokens are hex: the hub refuses others). Not confirmed; its state kept
+    // aside (a copy of the files).
+    let disk = Disk::new();
+    let b = shared_client(live(), &disk, &pb, None);
+    b.set_push(oyip::net::api::PUSH_APNS, "b1b2b3".into()).unwrap();
+    let offline = YoClient::open_db(dead(), disk.db(), vec![7; 32], false, Some(Process::new(&disk))).unwrap();
+    assert!(!offline.push_off(), "offline: not confirmed");
+    let aside = Disk::new();
+    for end in ["", "-wal", "-shm"] {
+        let from = format!("{}{end}", disk.path());
+        if std::path::Path::new(&from).exists() {
+            std::fs::copy(&from, format!("{}{end}", aside.path())).unwrap();
+        }
+    }
+    assert!(!yo::push_off_parked(dead(), aside.db(), vec![7; 32]), "still offline: kept");
+    a.send_yo(pb.clone()).unwrap();
+    assert_eq!(woken("b1b2b3", 1), 1, "the hub still wakes it");
+    // Online again: the copy asks, the hub confirms, and the signed-out device is woken no more.
+    assert!(yo::push_off_parked(live(), aside.db(), vec![7; 32]), "confirmed: the copy can go");
+    a.send_yo(pb.clone()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(pushes_to("b1b2b3"), 1, "no push after the sign-out went through");
+    // A copy no key opens never will: done with it, not tried for ever.
+    assert!(yo::push_off_parked(live(), aside.db(), vec![8; 32]));
+    // C: online at sign-out, confirmed at once.
+    let c = shared_client(live(), &Disk::new(), &pc, None);
+    c.set_push(oyip::net::api::PUSH_APNS, "c1c2c3".into()).unwrap();
+    assert!(c.push_off());
+    a.send_yo(pc.clone()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(pushes_to("c1c2c3"), 0);
+    // A closed client never asked: not taken for done.
+    c.close();
+    assert!(!c.push_off());
 }

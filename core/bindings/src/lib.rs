@@ -791,6 +791,29 @@ pub fn open_backup(
     Ok(opened.map(|o| YoOpenedBackup { k: o.k.to_vec(), sealed: o.plain, record: o.record.into() }))
 }
 
+/// Sign-out's "stop waking this phone", for a copy of the signed-out state the app kept aside (`db`) because the hub
+/// did not confirm at once (`YoClient::push_off`): the device of that state asks again. `true`: done, the copy can go
+/// (the hub confirmed, the device is gone there, or the copy holds no state this key opens: it never will); `false`:
+/// not now (the network, the hub away), kept for the next try.
+#[uniffi::export]
+pub fn push_off_parked(transport: Arc<dyn HttpTransport>, db: Arc<StateDb>, state_key: Vec<u8>) -> bool {
+    // A guest: it takes in nothing of the inbox, and one process at a time asks (the app's own lock on the copy).
+    match YoClient::open_db(transport, db, state_key, true, None) {
+        Ok(client) => client.push_off(),
+        Err(error) => !push_off_retried(&error),
+    }
+}
+
+/// Whether a push unregistration that failed with `error` is tried again later: the network, the hub away or busy,
+/// a save that did not go. Anything else ends it (the device gone or replaced at the hub, a state that does not open).
+fn push_off_retried(error: &YoError) -> bool {
+    match error {
+        YoError::Network { .. } | YoError::Save { .. } | YoError::Clock => true,
+        YoError::Refused { status } => *status == 408 || *status == 429 || *status >= 500,
+        _ => false,
+    }
+}
+
 /// Whether a username (NFC) is free, also in other spellings and look-alikes. `Refused` 400: no username; 429:
 /// asked too often.
 #[uniffi::export]
@@ -1300,6 +1323,24 @@ impl YoClient {
     pub fn disconnect_service(&self, user: String) -> Result<(), YoError> {
         self.with(|c| c.disconnect_service(&user))??;
         Ok(())
+    }
+
+    /// Sign-out's "stop waking this phone": the hub's push registration of this device cleared, before the state
+    /// goes. `true`: done (the hub confirmed, or the device is gone or replaced there); `false`: not confirmed now (the
+    /// network, the hub away): the app keeps the state aside and asks again (`push_off_parked`).
+    pub fn push_off(&self) -> bool {
+        match self.set_push(0, String::new()) {
+            Ok(()) => true,
+            // Closed meanwhile (`State`): not asked; the copy of the state asks.
+            Err(YoError::State) => false,
+            Err(error) => !push_off_retried(&error),
+        }
+    }
+
+    /// Whether the client is closed (`close`, or its state gone or another device's or account's at a step): every
+    /// step fails with `State`; the app opens the state again rather than taking that `State` for a problem.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
     }
 
     /// Signed out: the client stops after the step under way and every later step fails with `State`.

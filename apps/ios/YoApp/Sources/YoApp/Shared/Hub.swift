@@ -88,12 +88,22 @@ enum Hub {
       CoreThreads.start {
         do { done.resume(returning: try work()) }
         catch {
-          if reportErrors { Diagnostics.recordUnreported(error, file: file, line: line, place: place) }
+          if reportErrors {
+            let report: @Sendable () -> Void = { Diagnostics.recordUnreported(error, file: file, line: line, place: place) }
+            // `State` from a client closed under the app (its state another device's or account's now): the account
+            // store opens it again first, and reports it only if that fails (`AccountStore.reopenClosed`).
+            if case YoError.State = error, let closed = onState { closed(report) } else { report() }
+          }
           done.resume(throwing: error)
         }
       }
     }
   }
+
+  /// Installed by the account store (the app; extensions have none): what a `State` from `run` does before it is
+  /// reported, given the report to make if the client could not be opened again.
+  nonisolated(unsafe) static var onState: (@Sendable (_ report: @escaping @Sendable () -> Void) -> Void)?
+
 
   /// The user id's 32 hex digits as 16 bytes (a passkey's user handle, the backup's id, spec 2.4).
   static func bytes(_ id: String) -> Data? {

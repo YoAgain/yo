@@ -237,6 +237,40 @@ final class AccountStore {
       Launch.whenScene { [weak self] in self?.openNow() }
     }
     Launch.whenActive { [weak self] in self?.openNow() }
+    // A `State` of a closed client: opened again at once; reported only if that fails.
+    Hub.onState = { [weak self] report in
+      Task { @MainActor in
+        guard let self, await self.reopenClosed() else { return report() }
+      }
+    }
+  }
+
+  @ObservationIgnored private var reopening: Task<Bool, Never>?
+
+  /// The client closed under the app: its state another device's or account's now (a second registration in this
+  /// process, as an interrupted sign-up tried again) or gone. Opened again from the state as it is now, at once rather
+  /// than after `watchState`'s probes; one opening for all the steps that found it closed. True when a client is open
+  /// again: their `State` was no problem.
+  func reopenClosed() async -> Bool {
+    if let reopening { return await reopening.value }
+    guard let closed = client, closed.isClosed(), account != nil, !opening else { return false }
+    let task = Task { @MainActor () -> Bool in
+      let userID = account?.userID
+      opening = true
+      defer { opening = false }
+      client = nil
+      do {
+        try await openOnce()
+      } catch {
+        // A soft restart never resets the account or replaces its sealed state.
+        if account?.userID == userID, account != nil, client == nil { client = closed }
+      }
+      return client.map { !$0.isClosed() } ?? false
+    }
+    reopening = task
+    let opened = await task.value
+    reopening = nil
+    return opened
   }
 
   /// `wake`: a try under way that waits for its next round (up to 30 s, begun maybe in a launch in the background for a
@@ -275,6 +309,9 @@ final class AccountStore {
           }
         } catch YoError.Save(message: "Busy") {
           // iOS gave no time for this access. Try on the next probe.
+        } catch YoError.State where client.isClosed() && client === self.client {
+          // Closed under the app: opened again now (the step's report goes only if that fails), not after 3 probes.
+          if await reopenClosed() { failures = 0 }
         } catch {
           if client === self.client, !Task.isCancelled, UIApplication.shared.applicationState != .background {
             Availability.shared.local = true
@@ -1319,13 +1356,12 @@ final class AccountStore {
 
   /// This phone forgets the account (the hub keeps the backup; the iCloud Keychain keeps it for the phone that has it).
   /// `signedOut`: this phone's device stays the account's at the hub, so the hub is told to stop waking the phone for
-  /// it (as Android's sign-out); else each of its Yos showed "You may have received a Yo" here.
+  /// it (as Android's sign-out), confirmed; else each of its Yos showed "You may have received a Yo" here. Not
+  /// confirmed now, the state is kept aside and asks again until the hub confirms (`PushOff`).
   func reset(fullLocalReset: Bool = false, signedOut: Bool = false) {
     Diagnostics.clear()
     if let id = account?.userID { SyncedAccount.left = id; Push.shared.forget(id) }
     let old = client
-    // Started first, so it has the turn before the state goes below (it fails quietly if not).
-    if signedOut, let old { Task.detached(priority: .userInitiated) { _ = try? old.setPush(platform: 0, token: "") } }
     account = nil
     client = nil
     secret = nil
@@ -1350,6 +1386,9 @@ final class AccountStore {
     let before = deleting
     deleting = Task.detached(priority: .userInitiated) {
       await before?.value
+      // Signed out: the hub told to stop waking this phone first, while the state is there (at most 10 s).
+      var pushCleared = !signedOut
+      if signedOut, let old { pushCleared = await PushOff.clear(old, within: 10) }
       await MediaStorage.clearAll()
       // Closing a client may wait for a network step; generation retirement fences its later shared writes.
       Task.detached(priority: .userInitiated) { old?.close() }
@@ -1357,6 +1396,8 @@ final class AccountStore {
       let shared = available ? (try? SharedStateFile.database()) : nil
       let held = SharedStateFile.take(within: 3)
       defer { if held { SharedStateFile.give() } }
+      // Not confirmed: the state kept aside before it is cleared, to ask again (`PushOff.retry`).
+      if !pushCleared, available { PushOff.park() }
       // Retire the lock even if an extension never releases its old turn; cleared before a full wipe as well.
       SharedStateFile.rotateLock()
       StateFile.forget()

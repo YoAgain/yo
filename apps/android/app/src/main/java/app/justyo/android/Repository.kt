@@ -45,6 +45,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             override fun failure(kind: String) = crashes.countStateFailure(kind)
         })
     }
+    /** A sign-out the hub did not confirm, asking again (`PushOff`). */
+    private val pushOff by lazy {
+        PushOff(context.noBackupFilesDir, vault, object : StateDiagnostics {
+            override fun failure(kind: String) = crashes.countStateFailure(kind)
+        })
+    }
+    private fun retryPushOff() { if (pushOff.pending) scope.launch(Dispatchers.IO) { runCatching { pushOff.retry(transport) } } }
     /** A friend without a name yet. */
     private val yoUser = context.getString(R.string.yo_user)
     val transport = HubTransport(context.getString(R.string.hub_unreachable), reached = { connection.reached(it) },
@@ -266,6 +273,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         transport.forgetConnections()
                         connection.network(true)
                         online.trySend(Unit)
+                        retryPushOff()
                         if (client != null && state.value.pendingInvite != null) command { consumeInvite() }
                         if (foreground && client != null) media.wake()
                     }
@@ -296,6 +304,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         try {
             scope.launch(Dispatchers.IO) { runCatching { crashes.flush() } }
+            retryPushOff()
             // A process may have ended while viewing or normalizing media. Plain temporary files never survive a launch.
             clearTemporaryMedia()
             // The one migration: an older install's sign-in is kept first (`migrate`), then its files go.
@@ -472,12 +481,35 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .put("sent", s.sent).put("received", s.received).put("invite", s.pendingInvite).put("removed", JSONArray(removedUsers.toList()))
             .put("googleBackup", s.googleBackup).toString().toByteArray())
     }
+    private val reopening = Mutex()
+    /** When `reopenClosed` last opened the state again (elapsed ms): the steps that found the old client closed meanwhile
+     *  are no problem either. */
+    private var reopenedAt = 0L
+    /**
+     * The client closed under the app (its state another device's or account's now, or gone: every step fails with
+     * `State`): opened again from the state as it is now, as iOS's `AccountStore.reopenClosed`. True when a working
+     * client is there (now, or opened again a moment ago); false: the `State` is a problem as before.
+     */
+    private suspend fun reopenClosed(): Boolean = reopening.withLock {
+        val closed = client ?: return@withLock false
+        if (!closed.isClosed()) return@withLock android.os.SystemClock.elapsedRealtime() - reopenedAt < 10_000
+        val key = vault.read("state-key") ?: return@withLock false
+        val db = runCatching { file.database(key) }.getOrNull()?.takeIf { runCatching { it.hasState() }.getOrDefault(false) }
+            ?: return@withLock false
+        val opened = runCatching { YoClient.openDb(transport, db, key, false, null) }.getOrNull() ?: return@withLock false
+        if (client !== closed) return@withLock true // signed out or in meanwhile: theirs
+        pin(opened); client = opened
+        reopenedAt = android.os.SystemClock.elapsedRealtime()
+        true
+    }
     /** A user action: what the hub did not do goes to the banner (`Problems`); this phone's own words to the snackbar,
      *  and before sign-in everything to the onboarding note. */
     fun command(work: suspend Repository.() -> Unit) = scope.launch(Dispatchers.IO) {
         try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) }
     }
     private suspend fun failed(e: Exception) {
+        // A client closed under the app (its state another device's or account's now): opened again, no problem then.
+        if (e is YoException.State && reopenClosed()) return
         if (e is YoException.Replaced) signOut(replaced = true)
         else if (client != null && (e is YoException || e is java.io.IOException)) Problems.report(e)
         else mutable.update { it.copy(error = friendlyError(context,e)) }
@@ -918,6 +950,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     media.wake(); pause = 1000
                 } catch (e: CancellationException) { throw e }
                 catch (e: YoException.Replaced) { withContext(NonCancellable) { signOut(replaced = true) }; break }
+                catch (e: YoException.State) { if (!reopenClosed()) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) } }
                 catch (_: Exception) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) }
             }
         }
@@ -957,7 +990,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // request on it fails only after the ping times out; the push then ends in the fallback. A fresh one instead.
         transport.forgetConnections(now = true)
         syncing.withLock {
-            val c = client ?: return
+            // Woken though signed out: the hub not told yet; asked now (online, a push came).
+            val c = client ?: return run { if (pushOff.pending) runCatching { pushOff.retry(transport) } }
             absorb(c.savedEvents(), c)
             absorb(c.sync(0u), c)
             if (c === client) clearSeen(c)
@@ -1512,13 +1546,17 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         notifications.clear()
         val old = client; client = null; passkeyBackup = false; sessionId++
-        val cleared = Push.unregister(context)
+        Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
         listening?.cancel(); listening = null; retrying?.cancel(); retrying = null; syncing = Mutex()
         synchronized(unsentYos) { unsentYos.clear(); mediaUnsent.clear() }; Problems.clear()
-        if (cleared || registeredPush?.first == sessionId - 1) runCatching { old?.setPush(0u, "") }
+        // The hub told to stop waking this phone while the state is there, confirmed (at most 10 s); else the state is
+        // kept aside below and asks again until it is (`PushOff`).
+        val pushCleared = old == null ||
+            withTimeoutOrNull(10_000) { scope.async(Dispatchers.IO) { old.pushOff() }.await() } == true
         registeredPush = null; pushSession.value = null
         old?.shutdown()
         changes.withLock {
+            if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }
             media.clear(); file.delete(vault.read("state-key")); vault.clear(); seen.clear(); removedUsers.clear(); clearTemporaryMedia()
             synchronized(listLock) {
                 listJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList();mutable.value=AppState(loading=false, googleBackup=backupWanted())

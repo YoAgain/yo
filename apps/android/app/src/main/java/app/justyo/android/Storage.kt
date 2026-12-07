@@ -17,8 +17,15 @@ import uniffi.yo.StateDb
 import uniffi.yo.legacyIdentity
 import uniffi.yo.StateDiagnostics
 
+/** Named secrets kept on this phone: the vault, or a test's map. */
+interface Secrets {
+    fun read(name: String): ByteArray?
+    fun write(name: String, value: ByteArray)
+    fun delete(name: String)
+}
+
 /** Every caller runs on Dispatchers.IO. A failed read is never treated as an empty vault. */
-class Vault(private val context: Context) {
+class Vault(private val context: Context) : Secrets {
     private val directory by lazy { File(context.noBackupFilesDir, "vault").apply { mkdirs() } }
     private val keys by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
     private val alias = "yo.wrap.v1"
@@ -33,7 +40,7 @@ class Vault(private val context: Context) {
             generateKey()
         }
     }
-    @Synchronized fun read(name: String): ByteArray? {
+    @Synchronized override fun read(name: String): ByteArray? {
         val file = File(directory, name)
         if (!file.exists() && !File(directory, "$name.bak").exists()) return null
         val data = AtomicFile(file).readFully()
@@ -44,7 +51,7 @@ class Vault(private val context: Context) {
             doFinal(data, 12, data.size - 12)
         }
     }
-    @Synchronized fun write(name: String, value: ByteArray) {
+    @Synchronized override fun write(name: String, value: ByteArray) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, wrappingKey())
         cipher.updateAAD(name.toByteArray())
@@ -52,7 +59,7 @@ class Vault(private val context: Context) {
     }
     @Synchronized fun secret(name: String): ByteArray = read(name) ?: randomBytes(32).also { write(name, it) }
     @Synchronized fun has(name: String) = File(directory, name).exists()
-    @Synchronized fun delete(name: String) = AtomicFile(File(directory, name)).delete()
+    @Synchronized override fun delete(name: String) = AtomicFile(File(directory, name)).delete()
     /** Signed out: everything but what outlives an account on this phone (`KEPT`). */
     @Synchronized fun clear() { directory.listFiles().orEmpty().filterNot { keeps(it.name) }.forEach { it.delete() } }
 
@@ -60,10 +67,11 @@ class Vault(private val context: Context) {
         /**
          * The state key; the one-time sign-in still to finish and the hub storage key of a converted account it
          * signs in with; a replaced account; a Block Store change still to make; "Back up to Google" turned off; the
-         * install id (`InstallId`), which belongs to this phone, not to an account; that the install's referrer was read.
+         * install id (`InstallId`), which belongs to this phone, not to an account; that the install's referrer was read;
+         * a sign-out's state key, kept with its state aside until the hub stopped waking this phone (`PushOff`).
          */
         val KEPT = setOf("state-key", "migration", "migration-storage", "left", "synced-pending", "google-backup", InstallId.NAME,
-            Repository.REFERRER_READ)
+            Repository.REFERRER_READ, PushOff.KEY)
         /** Whether `clear` leaves the entry (or its backup copy) in place. */
         fun keeps(name: String) = name.removeSuffix(".bak") in KEPT
     }
@@ -97,7 +105,7 @@ fun atomicWrite(file: File, data: ByteArray) {
  */
 class CoreState(context: Context, private val diagnostics: StateDiagnostics) {
     private val dir = context.noBackupFilesDir
-    private val path = File(dir, "yo-state-v3.sqlite")
+    val path = File(dir, "yo-state-v3.sqlite")
     private var db: StateDb? = null
 
     fun exists(): Boolean = path.exists()
@@ -119,5 +127,50 @@ class CoreState(context: Context, private val diagnostics: StateDiagnostics) {
         if (key != null && exists()) runCatching { database(key).clear() }
         synchronized(this) { db = null }
         dir.listFiles().orEmpty().filter { it.name.startsWith("yo-state-v3") }.forEach { it.delete() }
+    }
+}
+
+/**
+ * Sign-out's "stop waking this phone": the signed-out device's push registration cleared at the hub, confirmed
+ * (`YoClient.pushOff`, as iOS's `PushOff`). Not confirmed at once (offline, the hub away): the state's files are kept
+ * aside (`yo-pushoff.sqlite`, never opened as an account) with their key, and ask again (`pushOffParked`) at the next
+ * start, network and push until the hub confirms. Else the hub kept waking the signed-out phone for every Yo.
+ */
+class PushOff(dir: File, private val vault: Secrets, private val diagnostics: StateDiagnostics) {
+    private val path = File(dir, "yo-pushoff.sqlite")
+
+    val pending: Boolean get() = path.exists()
+
+    /** The state's files (`state`: its database) copied aside, its client shut, before the sign-out deletes them. */
+    @Synchronized fun park(state: File, key: ByteArray): Boolean {
+        remove()
+        return runCatching {
+            for (end in listOf("", "-wal", "-shm")) {
+                val from = File(state.path + end)
+                if (from.exists()) from.copyTo(File(path.path + end), overwrite = true)
+            }
+            vault.write(KEY, key)
+            pending
+        }.getOrElse { remove(); false }
+    }
+
+    @Synchronized fun remove() {
+        for (end in listOf("", "-wal", "-shm")) File(path.path + end).delete()
+        vault.delete(KEY)
+    }
+
+    /** The files kept aside ask again; gone once the hub confirmed (or they never will). On Dispatchers.IO. */
+    @Synchronized fun retry(transport: uniffi.oy.HttpTransport) {
+        if (!pending) return
+        val key = runCatching { vault.read(KEY) }.getOrNull() ?: return remove() // no key: the copy never opens
+        val db = try { StateDb.openFresh(path.path, key, diagnostics) }
+            catch (_: uniffi.yo.YoException.State) { return remove() } // not this key's state
+            catch (_: Exception) { return } // not readable now: later
+        if (uniffi.yo.pushOffParked(transport, db, key)) remove()
+    }
+
+    companion object {
+        /** Kept in the vault through its clearing at the sign-out (`Vault.KEPT`). */
+        const val KEY = "pushoff-key"
     }
 }

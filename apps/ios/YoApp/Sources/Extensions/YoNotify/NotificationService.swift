@@ -117,7 +117,10 @@ final class NotificationService: UNNotificationServiceExtension {
     switch Perf.timed("nse.open", { Guest.opened(within: lockWait, timeout: 10) }) {
     case .success(let opened): client = opened
     case .failure(.keychain(errSecInteractionNotAllowed)): return .failure(.lockedBeforeFirstUnlock)
-    case .failure(.noGroup), .failure(.noAccount): return .failure(.noAccount)
+    case .failure(.noGroup), .failure(.noAccount):
+      // Signed out here, and the hub not told yet that this phone wants no more pushes: asked now (it is online).
+      if PushOff.pending { PushOff.retry() }
+      return .failure(.noAccount)
     case .failure(.restore): return .failure(.decrypt)
     case .failure(.busy): return .failure(.busy)
     case .failure(.keychain): return .failure(.other)

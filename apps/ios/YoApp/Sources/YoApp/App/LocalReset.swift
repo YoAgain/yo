@@ -16,6 +16,10 @@ enum LocalReset {
     for place in places {
       for item in (try? files.contentsOfDirectory(at: place, includingPropertiesForKeys: nil)) ?? [] {
         if item.lastPathComponent == "yo-state.lock." + generation { continue }
+        // A sign-out's state kept aside until the hub stopped waking this phone (`PushOff`), and its lock.
+        if item.lastPathComponent == PushOff.folderName || item.lastPathComponent == PushOff.folderName + ".lock" {
+          continue
+        }
         if item.lastPathComponent == "Library" { continue }  // the App Group's Preferences go below
         // The container's own record (.com.apple.mobile_container_manager.metadata.plist): without it iOS took the
         // App Group for gone and gave the app a new, empty one at its next start, so the account signed in after a
