@@ -21,10 +21,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: protoc (libsignal and Murmur build their protobufs)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
+      - name: Pins (.github/pins.env)
+        run: grep '^[A-Z]' .github/pins.env >> "$GITHUB_ENV"
       - name: Nightly and cargo-fuzz
         run: |
-          rustup toolchain install nightly-2026-12-06 --profile minimal
-          cargo install cargo-fuzz --version 0.13.2 --locked
+          rustup toolchain install "$RUST_NIGHTLY" --profile minimal
+          cargo install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
       - uses: actions/cache@v6
         with:
           path: |
@@ -37,8 +39,8 @@ jobs:
           mkdir -p corpus/${{ matrix.target }}
           cp seeds/${{ matrix.target }}/* corpus/${{ matrix.target }}/ 2>/dev/null || true
           seconds=60; [ "${{ github.event_name }}" = schedule ] && seconds=900
-          cargo +nightly-2026-12-06 metadata --locked --format-version 1 >/dev/null  # core/tests/fuzz/Cargo.lock is current
-          cargo +nightly-2026-12-06 fuzz run ${{ matrix.target }} -- -max_total_time=$seconds
+          cargo "+$RUST_NIGHTLY" metadata --locked --format-version 1 >/dev/null  # core/tests/fuzz/Cargo.lock is current
+          cargo "+$RUST_NIGHTLY" fuzz run ${{ matrix.target }} -- -max_total_time=$seconds
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

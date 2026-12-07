@@ -1,10 +1,9 @@
 name: Watch pins
 
 # Weekly (and by hand): the pins Dependabot cannot follow (dev/watch-pins.py; AGENTS.md, Dependencies, lists them).
-# Oy's tag, libsignal as Oy's release builds it, and the Rust toolchain behind: one pull request (branch pins/auto, its
-# commit signed by GitHub), with Test and Android started on it. A pin a person has to bump (Android SDK, NDK,
-# cargo-ndk, JDK, Xcode, the TestFlight tools, the fuzzing nightly): one issue "Pins behind upstream", closed again
-# once none is.
+# What is behind goes into one pull request "Pins behind upstream" (branch deps/pins, its commit signed by GitHub,
+# rewritten on every run, closed when nothing is behind), the report as its body; Test, Android, CLI and Fuzz are
+# started on it. A pin that is not bumped mechanically (a checksum beside it) is named in the report only.
 on:
   schedule:
     - cron: "0 5 * * 1"
@@ -13,8 +12,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  issues: write
-  actions: write  # starts Test and Android on the branch: a push made with GITHUB_TOKEN starts no workflow
+  actions: write  # starts the checks on the branch: a push made with GITHUB_TOKEN starts no workflow
 
 concurrency:
   group: watch-pins
@@ -42,46 +40,41 @@ jobs:
         if: steps.pins.outputs.auto != ''
         # The changed git sources only: every other locked version stays (Dependabot's part).
         run: cargo update --workspace && (cd core/tests/fuzz && cargo update --workspace)
+      # Nothing behind: no change, and the action deletes the branch, which closes the pull request.
       - name: Pull request
         id: pr
-        if: steps.pins.outputs.auto != ''
         uses: peter-evans/create-pull-request@v8.1.3
         with:
-          branch: pins/auto
+          branch: deps/pins
           delete-branch: true
           sign-commits: true
-          title: "Pins: ${{ steps.pins.outputs.names }}"
+          title: Pins behind upstream
           commit-message: |
             Pins: ${{ steps.pins.outputs.names }}
 
             ${{ steps.pins.outputs.auto }}
           body: |
-            Upstream moved (dev/watch-pins.py, `.github/workflows/watch-pins.yml`); the Cargo.lock files follow for
-            these sources only. Test and Android run on this branch; merge with **Squash and merge** once both are
+            dev/watch-pins.py (`.github/workflows/watch-pins.yml`): the `auto` lines are bumped here, the Cargo.lock
+            files follow for the changed git sources only; a `manual` line says what keeps it from a mechanical bump
+            (AGENTS.md, Dependencies). Test, Android, CLI and Fuzz run on this branch; the TestFlight tools (Xcode,
+            xtool, apple-codesign, omarchy-apple-dev) only in a release run. Merge with **Squash and merge** once
             green. A new Rust also needs F-Droid's recipe (fdroiddata) bumped to it.
 
             ```
-            ${{ steps.pins.outputs.auto }}
+            ${{ steps.pins.outputs.report }}
             ```
-      - name: Test and Android on the pull request
+      - name: Checks on the pull request
         if: contains(fromJSON('["created", "updated"]'), steps.pr.outputs.pull-request-operation)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run test.yml --ref pins/auto --repo "$GITHUB_REPOSITORY"
-          gh workflow run android.yml --ref pins/auto --repo "$GITHUB_REPOSITORY"
-      - name: Issue for the pins a person bumps
+          for workflow in test.yml android.yml cli.yml fuzz.yml; do
+            gh workflow run "$workflow" --ref deps/pins --repo "$GITHUB_REPOSITORY"
+          done
+      - name: Pins a person bumps
+        if: steps.pins.outputs.manual != '' && steps.pins.outputs.auto == ''
         env:
-          GH_TOKEN: ${{ github.token }}
           MANUAL: ${{ steps.pins.outputs.manual }}
-          REPORT: ${{ steps.pins.outputs.report }}
         run: |
-          title="Pins behind upstream"
-          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number -q '.[0].number')
-          if [ -z "$MANUAL" ]; then
-            [ -n "$issue" ] && gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Every pin is current."
-            exit 0
-          fi
-          printf 'dev/watch-pins.py found pins a person bumps (AGENTS.md, Dependencies, says where each one lives):\n\n```\n%s\n```\n' "$REPORT" > body.md
-          if [ -n "$issue" ]; then gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file body.md
-          else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md; fi
+          echo "::warning::Pins behind upstream that are not bumped mechanically (no pull request): see the summary"
+          printf '~~~\n%s\n~~~\n' "$MANUAL" >> "$GITHUB_STEP_SUMMARY"

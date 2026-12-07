@@ -8,9 +8,6 @@ on:
 permissions:
   contents: read
 
-env:
-  OAD_COMMIT: 02d77ef15dbad57105d96a8fa3f2f2c3db0e351d
-
 jobs:
   play:
     runs-on: ubuntu-latest
@@ -35,6 +32,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - name: Pins (.github/pins.env)
+        run: grep '^[A-Z]' .github/pins.env >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           repository: joshuaswarren/omarchy-apple-dev

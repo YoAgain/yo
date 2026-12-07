@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The pins Dependabot cannot follow, against their upstream: python3 -I dev/watch-pins.py [--apply]
 
-Prints one line per pin: `ok`, `auto` (behind; --apply rewrites it) or `manual` (behind; a person bumps it, the
-workflow keeps an issue open). Run weekly by .github/workflows/watch-pins.yml, which turns `auto` into a pull request.
-`auto` pins live outside .github/workflows (a workflow's GITHUB_TOKEN may not change workflow files). The table in
-AGENTS.md (Dependencies) lists every pin and its watcher. Standard library only.
+Prints one line per pin: `ok`, `auto` (behind; --apply rewrites it) or `manual` (behind, with what keeps it from a
+mechanical bump). Run weekly by .github/workflows/watch-pins.yml: one pull request "Pins behind upstream" with the
+`auto` bumps and this report as its body. Every pin lives outside .github/workflows (a workflow's GITHUB_TOKEN may not
+change workflow files): the workflows' tools in .github/pins.env. The table in AGENTS.md (Dependencies) lists every
+pin and its watcher. Standard library only.
 """
 
 import functools
@@ -113,36 +114,41 @@ def xcode():
 
 TOOLCHAIN = 'channel = "([0-9.]+)"'
 BOOTSTRAP = "apps/android/dev/bootstrap.sh"
-# (name, file, regex whose group 1 is the pinned value, newest(), auto)
+PINS_ENV = ".github/pins.env"
+CHECKSUM = "its sha256 in the same file"
+# (name, file, regex whose group 1 is the pinned value, newest(), None = bumped by --apply, else why a person bumps it)
 PINS = [
-    ("Oy", "Cargo.toml", r'git = "https://github.com/chriopter/Oy", tag = "(v[0-9.]+)"', lambda: newest_tag(OY), True),
-    ("libsignal (Oy's)", "Cargo.toml", r'git = "https://github.com/signalapp/libsignal", tag = "(v[0-9.]+)"', oy_libsignal, True),
-    ("Rust", "rust-toolchain.toml", TOOLCHAIN, rust_stable, True),
-    ("Rust image", "dev/Dockerfile", r"FROM rust:([0-9.]+)-slim", rust_stable, True),
-    ("Rust image", "dev/Dockerfile.fuzz", r"FROM yo-rust:([0-9.]+)", rust_stable, True),
-    ("Rust image", "dev/cargo", r"image=yo-rust:([0-9.]+)", rust_stable, True),
-    ("Rust nightly (fuzz)", ".github/workflows/fuzz.yml", r"(nightly-[0-9-]+)", rust_nightly, False),
-    ("cargo-fuzz", ".github/workflows/fuzz.yml", r"cargo-fuzz --version ([0-9.]+)", lambda: crate("cargo-fuzz"), False),
-    ("cargo-ndk", BOOTSTRAP, r"cargo-ndk --version ([0-9.]+)", lambda: crate("cargo-ndk"), False),
-    ("Android NDK", BOOTSTRAP, r"'ndk;([0-9.]+)'", lambda: android("ndk;"), False),
-    ("Android build-tools", BOOTSTRAP, r"'build-tools;([0-9.]+)'", lambda: android("build-tools;"), False),
-    ("Android platform", BOOTSTRAP, r"'platforms;android-([0-9.]+)'", lambda: android("platforms;android-"), False),
-    ("Android command-line tools", BOOTSTRAP, r"commandlinetools-linux-(\d+)_latest", cmdline_tools, False),
-    ("JDK (Temurin 25 LTS)", BOOTSTRAP, r"^jdk=(jdk-25[0-9.+]+)$", lambda: temurin(25), False),
-    ("Xcode (xcode-27 image, newest)", ".github/workflows/testflight.yml", r"Xcode_([0-9.]+)\.app", xcode, False),
-    ("xtool", ".github/workflows/testflight.yml", r"XTOOL_VERSION: ([0-9.]+)", lambda: github_release("xtool-org/xtool"), False),
-    ("apple-codesign", ".github/workflows/testflight.yml", r"APPLE_CODESIGN_VERSION: ([0-9.]+)",
-     lambda: github_release("indygreg/apple-platform-rs", "apple-codesign/"), False),
-    ("zig (CLI, musl)", ".github/workflows/cli.yml", r"ZIG_VERSION: ([0-9.]+)", zig, False),
-    ("cargo-zigbuild (CLI)", ".github/workflows/cli.yml", r"CARGO_ZIGBUILD_VERSION: ([0-9.]+)", lambda: crate("cargo-zigbuild"), False),
-    ("omarchy-apple-dev", ".github/workflows/testflight.yml", r"OAD_COMMIT: ([0-9a-f]{40})",
-     lambda: head("https://github.com/joshuaswarren/omarchy-apple-dev"), False),
+    ("Oy", "Cargo.toml", r'git = "https://github.com/chriopter/Oy", tag = "(v[0-9.]+)"', lambda: newest_tag(OY), None),
+    ("libsignal (Oy's)", "Cargo.toml", r'git = "https://github.com/signalapp/libsignal", tag = "(v[0-9.]+)"', oy_libsignal, None),
+    ("Rust", "rust-toolchain.toml", TOOLCHAIN, rust_stable, None),
+    ("Rust image", "dev/Dockerfile", r"FROM rust:([0-9.]+)-slim", rust_stable, None),
+    ("Rust image", "dev/Dockerfile.fuzz", r"FROM yo-rust:([0-9.]+)", rust_stable, None),
+    ("Rust image", "dev/cargo", r"image=yo-rust:([0-9.]+)", rust_stable, None),
+    ("Rust nightly (fuzz)", PINS_ENV, r"^RUST_NIGHTLY=(nightly-[0-9-]+)$", rust_nightly, None),
+    ("Rust nightly (fuzz)", "dev/Dockerfile.fuzz", r"toolchain install (nightly-[0-9-]+)", rust_nightly, None),
+    ("Rust nightly (fuzz)", "dev/fuzz", r"cargo \+(nightly-[0-9-]+)", rust_nightly, None),
+    ("cargo-fuzz", PINS_ENV, r"^CARGO_FUZZ_VERSION=([0-9.]+)$", lambda: crate("cargo-fuzz"), None),
+    ("cargo-fuzz", "dev/Dockerfile.fuzz", r"cargo-fuzz --version ([0-9.]+)", lambda: crate("cargo-fuzz"), None),
+    ("cargo-ndk", BOOTSTRAP, r"cargo-ndk --version ([0-9.]+)", lambda: crate("cargo-ndk"), None),
+    ("Android NDK", BOOTSTRAP, r"'ndk;([0-9.]+)'", lambda: android("ndk;"), None),
+    ("Android build-tools", BOOTSTRAP, r"'build-tools;([0-9.]+)'", lambda: android("build-tools;"), "also in android.yml"),
+    ("Android platform", BOOTSTRAP, r"'platforms;android-([0-9.]+)'", lambda: android("platforms;android-"), None),
+    ("Android command-line tools", BOOTSTRAP, r"commandlinetools-linux-(\d+)_latest", cmdline_tools, CHECKSUM),
+    ("JDK (Temurin 25 LTS)", BOOTSTRAP, r"^jdk=(jdk-25[0-9.+]+)$", lambda: temurin(25), CHECKSUM),
+    ("Xcode (xcode-27 image, newest)", PINS_ENV, r"^XCODE_VERSION=([0-9.]+)$", xcode, None),
+    ("xtool", PINS_ENV, r"^XTOOL_VERSION=([0-9.]+)$", lambda: github_release("xtool-org/xtool"), None),
+    ("apple-codesign", PINS_ENV, r"^APPLE_CODESIGN_VERSION=([0-9.]+)$",
+     lambda: github_release("indygreg/apple-platform-rs", "apple-codesign/"), None),
+    ("zig (CLI, musl)", PINS_ENV, r"^ZIG_VERSION=([0-9.]+)$", zig, None),
+    ("cargo-zigbuild (CLI)", PINS_ENV, r"^CARGO_ZIGBUILD_VERSION=([0-9.]+)$", lambda: crate("cargo-zigbuild"), None),
+    ("omarchy-apple-dev", PINS_ENV, r"^OAD_COMMIT=([0-9a-f]{40})$",
+     lambda: head("https://github.com/joshuaswarren/omarchy-apple-dev"), None),
 ]
 
 
 def main():
     apply = "--apply" in sys.argv
-    for name, file, pattern, newest, auto in PINS:
+    for name, file, pattern, newest, held in PINS:
         path = ROOT / file
         text = path.read_text()
         pinned = set(re.findall(pattern, text, re.M))
@@ -157,8 +163,11 @@ def main():
         if old == new:
             print(f"ok {name} {old}")
             continue
-        print(f"{'auto' if auto else 'manual'} {name} {old} -> {new} ({file})")
-        if auto and apply:
+        if held:
+            print(f"manual {name} {old} -> {new} ({file}: {held})")
+            continue
+        print(f"auto {name} {old} -> {new} ({file})")
+        if apply:
             path.write_text(re.sub(pattern, lambda m: m.group(0).replace(old, new), text, flags=re.M))
 
 

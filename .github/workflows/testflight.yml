@@ -42,9 +42,7 @@ permissions:
 concurrency:
   group: testflight
 
-env:
-  OAD_COMMIT: 02d77ef15dbad57105d96a8fa3f2f2c3db0e351d
-
+# The tool pins (omarchy-apple-dev, Xcode, xtool, apple-codesign) are in .github/pins.env, read by each job's first steps.
 jobs:
   # The channel (top of this file): stable (x.y.z) or a release candidate. A stable release, or a manual run with
   # "submit", goes to the App Store with the TestFlight build of its newest release candidate (the line "TestFlight
@@ -101,6 +99,8 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
+      - name: Pins (.github/pins.env)
+        run: grep '^[A-Z]' .github/pins.env >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           repository: joshuaswarren/omarchy-apple-dev
@@ -137,13 +137,15 @@ jobs:
     permissions:
       contents: write  # the release candidate's release names its TestFlight build
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      XTOOL_VERSION: 1.24.0
-      APPLE_CODESIGN_VERSION: 0.29.0   # not RCODESIGN_*: rcodesign reads those as its settings
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
       - uses: actions/checkout@v7
+      - name: Pins (.github/pins.env), and Xcode by its version
+        run: |
+          grep '^[A-Z]' .github/pins.env >> "$GITHUB_ENV"
+          . .github/pins.env
+          echo "DEVELOPER_DIR=/Applications/Xcode_$XCODE_VERSION.app/Contents/Developer" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7
         with:

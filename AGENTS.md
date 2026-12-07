@@ -13,8 +13,9 @@
 
 Every pin has a watcher. [Dependabot](.github/dependabot.yml) opens weekly PRs (one per ecosystem for minor and
 patch releases, one per major). [watch-pins.yml](.github/workflows/watch-pins.yml) runs
-[dev/watch-pins.py](dev/watch-pins.py) every Monday (and by hand): what it can bump goes into one PR `pins/auto`
-(Test and Android started on it), the rest into one issue "Pins behind upstream". Merge PRs with **Squash and
+[dev/watch-pins.py](dev/watch-pins.py) every Monday (and by hand): what is behind goes into one PR "Pins behind
+upstream" (branch `deps/pins`, rewritten each run, closed when nothing is; Test, Android, CLI and Fuzz started on it),
+the report as its body. Merge PRs with **Squash and
 merge**: main takes signed commits and a linear history only, and GitHub signs the squash. `dev/update-deps.sh` still
 bumps every crate at once by hand.
 
@@ -27,14 +28,14 @@ bumps every crate at once by hand.
 | Rust | `rust-toolchain.toml` (CI reads it), `dev/Dockerfile`, `dev/Dockerfile.fuzz`, `dev/cargo` | watch-pins PR; F-Droid's recipe follows by hand |
 | AGP, Kotlin, AndroidX and the other Android libraries, Gradle wrapper | `apps/android/build.gradle.kts`, `app/build.gradle.kts`, `gradle/wrapper/gradle-wrapper.properties` | Dependabot `gradle` |
 | GitHub Actions (major tags) | `.github/workflows/*.yml` | Dependabot `github-actions` |
-| Android NDK, build-tools, platform, command-line tools, JDK (Temurin 25 LTS), cargo-ndk | `apps/android/dev/bootstrap.sh` (build-tools also `android.yml`) | watch-pins issue; NDK and cargo-ndk also in F-Droid's recipe |
-| Rust nightly, cargo-fuzz | `fuzz.yml`, `dev/fuzz`, `dev/Dockerfile.fuzz` | watch-pins issue |
-| Xcode, xtool, apple-codesign, omarchy-apple-dev | `testflight.yml` | watch-pins issue (Xcode: the newest on the xcode-27 image) |
-| zig, cargo-zigbuild (the static Linux CLI) | `cli.yml` | watch-pins issue |
+| Android NDK, build-tools, platform, command-line tools, JDK (Temurin 25 LTS), cargo-ndk | `apps/android/dev/bootstrap.sh` (build-tools also `android.yml`) | watch-pins PR (command-line tools, JDK: named only, their sha256 by hand; build-tools: named only, also `android.yml`); NDK and cargo-ndk also in F-Droid's recipe |
+| Rust nightly, cargo-fuzz | `.github/pins.env` (`fuzz.yml`), `dev/fuzz`, `dev/Dockerfile.fuzz` | watch-pins PR |
+| Xcode, xtool, apple-codesign, omarchy-apple-dev | `.github/pins.env` (`testflight.yml`, `store-report.yml`) | watch-pins PR (Xcode: the newest on the xcode-27 image); tested only by a release run |
+| zig, cargo-zigbuild (the static Linux CLI) | `.github/pins.env` (`cli.yml`) | watch-pins PR |
 
-Issue, not PR: a workflow's token may not change workflow files, and these need a checksum, a build only a release
-runs (TestFlight), or F-Droid's recipe moved with them. Held on purpose: `rand` stays 0.9 while libsignal takes rand
-0.9 RNGs (Dependabot skips 0.10 and later); omarchy-apple-dev until testflight.yml's patches of it are moved over.
+The workflows' tool pins are in `.github/pins.env`, not in the workflow files: a workflow's token may not change
+workflow files. Held on purpose: `rand` stays 0.9 while libsignal takes rand 0.9 RNGs (Dependabot skips 0.10 and
+later). testflight.yml patches omarchy-apple-dev's checkout and fails if a patched tool changed.
 No Swift packages (the iOS app links only the core's xcframework, built from this repo) and no npm. Not pinned:
 protoc and the runners' images.
 

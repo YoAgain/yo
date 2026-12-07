@@ -7,17 +7,15 @@ name: CLI
 on:
   push:
     branches: ['**']  # not tags: a release runs once, by its release event
-    paths: ['apps/cli/**', 'core/**', '!core/tests/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/cli.yml']
+    paths: ['apps/cli/**', 'core/**', '!core/tests/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/cli.yml', '.github/pins.env']
   release:
     types: [published]
+  workflow_dispatch:  # watch-pins.yml starts it on its pull request's branch
 permissions:
   contents: read
 concurrency:
   group: cli-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}  # every commit on main keeps its own result
-env:
-  ZIG_VERSION: 0.15.2
-  CARGO_ZIGBUILD_VERSION: 0.24.1
 jobs:
   build:
     strategy:
@@ -29,6 +27,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - name: Pins (.github/pins.env)
+        run: grep '^[A-Z]' .github/pins.env >> "$GITHUB_ENV"
       - if: matrix.zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
