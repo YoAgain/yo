@@ -386,6 +386,17 @@
     <string name="md_active_yesterday">active yesterday</string>
     <string name="md_active_on">active %1$s</string>
     <string name="md_remove_title">Remove %1$s?</string>
+    <string name="services_title">Services</string>
+    <string name="services_footer">A connected service can Yo you and sees the Yos you send it.</string>
+    <string name="services_footer_none">Services you connect, like IFTTT, show here.</string>
+    <string name="services_none">No Connected Services</string>
+    <string name="services_connected">Connected</string>
+    <string name="services_connected_since">Connected since %1$s</string>
+    <string name="services_connecting">Connecting…</string>
+    <string name="services_disconnecting">Disconnecting…</string>
+    <string name="services_disconnect">Disconnect</string>
+    <string name="services_disconnect_title">Disconnect %1$s?</string>
+    <string name="services_disconnect_message">%1$s can’t Yo you any more and forgets your account. You can connect it again later.</string>
     <string name="md_remove_message">It gets signed out and can’t send or get Yos until it’s linked again.</string>
     <string name="md_scan">Scan</string>
     <string name="md_my_code">My Code</string>

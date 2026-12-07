@@ -171,6 +171,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
     /** After a Link tap: the bar says so at once (the core tells of the new device only at its next roster). */
     fun showDeviceBanner() = mutable.update { it.copy(deviceAdded = true) }
+    /** The account's services (Settings › Devices › Services): connected, connecting or disconnecting. */
+    internal fun connectedServices(): List<ConnectedService> = client?.let { c ->
+        c.connections().mapNotNull { connectedService(it, c.connectedSinceMs(it.user)) }
+    }.orEmpty()
+    /** Disconnect: the service is told, end-to-end encrypted, and forgets this account. */
+    fun disconnectService(user: String) = checkNotNull(client).disconnectService(user)
 
     private val accountTurn = Mutex()
     private val sending = mutableMapOf<String, Mutex>()
@@ -1329,6 +1335,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if(event is YoEvent.Profile) present { senderNamed(it,event.user,event.name) }
                 // The hub lists a device more (this account's own: one of its devices, as Signal tells of a linked one).
                 if (event is YoEvent.DeviceAdded) mutable.update { it.copy(deviceAdded = true) }
+                if (event is YoEvent.ConnectionChanged) mutable.update { it.copy(connectionsChanged = it.connectionsChanged + 1) }
                 if (event is YoEvent.Sent) {
                     // refresh() above mirrors the core’s accepted contact before presenting its sent bar.
                     state.value.friends.firstOrNull { it.user == event.user }?.let { friend ->

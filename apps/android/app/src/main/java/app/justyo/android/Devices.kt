@@ -108,6 +108,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                     TextButton(onClick = { removeError = null; removing = device }) { Text(stringResource(R.string.ui_remove), color = MaterialTheme.colorScheme.error) }
                 } })
         }.toTypedArray())
+    ServicesSection(repo)
     naming?.let { name ->
         AlertDialog(onDismissRequest = { naming = null },
             title = { Text(stringResource(R.string.ways_name_title)) },

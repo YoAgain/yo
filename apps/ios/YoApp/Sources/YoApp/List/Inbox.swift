@@ -56,6 +56,8 @@ final class Inbox {
   }
   /// A device was linked to this account (`YoEvent.deviceAdded`): the list's "New device linked" banner.
   var deviceLinked = false
+  /// Counts a service's answers (connected, ended): Settings › Devices › Services reads them again.
+  var connectionsChanged = 0
   /// Sustained floods alone suppress list motion: more than twelve arrivals in one second.
   private(set) var busy = false
   @ObservationIgnored private var recentArrivals: [ContinuousClock.Instant] = []
@@ -750,7 +752,9 @@ final class Inbox {
         case .sent(let user, _, _):
           sentUsers.append(user)
           sentElsewhere += 1
-        case .profile, .deviceAdded, .connectionChanged:
+        case .connectionChanged:
+          connectionsChanged += 1
+        case .profile, .deviceAdded:
           break
         }
         kept.append(event)

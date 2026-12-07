@@ -144,6 +144,8 @@ data class AppState(
      *  Send Feedback until the chat is opened. */
     val supportUnread: Boolean = false,
     val deviceAdded: Boolean = false,
+    /** Counts a service's answers (connected, ended): Settings › Devices › Services reads them again. */
+    val connectionsChanged: Int = 0,
 ) {
     /** What the list and the screens over it draw: without the counters and clocks every Yo and every sync change
      *  (stats, last sync). A Yo then recomposes the list once, not three or four times (each 4-16 ms on the A34). */

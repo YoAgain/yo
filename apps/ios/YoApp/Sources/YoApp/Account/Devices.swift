@@ -203,6 +203,7 @@ struct DevicesPage: View {
       } header: {
         Text("\(devices.count) of 16 Devices")
       }
+      ServicesSection()
     }
     .navigationTitle("Devices")
     .accessibilityIdentifier("devices.page")
