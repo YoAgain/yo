@@ -402,6 +402,14 @@ extension FriendList {
           bar.sentStack = failed ? [] : bar.sendingBatch?.items ?? []
           bar.sendingBatch = nil
         }
+        // A request past the hub's bucket (spec 3.3) is not sent yet: it waits by itself, at once with their yes, and
+        // the bar says so, as for a Yo sent at once.
+        if !failed, let user = friend.user, let client = accounts.client,
+          (try? await Hub.run({ client.requestHeld(user: user) })) == true
+        {
+          showSent(to: friend, Inbox.requestWaiting)
+          return
+        }
         showSent(to: friend, failed ? BarSendText.notSent : (stack.last?.text ?? BarSendText.notSent), thenOnTop: !failed)
       }
       bars.releasing[key] = releasing

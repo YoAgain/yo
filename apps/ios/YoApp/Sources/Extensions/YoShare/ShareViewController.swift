@@ -262,7 +262,8 @@ final class ShareModel {
           case .photo: received += try client.send(target: sendTarget(to: friend.to), kind: .photo(media: sealed.media))
           case .video: received += try client.send(target: sendTarget(to: friend.to), kind: .video(media: sealed.media, durationMs: file.durationMs))
           }
-          outcome.sent += 1
+          // A request past the hub's bucket (spec 3.3) waits in the core's outbox, sent later: not "Sent".
+          if client.requestHeld(user: friend.to) { outcome.queued += 1 } else { outcome.sent += 1 }
         } catch let error as YoError where retryLater(error: error) {
           later.append(item)
           break
