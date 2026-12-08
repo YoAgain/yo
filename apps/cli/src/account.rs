@@ -851,7 +851,9 @@ mod tests {
         assert!(!heads[0].contains("yo-app:"), "wrapped: {}", heads[0]);
         assert!(!heads[1].contains("yo-app:"), "ticket transfer: {}", heads[1]);
         assert!(heads[2].contains(&format!("yo-app: {}", app_header()).to_ascii_lowercase()), "direct: {}", heads[2]);
-        assert!(!names_app_outside("/v1/ohttp") && !names_app_outside("/v1/blobs/t/x?y") && names_app_outside("/v1/help/x"));
+        assert!(
+            !names_app_outside("/v1/ohttp") && !names_app_outside("/v1/blobs/t/x?y") && names_app_outside("/v1/help/x")
+        );
     }
 
     #[test]
