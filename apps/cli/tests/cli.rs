@@ -361,6 +361,41 @@ fn friends_who_added_each_other_send_no_requests_and_a_held_send_says_so() {
     assert_eq!(from_a(&b.ok(&["sync", "--wait", "1"]), &user_s), sent, "what waits at the hub's limit does not arrive");
 }
 
+/// A recipient whose inbox is full (`507`, spec 4.1: no device of theirs has room): `send` says it did not go and
+/// why, `inbox_full`, never `sent: true`; it waits in the outbox and goes once they have room.
+#[test]
+fn a_send_to_a_full_inbox_says_so() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.limits.max_pending_per_device = 2;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let n = random_u64() % 1_000_000;
+    let (a, b) = (Yo::new(&hub), Yo::new(&hub));
+    let name_b = format!("Clif{n}");
+    a.ok(&["register", &format!("Clie{n}")]);
+    b.ok(&["register", &name_b]);
+    b.ok(&["add", &format!("Clie{n}")]);
+    a.ok(&["add", &name_b]);
+    a.ok(&["sync"]);
+    let mut sent = 0;
+    let held = loop {
+        let out = a.ok(&["send", &name_b]);
+        if out != serde_json::json!({ "sent": true }) {
+            break out;
+        }
+        sent += 1;
+        assert!(sent <= 3, "past a full inbox, still sent: true");
+    };
+    assert_eq!((held["sent"].as_bool(), held["waiting"].as_str()), (Some(false), Some("inbox_full")), "{held}");
+    // Once they read their inbox, what waited goes by itself with the next command.
+    let user_a = a.ok(&["whoami"])["user"].clone();
+    let from_a = |events: &serde_json::Value| {
+        events.as_array().unwrap().iter().filter(|e| e["type"] == "message" && e["from"] == user_a).count()
+    };
+    let first = from_a(&b.ok(&["sync", "--wait", "1"]));
+    a.ok(&["sync"]);
+    assert_eq!(first + from_a(&b.ok(&["sync", "--wait", "1"])), sent + 1, "the held Yo went once there was room");
+}
+
 /// Spec 3.1: `yo send NAME` to a pinned contact resolves the name locally, no lookup; a name no contact has is
 /// looked up.
 #[test]
