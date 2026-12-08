@@ -69,7 +69,10 @@ impl Quic {
 
     /// The status, the body (at most `limit` bytes), or why not. A connection that cannot come about turns HTTP/3 off
     /// for the process.
-    pub fn request(
+    /// A request, its answer's body into `sink` as it comes (a blob's: never held whole); with `ok_only` only a
+    /// `200`'s. At most `limit` bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_into(
         &self,
         method: &str,
         path: &str,
@@ -77,7 +80,9 @@ impl Quic {
         body: &[u8],
         timeout: Duration,
         limit: u64,
-    ) -> Result<(u16, Vec<u8>), Failed> {
+        sink: &mut dyn std::io::Write,
+        ok_only: bool,
+    ) -> Result<u16, Failed> {
         if OFF.load(Ordering::Relaxed) {
             return Err(Failed::Unreachable("off".into()));
         }
@@ -117,19 +122,24 @@ impl Quic {
                     let colo = response.headers().get("cf-ray").and_then(|v| v.to_str().ok()?.rsplit('-').next());
                     yo_core::timing::note(&format!("quic: colo {} rtt {:?}", colo.unwrap_or("-"), connection.rtt()));
                 }
-                let mut answer = Vec::new();
+                let status = response.status().as_u16();
+                if ok_only && status != 200 {
+                    return Ok(status);
+                }
+                let mut taken = 0u64;
                 while let Some(mut chunk) = stream.recv_data().await.map_err(|e| e.to_string())? {
-                    if answer.len() as u64 + chunk.remaining() as u64 > limit {
+                    taken += chunk.remaining() as u64;
+                    if taken > limit {
                         return Err("answer too large".to_owned());
                     }
                     while chunk.has_remaining() {
                         let part = chunk.chunk();
-                        answer.extend_from_slice(part);
+                        sink.write_all(part).map_err(|e| e.to_string())?;
                         let n = part.len();
                         chunk.advance(n);
                     }
                 }
-                Ok((response.status().as_u16(), answer))
+                Ok(status)
             };
             match tokio::time::timeout(timeout, exchange).await {
                 Ok(Ok(answer)) => Ok(answer),
@@ -237,13 +247,11 @@ mod tests {
         let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let quic = Quic::new(&format!("https://127.0.0.1:{port}"), tls()).unwrap();
         let started = std::time::Instant::now();
-        let result = quic.request("GET", "/", &[], &[], Duration::from_secs(5), 1024);
+        let get = || quic.request_into("GET", "/", &[], &[], Duration::from_secs(5), 1024, &mut Vec::new(), false);
+        let result = get();
         assert!(matches!(result, Err(Failed::Unreachable(_))));
         assert!(started.elapsed() < HANDSHAKE + Duration::from_secs(1));
         assert!(OFF.load(Ordering::Relaxed));
-        assert!(matches!(
-            quic.request("GET", "/", &[], &[], Duration::from_secs(5), 1024),
-            Err(Failed::Unreachable(_))
-        ));
+        assert!(matches!(get(), Err(Failed::Unreachable(_))));
     }
 }

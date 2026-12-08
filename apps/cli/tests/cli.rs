@@ -499,19 +499,22 @@ fn version_flags_match_version_command() {
     assert!(!out.status.success() && !String::from_utf8_lossy(&out.stdout).contains("protocol_version"));
 }
 
-/// A bot's state as large as YoGPT's (~55 MB: 1 800 contacts who each got a few answers, 3 800 sessions): `yo listen`
-/// takes it in, receives a Yo and answers it on the socket within `LISTEN_PEAK` of memory (the peak resident set,
-/// `VmHWM`). A service runs under a fixed memory limit (256 MB), and a copy of the state too many killed it there.
+/// A bot's state shaped as YoGPT's (a 49 MB database: 3 781 contacts with their own rows of ~1.6 KB, 7 kept answers
+/// each, ~4 200 sessions of ~4 KB, an identity each, a friend and a profile key each in the storage): `yo listen
+/// --drain-media` takes it in, receives Yos and answers them on the socket within `LISTEN_PEAK` of its own memory, the
+/// peak resident set without the binary's pages (`VmHWM` less `RssFile` and `RssShmem`). A service runs under a fixed
+/// memory limit, and a bot's state held in memory whole (twice while it opened) took it past 256 MB.
 #[test]
 #[cfg(target_os = "linux")]
 fn listen_with_a_large_state_stays_small() {
     use yo_core::state::{Contact, Slot};
     use yo_core::statedb::{DbStore, Loaded, StateDb};
     use yo_core::Store;
-    const CONTACTS: usize = 1800;
-    const SESSIONS: usize = 3800;
-    const SESSION_BYTES: usize = 11_500;
-    const LISTEN_PEAK: u64 = 150 << 20;
+    const CONTACTS: usize = 3781;
+    const SESSIONS: usize = 4180;
+    const SESSION_BYTES: usize = 4200;
+    const KEPT: usize = 7;
+    const LISTEN_PEAK: u64 = 20 << 20;
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
     let me = yo.ok(&["register", &format!("Big{}", random_u64() % 1_000_000)]);
@@ -540,18 +543,24 @@ fn listen_with_a_large_state_stays_small() {
         let device = 1 + i / CONTACTS;
         if device == 1 {
             let account_key: [u8; 32] = bytes(32).try_into().unwrap();
+            let sent_at = 1_765_000_000_000 + i as u64 * 100;
             let contact = Contact {
                 account_key,
+                probe_reply_tag: account_key,
                 handles: vec![format!("person{i:06}")],
                 devices: vec![Slot { key: account_key, slot: 1 }],
                 chat: true,
                 accepted: true,
                 profile_key: Some(account_key),
-                sent: (0..8).map(|_| bytes(150)).collect(),
+                sent: (0..KEPT).map(|_| bytes(200)).collect(),
+                sent_devices: (0..KEPT as u64).map(|n| (sent_at + n, vec![account_key])).collect(),
                 ..Default::default()
             };
             state.contacts.insert(user.clone(), contact);
             records.insert(format!("i/{user}"), bytes(33));
+            let name = (Some(format!("Person {i}")), sent_at).into();
+            state.storage.friends.insert(user.clone(), oyip::seal::storage::Friend { name, ..Default::default() });
+            state.storage.keys.insert(user.clone(), (Some(oyip::b64(&account_key)), sent_at).into());
         }
         records.insert(format!("s/{user}.{device}"), bytes(SESSION_BYTES));
     }
@@ -565,20 +574,102 @@ fn listen_with_a_large_state_stays_small() {
     eprintln!("state: {} MB", size >> 20);
 
     let mut command = yo.command();
-    command.arg("listen");
+    command.args(["listen", "--drain-media"]);
     let (listener, mut out) = Process::spawn_piped(command);
     assert_eq!(next_line(&mut out)["type"], "ready");
-    for _ in 0..2 {
+    for _ in 0..3 {
         alice.send_yo(&me).unwrap();
         while next_line(&mut out)["type"] != "message" {}
         yo.ok(&["send", alice.user_id()]);
         assert_eq!(first_yo(&mut alice), me);
     }
+    // A photo near the largest a blob may be, drained as it streams in: never held whole.
+    let fetches = alice.media_fetches(&me).unwrap();
+    let photo = uploaded(&mut alice, &picture_of(9 << 20), fetches);
+    alice.send(&me, Content::Photo(photo.clone())).unwrap();
+    while next_line(&mut out)["content"] != "photo" {}
+    let start = std::time::Instant::now();
+    while yo_core::media::fetch(alice.transport().as_ref(), &photo).unwrap().is_some() {
+        assert!(start.elapsed() < Duration::from_secs(60), "the photo was not drained");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let status = std::fs::read_to_string(format!("/proc/{}/status", listener.0.id())).unwrap();
-    let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
-    let peak: u64 = peak.trim().trim_end_matches("kB").trim().parse::<u64>().unwrap() << 10;
-    eprintln!("yo listen, peak: {} MB", peak >> 20);
+    let kb = |name: &str| -> u64 {
+        let line = status.lines().find_map(|l| l.strip_prefix(name)).unwrap();
+        line.trim().trim_end_matches("kB").trim().parse::<u64>().unwrap() << 10
+    };
+    // The binary's pages (file-backed) stay once touched: what is left of the peak is the process's own.
+    let (hwm, file, shmem, anon) = (kb("VmHWM:"), kb("RssFile:"), kb("RssShmem:"), kb("RssAnon:"));
+    let peak = hwm.saturating_sub(file + shmem);
+    let mb = |bytes: u64| bytes >> 20;
+    eprintln!(
+        "yo listen: {} MB (VmHWM {} MB, binary {} MB, anon {} MB)",
+        mb(peak),
+        mb(hwm),
+        mb(file + shmem),
+        mb(anon)
+    );
     drop(listener);
     let _ = std::fs::remove_dir_all(&yo.state);
-    assert!(peak < LISTEN_PEAK, "yo listen took {} MB with a {} MB state", peak >> 20, size >> 20);
+    assert!(peak <= LISTEN_PEAK, "yo listen took {} MB with a {} MB state", peak >> 20, size >> 20);
+}
+
+/// Many people write to a bot whose `yo listen` reads its sessions on demand; it is stopped hard (as a crash) after
+/// each round, once right while Yos come in: after every restart each one's Yo opens and each one gets the answer,
+/// so no session lost a step of its ratchet, also over the crash between a step and its save.
+#[test]
+fn many_peers_keep_their_sessions_across_restarts_and_crashes() {
+    const PEOPLE: usize = 12;
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    let me = yo.ok(&["register", &format!("Many{}", random_u64() % 1_000_000)]);
+    let me = me["user"].as_str().unwrap().to_owned();
+    let mut people: Vec<Client> = (0..PEOPLE).map(|_| someone(&hub)).collect();
+    let listen = || {
+        let mut command = yo.command();
+        command.arg("listen");
+        let (listener, mut out) = Process::spawn_piped(command);
+        assert_eq!(next_line(&mut out)["type"], "ready");
+        (listener, out)
+    };
+    for round in 0..4 {
+        let (listener, mut out) = listen();
+        for person in &mut people {
+            person.send_yo(&me).unwrap();
+        }
+        if round == 2 {
+            // Killed right as the first Yo is printed, the rest still coming in, its step's save maybe not done: they
+            // come again after the restart (unacknowledged) and open in the sessions as saved.
+            while next_line(&mut out)["type"] != "message" {}
+            drop(listener);
+            continue;
+        }
+        let mut from = std::collections::BTreeSet::new();
+        while from.len() < PEOPLE {
+            let line = next_line(&mut out);
+            if line["type"] == "message" {
+                from.insert(line["from"].as_str().unwrap().to_owned());
+            }
+        }
+        for person in &people {
+            yo.ok(&["send", person.user_id()]);
+        }
+        for person in &mut people {
+            assert_eq!(first_yo(person), me, "round {round}: the answer opened");
+        }
+        drop(listener);
+    }
+    // After all of it: a last Yo each way.
+    let (_listener, mut out) = listen();
+    for person in &mut people {
+        person.send_yo(&me).unwrap();
+    }
+    let mut from = std::collections::BTreeSet::new();
+    while from.len() < PEOPLE {
+        let line = next_line(&mut out);
+        if line["type"] == "message" {
+            from.insert(line["from"].as_str().unwrap().to_owned());
+        }
+    }
+    let _ = std::fs::remove_dir_all(&yo.state);
 }

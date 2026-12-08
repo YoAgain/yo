@@ -173,7 +173,7 @@ impl Device {
 
     /// The whole state as the app's store gets it after every change: its size.
     fn persist(&self) -> usize {
-        yo_tests::saved_bytes(&self.state, self.records.export()).len()
+        yo_tests::saved_bytes(&self.state, self.records.export().expect("the records read")).len()
     }
 
     /// A Yo for every device of `to` (one account), sealed to it: one envelope.

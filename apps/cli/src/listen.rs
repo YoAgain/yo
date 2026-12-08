@@ -179,9 +179,10 @@ fn drainer(transport: &dyn Transport, blobs: &Receiver<Media>) {
     }
 }
 
-/// One blob fetched into nothing and acknowledged if it came whole (`--drain-media`).
+/// One blob fetched into nothing (counted and hashed as it comes, never held) and acknowledged if it came whole
+/// (`--drain-media`).
 pub(crate) fn drain(transport: &dyn Transport, blob: &Media) {
-    if let Ok(Some(_)) = media::fetch(transport, blob) {
+    if let Ok(Some(())) = media::fetch_checked(transport, blob) {
         let _ = media::ack(transport, &blob.id);
     }
 }

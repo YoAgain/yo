@@ -269,6 +269,10 @@ impl Transport for Line {
     fn warm(&self) {
         let _ = self.send(false, "GET", oyip::net::hubsig::KEY_PATH, &[], &[]);
     }
+
+    fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
+        self.send_into(false, "GET", path, &[], &[], sink, true)
+    }
 }
 
 impl Transport for Http {
@@ -282,6 +286,12 @@ impl Transport for Http {
 
     fn warm(&self) {
         self.anonymous.warm();
+    }
+
+    /// Names nobody (a blob's fetch): anonymously, as `request` sends it.
+    fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
+        let line = if oyip::net::api::anonymous("GET", path) { &self.anonymous } else { &self.signed };
+        line.send_into(false, "GET", path, &[], &[], sink, true)
     }
 }
 
@@ -298,6 +308,24 @@ impl Line {
         headers: &[(String, String)],
         body: &[u8],
     ) -> Result<Response, String> {
+        let mut answer = Vec::new();
+        let status = self.send_into(signed, method, path, headers, body, &mut answer, false)?;
+        Ok(Response { status, body: answer })
+    }
+
+    /// `send` with the answer's body into `sink` as it comes (a blob's: never held whole); with `ok_only` only a
+    /// `200`'s. At most `MAX_RESPONSE`.
+    #[allow(clippy::too_many_arguments)]
+    fn send_into(
+        &self,
+        signed: bool,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        sink: &mut dyn Write,
+        ok_only: bool,
+    ) -> Result<u16, String> {
         let mut headers = headers.to_vec();
         // Its build, as an app names its own (spec 4.1), on what names the account anyway: never on an anonymous one,
         // and never outside OHTTP's wrapping (`names_app_outside`).
@@ -307,15 +335,28 @@ impl Line {
         let quic = self.quic.get_or_init(|| line_tls().ok().and_then(|tls| crate::quic::Quic::new(&self.base, tls)));
         if let Some(quic) = quic {
             let started = std::time::Instant::now();
-            match quic.request(method, path, &headers, body, Duration::from_secs(60), MAX_RESPONSE) {
-                Ok((status, body)) => {
+            let mut written = Counted { sink: &mut *sink, written: 0 };
+            let answer = quic.request_into(
+                method,
+                path,
+                &headers,
+                body,
+                Duration::from_secs(60),
+                MAX_RESPONSE,
+                &mut written,
+                ok_only,
+            );
+            match answer {
+                Ok(status) => {
                     yo_core::timing::note(&format!(
                         "http {method} {} HTTP/3.0 {:?}",
                         yo_core::timing::route(path),
                         started.elapsed()
                     ));
-                    return Ok(Response { status, body });
+                    return Ok(status);
                 }
+                // Part of the answer went into the sink already: not again over HTTP/2.
+                Err(crate::quic::Failed::Unreachable(error)) if written.written > 0 => return Err(error),
                 Err(crate::quic::Failed::Broken(error)) => return Err(error),
                 Err(crate::quic::Failed::Unreachable(error)) => {
                     yo_core::timing::note(&format!("http3 off, HTTP/2: {error}"));
@@ -361,12 +402,32 @@ impl Line {
             response.version(),
             started.elapsed()
         ));
-        let mut body = Vec::new();
-        response.take(MAX_RESPONSE + 1).read_to_end(&mut body).map_err(|_| "the answer broke off")?;
-        if body.len() as u64 > MAX_RESPONSE {
+        if ok_only && status != 200 {
+            return Ok(status);
+        }
+        let taken = std::io::copy(&mut response.take(MAX_RESPONSE + 1), sink).map_err(|_| "the answer broke off")?;
+        if taken > MAX_RESPONSE {
             return Err("answer too large".into());
         }
-        Ok(Response { status, body })
+        Ok(status)
+    }
+}
+
+/// A sink that counts what went into it.
+struct Counted<'a> {
+    sink: &'a mut dyn Write,
+    written: u64,
+}
+
+impl Write for Counted<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let n = self.sink.write(bytes)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sink.flush()
     }
 }
 
@@ -405,6 +466,10 @@ impl Transport for Named {
 
     fn warm(&self) {
         self.0.warm();
+    }
+
+    fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
+        self.0.get_into(path, sink)
     }
 
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
@@ -598,10 +663,13 @@ pub fn open(config: &Config) -> Result<Open, Failure> {
     let db = database(config, key)?;
     note("open: database");
     let transport = transport(config)?;
-    match db.load(None, &key).map_err(Failure::from)? {
+    // The sessions and identities stay in the database, read one at a time when used (this process alone has the
+    // directory): a bot's account of thousands of contacts opens in a few MB.
+    let (loaded, backing) = db.load_backed(&key).map_err(Failure::from)?;
+    match loaded {
         Loaded::Newer { word, state, records } => {
             note("open: loaded");
-            let (mut client, _) = Client::from_snapshot(transport, *state, records, false)?;
+            let (mut client, _) = Client::from_backed_snapshot(transport, *state, records, backing)?;
             note("open: client");
             client.persist_to(Arc::new(DbStore::new(db, Some(word), None)), key)?;
             note("open: persist_to");
