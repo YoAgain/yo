@@ -54,7 +54,7 @@ android {
     defaultConfig {
         applicationId = "app.justyo.android"
         manifestPlaceholders["yoAppLabel"] = "Yo"
-        minSdk = 34
+        minSdk = 33
         targetSdk = 37
         versionCode = yoVersionCode
         versionName = yoVersionName

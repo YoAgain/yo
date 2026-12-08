@@ -238,8 +238,15 @@ class YoCameraTile : TileService() {
         if (isLocked) unlockAndRun { openCamera() } else openCamera()
     }
 
+    // Android 13 has only the Intent form.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     private fun openCamera() {
         val intent = cameraIntent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
+        if (Build.VERSION.SDK_INT >= 34) {
+            startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
+        }
     }
 }
