@@ -4,6 +4,8 @@ name: CLI
 # runner) and macOS arm64: every push → workflow artifacts, a published release → `yo-linux-x86_64`, `yo-linux-aarch64`,
 # `yo-macos-arm64` and a `.sha256` for each attached to it, signed keyless (Sigstore through GitHub's OIDC token: build
 # provenance, `yo.sigstore.json`), and a CLI section in the release notes saying how to verify them.
+# A CLI-only release: tag cli-vX.Y.Z on main, published with --latest=false (the apps' release stays "latest");
+# testflight.yml, play.yml and android.yml skip a release whose tag starts with cli- (YO_VERSION X.Y.Z, build.rs).
 on:
   push:
     branches: ['**']  # not tags: a release runs once, by its release event

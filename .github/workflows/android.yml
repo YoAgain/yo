@@ -15,6 +15,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}  # every commit on main keeps its own result
 jobs:
   android:
+    # A CLI-only release (tag cli-v…, cli.yml) attaches no APKs; release needs this job.
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'cli-')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
