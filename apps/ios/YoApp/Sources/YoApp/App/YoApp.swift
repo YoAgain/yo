@@ -311,6 +311,8 @@ struct YoApp: App {
             await accounts.refreshSupport()
             await inbox.maintain(accounts: accounts, friends: friends)
           }
+          // The push token the hub has not taken yet (its tries ended: offline, a TLS error) goes again.
+          Task { await Push.shared.send(accounts, onReturn: true) }
           outbox.flush(accounts: accounts)
           ShareInbox.take(outbox: outbox, accounts: accounts)
           if let client = accounts.client {

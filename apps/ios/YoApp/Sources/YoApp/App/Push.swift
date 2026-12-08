@@ -77,12 +77,20 @@ final class Push {
     return (Self.platform, token)
   }
 
+  /// Sends under way: the app's return starts one only when none runs.
+  @ObservationIgnored private var sending = 0
+
   /// The token to the hub; not taken (offline, the hub busy), tried again after a while as long as this task runs
-  /// (it is started again for a new token, account or client).
-  func send(_ accounts: AccountStore) async {
-    guard let token, let client = accounts.client, let userID = accounts.account?.userID else { return }
+  /// (it is started again for a new token, account or client), and on the app's return (`onReturn`) once those
+  /// tries have ended without it (`PushResend`).
+  func send(_ accounts: AccountStore, onReturn: Bool = false) async {
+    guard let client = accounts.client, let userID = accounts.account?.userID else { return }
     let user = userID.base64EncodedString()
-    guard sent[user] != token || sentTo !== client else { return }
+    guard PushResend.due(token: token, taken: sent[user], sameClient: sentTo === client, running: sending,
+      onReturn: onReturn), let token
+    else { return }
+    sending += 1
+    defer { sending -= 1 }
     let platform = Self.platform
     for wait in [5, 30, 120, 600] {
       do {
