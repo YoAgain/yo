@@ -224,6 +224,9 @@ internal class WatchSession(private val context: Context) {
     private suspend fun attach(c: YoClient) {
         client = c
         val initialFriends = withContext(Dispatchers.IO) {
+            // An account with a vault: keep up with it at each start, as the phone does (a newer vault key, the
+            // synced state sealed under it).
+            if (c.hasVault()) runCatching { c.vaultSync() }.onFailure { Log.w(TAG, "vault sync: $it") }
             val saved = runCatching { c.savedEvents() }.getOrDefault(emptyList())
             if (saved.isNotEmpty()) absorb(c, saved)
             loadFriends(c)
@@ -379,7 +382,8 @@ internal class WatchSession(private val context: Context) {
                 } catch (_: YoException.Replaced) {
                     withContext(NonCancellable) { handleReplaced(c) }
                     break
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    if (BuildConfig.DEBUG) Log.w(TAG, "sync: $e")
                     delay(pause)
                     pause = (pause * 2).coerceAtMost(30_000L)
                 }
@@ -663,13 +667,14 @@ private fun LinkWatchScreen(step: LinkStep, onExpire: () -> Unit, onRetry: () ->
                         delay(500L)
                     }
                 }
-                val qrSide = inscribed * 0.64f
+                // A square face: a smaller code, so the instructions fit below it without scrolling.
+                val qrSide = inscribed * (if (round) 0.64f else 0.52f)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        // A square face: room below the last line too, as it scrolls to the edge.
-                        .padding(start = inset, end = inset, top = inset * 0.8f, bottom = if (round) inset * 0.8f else 24.dp),
+                        // A square face: room below the last line too.
+                        .padding(start = inset, end = inset, top = inset * 0.8f, bottom = if (round) inset * 0.8f else 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 ) {

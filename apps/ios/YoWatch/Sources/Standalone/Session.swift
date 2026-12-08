@@ -182,6 +182,11 @@ final class StandaloneSession {
     client = opened
     SyncedDoor.signedIn(user: opened.userId())
     let initial: Absorbed = (try? await StandaloneCore.run {
+      // An account with a vault: keep up with it at each start, as the iPhone does (a newer vault key, the synced
+      // state sealed under it).
+      if opened.hasVault() {
+        do { try opened.vaultSync() } catch { doorLog.warning("vault sync: \(String(describing: error), privacy: .public)") }
+      }
       let saved = (try? opened.savedEvents()) ?? []
       if !saved.isEmpty {
         return Self.absorbOnWorker(opened, events: saved)
