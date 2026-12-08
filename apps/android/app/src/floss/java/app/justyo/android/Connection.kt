@@ -130,6 +130,31 @@ internal object Push {
 
     internal const val CHANNEL = "connection"
     internal const val HINT = 3
+    /** The connection's own notification, the foreground service's: posted again under this id, never a second one. */
+    internal const val CONNECTION = 2
+
+    /** The connection's notification, while it runs. */
+    internal fun connectionNotification(context: Context): Notification {
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_yo_monochrome)
+            .setContentTitle(context.getString(R.string.connection_channel))
+            .setContentText(context.getString(R.string.connection_notification))
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
+    }
+
+    /** Notifications allowed (the first launch's question answered yes, after the connection started): Android showed
+     *  no notification for the running connection until now, so it is posted again, in its place. */
+    fun notificationsAllowed(context: Context) {
+        if (YoConnectionService.running) showConnection(context)
+    }
+
+    /** The running connection's notification, (re)posted in its own place: shows it if Android held it back while
+     *  notifications were not allowed yet; otherwise it replaces itself. */
+    internal fun showConnection(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.areNotificationsEnabled()) manager.notify(CONNECTION, connectionNotification(context))
+    }
 
     internal fun connectionChannel(context: Context) =
         NotificationChannel(CHANNEL, context.getString(R.string.connection_channel), NotificationManager.IMPORTANCE_LOW).apply {
@@ -208,23 +233,22 @@ class YoConnectionService : Service() {
         super.onCreate()
         val channel = Push.connectionChannel(this)
         getSystemService(NotificationManager::class.java).run { createNotificationChannel(channel); cancel(Push.HINT) }
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val notification = Notification.Builder(this, channel.id)
-            .setSmallIcon(R.drawable.ic_yo_monochrome)
-            .setContentTitle(getString(R.string.connection_channel))
-            .setContentText(getString(R.string.connection_notification))
-            .setContentIntent(open).setOngoing(true).build()
+        val notification = Push.connectionNotification(this)
         // A restart Android refuses to promote (battery restricted): no crash, the next foreground starts it again.
         // Android 13 has no special-use type; its plain start takes the manifest's type.
         try {
-            if (Build.VERSION.SDK_INT >= 34) startForeground(2, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            else startForeground(2, notification)
+            if (Build.VERSION.SDK_INT >= 34) startForeground(Push.CONNECTION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(Push.CONNECTION, notification)
+            running = true
         }
         catch (_: ForegroundServiceStartNotAllowedException) { stopSelf() }
     }
 
     /** Each start looks again: a start at boot before the sign-in stops, a later one after it keeps the connection. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Started before notifications were allowed (the first launch), Android held its notification back: each start
+        // (every foreground) shows it once they are, in its own place.
+        if (running) Push.showConnection(this)
         scope.launch {
             val state = repository.state.first { !it.loading }
             if (state.username == null || state.broken) stopSelf(startId) else repository.keepConnection(true)
@@ -232,7 +256,16 @@ class YoConnectionService : Service() {
         return START_STICKY
     }
     override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        /** In the foreground now: its notification may be posted again (`Push.notificationsAllowed`). */
+        @Volatile var running = false
+            private set
+    }
     override fun onDestroy() {
+        running = false
+        // A re-post racing the end (`showConnection`) leaves nothing behind.
+        getSystemService(NotificationManager::class.java).cancel(Push.CONNECTION)
         scope.cancel()
         repository.keepConnection(false)
         super.onDestroy()

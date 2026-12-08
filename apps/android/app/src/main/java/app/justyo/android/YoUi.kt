@@ -520,38 +520,41 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
             exit = if (still) ExitTransition.None else fadeOut() + shrinkVertically(),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // The account's capsule, in glass: icon where the avatar sits, the name's size, the same height.
-                Surface(
-                    onClick = {
-                        start(SignInWay.PASSKEY) {
-                            try {
-                                val assertion = Passkeys.assert(context)
-                                repo.command { restorePasskey(assertion) }.join()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (failure: Exception) {
-                                model.error(failure.message ?: uiResources.getString(R.string.ui_use_your_recovery_key))
+                // No passkey where this phone can make none (F-Droid below Android 14): the recovery key alone.
+                if (passkeysOffered()) {
+                    // The account's capsule, in glass: icon where the avatar sits, the name's size, the same height.
+                    Surface(
+                        onClick = {
+                            start(SignInWay.PASSKEY) {
+                                try {
+                                    val assertion = Passkeys.assert(context)
+                                    repo.command { restorePasskey(assertion) }.join()
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    model.error(failure.message ?: uiResources.getString(R.string.ui_use_your_recovery_key))
+                                }
                             }
+                        },
+                        // As the key field below it: the passkey and the recovery key are two equal options.
+                        enabled = !busy, shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        color = Color.White, contentColor = Color.Black,
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SignInOptionIcon(Icons.Default.Key)
+                            Spacer(Modifier.width(12.dp))
+                            Text(copy(ProductText.PASSKEY), Modifier.weight(1f), maxLines = 1,
+                                style = TextStyle(fontFamily = YoFont, fontSize = 22.sp, color = Color.Black))
+                            if (by == SignInWay.PASSKEY) CircularProgressIndicator(Modifier.size(22.dp), color = Color.Black, strokeWidth = 2.5.dp)
                         }
-                    },
-                    // As the key field below it: the passkey and the recovery key are two equal options.
-                    enabled = !busy, shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    color = Color.White, contentColor = Color.Black,
-                ) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SignInOptionIcon(Icons.Default.Key)
-                        Spacer(Modifier.width(12.dp))
-                        Text(copy(ProductText.PASSKEY), Modifier.weight(1f), maxLines = 1,
-                            style = TextStyle(fontFamily = YoFont, fontSize = 22.sp, color = Color.Black))
-                        if (by == SignInWay.PASSKEY) CircularProgressIndicator(Modifier.size(22.dp), color = Color.Black, strokeWidth = 2.5.dp)
                     }
-                }
-                Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
-                    HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.4f))
-                    Text(copy(ProductText.OR), Modifier.padding(horizontal = 10.dp), color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.4f))
+                    Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
+                        HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.4f))
+                        Text(copy(ProductText.OR), Modifier.padding(horizontal = 10.dp), color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.4f))
+                    }
                 }
                 val placeholder = copy(ProductText.RECOVERY_KEY)
                 BasicTextField(

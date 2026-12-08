@@ -490,9 +490,11 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 },
                                 onAction = ::openKey,
                                 onChecked = { on -> if (on) openKey() else turningOffKey = true }),
+                            // No passkey offered where this phone can make none (F-Droid below Android 14), unless the
+                            // account already has one.
                             if (s.hasVault) {
                                 // Vault accounts hold several passkeys on a page of their own (Oy spec 2.6).
-                                Setting(
+                                if (!passkeysOffered() && passkeyDoors.isEmpty()) null else Setting(
                                     stringResource(R.string.passkeys_title),
                                     Icons.Default.Fingerprint,
                                     value = if (passkeyDoors.isEmpty()) stringResource(R.string.ways_off) else passkeyDoors.size.toString(),
@@ -500,7 +502,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 )
                             } else {
                                 // On opens the passkey's screen; it shows on once tried there.
-                                Setting(stringResource(R.string.settings_passkey), Icons.Default.Fingerprint, checked = passkeyConfigured, onChecked = { on ->
+                                if (!passkeysOffered() && !passkeyConfigured) null else Setting(stringResource(R.string.settings_passkey), Icons.Default.Fingerprint, checked = passkeyConfigured, onChecked = { on ->
                                     when {
                                         !on -> turningOffPasskey = true
                                         s.secured -> { afterAuth = "passkey"; authenticate() }
@@ -1028,7 +1030,7 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
                 s.googleBackup -> R.string.google_backup_off
                 else -> R.string.google_backup_turned_off
             }))
-            item(Icons.Default.Fingerprint, stringResource(R.string.settings_passkey), stringResource(R.string.recovery_help_passkey))
+            if (passkeysOffered()) item(Icons.Default.Fingerprint, stringResource(R.string.settings_passkey), stringResource(R.string.recovery_help_passkey))
             item(Icons.Default.Key, stringResource(R.string.settings_recovery_key), stringResource(R.string.recovery_help_key))
             item(Icons.Default.CloudSync, stringResource(R.string.account_backup), stringResource(R.string.recovery_help_backup))
             Text(stringResource(R.string.recovery_help_footer), style = MaterialTheme.typography.bodySmall,

@@ -84,7 +84,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
         val passkeyValue = if (w.passkeyCount == 0) stringResource(R.string.ways_off) else w.passkeyCount.toString()
         Section(stringResource(R.string.ways_back), w.nudge?.let { stringResource(it) },
             Setting(stringResource(R.string.ways_recovery_key), Icons.Default.Key, value = stringResource(w.recoveryKey)),
-            Setting(stringResource(R.string.passkeys_title), Icons.Default.Fingerprint, value = passkeyValue),
+            if (passkeysOffered() || w.passkeyCount > 0) Setting(stringResource(R.string.passkeys_title), Icons.Default.Fingerprint, value = passkeyValue) else null,
             Setting(stringResource(R.string.ways_google), Icons.Default.Cloud, value = stringResource(w.keychain)))
     }
     if (loadError != null) {

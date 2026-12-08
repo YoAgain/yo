@@ -31,6 +31,10 @@ internal object Push {
     @Suppress("UNUSED_PARAMETER")
     fun accepted(context: Context, token: String) {}
 
+    /** Notifications allowed: Play keeps no connection whose notification would show now. */
+    @Suppress("UNUSED_PARAMETER")
+    fun notificationsAllowed(context: Context) {}
+
     @Suppress("UNUSED_PARAMETER")
     fun distributorLabel(context: Context): String? = null
 

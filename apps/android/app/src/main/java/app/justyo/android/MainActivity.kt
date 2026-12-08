@@ -37,6 +37,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun notificationResult(granted: Boolean) {
         if (!granted) deniedThisLaunch = true
+        else Push.notificationsAllowed(getApplication())
         refreshNotifications()
     }
     @Volatile private var shareImportVersion=0

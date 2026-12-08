@@ -127,7 +127,8 @@ internal const val PASSKEY_LIMIT = 5
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Section(
+    // None added where this phone can make none (F-Droid below Android 14): the list still shows, to remove one.
+    if (passkeysOffered()) Section(
         null,
         if (atLimit) stringResource(R.string.passkeys_limit) else null,
         Setting(
