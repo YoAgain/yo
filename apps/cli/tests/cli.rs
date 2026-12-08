@@ -576,6 +576,27 @@ fn listen_with_a_large_state_stays_small() {
     let mut command = yo.command();
     command.args(["listen", "--drain-media"]);
     let (listener, mut out) = Process::spawn_piped(command);
+    // Its own memory (anonymous and shared) every 2 ms while it runs: what VmHWM less the binary's pages at the end
+    // might miss, a peak before more of the binary was paged in.
+    let status_path = format!("/proc/{}/status", listener.0.id());
+    let kb = |status: &str, name: &str| -> u64 {
+        let line = status.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("0");
+        line.trim().trim_end_matches("kB").trim().parse::<u64>().unwrap_or(0) << 10
+    };
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sampler = {
+        let (stop, path) = (stop.clone(), status_path.clone());
+        std::thread::spawn(move || {
+            let mut most = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(status) = std::fs::read_to_string(&path) {
+                    most = most.max(kb(&status, "RssAnon:") + kb(&status, "RssShmem:"));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            most
+        })
+    };
     assert_eq!(next_line(&mut out)["type"], "ready");
     for _ in 0..3 {
         alice.send_yo(&me).unwrap();
@@ -593,22 +614,15 @@ fn listen_with_a_large_state_stays_small() {
         assert!(start.elapsed() < Duration::from_secs(60), "the photo was not drained");
         std::thread::sleep(Duration::from_millis(100));
     }
-    let status = std::fs::read_to_string(format!("/proc/{}/status", listener.0.id())).unwrap();
-    let kb = |name: &str| -> u64 {
-        let line = status.lines().find_map(|l| l.strip_prefix(name)).unwrap();
-        line.trim().trim_end_matches("kB").trim().parse::<u64>().unwrap() << 10
-    };
-    // The binary's pages (file-backed) stay once touched: what is left of the peak is the process's own.
-    let (hwm, file, shmem, anon) = (kb("VmHWM:"), kb("RssFile:"), kb("RssShmem:"), kb("RssAnon:"));
-    let peak = hwm.saturating_sub(file + shmem);
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let sampled = sampler.join().unwrap();
+    let status = std::fs::read_to_string(&status_path).unwrap();
+    // The binary's pages (file-backed) stay once touched: what is left of the peak is the process's own; the larger
+    // of that and the sampled peak.
+    let (hwm, file) = (kb(&status, "VmHWM:"), kb(&status, "RssFile:"));
+    let peak = hwm.saturating_sub(file).max(sampled);
     let mb = |bytes: u64| bytes >> 20;
-    eprintln!(
-        "yo listen: {} MB (VmHWM {} MB, binary {} MB, anon {} MB)",
-        mb(peak),
-        mb(hwm),
-        mb(file + shmem),
-        mb(anon)
-    );
+    eprintln!("yo listen: {} MB (VmHWM {} MB, binary {} MB, sampled {} MB)", mb(peak), mb(hwm), mb(file), mb(sampled));
     drop(listener);
     let _ = std::fs::remove_dir_all(&yo.state);
     assert!(peak <= LISTEN_PEAK, "yo listen took {} MB with a {} MB state", peak >> 20, size >> 20);
@@ -659,8 +673,8 @@ fn many_peers_keep_their_sessions_across_restarts_and_crashes() {
         }
         drop(listener);
     }
-    // After all of it: a last Yo each way.
-    let (_listener, mut out) = listen();
+    // After all of it: a last Yo from each.
+    let (listener, mut out) = listen();
     for person in &mut people {
         person.send_yo(&me).unwrap();
     }
@@ -671,5 +685,6 @@ fn many_peers_keep_their_sessions_across_restarts_and_crashes() {
             from.insert(line["from"].as_str().unwrap().to_owned());
         }
     }
+    drop(listener);
     let _ = std::fs::remove_dir_all(&yo.state);
 }

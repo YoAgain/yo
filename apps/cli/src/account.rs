@@ -288,10 +288,16 @@ impl Transport for Http {
         self.anonymous.warm();
     }
 
-    /// Names nobody (a blob's fetch): anonymously, as `request` sends it.
+    /// A blob's fetch names nobody: anonymously, streamed; anything else as `request` sends it.
     fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
-        let line = if oyip::net::api::anonymous("GET", path) { &self.anonymous } else { &self.signed };
-        line.send_into(false, "GET", path, &[], &[], sink, true)
+        if !oyip::net::api::anonymous("GET", path) {
+            let response = self.request("GET", path, &[], &[])?;
+            if response.status == 200 {
+                sink.write_all(&response.body).map_err(|e| e.to_string())?;
+            }
+            return Ok(response.status);
+        }
+        self.anonymous.send_into(false, "GET", path, &[], &[], sink, true)
     }
 }
 
