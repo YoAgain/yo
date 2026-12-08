@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use yo_core::{media, Client, Content, Event};
 use yo_core::{Connections, SendYo};
-use yo_tests::{random_u64, register, username, Http, TestHub};
+use yo_tests::{new_phone, random_u64, register, username, Http, TestHub};
 
 const TOML: &str = "names = [\"NAME\"]\nabout = \"a\"\ntriggers = TRIGGERS\n";
 const HEAD: &str = "import json, sys, time\ne = json.load(sys.stdin)\n";
@@ -487,4 +487,116 @@ fn the_real_services_run() {
         assert!(got.starts_with(&format!("[{wanted}")), "{file}: {got}");
         assert_eq!(bot.book("SELECT count(*) FROM services_yos WHERE user IS NOT NULL"), "[(0,)]");
     }
+}
+
+/// A service connected on one device of an account is a friend on all of them: its answer comes to the other devices
+/// too, maybe before the storage that names it, and is never a request there.
+#[test]
+fn a_service_connected_on_one_device_is_a_friend_on_the_others() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let mut bot = Bot::new(&hub, "print(json.dumps([]))\n", false);
+    let toml = std::fs::read_to_string(bot.file("toml")).unwrap();
+    let connect = "[bridge]\nclient_id = \"other-client\"\nreturn_url = \"https://other.invalid/back\"\ncall_urls = [\"https://localhost.invalid/\"]\n\
+                   key_header = \"X-Partner-Key\"\nhelp_url = \"https://other.invalid/help\"\n";
+    std::fs::write(bot.file("toml"), toml + connect).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    for (key, value) in [
+        ("SERVICES_SOCKET", bot.dir.join(format!("{}.sock", bot.name.to_lowercase())).display().to_string()),
+        ("SERVICES_KEY", "the-partners-own-key".into()),
+        ("SERVICES_CLIENT_SECRET", "the-clients-own-secret".into()),
+    ] {
+        bot.env.push((key, value));
+    }
+    let bot = bot.start();
+    // Ended with the test, also when it fails.
+    struct Ends(Child);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _entrance = Ends(
+        Command::new(env!("CARGO_BIN_EXE_yo-services"))
+            .arg("entrance")
+            .env("ENTRANCE_LISTEN", format!("127.0.0.1:{port}"))
+            .env("ENTRANCE_SOCKETS", &bot.dir)
+            .env("ENTRANCE_SERVICES", &bot.dir)
+            .spawn()
+            .unwrap(),
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    let base = format!("http://127.0.0.1:{port}/{}", bot.name.to_lowercase());
+    let http = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+
+    // One account, two devices that know each other.
+    let name = username(random_u64() % 1_000_000_000);
+    let mut a = register(Http::new(hub.url()), &name, None);
+    let mut b = new_phone(Http::new(hub.url()), &name, &a);
+    for _ in 0..3 {
+        a.sync(1).unwrap();
+        b.sync(1).unwrap();
+    }
+
+    // A connects: the service is told, says connected once the other side took its key.
+    let answer = http
+        .get(format!("{base}/connect?redirect_uri=https%3A%2F%2Fother.invalid%2Fback&response_type=code&client_id=other-client&state=s"))
+        .send()
+        .unwrap();
+    let to = answer.headers()["location"].to_str().unwrap().to_owned();
+    let (link, poll) = to.split_once('#').unwrap().1.strip_prefix("code=").unwrap().split_once("&poll=").unwrap();
+    a.connect_service(&bot.name, oyip::unb64(link).unwrap().try_into().unwrap()).unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let said = loop {
+        let said = http
+            .post(format!("{base}/allowed"))
+            .body(format!(r#"{{"poll":"{poll}"}}"#))
+            .send()
+            .unwrap()
+            .text()
+            .unwrap();
+        if said.contains(r#""request":"allowed""#) {
+            break said;
+        }
+        assert!(Instant::now() < until, "not allowed within 60 s: {said}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let code = said.split("code=").nth(1).unwrap().split('&').next().unwrap().to_owned();
+    let form = format!("grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Fother.invalid%2Fback&client_id=other-client&client_secret=the-clients-own-secret");
+    let token = http
+        .post(format!("{base}/token"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form)
+        .send()
+        .unwrap();
+    assert_eq!(token.status().as_u16(), 200);
+    let service = a.connections()[0].user.clone();
+    for _ in 0..20 {
+        a.sync(1).unwrap();
+        if a.connections().iter().any(|c| c.connected) {
+            break;
+        }
+    }
+    assert!(a.connections()[0].connected, "{:?}", a.connections());
+    // A writes its storage up (the connection, the service a friend) as it does after a step.
+    a.maintenance().unwrap();
+
+    // B: the service's answer and the storage, in whichever order they come. A friend, connected, no request.
+    for _ in 0..20 {
+        b.sync(1).unwrap();
+        b.acknowledge_events();
+        if b.connections().iter().any(|c| c.connected) {
+            break;
+        }
+    }
+    b.sync(1).unwrap();
+    assert!(b.connections().iter().any(|c| c.user == service && c.connected), "{:?}", b.connections());
+    let contact = b.contacts().into_iter().find(|c| c.user == service).expect("the service is a contact on B");
+    assert!(contact.accepted, "a friend on B, not a request: {contact:?}");
 }

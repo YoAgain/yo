@@ -25,3 +25,5 @@ toml = { workspace = true }
 yo-core = { path = "../core", features = ["test-support"] }
 yo-tests = { path = "../core/tests" }
 oyip = { workspace = true }
+# A hub that adds devices (an account on two devices).
+oy-hub = { workspace = true }
