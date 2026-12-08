@@ -95,6 +95,12 @@ final class StandaloneTransport: HttpTransport {
     self.onUnsupported = onUnsupported
     self.session = Mutex(Self.makeSession(timeout: timeout))
     useHub(url: base.absoluteString, direct: true)
+    // The network (the hub's host, as the pins) and the app an account identity is bound to (Oy spec 2.6), before
+    // any client is made: without it the keychain door and a link into an account with a vault fail (YoError.State).
+    // As Hub.swift; a vault the hub no longer has is made again only away from the live hub (a test network).
+    let host = base.host()?.lowercased()
+    if let host { try? setVaultScope(network: host, app: "yo") }
+    allowVaultRemake(allowed: host != nil && host != "hub.justyo.app")
   }
 
   func opened(method: String, path: String, status: UInt16) {

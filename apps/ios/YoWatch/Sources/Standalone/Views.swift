@@ -236,7 +236,7 @@ private struct StandaloneFriendsView: View {
                 .padding(.top, 24)
                 .frame(maxWidth: .infinity)
             } else {
-              ForEach(friends) { friend in
+              ForEach(Array(friends.enumerated()), id: \.element.id) { index, friend in
                 let status = rowStatus[friend.user]
                 Button { onSend(friend) } label: {
                   VStack(spacing: 1) {
@@ -254,7 +254,8 @@ private struct StandaloneFriendsView: View {
                   .padding(.horizontal, 6)
                   .frame(maxWidth: .infinity)
                   .frame(height: max(46, geometry.size.width * 0.28))
-                  .background(friend.color.map(Color.row) ?? Color.amethyst)
+                  // A friend's own colour, else the list's (as the shipped app's rows): never one block of the same.
+                  .background(Color.row(friend.color ?? index))
                   .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

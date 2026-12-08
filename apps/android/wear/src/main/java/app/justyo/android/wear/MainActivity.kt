@@ -49,7 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
-import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
@@ -668,7 +668,8 @@ private fun LinkWatchScreen(step: LinkStep, onExpire: () -> Unit, onRetry: () ->
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = inset, vertical = inset * 0.8f),
+                        // A square face: room below the last line too, as it scrolls to the edge.
+                        .padding(start = inset, end = inset, top = inset * 0.8f, bottom = if (round) inset * 0.8f else 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 ) {
@@ -730,10 +731,12 @@ private fun FriendsScreen(
 ) {
     val listState = rememberScalingLazyListState()
     AppScaffold {
-        ScreenScaffold(scrollState = listState) {
+        // The scaffold's padding keeps the first row clear of the time (a square face has no curve to scale it away).
+        ScreenScaffold(scrollState = listState) { contentPadding ->
             ScalingLazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
+                contentPadding = contentPadding,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (lastYoFrom != null) {
@@ -763,9 +766,10 @@ private fun FriendsScreen(
                         )
                     }
                 } else {
-                    items(friends, key = { it.user }) { friend ->
+                    itemsIndexed(friends, key = { _, friend -> friend.user }) { index, friend ->
                         val status = rowStatus[friend.user]
-                        val background = friend.color?.let { RowColors[Math.floorMod(it, RowColors.size)] } ?: Amethyst
+                        // A friend's own colour, else the list's (as the phone's rows): never one block of the same.
+                        val background = RowColors[Math.floorMod(friend.color ?: index, RowColors.size)]
                         Button(
                             onClick = { onSend(friend) },
                             modifier = Modifier.fillMaxWidth(),
