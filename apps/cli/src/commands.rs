@@ -7,7 +7,7 @@ use yo_core::connect::ConnectRequest;
 use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 use yo_core::media::{self, Media};
 use yo_core::shared::{self, Locked, Target, GROUP_PREFIX as GROUP};
-use yo_core::{Client, Content, Event};
+use yo_core::{Client, Connections, Content, Event};
 
 /// The largest photo read for `send --photo`, as a reply picture may be.
 const MAX_PHOTO: usize = 512 * 1024;
@@ -592,7 +592,7 @@ pub fn event(event: &Event, refs: bool) -> Value {
         Event::IdentityChanged { user } => json!({ "type": "identity_changed", "user": user }),
         Event::GroupChanged { group } => json!({ "type": "group_changed", "group": group }),
         Event::DeviceAdded { user } => json!({ "type": "device_added", "user": user }),
-        Event::ConnectionChanged { user } => json!({ "type": "connection_changed", "user": user }),
+        Event::AppChanged { user, .. } => json!({ "type": "connection_changed", "user": user }),
         Event::Sent { user, sent_at_ms, content } => {
             let kind = match content {
                 Content::Yo => "yo",

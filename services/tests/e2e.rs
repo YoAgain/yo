@@ -7,8 +7,8 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use yo_core::SendYo;
 use yo_core::{media, Client, Content, Event};
+use yo_core::{Connections, SendYo};
 use yo_tests::{random_u64, register, username, Http, TestHub};
 
 const TOML: &str = "names = [\"NAME\"]\nabout = \"a\"\ntriggers = TRIGGERS\n";

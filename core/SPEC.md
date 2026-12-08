@@ -241,6 +241,11 @@ Bridge    other service ──► api.justyo.app/NAME/… ──► entrance ─
 - A connection travels as type 14 Connect (§3.2) between the user and the service. Its state, and since when it is
   connected, are in the storage (§4.3), the same on every device: Settings › Devices › Services lists the connected
   services, since when, and Disconnect (an end by fresh code).
+- The connection is Yo's alone (the client takes type 14 itself, OyIP §3.2, and `s` is an app field, OyIP §4.3). A
+  service's answer counts only with the code it was asked by (`w` for connected or refused, `e` for ended); connected
+  sets `s` (since) unless already connected, an end clears it. A changed connection's time is set past the stored one;
+  `s` merges as every field (per user `[value, ms]`, the newest wins, ties to the bytewise larger JSON). A waiting code
+  counts for 600 s. A user's connect, end and decline go to the service, at most 256 waiting, none from a blocked user.
 - Each service declares its names, triggers and allowed calls in its manifest
   ([yo-services](https://github.com/YoAgain/yo-services)); anything else is refused.
 

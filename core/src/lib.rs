@@ -4,8 +4,10 @@
 //!
 //! The names of before stay: `Client`, `Event`, `Message`, `state::State`, … are oy-client's with Yo's content.
 
+pub mod connect;
 pub mod content;
 
+pub use connect::Connections;
 pub use content::{Content, Media};
 pub use oy_client::*;
 

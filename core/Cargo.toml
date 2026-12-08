@@ -14,6 +14,7 @@ test-support = ["oy-client/test-support"]
 [dependencies]
 oy-client = { workspace = true }
 oyip = { workspace = true }
+serde_json = { workspace = true }
 tls_codec = { workspace = true }
 serde = { workspace = true }
 

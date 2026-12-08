@@ -24,8 +24,8 @@ pub const WITH_VIDEO: u16 = 5;
 pub const TYPE_YO: u16 = 1;
 /// Silent, between a user and a service: a connection with another one, `uint8 kind` and its 32-byte code.
 pub const TYPE_CONNECT: u16 = 14;
-/// The kinds a connection carries (the core's, `oy_client::connect`): connect, end, connected, refused, ended, declined.
-pub use oy_client::connect::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_END, CONNECT_ENDED, CONNECT_REFUSED};
+/// The kinds a connection carries (`connect`): connect, end, connected, refused, ended, declined.
+pub use crate::connect::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_END, CONNECT_ENDED, CONNECT_REFUSED};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Content {
@@ -180,15 +180,15 @@ impl AppContent for Content {
         }
     }
 
-    fn connection(&self) -> Option<(u8, [u8; 32])> {
-        match self {
-            Content::Connect { kind, code } => Some((*kind, *code)),
-            _ => None,
-        }
+    /// A service's connection is Yo's to take (`connect`), never a message.
+    fn app_only(&self) -> bool {
+        matches!(self, Content::Connect { .. })
     }
 
-    fn connect(kind: u8, code: [u8; 32]) -> Option<Self> {
-        Some(Content::Connect { kind, code })
+    fn take(&self, user: &str, host: &mut dyn oy_client::app_only::AppHost<Self>) {
+        if let Content::Connect { kind, code } = self {
+            crate::connect::taken(user, *kind, *code, self, host);
+        }
     }
 
     /// A content message carries the sender's profile key (`WITH_PROFILE_KEY`) in a Yo's `With` list (spec 3.2);

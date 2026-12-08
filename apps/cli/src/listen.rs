@@ -12,7 +12,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use yo_core::media::{self, Media};
-use yo_core::{Client, Content, Event, Transport};
+use yo_core::{Client, Connections, Content, Event, Transport};
 
 /// What waits is answered and sent (spec 3) as the app does when it comes to the foreground.
 const MAINTENANCE: Duration = Duration::from_secs(3600);

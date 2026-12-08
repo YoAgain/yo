@@ -11,6 +11,7 @@ use yo_core::security::SecurityStatus;
 use yo_core::shared;
 use yo_core::statedb::{DbStore, Loaded};
 use yo_core::storage::FriendInfo;
+use yo_core::Connections;
 use yo_core::{Client, ContactInfo, Content, Event, SessionInfo};
 
 uniffi::setup_scaffolding!();
@@ -619,7 +620,8 @@ impl From<Event> for YoEvent {
             }
             Event::GroupChanged { group } => YoEvent::GroupChanged { group },
             Event::DeviceAdded { user } => YoEvent::DeviceAdded { user },
-            Event::ConnectionChanged { user } => YoEvent::ConnectionChanged { user },
+            // Yo's one app field is its services' connections (`s`).
+            Event::AppChanged { user, .. } => YoEvent::ConnectionChanged { user },
             Event::Sent { user, sent_at_ms, content } => YoEvent::Sent { user, sent_at_ms, kind: content.into() },
         }
     }
