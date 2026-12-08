@@ -25,6 +25,8 @@ mod list;
 mod name_field_tests;
 mod product;
 mod qr;
+#[cfg(test)]
+mod relay_tests;
 mod vault;
 pub use keychain::*;
 pub use list::*;
@@ -297,17 +299,58 @@ pub fn use_hub(url: String, direct: bool) {
     *HUB.lock().unwrap_or_else(PoisonError::into_inner) = Some((url, direct));
 }
 
-/// The app's transport as the core's: wrapped in Oblivious HTTP for a pinned hub (`use_hub`), else direct.
+/// The nearest node's host (Oy spec 4.1 Relay) of the hub the app talks to, shared by every client of the process:
+/// learned from the hub's answers (`Oy-Relay`), kept in the app's file (`use_relay_store`). Transport only: the hub
+/// stays `use_hub`'s (its pinned keys, trust roots, the vault's scope); only OHTTP posts and ticket transfers go there.
+static RELAY: Mutex<Option<Arc<yo_core::relay::Relay>>> = Mutex::new(None);
+static RELAY_STORE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The file the relay is kept in across launches (one line, the host; the app's own, written by the core). Call it
+/// before the first client, beside `use_hub`; without it the relay is learned anew at every launch. The same path
+/// again changes nothing.
+#[uniffi::export]
+pub fn use_relay_store(path: String) {
+    let path = Some(path).filter(|p| !p.is_empty());
+    let changed = {
+        let mut store = RELAY_STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *store, path.clone()) != path
+    };
+    if changed {
+        *RELAY.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+/// The relay of the shared hub `url`: the process's one, or a new one from the store. One lock at a time.
+fn relay_of(url: &str) -> Arc<yo_core::relay::Relay> {
+    let store: Option<std::path::PathBuf> =
+        RELAY_STORE.lock().unwrap_or_else(PoisonError::into_inner).clone().map(Into::into);
+    let mut relay = RELAY.lock().unwrap_or_else(PoisonError::into_inner);
+    match relay.as_ref() {
+        Some(kept) if kept.serves(url) => kept.clone(),
+        _ => {
+            let made = Arc::new(yo_core::relay::Relay::new(url, store));
+            *relay = Some(made.clone());
+            made
+        }
+    }
+}
+
+/// The app's transport as the core's: wrapped in Oblivious HTTP for a pinned hub (`use_hub`), else direct. Only the
+/// wrapped requests' lines (OHTTP posts, ticket transfers) go to the nearest node's relay host once the hub named one;
+/// a direct transport never does.
 fn wire(transport: Arc<dyn HttpTransport>) -> Arc<dyn yo_core::Transport> {
     let hub = HUB.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    let keys = match hub {
-        Some((url, false)) => yo_core::ohttp::pinned(&url),
-        _ => Vec::new(),
+    let (keys, url) = match hub {
+        Some((url, false)) => (yo_core::ohttp::pinned(&url), url),
+        _ => (Vec::new(), String::new()),
     };
     if keys.is_empty() {
         return Arc::new(Http(transport));
     }
-    let line = |anonymous| -> Arc<dyn yo_core::Transport> { Arc::new(Line { app: transport.clone(), anonymous }) };
+    let relay = relay_of(&url);
+    let line = |anonymous| -> Arc<dyn yo_core::Transport> {
+        Arc::new(yo_core::relay::Relayed::new(Arc::new(Line { app: transport.clone(), anonymous }), relay.clone()))
+    };
     let mut ohttp = yo_core::ohttp::Ohttp::new(line(false), line(true), keys);
     if let Some(app) = APP.lock().unwrap_or_else(PoisonError::into_inner).as_deref() {
         ohttp = ohttp.with_app(app);
@@ -378,13 +421,24 @@ impl yo_core::Transport for Line {
         headers: &[(String, String)],
         body: &[u8],
     ) -> Result<yo_core::Response, String> {
+        self.request_headers(method, path, headers, body).map(|(response, _)| response)
+    }
+
+    /// With the answer's headers: the hub's `Oy-Relay` on them (`yo_core::relay::Relayed`).
+    fn request_headers(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<(yo_core::Response, Vec<(String, String)>), String> {
         let mut headers = headers.to_vec();
         if path == OHTTP_PATH {
             let line = if self.anonymous { "anonymous" } else { "signed" };
             headers.push((HEADER_LINE.to_owned(), line.to_owned()));
             headers.push((HEADER_INNER.to_owned(), INNER.with(|inner| inner.borrow().clone())));
         }
-        yo_core::Transport::request(&Http(self.app.clone()), method, path, &headers, body)
+        yo_core::Transport::request_headers(&Http(self.app.clone()), method, path, &headers, body)
     }
 }
 

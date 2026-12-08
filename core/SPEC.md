@@ -273,6 +273,11 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
   which carries the one sealed in its ticket). The apps' direct requests (discovery, help) still name it; the CLI's
   only when signed.
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
+- **Relay** (`Oy-Relay`, OyIP §4.1 Relay). Adopted from Yo 1.1 by oy-client's `relay`: the apps send their OHTTP
+  posts and ticket transfers to the nearest node's host the hub names (`hub-N.justyo.app`), kept across launches in a
+  file of the app's (`use_relay_store`); on no answer, a timeout or a `5xx` once more to `hub.justyo.app`. The hub the
+  app talks to stays `hub.justyo.app`: its pins, trust roots, zkgroup parameters and the vault's scope are by that host,
+  and discovery, help and every direct request go only there. The CLI does not follow it.
 - **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP.
 - **Outside OHTTP.** OyIP's closed list (OyIP §4.1, "Outside OHTTP") holds for Yo, with what Yo adds below. A new
   path of Yo's outside OHTTP MUST be added here, with who sees what, before it ships.

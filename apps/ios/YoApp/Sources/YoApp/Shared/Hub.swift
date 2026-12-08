@@ -213,6 +213,9 @@ final class HubTransport: HttpTransport {
     // names itself inside the wrapping too: the hub takes that one first.
     useApp(wire: AppUpdate.wire)
     useHub(url: base.absoluteString, direct: Hub.isDevApp && ProcessInfo.processInfo.environment["YO_DIRECT"] == "1")
+    // The nearest node's relay host, kept across launches in the group's container (the extensions share it).
+    let folder = ShareBridge.container ?? URL.applicationSupportDirectory
+    useRelayStore(path: folder.appending(path: "oy-relay").path(percentEncoded: false))
     // The network (the hub's host, as the pins) and the app an account identity is bound to (Oy spec 2.6); a vault
     // the hub no longer has is made again only by Yo Dev away from the live hub (a test network), never by the
     // store app.
@@ -303,6 +306,17 @@ final class HubTransport: HttpTransport {
     return config
   }
 
+  /// A path's URL at the hub; at the nearest node's relay host instead (Oy spec 4.1 Relay) only for an OHTTP post or a
+  /// ticket transfer: everything else stays with the hub's own host, whatever the core says.
+  static func url(_ path: String, base: URL, relay: String?) -> URL? {
+    guard let url = URL(string: path, relativeTo: base)?.absoluteURL else { return nil }
+    guard let relay, path == "/v1/ohttp" || path.hasPrefix("/v1/blobs/t/"),
+      var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else { return url }
+    parts.host = relay
+    return parts.url ?? url
+  }
+
   func request(method: String, path: String, headers: [Header], body: Data) -> HttpResult {
     // A request wrapped in Oblivious HTTP (the core's `use_hub`): its connection and the request inside, for this app
     // only and never sent. Timeouts, turns and marks go by the request inside.
@@ -310,7 +324,10 @@ final class HubTransport: HttpTransport {
     let inner = headers.first(where: { $0.name == "yo-ohttp-inner" })?.value.split(separator: " ", maxSplits: 1)
     let (outerMethod, outerPath) = (method, path)
     let (method, path) = inner?.count == 2 ? (String(inner![0]), String(inner![1])) : (method, path)
-    let headers = headers.filter { $0.name != "yo-ohttp-line" && $0.name != "yo-ohttp-inner" }
+    // The nearest node's host (the core's, Oy spec 4.1 Relay), never sent: an OHTTP post or a ticket transfer only.
+    let relayHost = headers.first(where: { $0.name == "oy-relay-host" })?.value
+    let hints: Set<String> = ["yo-ohttp-line", "yo-ohttp-inner", "oy-relay-host"]
+    let headers = headers.filter { !hints.contains($0.name) }
     // Discovery, help, admin and ticket transfers go direct either way: only the routes OHTTP serves count.
     if inner != nil {
       Self.relay.store(1, ordering: .relaxed)
@@ -323,7 +340,7 @@ final class HubTransport: HttpTransport {
     guard !Self.unsupported || outerPath.hasPrefix("/v1/help/") else {
       return HttpResult(status: 426, body: Data(), error: nil, headers: [])
     }
-    guard let url = URL(string: outerPath, relativeTo: base) else {
+    guard let url = Self.url(outerPath, base: base, relay: relayHost) else {
       Diagnostics.record(NSError(domain: "HubTransport", code: -1000))
       return HttpResult(status: 0, body: Data(), error: "bad path", headers: [])
     }

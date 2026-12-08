@@ -24,6 +24,8 @@ object Hub {
         // The app names itself inside the wrapping too: the hub takes that one first (spec 4.1).
         uniffi.yo.useApp(YO_APP_WIRE)
         uniffi.yo.useHub(url, direct)
+        // The nearest node's relay host (Oy spec 4.1 Relay), kept across launches; transport only, the hub stays url.
+        uniffi.yo.useRelayStore(java.io.File(context.noBackupFilesDir, "oy-relay").path)
         // The network (the hub's host, as the pins below) and the app an account identity is bound to (Oy spec 2.6);
         // a vault the hub no longer has is made again only by a build of the dev hub (a test network), never another.
         runCatching { uniffi.yo.setVaultScope(host.lowercase(), "yo") }

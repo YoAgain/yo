@@ -3,6 +3,7 @@ package app.justyo.android
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -128,10 +129,22 @@ class HubTransport(
  *  wrapped one (`/v1/ohttp`) names it only inside (YoIP 4.1), and a ticket transfer carries the one sealed in its
  *  ticket (OyIP 4.1), so the TLS proxy sees neither's app and version. */
 internal fun hubRequest(base: String, method: String, path: String, headers: List<Header>, body: ByteArray, app: String): Request.Builder {
-    val request = Request.Builder().url(base + path)
-    headers.forEach { if (it.name != "yo-ohttp-line" && it.name != "yo-ohttp-inner") request.header(it.name, it.value) }
+    val request = Request.Builder().url(relayBase(base, path, headers) + path)
+    headers.forEach { if (it.name !in HINTS) request.header(it.name, it.value) }
     if (namesAppOutside(path)) request.header("Yo-App", app) else request.removeHeader("Yo-App")
     return request.method(method, if (method == "GET" || method == "HEAD") null else body.toRequestBody())
+}
+
+/** The core's hints on a request, for this app only and never sent: the wrapped request's line and inner request, and
+ *  the nearest node's relay host. */
+private val HINTS = setOf("yo-ohttp-line", "yo-ohttp-inner", "oy-relay-host")
+
+/** The base URL a request goes to: the hub's; the nearest node's relay host from the core (`oy-relay-host`, Oy spec
+ *  4.1 Relay) instead only for an OHTTP post or a ticket transfer, everything else the hub's whatever the core says. */
+internal fun relayBase(base: String, path: String, headers: List<Header>): String {
+    val relay = headers.firstOrNull { it.name == "oy-relay-host" }?.value ?: return base
+    if (namesAppOutside(path)) return base
+    return runCatching { base.toHttpUrl().newBuilder().host(relay).build().toString().trimEnd('/') }.getOrDefault(base)
 }
 
 /** Whether a request names `Yo-App` on itself (`hubRequest`): not a wrapped one, nor a ticket transfer. */

@@ -37,6 +37,8 @@ fn attestation_schedule_survives_reopen() {
     const HOUR: u64 = 3_600_000;
     let path = std::env::temp_dir().join(format!("yo-attest-test-{}-{}", std::process::id(), now()));
     let key = [7; 32];
+    // Direct, whatever another test set the global hub to meanwhile (`HUB_TEST`).
+    let _one = HUB_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let open = || StateDb(Arc::new(yo_core::statedb::StateDb::open_fresh(&path, key, Arc::new(|_| {})).unwrap()));
     let shared = Shared::new(&open(), None, None);
     let state = yo_core::state::State::default();
