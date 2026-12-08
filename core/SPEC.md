@@ -255,15 +255,16 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
   oy-client's `ohttp::PINNED`; the development hub has one pin. No X25519 pin; no fallback to direct requests.
 - **`Yo-App`.** Clients MUST name the app as OyIP §4.1 asks, `yo/PLATFORM/BUILD[ VERSION]`: `yo/ios/YYYYMMDDHHMM`,
   `yo/android/YYYYMMDDHHMM` (development builds `yo/android/0YYYYMMDDHHMM`: digits, never taken for a Play build),
-  `yo/cli/YYYYMMDDHHMM` (the CLI on signed requests only). Release builds add the version; Android's tags it with the
+  `yo/cli/YYYYMMDDHHMM` (the CLI: inside every wrapped request, and on signed requests sent directly). Release builds add the version; Android's tags it with the
   install source as build metadata, `+play`, `+fdroid` or `+github`, the store or download the build was made for
   (self-reported, for counts). Platforms `ios`, `android`, `cli` are what `min_build` names. Yo 1.0.3 and before send
   the form of before apps (`ios/…`, `android/…`, the CLI `yogpt/…`), which still names `yo` until `min_build`
   excludes it (OyIP §4.4, Kept). A bot is told by its bot marker (§2.1), not by its header.
 - **Limits.** The rates and quotas are the server's defaults (OyIP §4.1); Yo's section sets only the group size
   (§3.4).
-- **Inside OHTTP.** The apps name `Yo-App` inside every wrapped request too (`use_app`, Oy's `Ohttp::with_app`): the
-  hub takes that one first; the outer one, which the TLS proxy may change, is for apps from before.
+- **Inside OHTTP.** The apps and the CLI name `Yo-App` inside every wrapped request too (`use_app`, Oy's
+  `Ohttp::with_app`): the hub takes that one first; the outer one, which the TLS proxy may change, is for apps from
+  before.
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
 - **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP.
 
@@ -355,5 +356,6 @@ The app's list (order, colours, what a row says) is not protocol.
 
 `https://justyo.co/NAME` (a universal link / App Link) and `yo://NAME` add NAME as a contact (§3.3), kept until the
 list can add it, also through sign-up; a link to one's own name is dropped. justyo.co's own one-part pages are never
-an invite: `privacy`, `security`, `terms`, `legal`, `faq`, `support`, `services`, `cli` (the apps hold the same list,
-the site's association files exclude them). A service's connect link is not an invite (§3.5).
+an invite: `privacy`, `security`, `terms`, `legal`, `faq`, `support`, `services`, `cli`. Apps MUST NOT take them for a
+name (both hold this list), whatever the site's association files send to the app. A service's connect link is not an
+invite (§3.5).
