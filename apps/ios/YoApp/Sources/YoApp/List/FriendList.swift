@@ -545,6 +545,9 @@ struct FriendList: View {
         } action: { columnEdges = $0 }
         // A swiped bar slides inside its column only.
         .clipShape(ColumnClip(on: wide))
+        // The whole window's width, said outright: given only "as wide as offered", the column ended up at the
+        // leading edge after a turn or camera mode (the scroll view offered the column's width then).
+        .frame(width: wide ? listViewport.width : nil)
         .frame(maxWidth: .infinity)
       }
       .ignoresSafeArea(.container, edges: wide ? .horizontal : [])
