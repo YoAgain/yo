@@ -7,8 +7,6 @@
     <issue id="UnusedResources">
         <ignore regexp="R\.string\.project_id" />
     </issue>
-    <!-- UniFFI's generated bindings keep their own API 34 gate around Java's Cleaner. -->
-    <issue id="ObsoleteSdkInt">
-        <ignore path="build/generated/**" />
-    </issue>
+    <!-- floss takes no Google library: on Android 13 its passkeys find no provider and say so (play has the module). -->
+    <issue id="CredentialDependency" severity="ignore" />
 </lint>

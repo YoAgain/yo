@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
@@ -214,7 +215,11 @@ class YoConnectionService : Service() {
             .setContentText(getString(R.string.connection_notification))
             .setContentIntent(open).setOngoing(true).build()
         // A restart Android refuses to promote (battery restricted): no crash, the next foreground starts it again.
-        try { startForeground(2, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
+        // Android 13 has no special-use type; its plain start takes the manifest's type.
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(2, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(2, notification)
+        }
         catch (_: ForegroundServiceStartNotAllowedException) { stopSelf() }
     }
 
