@@ -269,7 +269,9 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
   (§3.4).
 - **Inside OHTTP.** The apps and the CLI name `Yo-App` inside every wrapped request too (`use_app`, Oy's
   `Ohttp::with_app`): the hub takes that one first; the outer one, which the TLS proxy may change, is for apps from
-  before. The apps still send the outer one too.
+  before. From Yo 1.1 the apps and the CLI name it only inside, not on the outer request (nor on a ticket transfer,
+  which carries the one sealed in its ticket). The apps' direct requests (discovery, help) still name it; the CLI's
+  only when signed.
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
 - **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP.
 - **Outside OHTTP.** OyIP's closed list (OyIP §4.1, "Outside OHTTP") holds for Yo, with what Yo adds below. A new
@@ -290,8 +292,9 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
     connecting) open in the browser or the store, not through the hub: that site or store, and a proxy in front of
     it, sees the IP, time and the address opened (an invite link names a username; a fragment after `#` stays in the
     browser).
-  - The OHTTP request itself: the apps also send `Yo-App` outside the wrapped request (Inside OHTTP above), so the TLS
-    proxy sees the platform, build, version and install source besides IP, time and size.
+  - The OHTTP request itself: from Yo 1.1 the TLS proxy sees only IP, time and size. Apps before 1.1 also send
+    `Yo-App` outside the wrapped request (Inside OHTTP above), so for them it sees the platform, build, version and
+    install source too.
 
 ### 4.2 Accounts
 
