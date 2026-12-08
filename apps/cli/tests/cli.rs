@@ -339,6 +339,66 @@ fn a_friends_name_is_sent_to_without_a_lookup() {
     assert!(lookups(bob.username().unwrap()) > 0, "a stranger: looked up");
 }
 
+/// The friends an account the CLI made keeps come to a new device of it through a door (found with a watch: "No
+/// friends yet" until a friend wrote): one added (`yo add`) before the vault and one after it, one said yes to
+/// (`yo requests accept`), one only Yo'd (`yo send`, which makes a friend too). Each checked on a new device right
+/// after its own command, so no later command writes the storage for it.
+#[test]
+fn a_friend_the_cli_added_comes_to_a_new_device_through_a_door() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Vf{}", random_u64() % 1_000_000)]);
+    let me = yo.ok(&["whoami"])["username"].as_str().unwrap().to_owned();
+    let (alice, bob, carol, mut dave) = (someone(&hub), someone(&hub), someone(&hub), someone(&hub));
+    yo.ok(&["add", alice.username().unwrap()]);
+    let key = yo.ok(&["recovery", "rotate"])["recovery_key"].as_str().unwrap().to_owned();
+    let made = yo.ok(&["vault", "migrate"]);
+    assert_eq!(made["migrated"], "Made", "{made}");
+    yo.ok(&["add", carol.username().unwrap()]);
+    let users = |list: &serde_json::Value| {
+        let mut users: Vec<String> =
+            list.as_array().unwrap().iter().map(|f| f["user"].as_str().unwrap().to_owned()).collect();
+        users.sort();
+        users
+    };
+    // A new device of the account through the recovery key's door: the friends it lists.
+    let new_device = || {
+        let phone = Yo::new(&hub);
+        let signed = phone.run(&["signin", "--recovery-key", &key]);
+        assert_eq!(signed.0, 0, "{}", signed.1);
+        users(&phone.ok(&["friends"]))
+    };
+    let mut wanted = vec![alice.user_id().to_owned(), carol.user_id().to_owned()];
+    // One who wrote first, said yes to.
+    dave.send(&me, Content::Yo).unwrap();
+    yo.ok(&["sync"]);
+    yo.ok(&["requests", "accept", dave.username().unwrap()]);
+    wanted.push(dave.user_id().to_owned());
+    wanted.sort();
+    assert_eq!(new_device(), wanted, "after a yes");
+    // One only Yo'd, the last command.
+    yo.ok(&["send", bob.username().unwrap()]);
+    wanted.push(bob.user_id().to_owned());
+    wanted.sort();
+    assert_eq!(users(&yo.ok(&["friends"])), wanted, "here");
+    assert_eq!(new_device(), wanted, "after a Yo");
+    // Not only friends: the requests switch and a group made, each the last command before a new device.
+    yo.ok(&["requests", "off"]);
+    let phone = Yo::new(&hub);
+    assert_eq!(phone.run(&["signin", "--recovery-key", &key]).0, 0);
+    assert_eq!(phone.ok(&["requests"])["requests_open"], false, "the requests switch on a new device");
+    let group = yo.ok(&["groups", "create", "Crew", alice.username().unwrap()])["group"].as_str().unwrap().to_owned();
+    let phone = Yo::new(&hub);
+    assert_eq!(phone.run(&["signin", "--recovery-key", &key]).0, 0);
+    // A group comes back from the storage with the first sync, as in the apps at their start.
+    phone.ok(&["sync"]);
+    let groups = phone.ok(&["groups"]);
+    assert!(groups.to_string().contains(&group), "the group on a new device: {groups}");
+}
+
 /// `yo vault migrate` on a hub with the vault: refused without a recovery key saved here (a computer has no synced
 /// keychain, so only this device could open the vault), made with the recovery key's door once there is one.
 #[test]

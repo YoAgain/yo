@@ -38,7 +38,22 @@ impl Locked for Context<'_> {
 
 type Outcome = Result<Value, Failure>;
 
+/// A command on the account, here or in the listener. A storage change it made (a friend through a Yo or a yes, the
+/// requests switch, a group, a service) goes to the hub right after it, quietly (one that cannot go now goes with the
+/// next command or sync): else the account's other and new devices never saw it (found with a watch: "No friends
+/// yet" in an account the CLI made).
 pub fn run(context: &Context, command: &[String]) -> Outcome {
+    let outcome = run_command(context, command);
+    if outcome.is_ok() {
+        let mut client = context.client();
+        if client.storage_saved_at().is_none() {
+            let _ = client.write_storage();
+        }
+    }
+    outcome
+}
+
+fn run_command(context: &Context, command: &[String]) -> Outcome {
     let args: Vec<&str> = command.iter().map(String::as_str).collect();
     // A recovery key saved here before the vault goes with any command once the vault holds (issue #20; at opening
     // too, `account::open`): a vault made while the listener runs.
