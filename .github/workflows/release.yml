@@ -3,9 +3,10 @@
 # version) in one commit made through the GitHub API, which GitHub signs (main requires signed commits), and publishes
 # the release v<version> on that commit (pre-release for -RC). That release event runs testflight.yml, play.yml,
 # android.yml and cli.yml, and F-Droid's checkupdates picks the tag up from version.properties.
-# A release candidate (1.0.1-RC1) is built for TestFlight's testers and Play's internal and closed testing; a stable
-# version (1.0.1) builds nothing for the stores: testflight.yml submits the newest release candidate's TestFlight
-# build to App Review with the release text as What's New, Play skips it (production by hand).
+# A release candidate (1.0.1-RC1) is built for TestFlight's testers and Play's internal and closed testing. A stable
+# version (1.0.1): testflight.yml builds nothing, it submits the newest release candidate's TestFlight build to App
+# Review with the release text as What's New (released when approved); play.yml builds it and uploads it to Play's
+# production track with the release's notes as What's new.
 #
 # A release made with GITHUB_TOKEN starts no other workflow, so the release is created with the secret
 # YO_RELEASE_TOKEN: a fine-grained personal access token for YoAgain/yo with Contents: read and write.

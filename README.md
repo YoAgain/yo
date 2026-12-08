@@ -117,8 +117,17 @@ Protocol, client core and server come from [Oy](https://github.com/chriopter/Oy)
 
 #### Release
 
-- `dev/release.sh VERSION notes.md`: signed tag → TestFlight, Play testing, F-Droid, CLI binary.
-- Every push: Rust tests, lint, short fuzz run.
+| | Commit / PR | Release candidate (`v1.1.0-RC1`) | Stable (`v1.1.0`) |
+|---|---|---|---|
+| Rust tests, lint, fuzz | ✓ (fuzz: main and nightly) | ✓ | ✓ |
+| Android, Watch, CLI builds | ✓ (each when its files change) | Android, CLI (Watch: –) | Android, CLI (Watch: –) |
+| iPhone | – | TestFlight: internal + Public beta | the newest RC's build to App Review, released when approved |
+| Android (Play) | – | internal + closed testing | production |
+| Android (APK) | – | APKs on the GitHub release | APKs on the GitHub release |
+| F-Droid | – | as F-Droid's metadata takes pre-releases | F-Droid builds the tag itself |
+| CLI | – | binaries on the release | binaries on the release |
+
+A release is `dev/release.sh VERSION notes.md` (or Actions → Release); a CLI-only release (`cli-v…`) builds only the CLI.
 
 #### Benchmark
 
