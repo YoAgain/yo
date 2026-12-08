@@ -38,9 +38,9 @@ zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
 # Oy (AGPL-3.0, github.com/chriopter/Oy): the protocol (oyip), the client core (oy-client) and, for the tests only,
 # the server (oy-hub). By tag; the commit in Cargo.lock (--locked), as libsignal's. dev/oy-local.sh points them at a
 # sibling checkout for work across both (a git-ignored patch).
-oyip = { git = "https://github.com/chriopter/Oy", tag = "v0.6.8" }
-oy-client = { git = "https://github.com/chriopter/Oy", tag = "v0.6.8" }
-oy-hub = { git = "https://github.com/chriopter/Oy", tag = "v0.6.8" }
+oyip = { git = "https://github.com/chriopter/Oy", rev = "42be20fe45f3a92bc175a211bd828f67f197efe9" }
+oy-client = { git = "https://github.com/chriopter/Oy", rev = "42be20fe45f3a92bc175a211bd828f67f197efe9" }
+oy-hub = { git = "https://github.com/chriopter/Oy", rev = "42be20fe45f3a92bc175a211bd828f67f197efe9" }
 # Pinned to 0.9: libsignal (v0.109.0) takes rand 0.9 RNGs; rand 0.10's rng() does not fit its CryptoRng bound.
 rand = "=0.9.5"
 

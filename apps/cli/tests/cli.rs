@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use std::sync::Arc;
 use std::time::Duration;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Push};
@@ -496,4 +497,88 @@ fn version_flags_match_version_command() {
     let out =
         std::process::Command::new(YO).env("YO_STATE", state_dir()).args(["status", "--version"]).output().unwrap();
     assert!(!out.status.success() && !String::from_utf8_lossy(&out.stdout).contains("protocol_version"));
+}
+
+/// A bot's state as large as YoGPT's (~55 MB: 1 800 contacts who each got a few answers, 3 800 sessions): `yo listen`
+/// takes it in, receives a Yo and answers it on the socket within `LISTEN_PEAK` of memory (the peak resident set,
+/// `VmHWM`). A service runs under a fixed memory limit (256 MB), and a copy of the state too many killed it there.
+#[test]
+#[cfg(target_os = "linux")]
+fn listen_with_a_large_state_stays_small() {
+    use yo_core::state::{Contact, Slot};
+    use yo_core::statedb::{DbStore, Loaded, StateDb};
+    use yo_core::Store;
+    const CONTACTS: usize = 1800;
+    const SESSIONS: usize = 3800;
+    const SESSION_BYTES: usize = 11_500;
+    const LISTEN_PEAK: u64 = 150 << 20;
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    let me = yo.ok(&["register", &format!("Big{}", random_u64() % 1_000_000)]);
+    let me = me["user"].as_str().unwrap().to_owned();
+    let mut alice = someone(&hub);
+    alice.send_yo(&me).unwrap();
+    assert!(!yo.ok(&["sync", "--wait", "1"]).as_array().unwrap().is_empty(), "the Yo opens a session");
+
+    // The state, grown offline as the listener would find it.
+    let key: [u8; 32] = std::fs::read(yo.state.join("key")).unwrap().try_into().unwrap();
+    let db = Arc::new(StateDb::open_fresh(yo.state.join("state.sqlite"), key, Arc::new(|_| {})).unwrap());
+    let Loaded::Newer { word, mut state, mut records } = db.load::<Content>(None, &key).unwrap() else { panic!() };
+    let mut noise = random_u64() | 1;
+    let mut bytes = |len: usize| -> Vec<u8> {
+        (0..len)
+            .map(|_| {
+                noise ^= noise << 13;
+                noise ^= noise >> 7;
+                noise ^= noise << 17;
+                noise as u8
+            })
+            .collect()
+    };
+    for i in 0..SESSIONS {
+        let user = format!("{:032x}", 0xB0_7000_0000u128 + (i % CONTACTS) as u128);
+        let device = 1 + i / CONTACTS;
+        if device == 1 {
+            let account_key: [u8; 32] = bytes(32).try_into().unwrap();
+            let contact = Contact {
+                account_key,
+                handles: vec![format!("person{i:06}")],
+                devices: vec![Slot { key: account_key, slot: 1 }],
+                chat: true,
+                accepted: true,
+                profile_key: Some(account_key),
+                sent: (0..8).map(|_| bytes(150)).collect(),
+                ..Default::default()
+            };
+            state.contacts.insert(user.clone(), contact);
+            records.insert(format!("i/{user}"), bytes(33));
+        }
+        records.insert(format!("s/{user}.{device}"), bytes(SESSION_BYTES));
+    }
+    DbStore::new(db.clone(), Some(word), None).save_state(&state, records).unwrap();
+    drop((state, db));
+    let size: u64 = ["state.sqlite", "state.sqlite-wal"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(yo.state.join(name)).ok())
+        .map(|meta| meta.len())
+        .sum();
+    eprintln!("state: {} MB", size >> 20);
+
+    let mut command = yo.command();
+    command.arg("listen");
+    let (listener, mut out) = Process::spawn_piped(command);
+    assert_eq!(next_line(&mut out)["type"], "ready");
+    for _ in 0..2 {
+        alice.send_yo(&me).unwrap();
+        while next_line(&mut out)["type"] != "message" {}
+        yo.ok(&["send", alice.user_id()]);
+        assert_eq!(first_yo(&mut alice), me);
+    }
+    let status = std::fs::read_to_string(format!("/proc/{}/status", listener.0.id())).unwrap();
+    let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
+    let peak: u64 = peak.trim().trim_end_matches("kB").trim().parse::<u64>().unwrap() << 10;
+    eprintln!("yo listen, peak: {} MB", peak >> 20);
+    drop(listener);
+    let _ = std::fs::remove_dir_all(&yo.state);
+    assert!(peak < LISTEN_PEAK, "yo listen took {} MB with a {} MB state", peak >> 20, size >> 20);
 }

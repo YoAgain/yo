@@ -1159,7 +1159,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 1.0.109",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3163,8 +3163,8 @@ dependencies = [
 
 [[package]]
 name = "oy-client"
-version = "0.6.8"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.8#61f977acc3d1e1746576f2cb6ca6ef682bbed7a1"
+version = "0.4.0"
+source = "git+https://github.com/chriopter/Oy?rev=42be20fe45f3a92bc175a211bd828f67f197efe9#42be20fe45f3a92bc175a211bd828f67f197efe9"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3189,8 +3189,8 @@ dependencies = [
 
 [[package]]
 name = "oy-hub"
-version = "0.6.8"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.8#61f977acc3d1e1746576f2cb6ca6ef682bbed7a1"
+version = "0.4.0"
+source = "git+https://github.com/chriopter/Oy?rev=42be20fe45f3a92bc175a211bd828f67f197efe9#42be20fe45f3a92bc175a211bd828f67f197efe9"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3239,8 +3239,8 @@ dependencies = [
 
 [[package]]
 name = "oyip"
-version = "0.6.8"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.8#61f977acc3d1e1746576f2cb6ca6ef682bbed7a1"
+version = "0.4.0"
+source = "git+https://github.com/chriopter/Oy?rev=42be20fe45f3a92bc175a211bd828f67f197efe9#42be20fe45f3a92bc175a211bd828f67f197efe9"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -3807,7 +3807,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
 dependencies = [
  "heck",
- "itertools 0.15.0",
+ "itertools 0.14.0",
  "log",
  "multimap",
  "petgraph",
@@ -3828,7 +3828,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",

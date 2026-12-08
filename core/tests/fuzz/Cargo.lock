@@ -1394,8 +1394,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oy-client"
-version = "0.6.8"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.8#61f977acc3d1e1746576f2cb6ca6ef682bbed7a1"
+version = "0.4.0"
+source = "git+https://github.com/chriopter/Oy?rev=42be20fe45f3a92bc175a211bd828f67f197efe9#42be20fe45f3a92bc175a211bd828f67f197efe9"
 dependencies = [
  "async-trait",
  "base64",
@@ -1419,8 +1419,8 @@ dependencies = [
 
 [[package]]
 name = "oyip"
-version = "0.6.8"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.8#61f977acc3d1e1746576f2cb6ca6ef682bbed7a1"
+version = "0.4.0"
+source = "git+https://github.com/chriopter/Oy?rev=42be20fe45f3a92bc175a211bd828f67f197efe9#42be20fe45f3a92bc175a211bd828f67f197efe9"
 dependencies = [
  "aes-gcm",
  "base64",
