@@ -194,7 +194,8 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 
 - [Sealed sender to contacts: the server doesn't see who sent; requests to strangers are not sealed](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#33-contacts)
 - [Server sees: inbox, size bucket, time, IP address, lookups](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#11-goals)
-- [OHTTP with ML-KEM-1024: the proxy in front sees only IP, time, size](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+- [OHTTP with ML-KEM-1024: the proxy in front sees only IP, time, size, app version](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+- [Outside OHTTP, a closed list: media by ticket, discovery, support; push via Apple, Google or your UnifiedPush distributor (no content)](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 - [Padding: Yos 736 B, 1, 4, 16, 64 KiB; requests from 3 KiB](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 
 #### Server

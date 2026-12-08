@@ -37,7 +37,7 @@ as in OyIP §1.3.
 | | [3.3 Contacts](#33-contacts) | Extended: requests |
 | | [3.4 Groups](#34-groups) | Configured: group size; extended: group Yos |
 | | [3.5 Services](#35-services) | Extended: Yo's services, connections |
-| **4. Net** | [4.1 Transport](#41-transport) | Configured: OHTTP pins, `Yo-App` (inside OHTTP too) with install source |
+| **4. Net** | [4.1 Transport](#41-transport) | Configured: OHTTP pins, `Yo-App` (inside OHTTP too) with install source, what goes outside OHTTP |
 | | [4.2 Accounts](#42-accounts) | Configured: attestation, push (UnifiedPush off), minimum builds |
 | | [4.3 Storage](#43-storage) | Configured: blob retention; extended: connections |
 | | [4.4 Apps](#44-apps) | Configured: the app section |
@@ -269,9 +269,29 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
   (§3.4).
 - **Inside OHTTP.** The apps and the CLI name `Yo-App` inside every wrapped request too (`use_app`, Oy's
   `Ohttp::with_app`): the hub takes that one first; the outer one, which the TLS proxy may change, is for apps from
-  before.
+  before. The apps still send the outer one too.
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
 - **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP.
+- **Outside OHTTP.** OyIP's closed list (OyIP §4.1, "Outside OHTTP") holds for Yo, with what Yo adds below. A new
+  path of Yo's outside OHTTP MUST be added here, with who sees what, before it ships.
+  - Push: APNs for iOS, FCM for the Play build, UnifiedPush for the floss build when a distributor is installed
+    (§4.2). The UnifiedPush distributor (ntfy or another) is the person's choice, not Yo's: it gets each wake-up from
+    the hub (the hub's IP, time, size, `Urgency`, the wake-up encrypted), and its own app on the phone keeps a
+    connection to it. The floss build's kept connection without a distributor is not a path of its own: it waits on
+    the inbox inside OHTTP.
+  - Media, discovery, support and crash reports: as OyIP's list says (ticket transfers, `/.well-known/…`,
+    `/v1/help/*`).
+  - Services (§3.5): the other side's calls and the browser's steps of connecting (`connect`, the connect page's
+    question) go to the entrance at `api.justyo.app`, direct, through Cloudflare (Cloudflare and the entrance see the
+    IP, time and the call); the executor's calls to the other side leave from the node (the other side sees the node's IP, time and what the call carries, which is what
+    the person connected it for); so does a picture it fetches from a public address that side names (that host sees
+    the node's IP, time and the address).
+  - Links the app opens or shares (invite links, justyo.co pages, the store pages, a partner's own pages after
+    connecting) open in the browser or the store, not through the hub: that site or store, and a proxy in front of
+    it, sees the IP, time and the address opened (an invite link names a username; a fragment after `#` stays in the
+    browser).
+  - The OHTTP request itself: the apps also send `Yo-App` outside the wrapped request (Inside OHTTP above), so the TLS
+    proxy sees the platform, build, version and install source besides IP, time and size.
 
 ### 4.2 Accounts
 

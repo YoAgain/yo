@@ -6,7 +6,8 @@ Design and threat model: [OyIP](https://github.com/chriopter/Oy/blob/main/protoc
 
 - **Encryption:** libsignal (PQXDH, Double Ratchet), sealed sender, zkgroup groups. [§3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#3-session)
 - **Hub sees:** recipient inbox, time, padded size, IP, lookups. [§1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#1-overview)
-- **Cloudflare** (TLS proxy in front of the hub) sees only IP, time and size: every request is sealed to the hub with Oblivious HTTP. It hides what a request is from the proxy, not your IP from the hub. [§4.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+- **Cloudflare** (TLS proxy in front of the hub) sees only IP, time, size and the app's version: every request but those below is sealed to the hub with Oblivious HTTP. It hides what a request is from the proxy, not your IP from the hub. [§4.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
+- **Outside OHTTP** (in short; the closed lists are linked): photo and video transfers by ticket, hub discovery, support and crash reports (Cloudflare sees these as the hub does; media only as ciphertext). Push wake-ups from the hub to Apple (APNs), Google (FCM) or, on F-Droid builds, the UnifiedPush distributor you chose, such as ntfy: each sees the hub's IP, time, size and your device's push address, no content; UnifiedPush wake-ups are encrypted. Also attestation (when on), the platform's keychain and passkey sync, services' web calls, links opened in the browser, and the operator's own servers. [§4.1 Outside OHTTP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport), [YoIP §4.1](core/SPEC.md#41-transport)
 - **Key change:** sending to a verified contact stops until you confirm the new key. [§2](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#2-identity)
 
 ## App
