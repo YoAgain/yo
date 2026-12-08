@@ -203,7 +203,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 - [Nodes talk over mutual TLS 1.3, ML-KEM-1024 key exchange only](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 - [Yos and media deleted once all devices fetched them, else after 14 days](yo.oy-app.toml)
 - [Bots and services decrypt what you send them](core/SPEC.md#35-services)
-- [What it keeps: privacy policy](https://justyo.co/legal#privacy)
+- [What it keeps: privacy policy](https://justyo.co/p/legal#privacy)
 
 #### On your phone
 

@@ -1480,15 +1480,15 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         item {
             Section(null, null,
                 Setting(stringResource(R.string.settings_terms_of_use), onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://justyo.co/p/terms".toUri()))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://justyo.co/p/legal#terms".toUri()))
                 }),
                 Setting(stringResource(R.string.privacy_policy), onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://justyo.co/p/privacy".toUri()))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://justyo.co/p/legal#privacy".toUri()))
                 }),
             )
             Section(null, null,
                 Setting(stringResource(R.string.about_yo_by), onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://justyo.co/p/imprint".toUri()))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://justyo.co/p/legal#imprint".toUri()))
                 }),
                 Setting(stringResource(R.string.about_version), value = shownVersion()),
                 Setting(stringResource(R.string.about_operated_by)),

@@ -592,7 +592,7 @@ const A = {
     suFinish(p);
   },
   toSignin: p => go(p, 'signin'),
-  terms: p => toast(p, 'justyo.co/p/terms'),
+  terms: p => toast(p, 'justyo.co/p/legal#terms'),
   back: p => back(p), close: p => close(p),
   startLink, toRecover: p => { p.recovery = { text:'', err:'', busy:false }; go(p, 'recover'); },
   showCode: p => { if (p.showCode) toast(p, 'Copied'); else { p.showCode = true; render(p); } },

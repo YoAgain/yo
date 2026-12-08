@@ -1,4 +1,4 @@
-// yo://services/NAME/connect?code=CODE, from a service's connect page (justyo.co/services/NAME/connect): the app asks,
+// yo://services/NAME/connect?code=CODE, from a service's connect page (justyo.co/p/services/NAME): the app asks,
 // then tells that service's account the code, end-to-end encrypted.
 import Foundation
 import Observation

@@ -351,7 +351,7 @@ import uniffi.yo.usernameValid
             Text(
                 buildAnnotatedString {
                     append(stringResource(R.string.terms_consent_prefix))
-                    withLink(LinkAnnotation.Url("https://justyo.co/p/terms", TextLinkStyles(
+                    withLink(LinkAnnotation.Url("https://justyo.co/p/legal#terms", TextLinkStyles(
                         SpanStyle(color = Color.White, textDecoration = TextDecoration.Underline)
                     ))) {
                         append(stringResource(R.string.terms_of_use))

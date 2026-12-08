@@ -50,7 +50,7 @@ struct Onboarding: View {
   /// "By continuing you agree to the Terms.", Terms a white underlined link (no purple on purple).
   private static let termsLine: AttributedString = {
     var link = AttributedString("Terms")
-    link.link = URL(string: "https://justyo.co/p/terms")
+    link.link = URL(string: "https://justyo.co/p/legal#terms")
     link.underlineStyle = .single
     link.foregroundColor = .white
     return AttributedString("By continuing you agree to the ") + link + AttributedString(".")

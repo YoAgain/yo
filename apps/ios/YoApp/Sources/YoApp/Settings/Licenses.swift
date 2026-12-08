@@ -8,13 +8,13 @@ struct LicensesPage: View {
     Form {
       // The legal texts first.
       Section {
-        Link(tr("Terms"), destination: URL(string: "https://justyo.co/p/terms")!)
+        Link(tr("Terms"), destination: URL(string: "https://justyo.co/p/legal#terms")!)
           .accessibilityIdentifier("about.terms")
-        Link(tr("Privacy Policy"), destination: URL(string: "https://justyo.co/p/privacy")!)
+        Link(tr("Privacy Policy"), destination: URL(string: "https://justyo.co/p/legal#privacy")!)
           .accessibilityIdentifier("about.privacy")
       }
       Section {
-        Link("Yo by Or Arbel", destination: URL(string: "https://justyo.co/p/imprint")!)
+        Link("Yo by Or Arbel", destination: URL(string: "https://justyo.co/p/legal#imprint")!)
         LabeledContent(tr("Version"), value: HelpPage.shownVersion)
         Text("Operated by Christopher Eller").foregroundStyle(.secondary)
         Link(destination: URL(string: "https://justyo.co")!) { LabeledContent(tr("Website"), value: "justyo.co") }

@@ -7,4 +7,4 @@ Yo-to-Yo encrypted.
 It’s that simple.
 
 Yo by Or Arbel, operated by Christopher Eller.
-Terms: https://justyo.co/legal#terms
+Terms: https://justyo.co/p/legal#terms

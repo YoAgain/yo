@@ -15,7 +15,7 @@ fun utf8Limit(text: String, bytes: Int): String {
     }
     return out.toString()
 }
-/** yo://services/NAME/connect?code=CODE, from a service's connect page (justyo.co/services/NAME/connect). */
+/** yo://services/NAME/connect?code=CODE, from a service's connect page (justyo.co/p/services/NAME). */
 data class ConnectRequest(val service: String, val code: String)
 fun isServiceLink(uri: Uri) = uri.scheme?.lowercase() == "yo" && uri.host?.lowercase() == "services"
 /**
