@@ -21,6 +21,8 @@ mod android;
 mod attestation_tests;
 mod keychain;
 mod list;
+#[cfg(test)]
+mod name_field_tests;
 mod product;
 mod qr;
 mod vault;

@@ -96,8 +96,12 @@ impl HttpTransport for Seen {
     fn opened(&self, _: String, _: String, _: u16) {}
 }
 
+/// One test at a time that sets the global hub (`use_hub`): another test's answers must not go wrapped meanwhile.
+pub(crate) static HUB_TEST: Mutex<()> = Mutex::new(());
+
 #[test]
 fn a_pinned_hub_goes_wrapped_on_separate_lines() {
+    let _one = HUB_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let header = |headers: &[Header], name: &str| headers.iter().find(|h| h.name == name).map(|h| h.value.clone());
     let device = [("yo-device".to_owned(), "d".to_owned())];
     let seen = Arc::new(Seen(Mutex::new(Vec::new())));

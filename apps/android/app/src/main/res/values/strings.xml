@@ -73,6 +73,8 @@
 <string name="ui_that_doesn_t_match_a_recovery_key_check_it_and_try_again">That doesn’t match a recovery key. Check it and try again.</string>
 <string name="ui_we_couldn_t_find_your_account_check_your_recovery_key">We couldn’t find your account. Check your recovery key.</string>
 <string name="ui_yo_can_t_reach_its_server_check_your_connection_and_try_again">Yo can’t reach its server. Check your connection and try again.</string>
+<string name="ui_couldn_t_check_the_name_check_your_connection_and_try_again">Couldn’t check the name. Check your connection and try again.</string>
+<string name="ui_couldn_t_check_the_name">Couldn’t check the name</string>
 <string name="ui_that_name_is_taken_try_another">That name is taken. Try another.</string>
 <string name="ui_too_many_tries_try_again_later">Too many tries. Try again later.</string>
 <string name="ui_check_the_name_or_choose_a_longer_one">Check the name or choose a longer one.</string>

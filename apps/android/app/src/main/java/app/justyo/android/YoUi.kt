@@ -282,7 +282,8 @@ import uniffi.yo.usernameValid
         YoNamePhase.OK, YoNamePhase.TOO_SHORT, YoNamePhase.TAKEN -> state.min?.let { "Minimum $it characters" }.orEmpty()
         YoNamePhase.INVALID -> state.bad.joinToString(" · ") { if (it == " ") "No spaces" else "No $it" }
             .ifEmpty { stringResource(R.string.valid_name) }
-        YoNamePhase.OFFLINE -> stringResource(R.string.ui_yo_can_t_reach_its_server_check_your_connection_and_try_again)
+        // Any answer but the hub's (a block page, a server error, no answer): neither free nor taken.
+        YoNamePhase.OFFLINE -> stringResource(R.string.ui_couldn_t_check_the_name_check_your_connection_and_try_again)
         YoNamePhase.EMPTY, YoNamePhase.CHECKING -> ""
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1427,6 +1428,14 @@ private fun NameEntry(value: TextFieldValue, onChange: (TextFieldValue) -> Unit,
                     if (phase == YoNamePhase.CHECKING) {
                         CircularProgressIndicator(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).size(22.dp),
                             color = Color.White, strokeWidth = 2.dp)
+                    } else if (phase == YoNamePhase.OFFLINE) Box(
+                        // Not checked: no answer of the hub's. Neutral, never the taken name's red cross.
+                        Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).size(24.dp)
+                            .background(Color(0xFF8E8E93), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.Info, stringResource(R.string.ui_couldn_t_check_the_name),
+                            Modifier.size(17.dp), tint = Color.White)
                     } else if (phase != YoNamePhase.EMPTY) Box(
                         Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).size(24.dp)
                             .background(if (available) Color(0xFF34C759) else Color(0xFFFF3B30), CircleShape),

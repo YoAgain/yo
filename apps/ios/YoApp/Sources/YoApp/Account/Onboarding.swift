@@ -199,7 +199,8 @@ struct Onboarding: View {
       } else {
         Username.problem(name) ?? "Choose another name."
       }
-    case .offline: "Yo can’t reach its server. Check your connection and try again."
+    // Any answer but the hub's (a block page, a server error, no answer): neither free nor taken.
+    case .offline: "Couldn’t check the name. Check your connection and try again."
     case .empty, .checking: ""
     }
   }
@@ -454,6 +455,14 @@ private struct NameField: View {
       .overlay(alignment: .trailing) {
         if phase == .checking {
           ProgressView().controlSize(.small).tint(.white).padding(.trailing, 14)
+        } else if phase == .offline {
+          // Not checked: no answer of the hub's. Neutral, never the taken name's red cross.
+          Image(systemName: "exclamationmark.circle.fill")
+            .font(.system(size: 24))
+            .foregroundStyle(.white, .gray)
+            .padding(.trailing, 14)
+            .transition(.scale.combined(with: .opacity))
+            .accessibilityLabel("Couldn’t check the name")
         } else if phase != .empty {
           Image(systemName: phase == .ok ? "checkmark.circle.fill" : "xmark.circle.fill")
             .font(.system(size: 24))
