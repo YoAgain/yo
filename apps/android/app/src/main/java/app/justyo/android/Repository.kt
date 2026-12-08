@@ -1214,6 +1214,20 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         known(invitation.name, invitation.user)?.let { send(it) }
     }
     fun askToConnect(request: ConnectRequest?) { mutable.update { it.copy(connecting = request) } }
+    /** The connect link opened last, while its service is looked up: an older lookup's answer counts no more. */
+    @Volatile private var opening: ConnectRequest? = null
+    /** A connect link: once the account is loaded, the hub is asked first whether its service is on Yo. None there is
+     *  "Not on Yo" at once, no question; a hub that does not answer asks as before. */
+    suspend fun openConnect(request: ConnectRequest) {
+        opening = request
+        state.first { !it.loading }
+        val onYo = client?.serviceOnYo(request.service) ?: true
+        synchronized(this) {
+            if (opening != request) return
+            opening = null
+        }
+        if (onYo) askToConnect(request) else Problems.report(ProductProblem.NOT_ON_YO)
+    }
     /** Allowed: that service's account is told the code, end-to-end encrypted. */
     suspend fun connect(request: ConnectRequest) {
         askToConnect(null)

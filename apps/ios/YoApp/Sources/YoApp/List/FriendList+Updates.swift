@@ -128,6 +128,15 @@ extension FriendList {
         else { return }
         if await invited(name), Invite.shared.pending == name { Invite.shared.pending = nil }
       }
+      // A connect link's service, once the hub can be asked (Connect.swift): none there is "Not on Yo" at once, no
+      // question; a hub that does not answer asks as before.
+      .task(id: "\(Connect.shared.opened?.service ?? "")/\(Connect.shared.opened?.code ?? "")/\(accounts.client != nil)") {
+        guard let request = Connect.shared.opened, let client = accounts.client else { return }
+        let onYo = (try? await Hub.run(reportErrors: false) { client.serviceOnYo(service: request.service) }) ?? true
+        guard Connect.shared.opened == request else { return }
+        Connect.shared.opened = nil
+        if onYo { Connect.shared.pending = request } else { Problems.shared.report(.notOnYo) }
+      }
       .task { for await names in camera.codes() { codesSighted(names) } }
   }
 

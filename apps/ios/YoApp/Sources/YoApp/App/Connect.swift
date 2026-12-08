@@ -17,9 +17,12 @@ final class Connect {
   /// connect page); off, a connect link is swallowed and nothing is asked or sent.
   nonisolated static let enabled = true
 
+  /// A link opened, not asked yet: the hub is asked first whether the service is on Yo (FriendList).
+  var opened: Request?
+  /// One that is (or the hub could not be asked): "Connect …?".
   var pending: Request?
 
-  func open(_ url: URL) { pending = Self.enabled ? Self.request(in: url) : nil }
+  func open(_ url: URL) { opened = Self.enabled ? Self.request(in: url) : nil }
 
   nonisolated static func link(_ url: URL) -> Bool {
     url.scheme?.lowercased() == "yo" && url.host()?.lowercased() == "services"

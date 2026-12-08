@@ -600,3 +600,26 @@ fn a_service_connected_on_one_device_is_a_friend_on_the_others() {
     let contact = b.contacts().into_iter().find(|c| c.user == service).expect("the service is a contact on B");
     assert!(contact.accepted, "a friend on B, not a request: {contact:?}");
 }
+
+/// A connect link's service is looked up before the app asks: a bot is on Yo; no such account, or one that is no
+/// service, is not ("Not on Yo", nothing asked); a hub that does not answer is asked as before.
+#[test]
+fn a_connect_links_service_is_looked_up_before_it_is_asked() {
+    let hub = TestHub::start();
+    let bot = Bot::new(&hub, "print(json.dumps([]))\n", false);
+    let person_name = username(random_u64() % 1_000_000_000);
+    let _person = register(Http::new(hub.url()), &person_name, None);
+    let transport = Http::new(hub.url());
+    let mut user = register(transport.clone(), &username(random_u64() % 1_000_000_000), None);
+
+    assert!(user.service_on_yo(&bot.name), "a bot is on Yo");
+    assert!(user.service_on_yo(&bot.name.to_lowercase()), "in any spelling");
+    assert!(!user.service_on_yo("NOSUCH"), "no such account");
+    assert!(!user.service_on_yo(&person_name), "an account that is no service");
+    assert!(user.connections().is_empty(), "nothing asked or kept");
+
+    // Offline: the hub does not answer. Not known not to be there: asked as before.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    *transport.base.write().unwrap() = format!("http://{closed}");
+    assert!(user.service_on_yo("NOSUCH"), "offline: asked as before");
+}

@@ -133,6 +133,10 @@ pub trait Connections {
     /// Since when a service (user id) is connected (ms since 1970): when its first yes came, on whichever device of the
     /// account; a connect again while connected keeps it. None when it is not, or was connected before it was kept.
     fn connected_since(&self, user: &str) -> Option<u64>;
+    /// Whether a connect link's `service` is on Yo, asked of the hub before the app asks "Connect …?": `false` only
+    /// when the hub says it is not (no such account, or one that is no service). Offline or any other failure is
+    /// `true`: the app asks as before, and Allow then says what is wrong.
+    fn service_on_yo(&mut self, service: &str) -> bool;
     /// Connects `service`, a bot, with another one: a contact from now on, told the code of its connect link.
     fn connect_service(&mut self, service: &str, code: [u8; 32]) -> Result<Vec<Event>>;
     /// Declines to connect `service`: it is told the code of its connect link, so whoever waits for it is told. Who was
@@ -168,6 +172,10 @@ impl Connections for Client {
     fn connected_since(&self, user: &str) -> Option<u64> {
         let (connection, _) = all(self.app_storage(FIELD)).remove(user)?;
         connection.connected.then_some(connection.since).flatten()
+    }
+
+    fn service_on_yo(&mut self, service: &str) -> bool {
+        !matches!(self.bot(service), Err(crate::Error::NoSuchAccount | crate::Error::Protocol("not a service")))
     }
 
     fn connect_service(&mut self, service: &str, code: [u8; 32]) -> Result<Vec<Event>> {

@@ -1336,6 +1336,12 @@ impl YoClient {
         }
     }
 
+    /// Whether a connect link's service (its name) is on Yo, asked of the hub before "Connect …?": `false` only when the
+    /// hub says it is not ("Not on Yo", nothing asked); offline or any other failure is `true` (asked as before).
+    pub fn service_on_yo(&self, service: String) -> bool {
+        self.with(|c| c.service_on_yo(&service)).unwrap_or(true)
+    }
+
     /// Connects a service (its name) with another one: the code of its connect link, once the user allowed it.
     pub fn connect_service(&self, service: String, code: String) -> Result<(), YoError> {
         let code = yo_core::unb64(&code).ok().and_then(|c| c.try_into().ok()).ok_or(YoError::State)?;
