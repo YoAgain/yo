@@ -31,20 +31,21 @@ as in OyIP §1.3.
 | | [2.3 Verification](#23-verification) | Adopted |
 | | [2.4 Recovery](#24-recovery) | Adopted, until the vault |
 | | [2.5 Linking a device](#25-linking-a-device) | Configured: `link` |
-| | [2.6 Vault and doors](#26-vault-and-doors) | Configured (off), extended: doors, migration, backup status |
+| | [2.6 Vault and doors](#26-vault-and-doors) | Configured (off in Yo's section), extended: doors, passkeys, migration, backup status |
 | **3. Session** | [3.1 Sessions](#31-sessions) | Adopted |
-| | [3.2 Messages](#32-messages) | Extended: the Yo, photo, video, Connect; media, shown, seen |
+| | [3.2 Messages](#32-messages) | Extended: the Yo, photo, video, Connect; name in transcripts; media, shown, seen |
 | | [3.3 Contacts](#33-contacts) | Extended: requests |
 | | [3.4 Groups](#34-groups) | Configured: group size; extended: group Yos |
-| | [3.5 Services](#35-services) | Extended: Yo's services |
-| **4. Net** | [4.1 Transport](#41-transport) | Configured: OHTTP pins, `Yo-App` with install source |
-| | [4.2 Accounts](#42-accounts) | Configured: attestation, push, minimum builds |
-| | [4.3 Storage](#43-storage) | Configured: blob retention |
+| | [3.5 Services](#35-services) | Extended: Yo's services, connections |
+| **4. Net** | [4.1 Transport](#41-transport) | Configured: OHTTP pins, `Yo-App` (inside OHTTP too) with install source |
+| | [4.2 Accounts](#42-accounts) | Configured: attestation, push (UnifiedPush off), minimum builds |
+| | [4.3 Storage](#43-storage) | Configured: blob retention; extended: connections |
 | | [4.4 Apps](#44-apps) | Configured: the app section |
+| | [4.5 Services](#45-services) | Adopted: Yo's services on the mesh |
 | **5. Considerations** | [5.1 Known limits](#51-known-limits) | Extended: services |
 | | [5.2 Planned](#52-planned) | Adopted |
 | | [5.3 References](#53-references) | Adopted |
-| **6. Yo only** | [6.1 The app's list](#61-the-apps-list) | Yo's |
+| **6. Yo only** | [6.1 The app's list](#61-the-apps-list) · [6.2 Invite links](#62-invite-links) | Yo's |
 
 ## 1. Overview
 
@@ -96,7 +97,8 @@ are OyIP's; the minimums are Yo's (`[apps.yo.names]`):
 
 **Adopted** ([OyIP §2.4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#24-recovery)) while Yo's vault is
 off (§2.6): the recovery key (64 characters, shown in blocks of 4) and the optional passkey open the backup. Once the
-vault is on, the backup of before is only a way into the vault for an account that has none yet (§2.6, Migration).
+vault is on, the backup of before is only a way into the vault for an account that has none yet (§2.6, Migration);
+in the vault's dry run the app still keeps and writes it (OyIP §2.6, Rollout).
 
 ### 2.5 Linking a device
 
@@ -107,18 +109,28 @@ says; Link v2 only with the vault (§2.6). The CLI shows and takes the `yo-link:
 ### 2.6 Vault and doors
 
 **Configured, extended** ([OyIP §2.6](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)).
-The vault, its doors and the roster are OyIP's (§2.6), on for Yo once `yo.oy-app.toml` has `vault = true` (not yet).
+The vault, its doors and the roster (format 3, a chain of signed rosters) are OyIP's (§2.6). Yo's apps, the CLI and
+the core speak it (Oy v0.6.5); Yo's section does not set `vault = true` yet, so it is on only where an operator sets it.
 Its rollout keys are OyIP's too (§2.6, Rollout): `vault_offer` (false pauses new migrations), `vault_min_build` (the
-first build per platform shown the vault, `ios/…`, `android/…`, `cli/…`) and `vault_enforce` (the old path off); Yo
-sets none yet. In Yo:
+first build per platform shown the vault, `ios/…`, `android/…`, `cli/…`), `vault_enforce` (the old path off, day X:
+once the vault says `"enforced"` it stays so) and `vault_reset` (test networks only, never Yo's live app); Yo's
+section sets none. In Yo:
 
-- **Doors.** The recovery key (64 characters, shown in blocks of 4), a passkey (optional, password manager), the synced
-  keychain (iCloud Keychain / Google Block Store, automatic). The synced keychain item holds only the keychain door's
-  secret (item version 4), never the account key or the recovery key.
+- **Scope.** The app pins the network (the hub name it pins the keys for) and the app `yo` (`set_vault_scope`, at
+  each start): an identity bound for another network or app is none here (OyIP §2.6, Scope). Only development builds
+  make a vault again that a test network's operator reset (`allow_vault_remake`).
+
+- **Doors.** The recovery key (64 characters, shown in blocks of 4, once, when it is made: no device and not the vault
+  keeps it; a lost one is replaced by a new one), passkeys (several, at most 14, each its own door in a password
+  manager; removing one draws a new vault key; their names live in the vault), the synced keychain (iCloud Keychain /
+  Google Block Store, automatic). The synced keychain item holds only the keychain door's secret (item version 4),
+  never the account key or the recovery key. In the dry run the door's secret goes into an item of its own beside the
+  item of before, which stays the account's until day X.
 - **Migration.** At each start the app runs the one-time step where the hub offers the vault; the item is rewritten as
   a door item only after the core checked the vault at the hub. A new phone comes back through the keychain door on
-  its own; typing the recovery key or using the passkey tries the vault's door first, then the backup of before (§2.4)
-  for an account that has no vault yet.
+  its own; typing the recovery key or using a passkey tries the vault's door first, then the backup of before (§2.4)
+  for an account that has no vault yet. The CLI moves an account in by hand (`yo vault migrate`), only with a recovery
+  key saved there.
 - **Backup status.** Nothing to say with a confirmed recovery key or a passkey; "add a second way back" with only the
   keychain door; a clear warning with no door but this phone.
 - **Devices.** Removing a device takes a new vault key it never sees (§2.6).
@@ -148,13 +160,14 @@ Media { opaque id[16], key[32], sha256[32]; uint32 size; uint16 width, height; }
 | ↳ `With` 5 video | `Media media; uint32 duration_ms` | | ≤ 10 s, ≤ 9 MB, below `MAX_BLOB_LEN` |
 | ↳ `With` 6 group | `GroupTag` | | OyIP §3.4 |
 | ↳ `With` 7 `🔑 profile key` | `opaque key[32]; uint32 generation` | | OyIP §3.3 |
+| ↳ `With` 8 name | `opaque name<1..64>` | | OyIP §3.2: the recipient's username, in sent transcripts to own devices only, for an accepted contact |
 | 14 Connect | `uint8 kind; opaque code[32]` | no | [services](#35-services); matched by code |
 
 - **Absent content is a Yo.** A Yo with an empty body, or with no kind that says what it carries, is a plain Yo.
   Receivers MUST skip unknown `With` kinds and still show the Yo.
 - A `With` list, if present, MUST name at least one kind.
 - Of a photo and a video, receivers MUST take the photo.
-- Only a Yo carries a group or a profile key; receipts and the other control messages carry neither.
+- Only a Yo carries a group, a profile key or a name; receipts and the other control messages carry none.
 - A plain Yo is 13 bytes (53 with the profile key).
 - Connect kinds: 0 connect by link code · 1 end by fresh code · 2 connected · 3 refused · 4 ended · 5 decline without
   reply.
@@ -225,7 +238,9 @@ Bridge    other service ──► api.justyo.app/NAME/… ──► entrance ─
 - Bridges: a connection stores only hashes of the call secret and the id the other side knows; connect requests expire
   after 600 s, OAuth codes after 300 s. For a connected user the executor keeps the last 50 items for the other side
   to fetch: at most 50 a fetch, of the last 7 days; after 7 days a row loses its user, as a reminder's.
-- A connection travels as type 14 Connect (§3.2) between the user and the service.
+- A connection travels as type 14 Connect (§3.2) between the user and the service. Its state, and since when it is
+  connected, are in the storage (§4.3), the same on every device: Settings › Devices › Services lists the connected
+  services, since when, and Disconnect (an end by fresh code).
 - Each service declares its names, triggers and allowed calls in its manifest
   ([yo-services](https://github.com/YoAgain/yo-services)); anything else is refused.
 
@@ -247,6 +262,8 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
   excludes it (OyIP §4.4, Kept). A bot is told by its bot marker (§2.1), not by its header.
 - **Limits.** The rates and quotas are the server's defaults (OyIP §4.1); Yo's section sets only the group size
   (§3.4).
+- **Inside OHTTP.** The apps name `Yo-App` inside every wrapped request too (`use_app`, Oy's `Ohttp::with_app`): the
+  hub takes that one first; the outer one, which the TLS proxy may change, is for apps from before.
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
 - **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP.
 
@@ -262,21 +279,25 @@ hub prekeys and several hubs (the split fetch) are OyIP's.
 - **Push** (`[apps.yo.push]`). On. Senders SHOULD mark a Yo, with a photo or video or not, urgent (OyIP §4.2). The
   push carries no content; its text is the server's configuration for Yo: alert "You may have received a Yo", sound
   `yo.caf`, category `yo`, data key `yo`, APNs topic `app.justyo.ios`; the APNs key and FCM service account are the
-  operator's files.
+  operator's files. UnifiedPush (platform 4, OyIP §4.2) is not on in Yo's section (`unifiedpush`, default off): a hub
+  without it answers its `PUT /v1/push` `400` and the floss build keeps its connection. The floss build's Status ›
+  Push Via shows and chooses the distributor.
 
   | Client | Push platform |
   |---|---|
   | iOS, App Store and TestFlight | 1 APNs |
   | iOS, Yo Dev | 2 APNs sandbox |
   | Android, Play build | 3 FCM |
-  | Android, floss build (F-Droid, the GitHub release APK) | 0 none: a kept connection (foreground service) waits on the inbox |
+  | Android, floss build (F-Droid, the GitHub release APK) | 4 UnifiedPush when a distributor is installed and the hub takes it; else 0 none: a kept connection (foreground service) waits on the inbox |
   | CLI | 0 none |
 
 ### 4.3 Storage
 
 **Configured** ([OyIP §4.3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#43-storage)). Blobs are kept
-until fetched, at most `blob_days = 14` (§4.4). Storage is OyIP's record, its fields as OyIP lists them; photos and
-videos are blobs as §3.2 says.
+until fetched, at most `blob_days = 14` (§4.4). Storage is OyIP's record with OyIP's fields, and one of Yo's (an
+app's field, OyIP §4.3): `"s": { "<user id>": [{ "n": name, "c": connected, "w": waiting link code, "x": refused,
+"e": ending code, "s": connected since (ms) }, ms] }`, the services connected (§3.5). Photos and videos are blobs as §3.2
+says.
 
 ### 4.4 Apps
 
@@ -291,25 +312,34 @@ config (oy-deploy merges both). No secrets in it.
 | `min_build` | `[]` | 4.2 |
 | `link` | `true` | 2.5 |
 | `vault` | not set: off | 2.6 |
-| `vault_offer`, `vault_min_build`, `vault_enforce` | not set (with the vault: offered, every build, dry run) | 2.6 |
+| `vault_offer`, `vault_min_build`, `vault_enforce`, `vault_reset` | not set (with the vault: offered, every build, dry run; never reset) | 2.6 |
 | `names` | `min = 3`, `attest = false`, `min_attested = 4`, `min_unattested = 8` | 2.2 |
 | `limits` | `group_size = 20`; rates the server's | 3.4, 4.1 |
 | `totals` | not set: no cap | 4.4 |
 | `retention` | `envelope_days = 14`, `blob_days = 14` | 4.1, 4.3 |
-| `push` | on, texts as §4.2 | 4.2 |
+| `push` | on, texts as §4.2; `unifiedpush` not set: off | 4.2 |
 | `attestation` | off, `play_package` as §4.2 | 4.2 |
+
+### 4.5 Services
+
+**Adopted** ([OyIP §4.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#45-services)). Yo's services run on the mesh as OyIP §4.5 says: every node runs each
+pinned service in its sandboxed runner, each instance a linked device of the service's account. Yo's executor
+([`services/src/mesh.rs`](../services/src/mesh.rs)) claims a Yo before it answers, keeps its book (connections,
+reminders) in Oy's shared state and its reminders as Oy's timers, and takes bridge calls as web calls
+(`/v1/svc/NAME/hook/…`). Without Oy's socket (`OY_SVC_SOCKET`) it runs as a plain client (§3.5).
 
 ## 5. Considerations
 
 ### 5.1 Known limits
 
 **Extended** ([OyIP §5.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#51-known-limits)). Also: what you
-send a service is read by its executor (§3.5); the comfort of §1.1.
+send a service is read by its executor (§3.5), on every node of the mesh (§4.5); the comfort of §1.1, among it the
+keychain door (OyIP §5.1).
 
 ### 5.2 Planned
 
 **Adopted** ([OyIP §5.2](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#52-planned)). For Yo the vault
-comes with `vault = true` (§2.6).
+comes with `vault = true` in Yo's section (§2.6), then day X with `vault_enforce`; the backup of before goes with it.
 
 ### 5.3 References
 
@@ -320,3 +350,10 @@ comes with `vault = true` (§2.6).
 ### 6.1 The app's list
 
 The app's list (order, colours, what a row says) is not protocol.
+
+### 6.2 Invite links
+
+`https://justyo.co/NAME` (a universal link / App Link) and `yo://NAME` add NAME as a contact (§3.3), kept until the
+list can add it, also through sign-up; a link to one's own name is dropped. justyo.co's own one-part pages are never
+an invite: `privacy`, `security`, `terms`, `legal`, `faq`, `support`, `services`, `cli` (the apps hold the same list,
+the site's association files exclude them). A service's connect link is not an invite (§3.5).

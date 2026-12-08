@@ -157,7 +157,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 
 - [libsignal: PQXDH with Kyber-1024, Double Ratchet with SPQR](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#13-definitions)
 - [Sessions: post-quantum, forward secret, self-healing](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#31-sessions)
-- [Photos and videos: a fresh key each; deleted after viewing](core/SPEC.md#content)
+- [Photos and videos: a fresh key each; deleted after viewing](core/SPEC.md#32-messages)
 - [Groups up to 20: zkgroup hides who is in them; title and members encrypted](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#34-groups)
 
 #### Account
@@ -175,7 +175,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 #### Backup: vault and doors
 
 - [The vault: the account's secrets, sealed; the server can't open it](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
-- [Doors: Recovery Key (64 characters), passkeys, synced keychain](core/SPEC.md#account-and-devices)
+- [Doors: Recovery Key (64 characters), passkeys, synced keychain](core/SPEC.md#26-vault-and-doors)
 - [Post-quantum: ML-KEM-1024 per door and device, an ML-DSA-87 identity](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
 - [Coming with Yo 1.1; until then the current backup applies](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
 
@@ -202,7 +202,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 - [A mesh of nodes; messages follow the reader](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#42-accounts)
 - [Nodes talk over mutual TLS 1.3, ML-KEM-1024 key exchange only](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 - [Yos and media deleted once all devices fetched them, else after 14 days](yo.oy-app.toml)
-- [Bots and services decrypt what you send them](core/SPEC.md#services)
+- [Bots and services decrypt what you send them](core/SPEC.md#35-services)
 - [What it keeps: privacy policy](https://justyo.co/legal#privacy)
 
 #### On your phone
