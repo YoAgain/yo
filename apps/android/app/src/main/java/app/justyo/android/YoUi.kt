@@ -494,7 +494,11 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
             }
         }
         // As the welcome's "Got Yo? Sign In": the quiet question, then the action.
-        val keyLabel = stringResource(if (capable == true) R.string.md_use_key else R.string.signin_use_a_key)
+        val keyLabel = stringResource(when {
+            capable == true -> R.string.md_use_key
+            passkeysOffered() -> R.string.signin_use_a_key
+            else -> R.string.signin_use_recovery_key
+        })
         TextButton(
             onClick = { opened = !open },
             modifier = Modifier.clearAndSetSemantics {

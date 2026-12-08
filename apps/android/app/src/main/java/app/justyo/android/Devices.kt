@@ -56,14 +56,15 @@ private fun YoDevice.platform() = devicePlatform(app)
 }
 
 /** The ways back into the account (Oy spec 2.6) as the page shows them: each door's state and the nudge. */
-internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus) {
+internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered()) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
     val passkeyCount = doors.count { it.kind.toInt() == 2 }
     val keychain = door(doors, 3)?.let { if (it.confirmed) R.string.ways_used else R.string.ways_on } ?: R.string.ways_off
     val nudge = when (status) {
-        YoBackupStatus.KEYCHAIN_ONLY -> R.string.ways_second
-        YoBackupStatus.ONLY_THIS_DEVICE -> R.string.ways_only_this
+        // A phone that can make no passkey (F-Droid below Android 14) is told of the recovery key alone.
+        YoBackupStatus.KEYCHAIN_ONLY -> if (passkeys) R.string.ways_second else R.string.ways_second_key
+        YoBackupStatus.ONLY_THIS_DEVICE -> if (passkeys) R.string.ways_only_this else R.string.ways_only_this_key
         else -> null
     }
 }

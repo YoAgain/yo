@@ -62,6 +62,7 @@
     <string name="md_scan_again">Scan Again</string>
     <string name="md_security">Security</string>
     <string name="md_security_footer">The recovery key or a passkey brings your account back on a new phone.</string>
+    <string name="md_security_footer_key">The recovery key brings your account back on a new phone.</string>
     <string name="md_this_device">This Device</string>
     <string name="needs_attention">Needs attention</string>
     <string name="no_blocked_contacts">No Blocked Contacts</string>
@@ -176,6 +177,7 @@
     <string name="technical_details">Technical Details</string>
     <string name="top_friend">Most Yos With</string>
     <string name="turn_off_passkey_message">Delete the passkey in your password manager too.</string>
+    <string name="turn_off_passkey_first">This phone can’t use passkeys. Turn off the passkey first, then the recovery key.</string>
     <string name="turn_off_recovery_key">Turn Off Recovery Key?</string>
     <string name="turn_off_recovery_key_google">Your saved recovery key will stop working. Only your Google backup will remain. If you lose access to it, you may lose your account.</string>
     <string name="turn_off_recovery_key_message">Your saved recovery key will stop working.</string>
@@ -245,11 +247,13 @@
     <string name="ways_off">Off</string>
     <string name="ways_on">On</string>
     <string name="ways_only_this">Only this device can get into your account. Save your recovery key or add a passkey now.</string>
+    <string name="ways_only_this_key">Only this device can get into your account. Save your recovery key now.</string>
     <string name="ways_recovery_key">Recovery Key</string>
     <string name="ways_rename">Rename</string>
     <string name="ways_save">Save</string>
     <string name="ways_saved">Saved</string>
     <string name="ways_second">Add a second way back: save your recovery key or add a passkey.</string>
+    <string name="ways_second_key">Add a second way back: save your recovery key.</string>
     <string name="ways_used">Used</string>
     <string name="create_new_recovery_key">Create New Recovery Key</string>
     <string name="create_new_recovery_key_title">Create New Recovery Key?</string>

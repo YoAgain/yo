@@ -61,6 +61,7 @@
     <string name="md_scan_again">Escanear de novo</string>
     <string name="md_security">Segurança</string>
     <string name="md_security_footer">A chave de backup ou uma chave de acesso recupera sua conta num celular novo.</string>
+    <string name="md_security_footer_key">A chave de backup recupera sua conta num celular novo.</string>
     <string name="md_this_device">Este dispositivo</string>
     <string name="needs_attention">Precisa de atenção</string>
     <string name="no_blocked_contacts">Nenhum contato bloqueado</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">Detalhes técnicos</string>
     <string name="top_friend">Mais Yos com</string>
     <string name="turn_off_passkey_message">Apague a chave de acesso também no seu gerenciador de senhas.</string>
+    <string name="turn_off_passkey_first">Este celular não pode usar chaves de acesso. Desative primeiro a chave de acesso, depois a chave de backup.</string>
     <string name="turn_off_recovery_key">Desativar a chave?</string>
     <string name="turn_off_recovery_key_google">Sua chave de backup salva vai parar de funcionar. Só restará seu backup do Google. Se você perder o acesso, pode perder sua conta.</string>
     <string name="turn_off_recovery_key_message">Sua chave de backup salva vai parar de funcionar.</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">Não</string>
     <string name="ways_on">Sim</string>
     <string name="ways_only_this">Só este dispositivo acessa sua conta. Salve agora sua chave de backup ou adicione uma chave de acesso.</string>
+    <string name="ways_only_this_key">Só este dispositivo acessa sua conta. Salve agora sua chave de backup.</string>
     <string name="ways_recovery_key">Chave de backup</string>
     <string name="ways_rename">Renomear</string>
     <string name="ways_save">Salvar</string>
     <string name="ways_saved">Salva</string>
     <string name="ways_second">Adicione outra forma de voltar: salve sua chave de backup ou adicione uma chave de acesso.</string>
+    <string name="ways_second_key">Adicione outra forma de voltar: salve sua chave de backup.</string>
     <string name="ways_used">Usado</string>
     <string name="create_new_recovery_key">Criar nova chave de backup</string>
     <string name="create_new_recovery_key_title">Criar nova chave de backup?</string>

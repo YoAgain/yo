@@ -61,6 +61,7 @@
     <string name="md_scan_again">Scansiona di nuovo</string>
     <string name="md_security">Sicurezza</string>
     <string name="md_security_footer">La chiave di recupero o una passkey recupera l’account su un nuovo telefono.</string>
+    <string name="md_security_footer_key">La chiave di recupero recupera l’account su un nuovo telefono.</string>
     <string name="md_this_device">Questo dispositivo</string>
     <string name="needs_attention">Richiede attenzione</string>
     <string name="no_blocked_contacts">Nessun contatto bloccato</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">Dettagli tecnici</string>
     <string name="top_friend">Più Yo con</string>
     <string name="turn_off_passkey_message">Elimina la passkey anche dal tuo gestore di password.</string>
+    <string name="turn_off_passkey_first">Questo telefono non può usare le passkey. Disattiva prima la passkey, poi la chiave di recupero.</string>
     <string name="turn_off_recovery_key">Disattivare la chiave?</string>
     <string name="turn_off_recovery_key_google">La chiave di recupero salvata smetterà di funzionare. Resterà solo il backup Google. Se perdi l’accesso, potresti perdere l’account.</string>
     <string name="turn_off_recovery_key_message">La chiave di recupero salvata smetterà di funzionare.</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">No</string>
     <string name="ways_on">Sì</string>
     <string name="ways_only_this">Solo questo dispositivo può accedere all’account. Salva ora la chiave di recupero o aggiungi una passkey.</string>
+    <string name="ways_only_this_key">Solo questo dispositivo può accedere all’account. Salva ora la chiave di recupero.</string>
     <string name="ways_recovery_key">Chiave di recupero</string>
     <string name="ways_rename">Rinomina</string>
     <string name="ways_save">Salva</string>
     <string name="ways_saved">Salvata</string>
     <string name="ways_second">Aggiungi un secondo modo per rientrare: salva la chiave di recupero o aggiungi una passkey.</string>
+    <string name="ways_second_key">Aggiungi un secondo modo per rientrare: salva la chiave di recupero.</string>
     <string name="ways_used">Usato</string>
     <string name="create_new_recovery_key">Crea nuova chiave di recupero</string>
     <string name="create_new_recovery_key_title">Creare una nuova chiave di recupero?</string>

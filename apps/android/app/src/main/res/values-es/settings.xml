@@ -61,6 +61,7 @@
     <string name="md_scan_again">Escanear otra vez</string>
     <string name="md_security">Seguridad</string>
     <string name="md_security_footer">La clave de respaldo o una llave de acceso recupera tu cuenta en un teléfono nuevo.</string>
+    <string name="md_security_footer_key">La clave de respaldo recupera tu cuenta en un teléfono nuevo.</string>
     <string name="md_this_device">Este dispositivo</string>
     <string name="needs_attention">Requiere atención</string>
     <string name="no_blocked_contacts">Sin contactos bloqueados</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">Detalles técnicos</string>
     <string name="top_friend">Más Yos con</string>
     <string name="turn_off_passkey_message">Elimina también la llave de acceso de tu gestor de contraseñas.</string>
+    <string name="turn_off_passkey_first">Este teléfono no puede usar llaves de acceso. Desactiva primero la llave de acceso y luego la clave de respaldo.</string>
     <string name="turn_off_recovery_key">¿Desactivar la clave?</string>
     <string name="turn_off_recovery_key_google">Tu clave de respaldo guardada dejará de funcionar. Solo quedará tu copia de Google. Si pierdes el acceso, podrías perder tu cuenta.</string>
     <string name="turn_off_recovery_key_message">Tu clave de respaldo guardada dejará de funcionar.</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">No</string>
     <string name="ways_on">Sí</string>
     <string name="ways_only_this">Solo este dispositivo puede entrar en tu cuenta. Guarda ahora tu clave de respaldo o añade una llave de acceso.</string>
+    <string name="ways_only_this_key">Solo este dispositivo puede entrar en tu cuenta. Guarda ahora tu clave de respaldo.</string>
     <string name="ways_recovery_key">Clave de respaldo</string>
     <string name="ways_rename">Renombrar</string>
     <string name="ways_save">Guardar</string>
     <string name="ways_saved">Guardada</string>
     <string name="ways_second">Añade otra forma de volver: guarda tu clave de respaldo o añade una llave de acceso.</string>
+    <string name="ways_second_key">Añade otra forma de volver: guarda tu clave de respaldo.</string>
     <string name="ways_used">Usado</string>
     <string name="create_new_recovery_key">Crear nueva clave de respaldo</string>
     <string name="create_new_recovery_key_title">¿Crear nueva clave de respaldo?</string>

@@ -61,6 +61,7 @@
     <string name="md_scan_again">Scanner à nouveau</string>
     <string name="md_security">Sécurité</string>
     <string name="md_security_footer">La clé de secours ou une clé d’accès récupère ton compte sur un nouveau téléphone.</string>
+    <string name="md_security_footer_key">La clé de secours récupère ton compte sur un nouveau téléphone.</string>
     <string name="md_this_device">Cet appareil</string>
     <string name="needs_attention">Action requise</string>
     <string name="no_blocked_contacts">Aucun contact bloqué</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">Détails techniques</string>
     <string name="top_friend">Le plus de Yos avec</string>
     <string name="turn_off_passkey_message">Supprime aussi la clé d’accès dans ton gestionnaire de mots de passe.</string>
+    <string name="turn_off_passkey_first">Ce téléphone ne peut pas utiliser de clés d’accès. Désactive d’abord la clé d’accès, puis la clé de secours.</string>
     <string name="turn_off_recovery_key">Désactiver la clé de secours ?</string>
     <string name="turn_off_recovery_key_google">Ta clé de secours enregistrée ne fonctionnera plus. Seule ta sauvegarde Google restera. Si tu y perds l’accès, tu risques de perdre ton compte.</string>
     <string name="turn_off_recovery_key_message">Ta clé de secours enregistrée ne fonctionnera plus.</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">Non</string>
     <string name="ways_on">Oui</string>
     <string name="ways_only_this">Seul cet appareil a accès à ton compte. Enregistre ta clé de secours ou ajoute une clé d’accès maintenant.</string>
+    <string name="ways_only_this_key">Seul cet appareil a accès à ton compte. Enregistre ta clé de secours maintenant.</string>
     <string name="ways_recovery_key">Clé de secours</string>
     <string name="ways_rename">Renommer</string>
     <string name="ways_save">Enregistrer</string>
     <string name="ways_saved">Enregistrée</string>
     <string name="ways_second">Ajoute un second accès de secours : enregistre ta clé de secours ou une clé d’accès.</string>
+    <string name="ways_second_key">Ajoute un second accès de secours : enregistre ta clé de secours.</string>
     <string name="ways_used">Utilisée</string>
     <string name="create_new_recovery_key">Créer une nouvelle clé de secours</string>
     <string name="create_new_recovery_key_title">Créer une nouvelle clé de secours ?</string>

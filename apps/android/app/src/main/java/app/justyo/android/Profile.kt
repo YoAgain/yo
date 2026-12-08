@@ -478,7 +478,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                         // iOS AccountSecurityPage: the three ways back on a new phone, each with its switch; the (i) above
                         // explains them. A passkey here rides on a saved recovery key, so without one its switch opens the key's screen.
                         val keyOn = s.secured && s.recoverySaved
-                        Section(stringResource(R.string.settings_account_recovery), stringResource(R.string.md_security_footer),
+                        Section(stringResource(R.string.settings_account_recovery), stringResource(if (passkeysOffered()) R.string.md_security_footer else R.string.md_security_footer_key),
                             // On opens the key's screen, saved there; off makes the saved key stop working.
                             // While on, the eye left of the switch opens the key's screen again, to show or save it.
                             Setting(stringResource(R.string.settings_recovery_key), Icons.Default.Key, badge = s.recoveryNeedsAttention, checked = keyOn,
@@ -631,14 +631,21 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         dismissButton = { TextButton(onClick = { creatingKey = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
     // Off: the backup moves to a new key at once, so the saved one stops working now; the new one is not saved yet.
+    val passkeyBlocksKeyOff = !s.hasVault && passkeyConfigured && !passkeysOffered()
     if (turningOffKey) AlertDialog(
         onDismissRequest = { turningOffKey = false },
         title = { Text(stringResource(R.string.turn_off_recovery_key)) },
-        text = { Text(stringResource(if (BuildConfig.FLOSS || passkeyConfigured || !s.backedUp) R.string.turn_off_recovery_key_message else R.string.turn_off_recovery_key_google)) },
-        // A passkey door is made anew with the new key's new K: the passkey is asked once more (spec 2.4).
+        text = { Text(stringResource(when {
+            passkeyBlocksKeyOff -> R.string.turn_off_passkey_first
+            BuildConfig.FLOSS || passkeyConfigured || !s.backedUp -> R.string.turn_off_recovery_key_message
+            else -> R.string.turn_off_recovery_key_google
+        })) },
+        // A passkey door is made anew with the new key's new K: the passkey is asked once more (spec 2.4). A phone that
+        // can use no passkey (F-Droid below Android 14) cannot be asked: the passkey goes first (its own dialog).
         confirmButton = { TextButton(onClick = {
             turningOffKey = false
-            repo.command { turnOffRecovery(show = false) { withContext(Dispatchers.Main) { Passkeys.assert(context) } } }
+            if (passkeyBlocksKeyOff) turningOffPasskey = true
+            else repo.command { turnOffRecovery(show = false) { withContext(Dispatchers.Main) { Passkeys.assert(context) } } }
         },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.settings_turn_off)) } },
         dismissButton = { TextButton(onClick = { turningOffKey = false }) { Text(stringResource(R.string.settings_cancel)) } },

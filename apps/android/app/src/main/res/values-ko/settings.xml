@@ -61,6 +61,7 @@
     <string name="md_scan_again">다시 스캔</string>
     <string name="md_security">보안</string>
     <string name="md_security_footer">복구 키나 패스키로 새 휴대전화에서 계정을 복구할 수 있어요.</string>
+    <string name="md_security_footer_key">복구 키로 새 휴대전화에서 계정을 복구할 수 있어요.</string>
     <string name="md_this_device">이 기기</string>
     <string name="needs_attention">확인 필요</string>
     <string name="no_blocked_contacts">차단한 연락처 없음</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">기술 정보</string>
     <string name="top_friend">Yo 최다 친구</string>
     <string name="turn_off_passkey_message">비밀번호 관리자에서도 패스키를 삭제하세요.</string>
+    <string name="turn_off_passkey_first">이 휴대전화에서는 패스키를 쓸 수 없어요. 먼저 패스키를 끈 다음 복구 키를 끄세요.</string>
     <string name="turn_off_recovery_key">복구 키를 끌까요?</string>
     <string name="turn_off_recovery_key_google">저장한 복구 키는 더 이상 작동하지 않아요. Google 백업만 남아요. 접근 권한을 잃으면 계정을 잃을 수 있어요.</string>
     <string name="turn_off_recovery_key_message">저장한 복구 키는 더 이상 작동하지 않아요.</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">끔</string>
     <string name="ways_on">켬</string>
     <string name="ways_only_this">이 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.</string>
+    <string name="ways_only_this_key">이 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하세요.</string>
     <string name="ways_recovery_key">복구 키</string>
     <string name="ways_rename">이름 변경</string>
     <string name="ways_save">저장</string>
     <string name="ways_saved">저장됨</string>
     <string name="ways_second">두 번째 복구 방법을 추가하세요. 복구 키를 저장하거나 패스키를 추가하세요.</string>
+    <string name="ways_second_key">두 번째 복구 방법을 추가하세요. 복구 키를 저장하세요.</string>
     <string name="ways_used">사용됨</string>
     <string name="create_new_recovery_key">새 복구 키 만들기</string>
     <string name="create_new_recovery_key_title">새 복구 키를 만들까요?</string>

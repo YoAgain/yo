@@ -61,6 +61,7 @@
     <string name="md_scan_again">再スキャン</string>
     <string name="md_security">セキュリティ</string>
     <string name="md_security_footer">復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。</string>
+    <string name="md_security_footer_key">復旧キーがあれば、新しいデバイスでアカウントを復旧できます。</string>
     <string name="md_this_device">このデバイス</string>
     <string name="needs_attention">確認が必要</string>
     <string name="no_blocked_contacts">ブロック中の連絡先なし</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">技術的な詳細</string>
     <string name="top_friend">Yoが最も多い相手</string>
     <string name="turn_off_passkey_message">パスワードマネージャーのパスキーも削除してください。</string>
+    <string name="turn_off_passkey_first">このデバイスではパスキーを使えません。先にパスキーをオフにしてから、復旧キーをオフにしてください。</string>
     <string name="turn_off_recovery_key">復旧キーをオフにしますか？</string>
     <string name="turn_off_recovery_key_google">保存した復旧キーは使えなくなります。Googleバックアップだけが残ります。アクセスできなくなるとアカウントを失う可能性があります。</string>
     <string name="turn_off_recovery_key_message">保存した復旧キーは使えなくなります。</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">オフ</string>
     <string name="ways_on">オン</string>
     <string name="ways_only_this">アカウントにアクセスできるのはこのデバイスだけです。今すぐ復旧キーを保存するか、パスキーを追加してください。</string>
+    <string name="ways_only_this_key">アカウントにアクセスできるのはこのデバイスだけです。今すぐ復旧キーを保存してください。</string>
     <string name="ways_recovery_key">復旧キー</string>
     <string name="ways_rename">名前を変更</string>
     <string name="ways_save">保存</string>
     <string name="ways_saved">保存済み</string>
     <string name="ways_second">2つ目の復旧方法として、復旧キーを保存するかパスキーを追加してください。</string>
+    <string name="ways_second_key">2つ目の復旧方法として、復旧キーを保存してください。</string>
     <string name="ways_used">使用済み</string>
     <string name="create_new_recovery_key">新しい復旧キーを作成</string>
     <string name="create_new_recovery_key_title">新しい復旧キーを作成しますか？</string>

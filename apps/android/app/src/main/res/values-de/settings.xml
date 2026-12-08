@@ -61,6 +61,7 @@
     <string name="md_scan_again">Erneut scannen</string>
     <string name="md_security">Sicherheit</string>
     <string name="md_security_footer">Der Recovery Key oder ein Passkey bringt deinen Account auf ein neues Telefon zurück.</string>
+    <string name="md_security_footer_key">Der Recovery Key bringt deinen Account auf ein neues Telefon zurück.</string>
     <string name="md_this_device">Dieses Gerät</string>
     <string name="needs_attention">Braucht Aufmerksamkeit</string>
     <string name="no_blocked_contacts">Keine blockierten Kontakte</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">Technische Details</string>
     <string name="top_friend">Die meisten Yos mit</string>
     <string name="turn_off_passkey_message">Lösche den Passkey auch in deinem Passwort-Manager.</string>
+    <string name="turn_off_passkey_first">Dieses Telefon kann keine Passkeys nutzen. Schalte zuerst den Passkey aus, dann den Recovery Key.</string>
     <string name="turn_off_recovery_key">Recovery Key ausschalten?</string>
     <string name="turn_off_recovery_key_google">Dein gesicherter Recovery Key funktioniert dann nicht mehr. Nur dein Google-Backup bleibt. Verlierst du den Zugriff darauf, kann dein Account verloren gehen.</string>
     <string name="turn_off_recovery_key_message">Dein gesicherter Recovery Key funktioniert dann nicht mehr.</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">Aus</string>
     <string name="ways_on">Ein</string>
     <string name="ways_only_this">Nur dieses Gerät kommt in deinen Account. Sichere jetzt deinen Recovery Key oder füge einen Passkey hinzu.</string>
+    <string name="ways_only_this_key">Nur dieses Gerät kommt in deinen Account. Sichere jetzt deinen Recovery Key.</string>
     <string name="ways_recovery_key">Recovery Key</string>
     <string name="ways_rename">Umbenennen</string>
     <string name="ways_save">Sichern</string>
     <string name="ways_saved">Gesichert</string>
     <string name="ways_second">Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key oder füge einen Passkey hinzu.</string>
+    <string name="ways_second_key">Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key.</string>
     <string name="ways_used">Benutzt</string>
     <string name="create_new_recovery_key">Neuen Recovery Key erstellen</string>
     <string name="create_new_recovery_key_title">Neuen Recovery Key erstellen?</string>

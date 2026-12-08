@@ -61,6 +61,7 @@
     <string name="md_scan_again">Сканировать снова</string>
     <string name="md_security">Безопасность</string>
     <string name="md_security_footer">Резервный ключ или ключ доступа вернёт аккаунт на новом телефоне.</string>
+    <string name="md_security_footer_key">Резервный ключ вернёт аккаунт на новом телефоне.</string>
     <string name="md_this_device">Это устройство</string>
     <string name="needs_attention">Требует внимания</string>
     <string name="no_blocked_contacts">Нет заблокированных</string>
@@ -175,6 +176,7 @@
     <string name="technical_details">Технические детали</string>
     <string name="top_friend">Лидер по Yo</string>
     <string name="turn_off_passkey_message">Удалите ключ доступа и в менеджере паролей.</string>
+    <string name="turn_off_passkey_first">Этот телефон не поддерживает ключи доступа. Сначала отключите ключ доступа, затем резервный ключ.</string>
     <string name="turn_off_recovery_key">Выключить ключ?</string>
     <string name="turn_off_recovery_key_google">Сохранённый резервный ключ перестанет работать. Останется только копия в Google. Потеряв к ней доступ, вы можете потерять аккаунт.</string>
     <string name="turn_off_recovery_key_message">Сохранённый резервный ключ перестанет работать.</string>
@@ -244,11 +246,13 @@
     <string name="ways_off">Выкл.</string>
     <string name="ways_on">Вкл.</string>
     <string name="ways_only_this">Войти в аккаунт может только это устройство. Сохраните резервный ключ или добавьте ключ доступа.</string>
+    <string name="ways_only_this_key">Войти в аккаунт может только это устройство. Сохраните резервный ключ.</string>
     <string name="ways_recovery_key">Резервный ключ</string>
     <string name="ways_rename">Переименовать</string>
     <string name="ways_save">Сохранить</string>
     <string name="ways_saved">Сохранён</string>
     <string name="ways_second">Добавьте второй способ входа: сохраните резервный ключ или добавьте ключ доступа.</string>
+    <string name="ways_second_key">Добавьте второй способ входа: сохраните резервный ключ.</string>
     <string name="ways_used">Использован</string>
     <string name="create_new_recovery_key">Создать новый резервный ключ</string>
     <string name="create_new_recovery_key_title">Создать новый резервный ключ?</string>

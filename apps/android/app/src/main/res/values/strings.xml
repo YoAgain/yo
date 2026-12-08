@@ -195,6 +195,7 @@
     <string name="stop_and_send_video">Stop and Send Video</string>
     <string name="signin_as">Sign in as %1$s</string>
     <string name="signin_use_a_key">Not listed? Use a key: passkey or recovery key</string>
+    <string name="signin_use_recovery_key">Not listed? Use your recovery key</string>
     <string name="signin_scan">Scan recovery key</string>
     <string name="signin_photo">Choose recovery key photo</string>
     <!-- TalkBack for the red "1" badge (account, recovery key, Google backup). -->
