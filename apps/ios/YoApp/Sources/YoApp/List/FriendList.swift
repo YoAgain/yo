@@ -538,22 +538,21 @@ struct FriendList: View {
         }
         .scrollTargetLayout()
         .environment(\.rowMetrics, rowMetrics)
-        .frame(maxWidth: Self.readableWidth)
         .onGeometryChange(for: ColumnEdges.self) {
           let frame = $0.frame(in: .global)
           return ColumnEdges(minX: frame.minX, maxX: frame.maxX)
         } action: { columnEdges = $0 }
-        // A swiped bar slides inside its column only.
-        .clipShape(ColumnClip(on: wide))
-        // The whole window's width, said outright: given only "as wide as offered", the column ended up at the
-        // leading edge after a turn or camera mode (the scroll view offered the column's width then).
-        .frame(width: wide ? listViewport.width : nil)
-        .frame(maxWidth: .infinity)
       }
-      .ignoresSafeArea(.container, edges: wide ? .horizontal : [])
       // The column is laid out here: none of the margins iPadOS gives a scroll view's content on its own (a readable
       // width, centred in portrait but at the leading edge in landscape, Amethyst on the right).
       .contentMargins(.horizontal, 0, for: .scrollContent)
+      // On a wide window the scroll view itself is the column, centred in the whole window (not in its safe area,
+      // which a side status bar shifts); it clips a swiped bar to the column. Its content's width left to the scroll
+      // view put the column at the leading edge after a turn or camera mode. Everything after this (the colour plane,
+      // the camera, the controls) spans the window.
+      .frame(maxWidth: wide ? Self.readableWidth : .infinity)
+      .frame(maxWidth: .infinity)
+      .ignoresSafeArea(.container, edges: wide ? .horizontal : [])
       // Measure down to the window edge, behind the floating toolbar and the keyboard.
       .background {
         Color.clear
@@ -978,10 +977,3 @@ struct Invitation {
   var problem: String? = nil
 }
 
-/// The list's column as a clip on a wide window: its sides only (bars lifting or flying above and below stay whole).
-struct ColumnClip: Shape {
-  var on: Bool
-  func path(in rect: CGRect) -> Path {
-    Path(on ? rect.insetBy(dx: 0, dy: -100_000) : rect.insetBy(dx: -100_000, dy: -100_000))
-  }
-}
