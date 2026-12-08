@@ -29,6 +29,13 @@ fn app_header() -> String {
     format!("yo/cli/{BUILD} {}", crate::VERSION)
 }
 
+/// Whether a request names `Yo-App` on itself (YoIP 4.1): a wrapped one (`/v1/ohttp`) names it only inside, and a
+/// ticket transfer carries the one sealed in its ticket (OyIP 4.1), so the TLS proxy sees neither's app and version.
+fn names_app_outside(path: &str) -> bool {
+    let route = path.split('?').next().unwrap_or(path);
+    route != "/v1/ohttp" && !route.starts_with("/v1/blobs/t/")
+}
+
 /// Where the account lives and how its hub is reached: flags, else the environment (`YO_STATE`, `YO_HUB`,
 /// `YO_HUB_KEYS`, `YO_TRUST_ROOTS`, `YO_ZK_PARAMS`; lists comma separated). `YO_RECOVERY_LOOKUPS` only from the
 /// environment.
@@ -292,8 +299,9 @@ impl Line {
         body: &[u8],
     ) -> Result<Response, String> {
         let mut headers = headers.to_vec();
-        // Its build, as an app names its own (spec 4.1), on what names the account anyway: never on an anonymous one.
-        if signed {
+        // Its build, as an app names its own (spec 4.1), on what names the account anyway: never on an anonymous one,
+        // and never outside OHTTP's wrapping (`names_app_outside`).
+        if signed && names_app_outside(path) {
             headers.push((oyip::net::api::HEADER_APP.to_owned(), app_header()));
         }
         let quic = self.quic.get_or_init(|| line_tls().ok().and_then(|tls| crate::quic::Quic::new(&self.base, tls)));
@@ -801,6 +809,49 @@ mod tests {
         let header = app_header();
         let (name, build, version) = oy_hub::config::app_header(&header).expect("a Yo-App the hub reads");
         assert_eq!((name, build.split('/').next(), version), (Some("yo"), Some("cli"), Some(crate::VERSION)));
+    }
+
+    /// `Yo-App` only inside OHTTP: the outer request of a wrapped one and a ticket transfer name no app, so the TLS proxy
+    /// sees no app or version; a signed direct request still does.
+    #[test]
+    fn the_outer_request_names_no_app() {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let heads = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for _ in 0..3 {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    head.push_str(&line.to_ascii_lowercase());
+                }
+                let mut body = vec![0; length];
+                std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+                (&stream).write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").unwrap();
+                heads.push(head);
+            }
+            heads
+        });
+        for (method, path) in [("POST", "/v1/ohttp"), ("PUT", "/v1/blobs/t/AAAA"), ("GET", "/v1/devices")] {
+            let line = Line::new(base.clone());
+            assert_eq!(line.send(true, method, path, &[], b"x").unwrap().status, 200);
+        }
+        let heads = heads.join().unwrap();
+        assert!(!heads[0].contains("yo-app:"), "wrapped: {}", heads[0]);
+        assert!(!heads[1].contains("yo-app:"), "ticket transfer: {}", heads[1]);
+        assert!(heads[2].contains(&format!("yo-app: {}", app_header()).to_ascii_lowercase()), "direct: {}", heads[2]);
+        assert!(!names_app_outside("/v1/ohttp") && !names_app_outside("/v1/blobs/t/x?y") && names_app_outside("/v1/help/x"));
     }
 
     #[test]

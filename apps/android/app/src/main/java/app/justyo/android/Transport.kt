@@ -48,9 +48,7 @@ class HubTransport(
         var traced: Int? = null
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
-            val request = Request.Builder().url(Hub.url + path).header("Yo-App", YO_APP_WIRE)
-            headers.forEach { if (it.name != "yo-ohttp-line" && it.name != "yo-ohttp-inner") request.header(it.name, it.value) }
-            request.method(method, if (method == "GET" || method == "HEAD") null else body.toRequestBody())
+            val request = hubRequest(Hub.url, method, path, headers, body, YO_APP_WIRE)
             val identified = headers.any { it.name.equals("yo-device", true) }
             val client = when (line) {
                 null -> if (!identified && anonymousRequest(method, path)) anonymous else signed
@@ -123,6 +121,23 @@ class HubTransport(
         /** The last YoIP request went inside Oblivious HTTP (spec 4.1); null before any. */
         val viaOhttp = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     }
+}
+
+/** The request as it goes on the wire: the app's own hints (`yo-ohttp-line`, `yo-ohttp-inner`) never sent, and `Yo-App`
+ *  ([app]) only where the hub reads it outside: a direct request (discovery, help, a development hub) names it; a
+ *  wrapped one (`/v1/ohttp`) names it only inside (YoIP 4.1), and a ticket transfer carries the one sealed in its
+ *  ticket (OyIP 4.1), so the TLS proxy sees neither's app and version. */
+internal fun hubRequest(base: String, method: String, path: String, headers: List<Header>, body: ByteArray, app: String): Request.Builder {
+    val request = Request.Builder().url(base + path)
+    headers.forEach { if (it.name != "yo-ohttp-line" && it.name != "yo-ohttp-inner") request.header(it.name, it.value) }
+    if (namesAppOutside(path)) request.header("Yo-App", app) else request.removeHeader("Yo-App")
+    return request.method(method, if (method == "GET" || method == "HEAD") null else body.toRequestBody())
+}
+
+/** Whether a request names `Yo-App` on itself (`hubRequest`): not a wrapped one, nor a ticket transfer. */
+internal fun namesAppOutside(path: String): Boolean {
+    val route = path.substringBefore('?')
+    return route != "/v1/ohttp" && !route.startsWith("/v1/blobs/t/")
 }
 
 /** A certificate refused for its dates anywhere in [e]'s causes (Conscrypt: an SSLHandshakeException over a

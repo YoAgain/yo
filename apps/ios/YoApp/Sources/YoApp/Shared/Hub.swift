@@ -330,7 +330,7 @@ final class HubTransport: HttpTransport {
     var request = URLRequest(url: url, timeoutInterval: timeout)
     request.httpMethod = outerMethod
     for header in headers { request.setValue(header.value, forHTTPHeaderField: header.name) }
-    request.setValue(AppUpdate.wire, forHTTPHeaderField: "Yo-App")
+    OuterApp.name(&request, path: outerPath, wire: AppUpdate.wire)
     if !body.isEmpty || outerMethod != "GET" { request.httpBody = body }
     let done = DispatchSemaphore(value: 0)
     let answer = Answer()
