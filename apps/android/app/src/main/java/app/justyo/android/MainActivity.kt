@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.net.toUri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -180,11 +181,17 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         if((BuildConfig.DEBUG || BuildConfig.APPLICATION_ID.endsWith(".soak")) && intent.getBooleanExtra("yo_perf",false)) { perf=PerfProbe(window); Lat.on=true }
-        if(savedInstanceState==null) model.intent(intent)
+        if(savedInstanceState==null) { sitePage(intent); model.intent(intent) }
         setContent { YoTheme { YoRoot(model) } }
     }
     override fun onDestroy() { perf?.close(); super.onDestroy() }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); model.intent(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); sitePage(intent); model.intent(intent) }
+    /** justyo.co/privacy and the other site pages: shown in the browser, at their /p/ address (sitePageLink). */
+    private fun sitePage(intent: Intent) {
+        val uri = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.scheme?.lowercase() in setOf("https", "http") } ?: return
+        val page = sitePageLink(uri.host, uri.path, uri.encodedFragment) ?: return
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, page.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }
+    }
     override fun onResume() { super.onResume(); model.repository.resumed(true); model.refreshNotifications() }
     override fun onPause() { model.repository.resumed(false); super.onPause() }
     override fun onStart() { super.onStart(); model.repository.active(true) }

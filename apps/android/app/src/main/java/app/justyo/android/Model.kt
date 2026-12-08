@@ -63,6 +63,15 @@ class InstallReferrerOnce(private val isRead: () -> Boolean, private val markRea
 /** justyo.co's own one-part pages, never an invite (App Links take every one-part path; iOS has the same list). */
 val SITE_PAGES = setOf("privacy", "security", "terms", "legal", "faq", "support", "services", "cli")
 
+/** A site page that opened Yo (justyo.co/privacy): the same page under /p/, for the browser. The site's link rules
+ *  leave its pages to the browser only on Android 15 with Google; elsewhere the manifest's one-part pattern takes every
+ *  page too. /p/NAME is two parts, which the app never takes, so opening it cannot come back here. */
+fun sitePageLink(host: String?, path: String?, fragment: String?): String? {
+    if (host?.lowercase() !in setOf("justyo.co", "www.justyo.co")) return null
+    val page = path?.trim('/')?.lowercase()?.takeIf { it in SITE_PAGES } ?: return null
+    return "https://justyo.co/p/$page" + (fragment?.takeIf { it.isNotEmpty() }?.let { "#$it" } ?: "")
+}
+
 fun inviteName(uri: Uri): String? {
     if (isServiceLink(uri)) return null
     val raw = when (uri.scheme?.lowercase()) {

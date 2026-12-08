@@ -49,7 +49,9 @@
             </intent-filter>
             <!-- Invite links justyo.co/NAME as App Links: verified against justyo.co/.well-known/assetlinks.json (the
                  release signing certificate's SHA-256). One path part without a dot, as the iOS association file;
-                 before Android 12 the pattern is ignored and inviteName drops the site's own pages. -->
+                 the site's pages live under /p/ (two parts, never taken). On Android 15 with Google the site's
+                 dynamic rules leave its old one-part pages (/privacy, /legal …) to the browser; elsewhere they open
+                 Yo, inviteName drops them and MainActivity shows them in the browser at /p/NAME. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" />
