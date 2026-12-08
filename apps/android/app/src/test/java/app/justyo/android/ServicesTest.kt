@@ -15,6 +15,10 @@ class ServicesTest {
         assertNull("not said: no date", connectedService(connection(connected = true), 0uL)!!.sinceMs)
     }
 
+    @Test fun connectIsOnFromYo11() {
+        assertTrue("Yo 1.1: a connect link asks (which services there are is the hub's)", SERVICES_CONNECT)
+    }
+
     @Test fun onTheWayInOrOutHasNoDateAndRefusedOrEndedIsNotShown() {
         assertEquals(ConnectedService.Phase.CONNECTING, connectedService(connection(waiting = true), 5uL)!!.phase)
         assertNull(connectedService(connection(waiting = true), 5uL)!!.sinceMs)

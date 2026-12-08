@@ -13,8 +13,9 @@ final class Connect {
     var id: String { code }
   }
 
-  /// Off until services launch: a connect link is swallowed and nothing is asked or sent.
-  nonisolated static let enabled = false
+  /// On from Yo 1.1: a connect link asks, then sends the code. Which services there are is the hub's (a service's
+  /// connect page); off, a connect link is swallowed and nothing is asked or sent.
+  nonisolated static let enabled = true
 
   var pending: Request?
 

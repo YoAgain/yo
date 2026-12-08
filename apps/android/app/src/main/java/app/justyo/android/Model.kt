@@ -18,8 +18,11 @@ fun utf8Limit(text: String, bytes: Int): String {
 /** yo://services/NAME/connect?code=CODE, from a service's connect page (justyo.co/services/NAME/connect). */
 data class ConnectRequest(val service: String, val code: String)
 fun isServiceLink(uri: Uri) = uri.scheme?.lowercase() == "yo" && uri.host?.lowercase() == "services"
-/** Off until services launch: a connect link is swallowed and nothing is asked or sent. */
-const val SERVICES_CONNECT = false
+/**
+ * On from Yo 1.1: a connect link asks, then sends the code. Which services there are is the hub's (a service's connect
+ * page); off, a connect link is swallowed and nothing is asked or sent.
+ */
+const val SERVICES_CONNECT = true
 fun connectRequest(uri: Uri): ConnectRequest? {
     if (!SERVICES_CONNECT) return null
     if (!isServiceLink(uri) || uri.pathSegments.size != 2 || uri.pathSegments[1] != "connect") return null
