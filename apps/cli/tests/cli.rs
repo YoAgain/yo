@@ -316,6 +316,50 @@ fn signup_friends_remove_and_yo_name() {
     assert_eq!(yo.ok(&["requests", "list"])["requests"], serde_json::json!([]));
 }
 
+/// Two accounts that added each other (`yo add`, then each reads its inbox once, as an operator's photo check does):
+/// what one sends the other goes as a friend's, never against the hub's limit on requests (spec 3.3, 4.1), though
+/// the sender reads no inbox between its sends. A stranger past that limit is told: `send` says it did not go, and
+/// why, never `sent: true` for what the hub refused.
+#[test]
+fn friends_who_added_each_other_send_no_requests_and_a_held_send_says_so() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.limits.requests_per_pair = 3;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let n = random_u64() % 1_000_000;
+    let (a, b, s) = (Yo::new(&hub), Yo::new(&hub), Yo::new(&hub));
+    let (name_a, name_b) = (format!("Clia{n}"), format!("Clib{n}"));
+    a.ok(&["register", &name_a]);
+    b.ok(&["register", &name_b]);
+    s.ok(&["register", &format!("Clis{n}")]);
+    b.ok(&["add", &name_a]);
+    a.ok(&["add", &name_b]);
+    a.ok(&["sync"]);
+    b.ok(&["sync"]);
+    for i in 0..6 {
+        assert_eq!(a.ok(&["send", &name_b]), serde_json::json!({ "sent": true }), "Yo {i}");
+    }
+    let from_a = |events: &serde_json::Value, user: &serde_json::Value| {
+        events.as_array().unwrap().iter().filter(|e| e["type"] == "message" && e["from"] == *user).count()
+    };
+    let user_a = a.ok(&["whoami"])["user"].clone();
+    assert_eq!(from_a(&b.ok(&["sync", "--wait", "1"]), &user_a), 6, "all of a friend's Yos");
+
+    // A stranger past its bucket (3): what the hub holds says so, and only what it took arrives.
+    let mut sent = 0;
+    let held = loop {
+        let out = s.ok(&["send", &name_b]);
+        if out != serde_json::json!({ "sent": true }) {
+            break out;
+        }
+        sent += 1;
+        assert!(sent <= 3, "past the bucket, still sent: true");
+    };
+    assert_eq!((held["sent"].as_bool(), held["waiting"].as_str()), (Some(false), Some("rate_limited")), "{held}");
+    assert!(held["retry_at_ms"].as_u64().is_some(), "{held}");
+    let user_s = s.ok(&["whoami"])["user"].clone();
+    assert_eq!(from_a(&b.ok(&["sync", "--wait", "1"]), &user_s), sent, "what waits at the hub's limit does not arrive");
+}
+
 /// Spec 3.1: `yo send NAME` to a pinned contact resolves the name locally, no lookup; a name no contact has is
 /// looked up.
 #[test]

@@ -23,6 +23,16 @@ pub fn ago(ms: u64) -> String {
     }
 }
 
+/// A time ahead (Unix ms), as `ago` says one behind.
+fn until(ms: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    match ms.saturating_sub(now).div_ceil(60_000) {
+        0..=1 => "in a minute".into(),
+        m @ 2..60 => format!("in {m} min"),
+        m => format!("in {} h", m.div_ceil(60)),
+    }
+}
+
 pub fn render(kind: &str, value: &Value) -> String {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     match kind {
@@ -198,6 +208,12 @@ pub fn render(kind: &str, value: &Value) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
+        k if k.starts_with("send ") && value["sent"] == false => format!(
+            "Not sent yet → {}: {} (it waits and goes again by itself{})",
+            k[5..].trim_start_matches('@').to_uppercase(),
+            s(&value["waiting"]).replace('_', " "),
+            value["retry_at_ms"].as_u64().map(|at| format!(", tried again {}", until(at))).unwrap_or_default()
+        ),
         k if k.starts_with("send ") => format!("Sent Yo! → {}", k[5..].trim_start_matches('@').to_uppercase()),
         _ => match value {
             Value::Object(o) if o.len() == 1 && o.values().all(|v| v == &Value::Bool(true)) => "Done".into(),

@@ -7,7 +7,7 @@ use yo_core::connect::ConnectRequest;
 use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 use yo_core::media::{self, Media};
 use yo_core::shared::{self, Locked, Target, GROUP_PREFIX as GROUP};
-use yo_core::{Client, Connections, Content, Event};
+use yo_core::{Client, Connections, Content, Event, OutboxEntry, OutboxReason};
 
 /// The largest photo read for `send --photo`, as a reply picture may be.
 const MAX_PHOTO: usize = 512 * 1024;
@@ -509,6 +509,13 @@ fn add(context: &Context, name: &str) -> Outcome {
     client.whois_end(name, &user, username.clone())?;
     client.set_friend(&user, username.clone(), None)?;
     client.write_storage()?;
+    // The chat opened and this account's key sent now (spec 3.3), as the apps' add does with its Yo: what they send
+    // reads it and goes as a friend's, never as requests against the hub's limit (4.1). Not now (offline): it goes
+    // with the first send.
+    let mut events = client.open_chat(&user).map(|(_, events)| events).unwrap_or_default();
+    events.extend(client.maintenance().unwrap_or_default());
+    drop(client);
+    (context.emit)(events);
     removed(context.config, &user, false);
     Ok(json!({ "user": user, "username": username }))
 }
@@ -683,9 +690,60 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         }
         _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -]")),
     };
-    let events = shared::send(context, &Target::parse(to), content)?;
+    let target = Target::parse(to);
+    let events = shared::send(context, &target, content)?;
     (context.emit)(events);
-    Ok(json!({ "sent": true }))
+    sent(context, to, &target)
+}
+
+/// What a send says: `sent` once the hub took it. What still waits for its target says `sent: false`, why, and until
+/// when if the hub said (a request past the hub's limit, `429`, spec 4.1; no answer; their inbox full): it goes by
+/// itself later, with the next command, a sync or the listener, and once only, so a script need not send it again. A
+/// request held while its target may have added this account reads the inbox once first: their key waits there (sent
+/// when they added or answered, spec 3.3), and with it what waits goes at once, as a friend's.
+fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
+    let waits = |client: &Client| {
+        let view = client.outbox_view();
+        match target {
+            Target::Group(id) => view.into_iter().find(|e| e.group.as_deref() == Some(id.as_str())),
+            Target::User(_) => {
+                let user = if Client::is_user_id(to) { Some(to.to_owned()) } else { client.pinned_contact(to) };
+                view.into_iter()
+                    .find(|e| e.group.is_none() && user.as_ref().is_some_and(|u| e.user.eq_ignore_ascii_case(u)))
+            }
+        }
+    };
+    let mut waiting = waits(&context.client());
+    let held = |e: &OutboxEntry| e.reason == OutboxReason::RateLimited && e.request;
+    if !context.listening && waiting.as_ref().is_some_and(held) {
+        let events = context.client().maintenance();
+        if let Ok(events) = events {
+            (context.emit)(events);
+        }
+        waiting = waits(&context.client());
+    }
+    let Some(entry) = waiting else { return Ok(json!({ "sent": true })) };
+    let mut out = json!({ "sent": false, "waiting": waiting_reason(entry.reason) });
+    if let Some(at) = entry.retry_at_ms {
+        out["retry_at_ms"] = json!(at);
+    }
+    Ok(out)
+}
+
+/// Why something waits in the outbox, as `send` says it.
+fn waiting_reason(reason: OutboxReason) -> &'static str {
+    match reason {
+        OutboxReason::Sending => "sending",
+        OutboxReason::Next => "next",
+        OutboxReason::RateLimited => "rate_limited",
+        OutboxReason::TheirKey => "their_key",
+        OutboxReason::Roster => "roster",
+        OutboxReason::InboxFull => "inbox_full",
+        OutboxReason::Offline => "offline",
+        OutboxReason::Blocked => "blocked",
+        OutboxReason::Unconfirmed => "unconfirmed",
+        OutboxReason::Outdated => "outdated",
+    }
 }
 
 /// A photo or video received, fetched and opened in memory, sealed anew under a key of its own and uploaded for `to`:

@@ -166,7 +166,7 @@ const HELP_OUTPUT: &str = "Output: text on a terminal. Piped, with --json or YO_
 stdout (errors as {\"error\",\"retryable\"} on stderr); yo listen prints one JSON line per event:
   {\"type\":\"ready\",\"user\",\"username\"}  {\"type\":\"message\",\"from\",\"group\",\"reply_to\",\"sent_at_ms\",\"content\":\"yo|photo|video\",\"media\"}
   {\"type\":\"new_chat|profile|identity_changed|group_changed|device_added|connection_changed|sent|probe|connect\",...}
-friends: [{user,name,handles,blocked}]  send: {sent}  add: {user,username}  status: {user,username,device,bot,hub,listening,...}";
+friends: [{user,name,handles,blocked}]  send: {sent, waiting, retry_at_ms}  add: {user,username}  status: {user,username,device,bot,hub,listening,...}";
 
 const HELP_EXIT: &str =
     "Exit codes: 0 done · 1 failed (see retryable) · 2 wrong usage · 3 device removed for good: stop ·
