@@ -1,0 +1,29 @@
+// tests/hub-answer.sh: what a hub's answer says about "Offline" (HubAnswer.swift), without an iOS device.
+import Foundation
+
+var failures = 0
+@MainActor func check(_ ok: Bool, _ what: String) {
+  if !ok { failures += 1; print("FAIL: \(what)") }
+}
+
+// No answer, the hub or its proxy failing: "Offline" after a moment.
+check(HubAnswer.of(status: 0, retryAfter: false) == .failed(hub: false), "no answer is the network's")
+for status: UInt16 in [500, 502, 503, 504, 520, 522, 524] {
+  check(HubAnswer.of(status: status, retryAfter: false) == .failed(hub: true), "\(status) is the hub's failure")
+}
+// The mesh's "later": never "Offline".
+check(HubAnswer.of(status: 503, retryAfter: true) == .later, "503 with Retry-After is later")
+// Answers, also refusals: reached. 507 (an inbox, a blob quota or the storage full) showed "Offline" until 1.1.
+for status: UInt16 in [200, 204, 304, 400, 401, 403, 404, 409, 410, 413, 426, 429, 507] {
+  check(HubAnswer.of(status: status, retryAfter: false) == .reached, "\(status) is an answer")
+}
+
+// The probe's answer ends "Offline": a failure without an answer at once; the hub's own 5xx once a probe asked after it
+// is answered (an upload retried on a 5xx kept "Offline" for good while nothing else succeeded); never a newer 5xx.
+check(!HubAnswer.probeClears(remote: false, hubFailed: false, failedStarted: nil as Int?, probeStarted: 5), "nothing to clear")
+check(HubAnswer.probeClears(remote: true, hubFailed: false, failedStarted: 9, probeStarted: 5), "the network's failure goes")
+check(HubAnswer.probeClears(remote: true, hubFailed: true, failedStarted: 4, probeStarted: 5), "an older 5xx goes")
+check(!HubAnswer.probeClears(remote: true, hubFailed: true, failedStarted: 6, probeStarted: 5), "a newer 5xx stands")
+
+if failures > 0 { print("\(failures) failed"); exit(1) }
+print("hub-answer: ok")

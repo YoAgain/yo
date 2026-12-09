@@ -1,0 +1,33 @@
+import Foundation
+
+/// What a hub request's answer says about reaching the hub (`Availability`, the app's "Offline"). Foundation only,
+/// shared with the extensions; tests/hub-answer.sh checks it on Linux.
+enum HubAnswer: Equatable {
+  /// The hub answered: it is reachable, whatever the answer says to the caller.
+  case reached
+  /// No answer (`hub` false: the network, a connection dead after the suspension), or the hub or the proxy in front
+  /// of it failing (`hub` true: 500, 502–504, Cloudflare's 52x): "Offline" after a moment.
+  case failed(hub: Bool)
+  /// The mesh's "later" (503 with `Retry-After`: a device just registered or linked at another node, an election): the
+  /// caller tries again; never "Offline", and no sign either way.
+  case later
+
+  static func of(status: UInt16, retryAfter: Bool) -> HubAnswer {
+    if status == 0 { return .failed(hub: false) }
+    if status == 503 && retryAfter { return .later }
+    // 507: something is full (the recipient's inbox, a blob quota, the account's storage); the hub answered and the
+    // caller says what. It was "Offline" until 1.1, and a hub's error the probe never cleared.
+    if status == 507 { return .reached }
+    return status >= 500 ? .failed(hub: true) : .reached
+  }
+
+  /// Whether the hub's probe, answered, ends "Offline" for the network: a failure without an answer, or the hub's own
+  /// failure (5xx) older than the probe (the hub serves again: a probe asked after it got its answer). A 5xx newer
+  /// than the probe stands until one of its requests succeeds.
+  static func probeClears<T: Comparable>(remote: Bool, hubFailed: Bool, failedStarted: T?, probeStarted: T) -> Bool {
+    guard remote else { return false }
+    guard hubFailed else { return true }
+    guard let failedStarted else { return true }
+    return probeStarted > failedStarted
+  }
+}

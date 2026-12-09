@@ -275,10 +275,12 @@ final class HubTransport: HttpTransport {
     do {
       let (_, response) = try await sessions.anonymousData(for: request)
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      // The mesh's "later" (`request`) is an answer too.
-      let later = status == 503 && (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") != nil
-      if (status > 0 && status < 500) || later { Availability.reached(started: started) }
-      else { Availability.network(true, clock: false, started: started, hub: status >= 500) }
+      // The mesh's "later" (`request`) and a refusal such as 507 are answers too (HubAnswer).
+      let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") != nil
+      switch HubAnswer.of(status: UInt16(clamping: status), retryAfter: retryAfter) {
+      case .reached, .later: Availability.reached(started: started)
+      case .failed(let hub): Availability.network(true, clock: false, started: started, hub: hub)
+      }
     } catch {
       // Cut off by `reconnect` or the phase's end (cancelled): says nothing about the hub.
       guard (error as? URLError)?.code != .cancelled else { return }
@@ -442,10 +444,12 @@ final class HubTransport: HttpTransport {
     // The mesh's "later" (503 with `Retry-After`: a device just registered or linked at another node, an election):
     // the hub answered and the caller tries again; never "Offline". A hub out of reach is Cloudflare's 52x, or no
     // answer at all.
-    let later = status == 503 && answer.result.headers.contains { $0.name.lowercased() == "retry-after" }
-    if !later {
-      Availability.network(status == 0 || status >= 500,
-        clock: answer.result.error?.hasPrefix("clock: ") == true, started: started, hub: status >= 500)
+    let retryAfter = answer.result.headers.contains { $0.name.lowercased() == "retry-after" }
+    switch HubAnswer.of(status: status, retryAfter: retryAfter) {
+    case .later: break
+    case .reached: Availability.network(false, clock: false, started: started)
+    case .failed(let hub):
+      Availability.network(true, clock: answer.result.error?.hasPrefix("clock: ") == true, started: started, hub: hub)
     }
     if answer.result.status > 0 && answer.result.status < 500 { Self.answered?() }
     if Perf.on {
@@ -794,6 +798,8 @@ final class Availability {
   /// When the newest answered probe started (`reached`), and whether the last failure was the hub's own (5xx).
   @ObservationIgnored private var reachedAt: ContinuousClock.Instant?
   @ObservationIgnored private var hubFailed = false
+  /// When the request whose failure set `remote` started.
+  @ObservationIgnored private var failedStarted: ContinuousClock.Instant?
   @ObservationIgnored private var front = true
   @ObservationIgnored private var since = ContinuousClock.now
 
@@ -834,18 +840,22 @@ final class Availability {
       if failed, !hub, let reachedAt = shared.reachedAt, started < reachedAt { return }
       if !failed { shared.lastSuccess = max(started, shared.lastSuccess ?? started) }
       shared.hubFailed = failed && hub
+      shared.failedStarted = failed ? started : nil
       shared.clock = failed && clock
       shared.remote = failed
     }
   }
 
   /// The hub's probe (`HubTransport.warmAnonymous`) was answered: the network reaches it. "Offline" for the network
-  /// goes now, also while the inbox's own request still waits on a connection from before; the hub's own errors stand
-  /// until one of its requests succeeds.
+  /// goes now, also while the inbox's own request still waits on a connection from before; the hub's own error (5xx)
+  /// goes too once a probe asked after it is answered (HubAnswer.probeClears), else it stands until one of its
+  /// requests succeeds (before 1.1 it stood for good while nothing else succeeded: a retried upload's 5xx).
   nonisolated static func reached(started: ContinuousClock.Instant) {
     Task { @MainActor in
       shared.reachedAt = max(started, shared.reachedAt ?? started)
-      guard shared.remote, !shared.hubFailed else { return }
+      guard HubAnswer.probeClears(remote: shared.remote, hubFailed: shared.hubFailed,
+        failedStarted: shared.failedStarted, probeStarted: started) else { return }
+      shared.hubFailed = false
       shared.clock = false
       shared.remote = false
     }
