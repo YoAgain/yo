@@ -1819,6 +1819,12 @@ impl YoClient {
         YoContactPage { contacts, next }
     }
 
+    /// The users whose contact is a request (listed, not said yes to), from the core's index: an extension marks them
+    /// without the whole list.
+    pub fn request_users(&self) -> Vec<String> {
+        self.look(|c| c.request_users()).unwrap_or_default()
+    }
+
     /// One contact (by user id), read on demand; none if not a contact.
     pub fn contact(&self, user: String) -> Option<ContactInfo> {
         self.look(|c| c.contact_info(&user)).ok().flatten()
