@@ -172,6 +172,7 @@ fn parse_request(request: &Value, root: &Path, stream: &UnixStream) -> Result<Re
 
 /// The leaf of the cgroup the other end of `stream` runs in (the runner gives each process of a service its own,
 /// `NAME_PROC`), if it can be told.
+#[cfg(target_os = "linux")]
 fn peer_cgroup(stream: &UnixStream) -> Option<String> {
     use std::os::unix::io::AsRawFd;
     // SAFETY: getsockopt writes at most `len` bytes into `cred`, a plain struct of this process.
@@ -191,6 +192,12 @@ fn peer_cgroup(stream: &UnixStream) -> Option<String> {
     }
     let text = std::fs::read_to_string(format!("/proc/{}/cgroup", cred.pid)).ok()?;
     text.lines().find_map(|l| l.strip_prefix("0::")).and_then(|path| path.rsplit('/').next()).map(str::to_owned)
+}
+
+/// No cgroups here, so no runner of services either.
+#[cfg(not(target_os = "linux"))]
+fn peer_cgroup(_: &UnixStream) -> Option<String> {
+    None
 }
 
 /// Whether a process in cgroup `leaf` may use the account in `state`: a service's main process (`NAME_main`) its own
