@@ -128,7 +128,10 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
             context.client().set_requests_open(open)?;
             Ok(json!({ "requests_open": open }))
         }
-        ["groups"] | ["groups", "list"] => Ok(groups(&context.client())),
+        ["groups"] | ["groups", "list"] => {
+            fetch_stored_groups(context);
+            Ok(groups(&context.client()))
+        }
         ["groups", "create", name, members @ ..] if !members.is_empty() => {
             let members = users(context, members)?;
             let (id, events) = context.client().create_group(name, &members)?;
@@ -200,7 +203,10 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
             })?;
             Ok(json!({ "bot": *switch == "on" }))
         }
-        ["friends-view"] => Ok(view(&context.client())),
+        ["friends-view"] => {
+            fetch_stored_groups(context);
+            Ok(view(&context.client()))
+        }
         ["remove", name] => {
             let user = friend_user(&context.client(), name).ok_or_else(|| Failure::new("no such friend"))?;
             let mut client = context.client();
@@ -344,7 +350,8 @@ pub fn whoami(context: &Context, status: bool) -> Outcome {
         // Counted, not listed: svc-host asks every minute, and a bot has thousands.
         out["contacts"] = json!(client.contact_count());
         out["friends"] = json!(client.friend_count());
-        out["groups"] = json!(client.groups().iter().filter(|g| !g.left).count());
+        // The storage's groups not fetched yet count too (Oy 0.7.0 fetches a group when it is used).
+        out["groups"] = json!(client.groups().iter().filter(|g| !g.left).count() + client.stored_groups().len());
         out["waiting"] = json!(client.waiting());
         out["dropped"] = json!(client.dropped());
     }
@@ -514,6 +521,21 @@ fn contacts(client: &Client) -> Value {
         .map(|c| json!({ "user": c.user, "handles": c.handles, "name": c.name, "blocked": c.blocked, "gone": c.gone, "bot": c.bot }))
         .collect();
     json!(list)
+}
+
+/// The groups the account's storage has and this device has not fetched yet (a new device: Oy 0.7.0 fetches a group
+/// when it is used, spec 4.3), fetched before a list shows them; one that cannot be fetched now stays for the next.
+fn fetch_stored_groups(context: &Context) {
+    let ids = context.client().stored_groups();
+    for id in ids {
+        let fetched = context.client().fetch_stored_group(&id);
+        match fetched {
+            Ok(events) => (context.emit)(events),
+            // No hub now: the list as this device has it, not a wait per group.
+            Err(yo_core::Error::Network(_)) => return,
+            Err(_) => {}
+        }
+    }
 }
 
 fn groups(client: &Client) -> Value {
