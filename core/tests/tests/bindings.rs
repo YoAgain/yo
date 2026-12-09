@@ -1814,8 +1814,8 @@ fn nse_memory_with_many_contacts() {
             YoEvent::Message { user, .. } => Some(user.clone()),
             _ => None,
         });
-        let requests = g.request_users();
-        let name = from.as_ref().and_then(|user| g.contact(user.clone())).map(|c| c.handles);
+        let requests = g.request_users().unwrap();
+        let name = from.as_ref().and_then(|user| g.contact(user.clone()).unwrap()).map(|c| c.handles);
         println!(
             "NSE synced {} {} ms ({} events, {} requests, sender {name:?})",
             peak(),

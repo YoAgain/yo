@@ -1355,6 +1355,14 @@ impl YoClient {
         Ok(f(&*self.client(true)?))
     }
 
+    /// `look` for what reads contacts or friends on demand: `State` when a read failed (the answer may be short).
+    fn read_whole<T>(&self, f: impl FnOnce(&Client) -> T) -> Result<T, YoError> {
+        self.look(|c| {
+            let answer = f(c);
+            (!c.reads_failed()).then_some(answer).ok_or(YoError::State)
+        })?
+    }
+
     /// Process-local settings: neither the turn nor the database.
     fn configure<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
         Ok(f(&mut *self.client(false)?))
@@ -1814,20 +1822,32 @@ impl YoClient {
     }
 
     /// A page of the contacts (by user, after `after`): the contacts screen asks page by page, read on demand.
-    pub fn contacts_page(&self, after: Option<String>, limit: u32) -> YoContactPage {
-        let (contacts, next) = self.look(|c| c.contacts_page(after.as_deref(), limit as usize)).unwrap_or_default();
-        YoContactPage { contacts, next }
+    /// `State` when the database could not be read now (the page may be short): shown nothing of, asked again later.
+    pub fn contacts_page(&self, after: Option<String>, limit: u32) -> Result<YoContactPage, YoError> {
+        let (contacts, next) = self.read_whole(|c| c.contacts_page(after.as_deref(), limit as usize))?;
+        Ok(YoContactPage { contacts, next })
     }
 
     /// The users whose contact is a request (listed, not said yes to), from the core's index: an extension marks them
-    /// without the whole list.
-    pub fn request_users(&self) -> Vec<String> {
-        self.look(|c| c.request_users()).unwrap_or_default()
+    /// without the whole list. `State` as `contacts_page`.
+    pub fn request_users(&self) -> Result<Vec<String>, YoError> {
+        self.read_whole(|c| c.request_users())
     }
 
-    /// One contact (by user id), read on demand; none if not a contact.
-    pub fn contact(&self, user: String) -> Option<ContactInfo> {
-        self.look(|c| c.contact_info(&user)).ok().flatten()
+    /// One contact (by user id), read on demand; none if not a contact. `State` as `contacts_page`.
+    pub fn contact(&self, user: String) -> Result<Option<ContactInfo>, YoError> {
+        self.read_whole(|c| c.contact_info(&user))
+    }
+
+    /// The groups the account's storage holds that this device has not fetched (after a link): fetched when used, or
+    /// a few at a time for the list (`fetch_stored_groups`).
+    pub fn stored_groups(&self) -> Vec<String> {
+        self.look(|c| c.stored_groups()).unwrap_or_default()
+    }
+
+    /// Fetches up to `limit` of the `stored_groups` (the app's list after a link, a few at a time).
+    pub fn fetch_stored_groups(&self, limit: u32) -> Result<Vec<YoEvent>, YoError> {
+        events(self.with(|c| c.fetch_stored_groups(limit as usize))?)
     }
 
     /// Who a name is, as the hub says, without holding the client; `None`: nobody by that name.
@@ -1958,10 +1978,10 @@ impl YoClient {
         self.look(|c| c.friends()).unwrap_or_default()
     }
 
-    /// A page of the friends (by user, after `after`): the list asks page by page.
-    pub fn friends_page(&self, after: Option<String>, limit: u32) -> YoFriendPage {
-        let (friends, next) = self.look(|c| c.friends_page(after.as_deref(), limit as usize)).unwrap_or_default();
-        YoFriendPage { friends, next }
+    /// A page of the friends (by user, after `after`): the list asks page by page. `State` as `contacts_page`.
+    pub fn friends_page(&self, after: Option<String>, limit: u32) -> Result<YoFriendPage, YoError> {
+        let (friends, next) = self.read_whole(|c| c.friends_page(after.as_deref(), limit as usize))?;
+        Ok(YoFriendPage { friends, next })
     }
 
     /// Adds a friend (by user id) to the stored list, or changes its name or colour; to the hub with `write_storage`.
