@@ -112,7 +112,10 @@ fn commands_run_in_the_listener_while_it_listens() {
     for (name, always) in
         [("control.sock", true), ("state.sqlite", true), ("state.sqlite-wal", false), ("state.sqlite-shm", false)]
     {
-        match std::fs::metadata(yo.state.join(name)) {
+        // The socket where yo puts it: in the directory, or elsewhere when its path is long (as the random name may
+        // make it here: in the directory then, the test looked for it in vain, about one run in three).
+        let path = if name == "control.sock" { control_socket(&yo.state) } else { yo.state.join(name) };
+        match std::fs::metadata(&path) {
             Ok(meta) => assert_eq!(std::os::unix::fs::MetadataExt::mode(&meta) & 0o077, 0, "{name}"),
             Err(error) => assert!(!always, "{name}: {error}"),
         }

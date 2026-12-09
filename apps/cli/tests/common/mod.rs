@@ -133,6 +133,28 @@ pub fn state_dir() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("yo-cli-{}", random_u64()))
 }
 
+/// Where `yo` puts a directory's control socket (account.rs `control_path`): in it, or, past 100 bytes of path (a
+/// socket's name is short), in the user's runtime directory (else the temp one) under a hash of the path.
+pub fn control_socket(state: &Path) -> PathBuf {
+    let state = state.canonicalize().unwrap();
+    let canonical = state.join("control.sock");
+    if canonical.as_os_str().len() <= 100 {
+        return canonical;
+    }
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()) {
+        Some(runtime) => PathBuf::from(runtime).join("yo"),
+        None => {
+            std::env::temp_dir().join(format!("yo-{}", std::os::unix::fs::MetadataExt::uid(&state.metadata().unwrap())))
+        }
+    };
+    let hash = state
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0xcbf29ce484222325u64, |hash, b| (hash ^ u64::from(*b)).wrapping_mul(0x100000001b3));
+    dir.join(format!("{hash:016x}.sock"))
+}
+
 pub fn someone(hub: &TestHub) -> Client {
     register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None)
 }
