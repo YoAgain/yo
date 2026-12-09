@@ -6,24 +6,24 @@ import YoCore
 enum ContactPages {
   static let pageSize: UInt32 = 200
 
-  /// Every contact, read page by page until `next` is nil.
-  static func contacts(_ client: YoClient, pageSize: UInt32 = Self.pageSize) -> [YoContact] {
+  /// Every contact, read page by page until `next` is nil. Throws on any page error (never returns a partial list).
+  static func contacts(_ client: YoClient, pageSize: UInt32 = Self.pageSize) throws -> [YoContact] {
     var all: [YoContact] = []
     var after: String?
     while true {
-      let page = client.contactsPage(after: after, limit: pageSize)
+      let page = try client.contactsPage(after: after, limit: pageSize)
       all.append(contentsOf: page.contacts)
       guard let next = page.next, next != after else { return all }
       after = next
     }
   }
 
-  /// Every stored friend, read page by page until `next` is nil.
-  static func friends(_ client: YoClient, pageSize: UInt32 = Self.pageSize) -> [YoFriend] {
+  /// Every stored friend, read page by page until `next` is nil. Throws on any page error (never returns a partial list).
+  static func friends(_ client: YoClient, pageSize: UInt32 = Self.pageSize) throws -> [YoFriend] {
     var all: [YoFriend] = []
     var after: String?
     while true {
-      let page = client.friendsPage(after: after, limit: pageSize)
+      let page = try client.friendsPage(after: after, limit: pageSize)
       all.append(contentsOf: page.friends)
       guard let next = page.next, next != after else { return all }
       after = next
@@ -31,13 +31,13 @@ enum ContactPages {
   }
 
   /// First contact matching `predicate`, read page by page and stopping as soon as one matches (used for a typed-only
-  /// friend whose user id is not known yet).
+  /// friend whose user id is not known yet). Throws on any page error.
   static func contact(
     _ client: YoClient, pageSize: UInt32 = Self.pageSize, matching predicate: (YoContact) -> Bool
-  ) -> YoContact? {
+  ) throws -> YoContact? {
     var after: String?
     while true {
-      let page = client.contactsPage(after: after, limit: pageSize)
+      let page = try client.contactsPage(after: after, limit: pageSize)
       if let found = page.contacts.first(where: predicate) { return found }
       guard let next = page.next, next != after else { return nil }
       after = next
@@ -67,10 +67,10 @@ enum ContactPages {
     return users
   }
 
-  /// Contacts for the users touched by `events` (plus `extra`), read on demand one by one.
+  /// Contacts for the users touched by `events` (plus `extra`), read on demand one by one. Throws on any read error.
   static func forEvents(
     _ events: [YoEvent], extra: [String] = [], excluding: Set<String> = [], client: YoClient
-  ) -> [YoContact] {
-    eventUsers(events, extra: extra, excluding: excluding).compactMap { client.contact(user: $0) }
+  ) throws -> [YoContact] {
+    try eventUsers(events, extra: extra, excluding: excluding).compactMap { try client.contact(user: $0) }
   }
 }

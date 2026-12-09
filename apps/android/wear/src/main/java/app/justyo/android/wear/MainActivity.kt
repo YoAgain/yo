@@ -89,6 +89,7 @@ import kotlinx.coroutines.withContext
 import uniffi.yo.MessageKind
 import uniffi.yo.StateDiagnostics
 import uniffi.yo.YoClient
+import uniffi.yo.YoContact
 import uniffi.yo.YoEvent
 import uniffi.yo.YoException
 import uniffi.yo.YoLinked
@@ -230,10 +231,10 @@ internal class WatchSession(private val context: Context) {
             // synced state sealed under it).
             if (c.hasVault()) runCatching { c.vaultSync() }.onFailure { Log.w(TAG, "vault sync: $it") }
             val saved = runCatching { c.savedEvents() }.getOrDefault(emptyList())
-            if (saved.isNotEmpty()) absorb(c, saved)
-            loadFriends(c)
+            if (saved.isNotEmpty()) runCatching { absorb(c, saved) }
+            runCatching { loadFriends(c) }.getOrNull()
         }
-        mutable.update { it.copy(screen = WatchScreen.Friends, friends = initialFriends) }
+        mutable.update { it.copy(screen = WatchScreen.Friends, friends = initialFriends ?: it.friends) }
         startSyncIfReady()
     }
 
@@ -335,7 +336,7 @@ internal class WatchSession(private val context: Context) {
                 if (c !== client) return@withLock
                 try {
                     val events = c.send(sendTarget(friend.user), MessageKind.Yo)
-                    if (events.isNotEmpty()) absorb(c, events)
+                    if (events.isNotEmpty()) try { absorb(c, events) } catch (_: YoException.State) {}
                     flashStatus(friend.user, "Sent Yo!")
                 } catch (e: CancellationException) {
                     throw e
@@ -417,7 +418,7 @@ internal class WatchSession(private val context: Context) {
         val profiles = events.filterIsInstance<YoEvent.Profile>().associate { it.user to it.name }
         val refreshed = loadFriends(c)
         val byUser = refreshed.associateBy { it.user }
-        val contacts = allContacts(c).associateBy { it.user }
+        val seenContacts = HashMap<String, YoContact?>()
         var receivedFrom: String? = null
         for (event in events) {
             val sender = when (event) {
@@ -425,7 +426,11 @@ internal class WatchSession(private val context: Context) {
                 is YoEvent.GroupMessage -> event.user
                 else -> null
             } ?: continue
-            val contact = contacts[sender]
+            val contact = if (sender in seenContacts) {
+                seenContacts[sender]
+            } else {
+                c.contact(sender).also { seenContacts[sender] = it }
+            }
             if (contact?.blocked == true) continue
             receivedFrom = profiles[sender]?.takeIf { it.isNotBlank() }
                 ?: byUser[sender]?.name?.takeIf { it.isNotBlank() }

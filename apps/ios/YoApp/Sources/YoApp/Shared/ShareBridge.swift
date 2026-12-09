@@ -180,7 +180,7 @@ enum ShareBridge {
   /// Contacts and groups not accepted yet (spec 3.3): the contacts from the core's index, never its whole list (the
   /// notification service's memory is small).
   static func requests(of client: YoClient) -> Set<String> {
-    Set(client.requestUsers())
+    Set((Diagnostics.attempt({ try client.requestUsers() })) ?? [])
       .union(((Diagnostics.attempt({ try client.groups() })) ?? []).filter { !$0.accepted && !$0.left }.map { "group:" + $0.id })
   }
 
@@ -191,7 +191,9 @@ enum ShareBridge {
       return friend.name
     }
     // That one contact, read on demand.
-    let contact = client.contact(user: user)
+    guard let contact = Diagnostics.attempt({ try client.contact(user: user) }) else {
+      return productText(text: .someone, lang: .english)
+    }
     if let name = contact?.handles.first ?? contact?.name, !name.isEmpty, name != "?" { return name }
     UnknownSender.record(place: "notification", user: user, contact: contact.map(UnknownSender.facts), group: nil,
       friend: readList()?.friends.contains { $0.to == user } ?? false)

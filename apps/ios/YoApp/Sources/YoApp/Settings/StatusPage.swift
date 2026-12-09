@@ -323,7 +323,7 @@ struct StatusPage: View {
         let began = ContinuousClock.now
         let (events, contacts) = try await Hub.run {
           let events = try client.sync(waitS: 0)
-          return (events, ContactPages.forEvents(events, client: client))
+          return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
         }
         let took = ContinuousClock.now - began
         syncMilliseconds = UInt64(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)

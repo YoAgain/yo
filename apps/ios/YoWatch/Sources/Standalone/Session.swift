@@ -181,7 +181,7 @@ final class StandaloneSession {
   private func attach(_ opened: YoClient) async {
     client = opened
     SyncedDoor.signedIn(user: opened.userId())
-    let initial: Absorbed = (try? await StandaloneCore.run {
+    let initial: Absorbed? = try? await StandaloneCore.run {
       // An account with a vault: keep up with it at each start, as the iPhone does (a newer vault key, the synced
       // state sealed under it).
       if opened.hasVault() {
@@ -189,12 +189,12 @@ final class StandaloneSession {
       }
       let saved = (try? opened.savedEvents()) ?? []
       if !saved.isEmpty {
-        return Self.absorbOnWorker(opened, events: saved)
+        return try Self.absorbOnWorker(opened, events: saved)
       }
-      return Absorbed(friends: Self.loadFriends(opened), receivedFrom: nil)
-    }) ?? Absorbed(friends: [], receivedFrom: nil)
+      return Absorbed(friends: try Self.loadFriends(opened), receivedFrom: nil)
+    }
     guard client === opened else { return }
-    apply(initial)
+    if let initial { apply(initial) }
     screen = .friends
     startSyncIfReady()
   }
@@ -317,7 +317,7 @@ final class StandaloneSession {
         let absorbed: Absorbed? = try await StandaloneCore.run {
           let events = try c.send(target: sendTarget(to: user), kind: .yo)
           guard !events.isEmpty else { return nil }
-          return Self.absorbOnWorker(c, events: events)
+          return try? Self.absorbOnWorker(c, events: events)
         }
         guard client === c else { return }
         if let absorbed { apply(absorbed) }
@@ -359,7 +359,7 @@ final class StandaloneSession {
           let saved: Absorbed? = try await StandaloneCore.run {
             let events = try c.savedEvents()
             guard !events.isEmpty else { return nil }
-            return Self.absorbOnWorker(c, events: events)
+            return try Self.absorbOnWorker(c, events: events)
           }
           if let saved, client === c { apply(saved) }
           guard !Task.isCancelled, active, client === c else { break }
@@ -367,9 +367,9 @@ final class StandaloneSession {
           let outcome: Absorbed = try await StandaloneCore.run {
             let events = try c.sync(waitS: 25)
             if !events.isEmpty {
-              return Self.absorbOnWorker(c, events: events)
+              return try Self.absorbOnWorker(c, events: events)
             }
-            return Absorbed(friends: Self.loadFriends(c), receivedFrom: nil)
+            return Absorbed(friends: try Self.loadFriends(c), receivedFrom: nil)
           }
           if client === c { apply(outcome) }
           pause = 1.0
@@ -438,14 +438,14 @@ final class StandaloneSession {
     screen = .error("Please update Yo")
   }
 
-  private nonisolated static func absorbOnWorker(_ client: YoClient, events: [YoEvent]) -> Absorbed {
+  private nonisolated static func absorbOnWorker(_ client: YoClient, events: [YoEvent]) throws -> Absorbed {
     var profiles: [String: String] = [:]
     for event in events {
       if case .profile(let user, let name) = event {
         profiles[user] = name
       }
     }
-    let refreshed = loadFriends(client)
+    let refreshed = try loadFriends(client)
     let byUser = Dictionary(refreshed.map { ($0.user, $0) }, uniquingKeysWith: { _, newer in newer })
     var seenContacts: [String: YoContact?] = [:]
     var receivedFrom: String?
@@ -460,7 +460,7 @@ final class StandaloneSession {
       if let cached = seenContacts[sender] {
         contact = cached
       } else {
-        let fetched = client.contact(user: sender)
+        let fetched = try client.contact(user: sender)
         seenContacts[sender] = fetched
         contact = fetched
       }
@@ -491,31 +491,31 @@ final class StandaloneSession {
     return Absorbed(friends: refreshed, receivedFrom: receivedFrom)
   }
 
-  private nonisolated static func allContacts(_ client: YoClient) -> [YoContact] {
+  private nonisolated static func allContacts(_ client: YoClient) throws -> [YoContact] {
     var all: [YoContact] = []
     var after: String?
     while true {
-      let page = client.contactsPage(after: after, limit: 200)
+      let page = try client.contactsPage(after: after, limit: 200)
       all.append(contentsOf: page.contacts)
       guard let next = page.next, next != after else { return all }
       after = next
     }
   }
 
-  private nonisolated static func allFriends(_ client: YoClient) -> [YoFriend] {
+  private nonisolated static func allFriends(_ client: YoClient) throws -> [YoFriend] {
     var all: [YoFriend] = []
     var after: String?
     while true {
-      let page = client.friendsPage(after: after, limit: 200)
+      let page = try client.friendsPage(after: after, limit: 200)
       all.append(contentsOf: page.friends)
       guard let next = page.next, next != after else { return all }
       after = next
     }
   }
 
-  private nonisolated static func loadFriends(_ client: YoClient) -> [StandaloneFriend] {
-    let stored = Dictionary(allFriends(client).map { ($0.user, $0) }, uniquingKeysWith: { _, newer in newer })
-    let contacts = allContacts(client)
+  private nonisolated static func loadFriends(_ client: YoClient) throws -> [StandaloneFriend] {
+    let stored = Dictionary(try allFriends(client).map { ($0.user, $0) }, uniquingKeysWith: { _, newer in newer })
+    let contacts = try allContacts(client)
     var result: [String: StandaloneFriend] = [:]
     for contact in contacts {
       if contact.blocked || contact.gone { continue }

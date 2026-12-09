@@ -95,7 +95,8 @@ final class Inbox {
   /// Contacts seen so far, by user id: updated per event or send instead of reading the whole list every time.
   @ObservationIgnored private var contactsByUser: [String: YoContact] = [:]
   @ObservationIgnored private weak var contactsClient: YoClient?
-  @ObservationIgnored private var contactUpdates = 0
+  /// Users updated while `respell` is paging contacts: skipped when `respell` seeds/reconciles so newer state stays.
+  @ObservationIgnored private var updatedDuringRespell: (client: ObjectIdentifier, users: Set<String>)?
 
   func noteContact(_ contact: YoContact, client: YoClient) {
     updateContacts([contact], client: client)
@@ -107,11 +108,25 @@ final class Inbox {
       contactsClient = client
     }
     guard !contacts.isEmpty else { return }
-    contactUpdates &+= 1
-    for contact in contacts { contactsByUser[contact.user] = contact }
+    let tracking = updatedDuringRespell?.client == ObjectIdentifier(client)
+    for contact in contacts {
+      contactsByUser[contact.user] = contact
+      if tracking { updatedDuringRespell?.users.insert(contact.user) }
+    }
   }
 
-  private func seedContacts(_ contacts: [YoContact], client: YoClient, friends: Friends, overwrite: Bool) {
+  private func applyRequests(_ requests: Set<String>, client: YoClient, friends: Friends) {
+    friends.markRequests(requests)
+    if contactsClient === client {
+      let tracking = updatedDuringRespell?.client == ObjectIdentifier(client)
+      for (user, contact) in contactsByUser where !contact.accepted && !requests.contains(user) {
+        contactsByUser[user] = nil
+        if tracking { updatedDuringRespell?.users.insert(user) }
+      }
+    }
+  }
+
+  private func seedContacts(_ contacts: [YoContact], client: YoClient, friends: Friends) {
     if contactsClient !== client {
       contactsByUser = [:]
       contactsClient = client
@@ -120,10 +135,8 @@ final class Inbox {
       friends.all.compactMap { friend in friend.user.map { ($0, friend.name) } },
       uniquingKeysWith: { first, _ in first })
     for contact in contacts {
-      if overwrite || contactsByUser[contact.user] == nil { contactsByUser[contact.user] = contact }
-      if let name = friendNames[contact.user] ?? contact.handles.first ?? contact.name, name != "?", !name.isEmpty,
-        overwrite || memberNames[contact.user] == nil
-      {
+      contactsByUser[contact.user] = contact
+      if let name = friendNames[contact.user] ?? contact.handles.first ?? contact.name, name != "?", !name.isEmpty {
         memberNames[contact.user] = name
       }
     }
@@ -206,6 +219,7 @@ final class Inbox {
     unsentSeen = []
     contactsByUser = [:]
     contactsClient = nil
+    updatedDuringRespell = nil
     memberNames = [:]
   }
 
@@ -313,17 +327,33 @@ final class Inbox {
     }
   }
 
-  /// Once per opening: the core's spellings, and up to 20 friends known only by a typed name looked up.
+  /// Once per opening: the core's spellings, stored groups after a link, and up to 20 typed-only friends looked up.
   private func respell(client: YoClient, accounts: AccountStore, friends: Friends) async {
-    let generation = contactUpdates
-    if let contacts = try? await Hub.run({ ContactPages.contacts(client) }), client === accounts.client {
-      let fresh = contactUpdates == generation
-      seedContacts(contacts, client: client, friends: friends, overwrite: fresh)
-      friends.spell(contacts)
-      friends.markGone(contacts)
-      if fresh { _ = friends.reconcile(contacts, users: [], changedKeys: []) }
+    let clientID = ObjectIdentifier(client)
+    updatedDuringRespell = (clientID, [])
+    let contacts = try? await Hub.run({ try ContactPages.contacts(client) })
+    let newer: Set<String>
+    if updatedDuringRespell?.client == clientID {
+      newer = updatedDuringRespell?.users ?? []
+      updatedDuringRespell = nil
+    } else {
+      newer = []
+    }
+    if let contacts, client === accounts.client {
+      let paged = contacts.filter { !newer.contains($0.user) }
+      seedContacts(paged, client: client, friends: friends)
+      friends.spell(paged)
+      friends.markGone(paged)
+      _ = friends.reconcile(paged, users: [], changedKeys: [])
     }
     if let groups = try? await Hub.run({ try client.groups() }), client === accounts.client { friends.takeGroups(groups) }
+    if let (events, fetchedContacts) = try? await Hub.run(reportErrors: false, { () throws -> ([YoEvent], [YoContact]) in
+      guard !client.storedGroups().isEmpty else { return ([], []) }
+      let events = try client.fetchStoredGroups(limit: 20)
+      return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
+    }), !events.isEmpty, client === accounts.client {
+      await take(events, contacts: fetchedContacts, client: client, friends: friends)
+    }
     let typed = friends.all.filter { $0.user == nil && $0.group == nil && !$0.blocked }.prefix(20).map(\.name)
     await identify(Array(typed), accounts: accounts, friends: friends)
   }
@@ -338,7 +368,7 @@ final class Inbox {
       do {
         let (events, contacts) = try await Hub.run {
           let events = try client.send(target: .group(id: group), kind: .yo)
-          return (events, ContactPages.forEvents(events, client: client))
+          return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
         }
         let went = Date.now
         guard client === accounts.client else { return nil }
@@ -368,16 +398,16 @@ final class Inbox {
           let events = try client.send(target: .contact(id: target), kind: .yo)
           let targetContact: YoContact? =
             if let friendUser {
-              client.contact(user: friendUser)
+              try? client.contact(user: friendUser)
             } else if let friendSkeleton {
-              ContactPages.contact(client) { contact in
+              try? ContactPages.contact(client) { contact in
                 contact.handles.contains { Username.skeleton($0) == friendSkeleton }
               }
             } else {
               nil
             }
-          var contacts = ContactPages.forEvents(
-            events, excluding: targetContact.map { [$0.user] } ?? [], client: client)
+          var contacts = (try? ContactPages.forEvents(
+            events, excluding: targetContact.map { [$0.user] } ?? [], client: client)) ?? []
           if let targetContact { contacts.append(targetContact) }
           return (events, contacts, targetContact, client.waiting(), client.waitingUnheld())
         }
@@ -399,7 +429,7 @@ final class Inbox {
       if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
       return nil
     } catch YoError.NotOnYo {
-      if let user = friendUser, let contact = try? await Hub.run({ client.contact(user: user) }),
+      if let user = friendUser, let contact = try? await Hub.run({ try client.contact(user: user) }),
         client === accounts.client
       {
         noteContact(contact, client: client)
@@ -473,7 +503,7 @@ final class Inbox {
         try? await Task.sleep(for: .seconds(pause))
         guard let (events, contacts, waiting, unheld) = try? await Hub.run({
           let events = try client.deliver()
-          return (events, ContactPages.forEvents(events, client: client), client.waiting(), client.waitingUnheld())
+          return (events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld())
         }) else {
           pause = min(pause * 2, 30)
           continue
@@ -557,7 +587,7 @@ final class Inbox {
         if let (saved, known) = try? await Hub.run(reportErrors: false, {
           try Perf.timed("inbox.listen.saved.core") {
             let saved = try client.savedEvents()
-            return (saved, ContactPages.forEvents(saved, client: client))
+            return (saved, (try? ContactPages.forEvents(saved, client: client)) ?? [])
           }
         }), !saved.isEmpty, client === accounts.client {
           await take(saved, contacts: known, client: client, friends: friends)
@@ -567,7 +597,7 @@ final class Inbox {
         let (events, contacts) = try await Hub.run(reportErrors: false) {
           try Perf.timed("inbox.listen.sync.core") {
             let events = try client.sync(waitS: wait)
-            return (events, ContactPages.forEvents(events, client: client))
+            return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
           }
         }
         failed = false
@@ -665,19 +695,14 @@ final class Inbox {
     guard let client = accounts.client else { return }
     guard let (saved, known, requests) = try? await Hub.run({
       let saved = try client.savedEvents()
-      return (saved, ContactPages.forEvents(saved, client: client), Set(client.requestUsers()))
+      return (saved, (try? ContactPages.forEvents(saved, client: client)) ?? [], try? Set(client.requestUsers()))
     }), client === accounts.client
     else { return }
     if !saved.isEmpty {
       await take(saved, contacts: known, client: client, friends: friends)
       fetchMedia(client: client)
     }
-    friends.markRequests(requests)
-    if contactsClient === client {
-      for (user, contact) in contactsByUser where !contact.accepted && !requests.contains(user) {
-        contactsByUser[user] = nil
-      }
-    }
+    if let requests { applyRequests(requests, client: client, friends: friends) }
     await clearSeen(client: client)
     await accounts.takeStorage(into: friends)
   }
@@ -692,7 +717,7 @@ final class Inbox {
     do {
       let (events, contacts) = try await Hub.run(reportErrors: false) {
         let events = try client.sync(waitS: 0)
-        return (events, ContactPages.forEvents(events, client: client))
+        return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
       }
       guard client === accounts.client else { return nil }
       await take(events, contacts: contacts, client: client, friends: friends)
@@ -722,10 +747,13 @@ final class Inbox {
     do {
       let (events, contacts) = try await Hub.run {
         let events = try client.maintenance()
-        return (events, ContactPages.forEvents(events, client: client))
+        return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
       }
       guard client === accounts.client else { return false }  // signed out meanwhile: not for this account
       await take(events, contacts: contacts, client: client, friends: friends)
+      if let requests = try? await Hub.run({ Set(try client.requestUsers()) }), client === accounts.client {
+        applyRequests(requests, client: client, friends: friends)
+      }
       await clearSeen(client: client)
       return true
     } catch YoError.Replaced {
@@ -741,7 +769,7 @@ final class Inbox {
   /// What a call besides the sync brought from the inbox (a group made, renamed or left): taken as a sync's.
   func absorb(_ events: [YoEvent], client: YoClient, friends: Friends) async {
     guard !events.isEmpty,
-      let contacts = try? await Hub.run({ ContactPages.forEvents(events, client: client) })
+      let contacts = try? await Hub.run({ (try? ContactPages.forEvents(events, client: client)) ?? [] })
     else { return }
     await take(events, contacts: contacts, client: client, friends: friends)
   }
@@ -789,6 +817,7 @@ final class Inbox {
       }
     }
     guard !events.isEmpty else { return }
+    let knownContacts = contactsByUser
     // Resolve metadata once before the synchronous batch, never suspend between plain Yos.
     let needsGroups = events.contains { event in
       switch event { case .groupMessage, .groupChanged: true; default: false }
@@ -801,7 +830,7 @@ final class Inbox {
       ? Dictionary(friends.all.compactMap { bar in bar.group.map { ($0, bar) } }, uniquingKeysWith: { a, _ in a })
       : [:]
     func friend(_ user: String) -> Friend {
-      resolved[user] ?? Friend(name: contactsByUser[user]?.handles.first ?? contactsByUser[user]?.name ?? "?", color: 0, user: user)
+      resolved[user] ?? Friend(name: knownContacts[user]?.handles.first ?? knownContacts[user]?.name ?? "?", color: 0, user: user)
     }
     var kept: [YoEvent] = []
     var mediaNotes: [(YoEvent, YoMedia, String, String, MediaFile.Kind)] = []
@@ -822,7 +851,7 @@ final class Inbox {
           }
         case .groupMessage(let group, let user, let sentAtMs, let kind):
           guard let bar = bars[group] else { break }
-          let from = contactsByUser[user]
+          let from = knownContacts[user]
           let senderName = resolved[user]?.name ?? from?.handles.first ?? from?.name ?? "?"
           if senderName != "?" {
             memberNames[user] = senderName

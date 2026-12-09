@@ -523,19 +523,42 @@ final class MediaOutbox {
   /// Whether something for `to` waits after a failed try.
   func hasUnsent(to: String) -> Bool { unsentTo.contains(to) }
 
+  /// Contacts for `events` plus the recipient `to` (falling back to a handle-skeleton scan for a typed-only username).
+  /// Nil on a database read error: the events are shown all the same, without their contacts' names.
+  nonisolated private static func contacts(for events: [YoEvent], to: String, client: YoClient) -> [YoContact]? {
+    do {
+      let targetContact: YoContact?
+      if to.hasPrefix("group:") {
+        targetContact = nil
+      } else if let direct = try client.contact(user: to) {
+        targetContact = direct
+      } else {
+        let skeleton = Username.skeleton(to)
+        targetContact = try ContactPages.contact(client) { contact in
+          contact.handles.contains { Username.skeleton($0) == skeleton }
+        }
+      }
+      var contacts = try ContactPages.forEvents(
+        events, excluding: targetContact.map { [$0.user] } ?? [], client: client)
+      if let targetContact { contacts.append(targetContact) }
+      return contacts
+    } catch {
+      return nil
+    }
+  }
+
   /// The chat first (a new friend's opens now), then the upload outside the client's lock.
   private func upload(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
     let media = item.media.media
     let blob = Self.blob(item.id)
-    let targetUser = item.to.hasPrefix("group:") ? nil : item.to
     return await outcome {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       guard let ciphertext = try await Self.ciphertext(blob) else { return .dropped }
       let (events, contacts) = try await Hub.run {
         let events = try client.uploadMediaTo(target: sendTarget(to: item.to), media: media, ciphertext: ciphertext)
-        return (events, ContactPages.forEvents(events, extra: targetUser.map { [$0] } ?? [], client: client))
+        return (events, Self.contacts(for: events, to: item.to, client: client))
       }
-      await received?(events, contacts, client)
+      await received?(events, contacts ?? [], client)
       guard generation == self.generation else { return .dropped }
       return .uploaded
     }
@@ -558,7 +581,6 @@ final class MediaOutbox {
   private func send(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
     guard generation == self.generation else { return .dropped }
     let media = item.media.media
-    let targetUser = item.to.hasPrefix("group:") ? nil : item.to
     return await outcome {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       let (events, after) = try await Hub.run {
@@ -566,9 +588,9 @@ final class MediaOutbox {
         case .photo: try client.send(target: sendTarget(to: item.to), kind: .photo(media: media))
         case .video: try client.send(target: sendTarget(to: item.to), kind: .video(media: media, durationMs: item.durationMs))
         }
-        return (events, ContactPages.forEvents(events, extra: targetUser.map { [$0] } ?? [], client: client))
+        return (events, Self.contacts(for: events, to: item.to, client: client))
       }
-      await received?(events, after, client)
+      await received?(events, after ?? [], client)
       return .sent
     }
   }

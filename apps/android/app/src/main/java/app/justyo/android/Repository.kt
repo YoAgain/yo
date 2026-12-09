@@ -1386,14 +1386,30 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         return result
     }
-    suspend fun refresh() = changes.withLock {
+    private var storedGroupsJob: Job? = null
+    /** Fetches groups the account's storage holds that this device has not fetched yet (after a link); ignores errors. */
+    @Synchronized private fun fetchStoredGroups(c: YoClient) {
+        if (storedGroupsJob?.isActive == true || c !== client || c.storedGroups().isEmpty()) return
+        storedGroupsJob = scope.launch(Dispatchers.IO) {
+            val fetched = try { c.fetchStoredGroups(20u) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
+            if (fetched.isNotEmpty() && c === client) absorb(fetched, c)
+        }
+    }
+    suspend fun refresh() {
+        val c = client ?: return
+        refreshLocal()
+        if (c === client) fetchStoredGroups(c)
+    }
+    private suspend fun refreshLocal() = changes.withLock {
         val c = client ?: return@withLock
         // A vault let in since the start (a sibling sealed it the key): the copy of before goes now (issue #20).
         forgetRecoveryOnceVaulted(c)
-        val contacts = allContacts(c)
+        val contacts = try { allContacts(c) } catch (_: YoException.State) { return@withLock }
+        val keptFriends = try { allFriends(c) } catch (_: YoException.State) { return@withLock }
+        val groups = try { c.groups() } catch (_: YoException.State) { return@withLock }
         val contactsByUser = contacts.associateBy { it.user }
         var friends = state.value.friends
-        for (kept in allFriends(c)) {
+        for (kept in keptFriends) {
             val old = friends.firstOrNull { it.user == kept.user }
             val contact = contactsByUser[kept.user]
             val name = kept.name ?: contact?.handles?.firstOrNull() ?: old?.name ?: yoUser
@@ -1402,14 +1418,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             friends = if (old == null) friends + row else friends.map { if (it.key == row.key) row else it }
         }
         for (contact in contacts) friends = mergeContact(friends, contact)
-        friends = mergeGroups(friends, c.groups())
+        friends = mergeGroups(friends, groups)
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
     /** Updates one friend from `contact` without scanning the whole contact list. */
     private suspend fun refreshContact(friend: Friend, blocked: Boolean? = null) = changes.withLock {
         val c = client ?: return@withLock
         forgetRecoveryOnceVaulted(c)
-        val contact = friend.user?.let { c.contact(it) }
+        val contact = try { friend.user?.let { c.contact(it) } } catch (_: YoException.State) { return@withLock }
         var friends = state.value.friends
         if (contact != null) friends = mergeContact(friends, contact)
         else if (blocked != null) friends = friends.map { if (it.key == friend.key) it.copy(blocked = blocked) else it }
@@ -1419,7 +1435,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private suspend fun refreshGroups() = changes.withLock {
         val c = client ?: return@withLock
         forgetRecoveryOnceVaulted(c)
-        val friends = mergeGroups(state.value.friends, c.groups())
+        val groups = try { c.groups() } catch (_: YoException.State) { return@withLock }
+        val friends = mergeGroups(state.value.friends, groups)
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
     private fun eventUsers(events: List<YoEvent>): List<String> = events.mapNotNull {
@@ -1439,6 +1456,19 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (events.isEmpty() || source == null || source !== client) { shown?.invoke(); return }
         val c = source
         val profiles = events.filterIsInstance<YoEvent.Profile>().associate { it.user to it.name }
+        val cachedContacts = HashMap<String, YoContact?>()
+        fun readContacts(users: List<String>): Map<String, YoContact> {
+            val result = LinkedHashMap<String, YoContact>()
+            for (user in users) {
+                val contact = if (user in cachedContacts) {
+                    cachedContacts[user]
+                } else {
+                    c.contact(user).also { cachedContacts[user] = it }
+                }
+                if (contact != null) result[user] = contact
+            }
+            return result
+        }
         changes.withLock {
             if (source !== client) return
             for (event in events) when (event) {
@@ -1457,33 +1487,41 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 }
             }.distinct()
             if (senders.isNotEmpty()) {
-                val contacts = senders.mapNotNull { user -> c.contact(user)?.let { user to it } }.toMap()
+                val contacts = try { readContacts(senders) } catch (_: YoException.State) { emptyMap() }
                 for (event in events) arrive(event, profiles, contacts)
             }
         }
         shown?.invoke()
         Lat.mark("absorb.refresh")
-        // Only Yos and sends of people already on the list: just they are read again (one contact each). Anything else
-        // (a new chat, a profile, a key or group change) refreshes the whole list, a page at a time, as before.
+        // Only Yos, group Yos and sends of rows already on the list: just their users are read again (one contact
+        // each). Anything else (a new chat, a profile, a key or group change) refreshes the whole list, a page at a
+        // time, as before.
         val listed = state.value.friends.mapNotNull { it.user }.toSet()
+        val listedGroups = state.value.friends.mapNotNull { it.group }.toSet()
         val light = events.all {
-            (it is YoEvent.Message && it.user in listed) || (it is YoEvent.Sent && it.user in listed)
+            (it is YoEvent.Message && it.user in listed) ||
+                (it is YoEvent.Sent && it.user in listed) ||
+                (it is YoEvent.GroupMessage && it.group in listedGroups)
         }
+        val users = eventUsers(events)
+        var contacts: Map<String, YoContact>? = null
         if (light) {
             changes.withLock {
                 if (c !== client) return
                 // As refresh() does each time: a vault let in since drops the copy of before.
                 forgetRecoveryOnceVaulted(c)
-                val contacts = eventUsers(events).mapNotNull { user -> c.contact(user) }
-                var friends = state.value.friends
-                for (contact in contacts) friends = mergeContact(friends, contact)
-                mutable.update { it.copy(friends = friends) }; listFriends()
+                contacts = try { readContacts(users) } catch (_: YoException.State) { null }
+                contacts?.let { read ->
+                    var friends = state.value.friends
+                    for (contact in read.values) friends = mergeContact(friends, contact)
+                    mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
+                }
             }
-        } else refresh()
+        } else refreshLocal()
         Lat.mark("absorb.refreshed")
         changes.withLock {
             if (c !== client) return
-            val contacts = eventUsers(events).mapNotNull { user -> c.contact(user)?.let { user to it } }.toMap()
+            val resolved = contacts ?: try { readContacts(users) } catch (_: YoException.State) { emptyMap() }
             for (event in events) {
                 if(event is YoEvent.Profile) present { senderNamed(it,event.user,event.name) }
                 // The hub lists a device more (this account's own: one of its devices, as Signal tells of a linked one).
@@ -1504,9 +1542,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (event is YoEvent.IdentityChanged) {
                     val friend = state.value.friends.firstOrNull { it.user == event.user }
                     if (friend != null) mutable.update { s -> s.copy(friends = s.friends.map { if (it.key == friend.key) it.copy(keyChanged = true) else it },
-                        keyChanged = KeyChange(friend, contacts[event.user]?.unconfirmed == true)) }
+                        keyChanged = KeyChange(friend, resolved[event.user]?.unconfirmed == true)) }
                 }
-                arrive(event, profiles, contacts)
+                arrive(event, profiles, resolved)
             }
             persist(); c.acknowledge(events)
         }
@@ -1723,7 +1761,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val old = client; client = null; passkeyBackup = false; sessionId++
         doorKey = null // a recovery key shown once, gone with the account (issue #20)
         Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
-        listening?.cancel(); listening = null; retrying?.cancel(); retrying = null; syncing = Mutex()
+        listening?.cancel(); listening = null; retrying?.cancel(); retrying = null; storedGroupsJob?.cancel(); storedGroupsJob = null; syncing = Mutex()
         synchronized(unsentYos) { unsentYos.clear(); mediaUnsent.clear() }; Problems.clear()
         // The hub told to stop waking this phone while the state is there, confirmed (at most 10 s); else the state is
         // kept aside below and asks again until it is (`PushOff`).

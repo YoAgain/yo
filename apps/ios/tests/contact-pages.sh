@@ -77,22 +77,36 @@ public enum YoEvent: Sendable {
   case sent(user: String, sentAtMs: UInt64, kind: MessageKind)
 }
 
+public enum YoError: Error, Sendable {
+  case State
+}
+
 public final class YoClient: @unchecked Sendable {
   private let contacts: [YoContact]
   private let friends: [YoFriend]
   private let stuckCursor: Bool
+  private let failContactsPageAtCall: Int?
+  private let failFriendsPageAtCall: Int?
+  private let failContactUser: String?
   public private(set) var contactsPageCalls: [String?] = []
   public private(set) var friendsPageCalls: [String?] = []
   public private(set) var contactCalls: [String] = []
 
-  public init(contacts: [YoContact], friends: [YoFriend], stuckCursor: Bool = false) {
+  public init(
+    contacts: [YoContact], friends: [YoFriend], stuckCursor: Bool = false,
+    failContactsPageAtCall: Int? = nil, failFriendsPageAtCall: Int? = nil, failContactUser: String? = nil
+  ) {
     self.contacts = contacts
     self.friends = friends
     self.stuckCursor = stuckCursor
+    self.failContactsPageAtCall = failContactsPageAtCall
+    self.failFriendsPageAtCall = failFriendsPageAtCall
+    self.failContactUser = failContactUser
   }
 
-  public func contactsPage(after: String?, limit: UInt32) -> YoContactPage {
+  public func contactsPage(after: String?, limit: UInt32) throws -> YoContactPage {
     contactsPageCalls.append(after)
+    if failContactsPageAtCall == contactsPageCalls.count { throw YoError.State }
     if stuckCursor { return YoContactPage(contacts: contacts, next: "stuck") }
     let start = after.flatMap { id in contacts.firstIndex { $0.user == id }.map { $0 + 1 } } ?? 0
     let slice = Array(contacts.dropFirst(start).prefix(Int(limit)))
@@ -100,8 +114,9 @@ public final class YoClient: @unchecked Sendable {
     return YoContactPage(contacts: slice, next: next)
   }
 
-  public func friendsPage(after: String?, limit: UInt32) -> YoFriendPage {
+  public func friendsPage(after: String?, limit: UInt32) throws -> YoFriendPage {
     friendsPageCalls.append(after)
+    if failFriendsPageAtCall == friendsPageCalls.count { throw YoError.State }
     if stuckCursor { return YoFriendPage(friends: friends, next: "stuck") }
     let start = after.flatMap { id in friends.firstIndex { $0.user == id }.map { $0 + 1 } } ?? 0
     let slice = Array(friends.dropFirst(start).prefix(Int(limit)))
@@ -109,8 +124,9 @@ public final class YoClient: @unchecked Sendable {
     return YoFriendPage(friends: slice, next: next)
   }
 
-  public func contact(user: String) -> YoContact? {
+  public func contact(user: String) throws -> YoContact? {
     contactCalls.append(user)
+    if failContactUser == user { throw YoError.State }
     return contacts.first { $0.user == user }
   }
 }

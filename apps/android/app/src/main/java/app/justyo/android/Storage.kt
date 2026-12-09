@@ -212,7 +212,7 @@ class PushOff(dir: File, private val vault: Secrets, private val diagnostics: St
 
 private val PAGE_SIZE: UInt = 200u
 
-/** Contacts read page by page, never asking the core for the whole list at once. */
+/** Contacts read page by page, never asking the core for the whole list at once; throws on any page read error. */
 fun allContacts(c: YoClient): List<YoContact> {
     val result = mutableListOf<YoContact>()
     var after: String? = null
@@ -226,7 +226,7 @@ fun allContacts(c: YoClient): List<YoContact> {
     return result
 }
 
-/** Stored friends read page by page, never asking the core for the whole list at once. */
+/** Stored friends read page by page, never asking the core for the whole list at once; throws on any page read error. */
 fun allFriends(c: YoClient): List<YoFriend> {
     val result = mutableListOf<YoFriend>()
     var after: String? = null
