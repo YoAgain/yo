@@ -470,12 +470,12 @@ fn a_friend_the_cli_added_comes_to_a_new_device_through_a_door() {
     let phone = Yo::new(&hub);
     assert_eq!(phone.run(&["signin", "--recovery-key", &key]).0, 0);
     assert_eq!(phone.ok(&["requests"])["requests_open"], false, "the requests switch on a new device");
-    // Signed in stateless (a bot's new device): set once signed in, with no friend contact made.
+    // Signed in stateless (a bot's new device): set once signed in, the storage's friends dropped from it.
     let bot = Yo::new(&hub);
     let signed = bot.ok(&["signin", "--recovery-key", &key, "--stateless"]);
     assert_eq!(signed["stateless"], true, "{signed}");
     assert_eq!(bot.ok(&["whoami"])["stateless"], true);
-    assert_eq!(bot.ok(&["status"])["contacts"], 0, "no contact of the storage's friends");
+    assert_eq!(bot.ok(&["friends"]), serde_json::json!([]), "no friend list");
     let group = yo.ok(&["groups", "create", "Crew", alice.username().unwrap()])["group"].as_str().unwrap().to_owned();
     let phone = Yo::new(&hub);
     assert_eq!(phone.run(&["signin", "--recovery-key", &key]).0, 0);
