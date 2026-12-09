@@ -29,18 +29,24 @@ const MAX_DRAINING: usize = 64;
 const GIVE_WAY: Duration = Duration::from_millis(20);
 const GIVE_WAY_MAX: Duration = Duration::from_millis(500);
 
-struct Listener<'a> {
-    client: &'a Mutex<Client>,
-    config: &'a Config,
-    out: Mutex<std::io::Stdout>,
-    manual_ack: bool,
+/// Where a listener's lines go: stdout (`yo listen`), or the connection of whoever listens through `yo serve`, which
+/// may go (None then: nothing is printed, so nothing is saved or acknowledged, and the hub hands it out again).
+pub(crate) type Out = Mutex<Option<Box<dyn Write + Send>>>;
+
+pub(crate) struct Listener<'a> {
+    pub(crate) client: &'a Mutex<Client>,
+    pub(crate) config: &'a Config,
+    pub(crate) out: &'a Out,
+    /// `yo listen`: its reader gone ends the process.
+    pub(crate) exit_on_close: bool,
+    pub(crate) manual_ack: bool,
     /// `--drain-media`: the blobs for the drainer (fetched and checked, never opened).
-    drain: Option<SyncSender<Media>>,
+    pub(crate) drain: Option<SyncSender<Media>>,
     /// Commands on the control socket under way, and begun so far.
-    running: AtomicUsize,
-    begun: AtomicUsize,
+    pub(crate) running: AtomicUsize,
+    pub(crate) begun: AtomicUsize,
     /// The account secret, when Oy runs this account as a service (`OY_SVC_SOCKET`): each message carries its claim id.
-    claims: Option<[u8; 32]>,
+    pub(crate) claims: Option<[u8; 32]>,
 }
 
 impl Listener<'_> {
@@ -48,18 +54,27 @@ impl Listener<'_> {
         self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// One line, flushed; the reader gone ends the listener.
-    fn line(&self, value: &Value) {
-        if !crate::mode().json {
-            let Some(text) = self.text(value) else { return };
-            let mut out = self.out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let _ = writeln!(out, "{text}").and_then(|()| out.flush());
-            return;
-        }
+    /// One line, flushed: whether it went out. The reader gone ends `yo listen`; of `yo serve` it is gone.
+    pub(crate) fn line(&self, value: &Value) -> bool {
         let mut out = self.out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if writeln!(out, "{value}").and_then(|()| out.flush()).is_err() {
-            std::process::exit(FAILED);
+        let Some(writer) = out.as_mut() else { return false };
+        if !crate::mode().json {
+            drop(out);
+            let Some(text) = self.text(value) else { return true };
+            let mut out = self.out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(writer) = out.as_mut() {
+                let _ = writeln!(writer, "{text}").and_then(|()| writer.flush());
+            }
+            return true;
         }
+        if writeln!(writer, "{value}").and_then(|()| writer.flush()).is_err() {
+            if self.exit_on_close {
+                std::process::exit(FAILED);
+            }
+            *out = None;
+            return false;
+        }
+        true
     }
 
     fn contact_name(&self, user: &str) -> Option<String> {
@@ -98,14 +113,16 @@ impl Listener<'_> {
         }
     }
 
-    /// The events printed, then acknowledged.
-    fn emit(&self, events: Vec<Event>) {
-        self.print_events(&events);
-        self.acknowledge(&events);
+    /// The events printed, then acknowledged (all of them printed only).
+    pub(crate) fn emit(&self, events: Vec<Event>) {
+        if self.print_events(&events) {
+            self.acknowledge(&events);
+        }
     }
 
-    /// The events printed (a photo's or video's blob to the drainer).
-    fn print_events(&self, events: &[Event]) {
+    /// The events printed (a photo's or video's blob to the drainer): whether every one went out.
+    fn print_events(&self, events: &[Event]) -> bool {
+        let mut all = true;
         for event in events {
             if let Event::Message { content, .. } | Event::GroupMessage { content, .. } = event {
                 if let (Content::Photo(m) | Content::Video { media: m, .. }, Some(drain)) = (content, &self.drain) {
@@ -125,8 +142,9 @@ impl Listener<'_> {
                 // Where it came in: that node's instance claims it first (Oy spec 4.5).
                 value["inbox"] = json!(self.client().inbox_of(user, *sent_at_ms));
             }
-            self.line(&value);
+            all &= self.line(&value);
         }
+        all
     }
 
     /// The events printed acknowledged: they do not come again after a restart.
@@ -153,6 +171,20 @@ impl Listener<'_> {
         let mut line = String::new();
         let read = BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line);
         let command: Option<Vec<String>> = read.ok().and_then(|_| serde_json::from_str(&line).ok());
+        let answer = self.run_now(command);
+        let _ = (&stream).write_all(format!("{answer}\n").as_bytes());
+    }
+
+    /// A command on this listener's client (its control socket, or `yo serve`'s), as `{code, out}`.
+    pub(crate) fn run(&self, command: Option<Vec<String>>) -> Value {
+        self.running.fetch_add(1, Ordering::SeqCst);
+        self.begun.fetch_add(1, Ordering::SeqCst);
+        let answer = self.run_now(command);
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        answer
+    }
+
+    fn run_now(&self, command: Option<Vec<String>>) -> Value {
         let outcome = match command {
             Some(command) if !matches!(command.first().map(String::as_str), Some("register" | "listen") | None) => {
                 yo_core::timing::note(&format!("socket: {} begins", command[0]));
@@ -162,18 +194,17 @@ impl Listener<'_> {
             }
             _ => Err(Failure::usage("not here: register and listen run on their own")),
         };
-        let answer = match outcome {
+        match outcome {
             Ok(out) => json!({ "code": 0, "out": out }),
             Err(failure) => json!({ "code": failure.code, "out": failure.json() }),
-        };
-        let _ = (&stream).write_all(format!("{answer}\n").as_bytes());
+        }
     }
 }
 
 /// Fetches the blobs of photos and videos sent to the account into nothing, one at a time, and acknowledges each that
 /// came whole, once: only that counts as fetched at the hub, which deletes a blob after its last (spec 4.3). Nothing
 /// of them is kept, opened or printed.
-fn drainer(transport: &dyn Transport, blobs: &Receiver<Media>) {
+pub(crate) fn drainer(transport: &dyn Transport, blobs: &Receiver<Media>) {
     while let Ok(blob) = blobs.recv() {
         drain(transport, &blob);
     }
@@ -211,10 +242,12 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
     let (drain, to_drain) = sync_channel(MAX_DRAINING);
     let claims = crate::svc::socket().map(|_| client.account_secret());
     let client = Mutex::new(client);
+    let out: Out = Mutex::new(Some(Box::new(std::io::stdout())));
     let listener = Listener {
         client: &client,
         config,
-        out: Mutex::new(std::io::stdout()),
+        out: &out,
+        exit_on_close: true,
         manual_ack,
         drain: drain_media.then_some(drain),
         running: AtomicUsize::new(0),
@@ -251,16 +284,33 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
             (client.user_id().to_owned(), client.username().map(str::to_owned))
         };
         listener.line(&json!({ "type": "ready", "user": user, "username": username }));
-        receive(&listener)
+        let (code, _) = receive(&listener, &|| false, None);
+        if code == GONE {
+            eprintln!("yo: this device was removed for good (replaced, or the name released)");
+        }
+        std::process::exit(code)
     })
 }
 
-/// The long poll, without holding the client while it waits; until the hub no longer knows the device.
-fn receive(listener: &Listener) -> ! {
+/// What `receive` returns when what it fetched went to nobody (`yo serve`, its reader gone): nothing of it was saved or
+/// acknowledged, but the client has it (its sessions moved on): it must be dropped unsaved and opened again, or what
+/// the hub hands out again does not open.
+pub(crate) const LOST: i32 = -1;
+
+/// The long poll, without holding the client while it waits: until the hub no longer knows the device (`GONE`), or
+/// `stop` says so before a round (`yo serve`: nobody listens any more; 0), or what it fetched went to nobody (`LOST`). `maintained`: when its maintenance ran
+/// last (None: first); returned with the code.
+pub(crate) fn receive(
+    listener: &Listener,
+    stop: &dyn Fn() -> bool,
+    mut maintained: Option<Instant>,
+) -> (i32, Option<Instant>) {
     let mut failures = 0u32;
-    // A fresh account needs its profile key before the first event can trigger a reply on the socket.
-    let mut maintained: Option<Instant> = None;
     loop {
+        if stop() {
+            return (0, maintained);
+        }
+        // A fresh account needs its profile key before the first event can trigger a reply on the socket.
         let result = if maintained.is_none_or(|at| at.elapsed() >= MAINTENANCE) {
             maintained = Some(Instant::now());
             // A vault let in while listening (a sibling sealed it the key): the recovery key saved here before goes
@@ -285,14 +335,19 @@ fn receive(listener: &Listener) -> ! {
                 let connects = listener.client().take_connect_requests();
                 let message = events.iter().any(|e| matches!(e, Event::Message { .. } | Event::GroupMessage { .. }));
                 let begun = listener.begun.load(Ordering::SeqCst);
-                listener.print_events(&events);
+                let mut printed = listener.print_events(&events);
                 yo_core::timing::note(&format!("listen: {} events printed", events.len()));
                 let probed = !probes.is_empty();
                 for (user, token) in probes {
-                    listener.line(&commands::probe(&user, &token));
+                    printed &= listener.line(&commands::probe(&user, &token));
                 }
                 for request in connects {
-                    listener.line(&commands::connect(&request));
+                    printed &= listener.line(&commands::connect(&request));
+                }
+                // Its reader gone (`yo serve`): nothing saved or acknowledged, the hub hands it all out again; a
+                // claim id makes one that went out twice answered once.
+                if !printed {
+                    return (LOST, maintained);
                 }
                 if message || probed {
                     listener.give_way(begun);
@@ -304,10 +359,7 @@ fn receive(listener: &Listener) -> ! {
                 listener.acknowledge(&events);
                 yo_core::timing::note("listen: round done");
             }
-            Err(error) if crate::gone(&error) => {
-                eprintln!("yo: this device was removed for good (replaced, or the name released)");
-                std::process::exit(GONE);
-            }
+            Err(error) if crate::gone(&error) => return (GONE, maintained),
             // A `401` (a clock off, a hub restarting) is waited out like the network: never final.
             Err(error) => {
                 // 1, 2, 4 … 60 seconds; back to 1 after a success.

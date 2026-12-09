@@ -17,6 +17,7 @@ mod jpeg;
 mod listen;
 mod pins;
 mod quic;
+mod serve;
 mod signin;
 mod svc;
 mod tui;
@@ -86,6 +87,7 @@ SYSTEM
   commands    All commands, one per line (JSON when piped)
   doctor      Check the setup and the account
   probe       Yo PING and time the answer
+  serve       The accounts of a node's services in one process: serve SOCKET --root DIR (Oy)
   completion  Tab completion: completion bash|zsh|fish
   version     Show the version
 
@@ -228,6 +230,7 @@ const VERBS: &[&str] = &[
     "friends-view",
     "link-approve",
     "svc",
+    "serve",
 ];
 
 /// How this run prints.
@@ -308,12 +311,14 @@ fn main() {
     }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let env_json = std::env::var("YO_JSON").is_ok_and(|v| v.trim() == "1");
+    // `yo serve` speaks JSON only.
+    let serving = args.iter().find(|a| !a.starts_with('-')).is_some_and(|a| a == "serve");
     let mut take = |flags: &[&str]| {
         let before = args.len();
         args.retain(|a| !flags.contains(&a.as_str()));
         args.len() != before
     };
-    let json = take(&["-j", "--json"]) || env_json || !std::io::stdout().is_terminal();
+    let json = take(&["-j", "--json"]) || env_json || serving || !std::io::stdout().is_terminal();
     let quiet = take(&["-q", "--quiet"]);
     let no_color = take(&["--no-color"]) || std::env::var_os("NO_COLOR").is_some();
     let tui = take(&["--tui"]);
@@ -460,6 +465,8 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["doctor"] => return print("doctor", Ok(doctor(config))),
         // The service socket of an Oy mesh (svc.rs): no account needed.
         ["svc", rest @ ..] => return print("", svc::command(rest)),
+        // The accounts of a node's services, in one process (serve.rs).
+        ["serve", rest @ ..] => return serve::serve(&words(rest)),
         ["register", rest @ ..] => return signup(config, rest, false),
         ["signup", rest @ ..] => return signup(config, rest, true),
         ["signout"] | ["signout", "--yes"] => {

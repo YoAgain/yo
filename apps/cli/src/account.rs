@@ -101,7 +101,15 @@ impl Config {
     /// The global flags before the command (`--state`, `--hub`, `--hub-key`, `--trust-root`, `--zk-params`), the
     /// environment for those not given; the rest of the arguments.
     pub fn parse(args: &[String]) -> Result<(Config, &[String]), Failure> {
-        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        Config::parse_with(args, &|name| std::env::var(name).ok())
+    }
+
+    /// `parse` with the environment `var` says (`yo serve`: each account's own, as its service gives it).
+    pub fn parse_with<'a>(
+        args: &'a [String],
+        var: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(Config, &'a [String]), Failure> {
+        let env = |name: &str| var(name).filter(|v| !v.trim().is_empty());
         let list = |name: &str| -> Vec<String> {
             env(name)
                 .map(|v| v.split([',', ' ']).filter(|s| !s.is_empty()).map(str::to_owned).collect())
