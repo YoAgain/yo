@@ -152,7 +152,12 @@ pub fn control_socket(state: &Path) -> PathBuf {
         .as_encoded_bytes()
         .iter()
         .fold(0xcbf29ce484222325u64, |hash, b| (hash ^ u64::from(*b)).wrapping_mul(0x100000001b3));
-    dir.join(format!("{hash:016x}.sock"))
+    let private = dir.metadata().is_ok_and(|m| m.is_dir() && std::os::unix::fs::MetadataExt::mode(&m) & 0o077 == 0);
+    if private {
+        dir.join(format!("{hash:016x}.sock"))
+    } else {
+        state.join("control.sock")
+    }
 }
 
 pub fn someone(hub: &TestHub) -> Client {
