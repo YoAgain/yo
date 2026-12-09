@@ -63,6 +63,8 @@ import app.justyo.android.Hub
 import app.justyo.android.HubTransport
 import app.justyo.android.R
 import app.justyo.android.Vault
+import app.justyo.android.allContacts
+import app.justyo.android.allFriends
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -415,7 +417,7 @@ internal class WatchSession(private val context: Context) {
         val profiles = events.filterIsInstance<YoEvent.Profile>().associate { it.user to it.name }
         val refreshed = loadFriends(c)
         val byUser = refreshed.associateBy { it.user }
-        val contacts = c.contacts().associateBy { it.user }
+        val contacts = allContacts(c).associateBy { it.user }
         var receivedFrom: String? = null
         for (event in events) {
             val sender = when (event) {
@@ -463,8 +465,9 @@ internal class WatchSession(private val context: Context) {
     }
 
     private fun loadFriends(c: YoClient): List<WatchFriend> {
-        val stored = c.friends().associateBy { it.user }
-        val contacts = c.contacts()
+        // A page at a time from the core (never its whole list in one answer).
+        val stored = allFriends(c).associateBy { it.user }
+        val contacts = allContacts(c)
         val result = LinkedHashMap<String, WatchFriend>()
         for (contact in contacts) {
             if (contact.blocked || contact.gone) continue

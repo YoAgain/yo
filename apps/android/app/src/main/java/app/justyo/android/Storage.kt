@@ -16,6 +16,11 @@ import uniffi.yo.LegacySource
 import uniffi.yo.StateDb
 import uniffi.yo.legacyIdentity
 import uniffi.yo.StateDiagnostics
+import uniffi.yo.YoClient
+import uniffi.yo.YoContact
+import uniffi.yo.YoContactPage
+import uniffi.yo.YoFriend
+import uniffi.yo.YoFriendPage
 
 /** Named secrets kept on this phone: the vault, or a test's map. */
 interface Secrets {
@@ -203,4 +208,34 @@ class PushOff(dir: File, private val vault: Secrets, private val diagnostics: St
         private const val ENTRY = ".sqlite"
         private const val PARTIAL = ".part"
     }
+}
+
+private val PAGE_SIZE: UInt = 200u
+
+/** Contacts read page by page, never asking the core for the whole list at once. */
+fun allContacts(c: YoClient): List<YoContact> {
+    val result = mutableListOf<YoContact>()
+    var after: String? = null
+    while (true) {
+        val page: YoContactPage = c.contactsPage(after, PAGE_SIZE)
+        result += page.contacts
+        val next = page.next ?: break
+        if (next == after) break
+        after = next
+    }
+    return result
+}
+
+/** Stored friends read page by page, never asking the core for the whole list at once. */
+fun allFriends(c: YoClient): List<YoFriend> {
+    val result = mutableListOf<YoFriend>()
+    var after: String? = null
+    while (true) {
+        val page: YoFriendPage = c.friendsPage(after, PAGE_SIZE)
+        result += page.friends
+        val next = page.next ?: break
+        if (next == after) break
+        after = next
+    }
+    return result
 }

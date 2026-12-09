@@ -1368,36 +1368,72 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         recordStat(friend, false, at)
         if (inFront) { chime(); arrivals.tryEmit(Unit) }
     }
+    private fun mergeContact(friends: List<Friend>, contact: YoContact): List<Friend> {
+        if (contact.user in removedUsers) return friends
+        val old = friends.firstOrNull { it.user == contact.user }
+            ?: friends.firstOrNull { it.group == null && it.user == null && contact.handles.any { h -> usernameSkeleton(h) == usernameSkeleton(it.name) } }
+        val row = (old ?: Friend(name = contact.handles.firstOrNull() ?: contact.name ?: yoUser, color = nextColor(friends), user = contact.user))
+            .copy(user = contact.user, blocked = contact.blocked, gone = contact.gone, request = !contact.accepted, bot = contact.bot)
+        return if (old == null) friends + row else friends.map { if (it.key == old.key) row else it }
+    }
+    private fun mergeGroups(friends: List<Friend>, groups: List<YoGroup>): List<Friend> {
+        var result = friends.filter { f -> f.group == null || groups.any { it.id == f.group && !it.left } }
+        for (group in groups.filter { !it.left }) {
+            val old = result.firstOrNull { it.group == group.id }
+            val row = (old ?: Friend(name = group.name, color = nextColor(result), group = group.id))
+                .copy(name = group.name.ifEmpty { copy(ProductText.GROUP) }, request = !group.accepted)
+            result = if (old == null) result + row else result.map { if (it.key == old.key) row else it }
+        }
+        return result
+    }
     suspend fun refresh() = changes.withLock {
         val c = client ?: return@withLock
         // A vault let in since the start (a sibling sealed it the key): the copy of before goes now (issue #20).
         forgetRecoveryOnceVaulted(c)
-        val contacts = c.contacts()
+        val contacts = allContacts(c)
+        val contactsByUser = contacts.associateBy { it.user }
         var friends = state.value.friends
-        for (kept in c.friends()) {
+        for (kept in allFriends(c)) {
             val old = friends.firstOrNull { it.user == kept.user }
-            val contact = contacts.firstOrNull { it.user == kept.user }
+            val contact = contactsByUser[kept.user]
             val name = kept.name ?: contact?.handles?.firstOrNull() ?: old?.name ?: yoUser
             val row = old?.copy(name = name, blocked = kept.blocked, color = kept.color?.toInt() ?: old.color)
                 ?: Friend(name = name, color = kept.color?.toInt() ?: nextColor(friends), user = kept.user, blocked = kept.blocked)
             friends = if (old == null) friends + row else friends.map { if (it.key == row.key) row else it }
         }
-        for (contact in contacts.filter { it.user !in removedUsers }) {
-            val old = friends.firstOrNull { it.user == contact.user } ?: friends.firstOrNull { it.group == null && it.user == null && contact.handles.any { h -> usernameSkeleton(h) == usernameSkeleton(it.name) } }
-            val row = (old ?: Friend(name = contact.handles.firstOrNull() ?: contact.name ?: yoUser, color = nextColor(friends), user = contact.user))
-                .copy(user = contact.user, blocked = contact.blocked, gone = contact.gone, request = !contact.accepted, bot = contact.bot)
-            friends = if (old == null) friends + row else friends.map { if (it.key == old.key) row else it }
-        }
-        val groups = c.groups()
-        friends = friends.filter { f -> f.group == null || groups.any { it.id == f.group && !it.left } }
-        for (group in groups.filter { !it.left }) {
-            val old = friends.firstOrNull { it.group == group.id }
-            val row = (old ?: Friend(name = group.name, color = nextColor(friends), group = group.id))
-                .copy(name = group.name.ifEmpty { copy(ProductText.GROUP) }, request = !group.accepted)
-            friends = if (old == null) friends + row else friends.map { if (it.key == old.key) row else it }
-        }
+        for (contact in contacts) friends = mergeContact(friends, contact)
+        friends = mergeGroups(friends, c.groups())
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
+    /** Updates one friend from `contact` without scanning the whole contact list. */
+    private suspend fun refreshContact(friend: Friend, blocked: Boolean? = null) = changes.withLock {
+        val c = client ?: return@withLock
+        forgetRecoveryOnceVaulted(c)
+        val contact = friend.user?.let { c.contact(it) }
+        var friends = state.value.friends
+        if (contact != null) friends = mergeContact(friends, contact)
+        else if (blocked != null) friends = friends.map { if (it.key == friend.key) it.copy(blocked = blocked) else it }
+        mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
+    }
+    /** Updates groups from `groups` without scanning contacts or friends. */
+    private suspend fun refreshGroups() = changes.withLock {
+        val c = client ?: return@withLock
+        forgetRecoveryOnceVaulted(c)
+        val friends = mergeGroups(state.value.friends, c.groups())
+        mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
+    }
+    private fun eventUsers(events: List<YoEvent>): List<String> = events.mapNotNull {
+        when (it) {
+            is YoEvent.NewChat -> it.user
+            is YoEvent.Message -> it.user
+            is YoEvent.Profile -> it.user
+            is YoEvent.IdentityChanged -> it.user
+            is YoEvent.GroupMessage -> it.user
+            is YoEvent.ConnectionChanged -> it.user
+            is YoEvent.Sent -> it.user
+            is YoEvent.GroupChanged, is YoEvent.DeviceAdded -> null
+        }
+    }.distinct()
     /** `shown`: runs once the Yos are on their bars (and before the list's refresh), also when nothing arrived. */
     suspend fun absorb(events: List<YoEvent>, source: YoClient? = client, shown: (() -> Unit)? = null) {
         if (events.isEmpty() || source == null || source !== client) { shown?.invoke(); return }
@@ -1413,25 +1449,48 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
             // A Yo from someone already on the list shows at once; the list's refresh (core lists, the encrypted
             // save) comes after it, not before (it cost 30-60 ms of every arrival).
-            if (events.any { it is YoEvent.Message || it is YoEvent.GroupMessage }) {
-                val contacts = c.contacts().associateBy { it.user }
+            val senders = events.mapNotNull {
+                when (it) {
+                    is YoEvent.Message -> it.user
+                    is YoEvent.GroupMessage -> it.user
+                    else -> null
+                }
+            }.distinct()
+            if (senders.isNotEmpty()) {
+                val contacts = senders.mapNotNull { user -> c.contact(user)?.let { user to it } }.toMap()
                 for (event in events) arrive(event, profiles, contacts)
             }
         }
         shown?.invoke()
         Lat.mark("absorb.refresh")
-        refresh()
+        // Only Yos and sends of people already on the list: just they are read again (one contact each). Anything else
+        // (a new chat, a profile, a key or group change) refreshes the whole list, a page at a time, as before.
+        val listed = state.value.friends.mapNotNull { it.user }.toSet()
+        val light = events.all {
+            (it is YoEvent.Message && it.user in listed) || (it is YoEvent.Sent && it.user in listed)
+        }
+        if (light) {
+            changes.withLock {
+                if (c !== client) return
+                // As refresh() does each time: a vault let in since drops the copy of before.
+                forgetRecoveryOnceVaulted(c)
+                val contacts = eventUsers(events).mapNotNull { user -> c.contact(user) }
+                var friends = state.value.friends
+                for (contact in contacts) friends = mergeContact(friends, contact)
+                mutable.update { it.copy(friends = friends) }; listFriends()
+            }
+        } else refresh()
         Lat.mark("absorb.refreshed")
         changes.withLock {
             if (c !== client) return
-            val contacts = c.contacts().associateBy { it.user }
+            val contacts = eventUsers(events).mapNotNull { user -> c.contact(user)?.let { user to it } }.toMap()
             for (event in events) {
                 if(event is YoEvent.Profile) present { senderNamed(it,event.user,event.name) }
                 // The hub lists a device more (this account's own: one of its devices, as Signal tells of a linked one).
                 if (event is YoEvent.DeviceAdded) mutable.update { it.copy(deviceAdded = true) }
                 if (event is YoEvent.ConnectionChanged) mutable.update { it.copy(connectionsChanged = it.connectionsChanged + 1) }
                 if (event is YoEvent.Sent) {
-                    // refresh() above mirrors the core’s accepted contact before presenting its sent bar.
+                    // The contact merge above mirrors the core’s accepted contact before presenting its sent bar.
                     state.value.friends.firstOrNull { it.user == event.user }?.let { friend ->
                         if (!firstPresentation("sent/${friend.target}/${event.sentAtMs}")) return@let
                         showSent(friend, kind = when (event.kind) {
@@ -1532,7 +1591,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         else if (friend.group != null) absorb(c.leaveGroup(friend.group), c)
         else if (block) c.setBlocked(friend.target, true) else c.decline(friend.target)
         if (!yes && !block) remove(friend)
-        refresh()
+        if (friend.group != null) refreshGroups() else refreshContact(friend, blocked = true.takeIf { !yes && block })
     }
     suspend fun remove(friend: Friend) {
         if (synchronized(unsentYos) { unsentYos.remove(friend.target) } != null) saveUnsent()
@@ -1540,12 +1599,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         changes.withLock { friend.user?.let { removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
         client?.let(::store)
     }
-    suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); refresh(); client?.let(::store); media.wake() }
+    suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); refreshContact(friend, blocked = blocked); client?.let(::store); media.wake() }
     suspend fun report(friend: Friend, reason: ReportReason) { if (TestLab.isRunning(context)) return; client?.report(friend.target, reason, InstallId.current(context)) }
     suspend fun createGroup(name: String, members: List<String>) {
         val c = client ?: return
         val made = c.createGroup(utf8Limit(name.trim(), 32), members.take(19))
-        absorb(made.events, c); if (c !== client) return; refresh()
+        absorb(made.events, c); if (c !== client) return; refreshGroups()
         // Its first Yo goes to the members: "Sent Yo", then the bar rises. Made empty: no Yo, it waits at the bottom.
         if (members.isNotEmpty()) state.value.friends.firstOrNull { it.group == made.id }?.let { bar -> command { send(bar) } }
         val names=members.mapNotNull { id -> state.value.friends.firstOrNull { it.user==id }?.name }
@@ -1569,7 +1628,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             add.isNotEmpty() -> c.addToGroup(group, add)
             else -> c.removeFromGroup(group, remove)
         }
-        absorb(events, c); if (c !== client) return; refresh()
+        absorb(events, c); if (c !== client) return; refreshGroups()
         if(rename!=null) groupNotice(group,context.getString(R.string.ui_renamed_the_group_to,state.value.username.orEmpty(),rename),emptyList(),listOf(rename))
         else if(!leave) (add+remove).forEach { id ->
             val name=state.value.friends.firstOrNull { it.user==id }?.name ?: context.getString(R.string.group_unknown_member)
@@ -1610,7 +1669,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun contact(friend: Friend): ContactDetails? {
         val c=client ?: return null
         return try {
-            val contact=c.contacts().firstOrNull { it.user==friend.user }
+            val contact = friend.user?.let { c.contact(it) }
             ContactDetails(contact,friend.user?.let { c.accountKeyOf(it) },
                 friend.user?.takeIf { contact!=null }?.let { c.safetyNumber(it) },friend.user?.let { c.sessionsWith(it) }.orEmpty(),
                 friend.user?.takeIf { contact!=null }?.let { c.safetyCode(it) })
@@ -1620,10 +1679,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun verifyScan(friend: Friend, scanned: ByteArray): Boolean {
         val c = client ?: return false
         if (!c.safetyCodeMatches(friend.target, scanned)) return false
-        c.setVerified(friend.target, true); refresh(); return true
+        c.setVerified(friend.target, true); refreshContact(friend); return true
     }
-    suspend fun verify(friend: Friend, verified: Boolean) { client?.setVerified(friend.target, verified); refresh(); media.wake() }
-    suspend fun confirm(friend: Friend) { client?.confirmIdentity(friend.target); refresh(); media.wake(); client?.let { deliverLater(it) } }
+    suspend fun verify(friend: Friend, verified: Boolean) { client?.setVerified(friend.target, verified); refreshContact(friend); media.wake() }
+    suspend fun confirm(friend: Friend) { client?.confirmIdentity(friend.target); refreshContact(friend); media.wake(); client?.let { deliverLater(it) } }
     suspend fun icon(name: String?) {
         // The names iOS uses (its alternate icons), so the choice syncs between both.
         val aliases = mapOf<String?,String>(null to "Default", "Negative" to "Negative", "Original" to "Original", "OG2014" to "OG2014", "Lilac2015" to "Lilac2015")
@@ -1708,7 +1767,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         emptyGroupSeen()
         val c = client ?: return
         friend.group?.let { absorb(c.leaveGroup(it), c) }
-        refresh()
+        refreshGroups()
     }
     fun keyChangeSeen() { mutable.update { it.copy(keyChanged = null) } }
     companion object {
