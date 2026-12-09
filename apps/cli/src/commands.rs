@@ -341,8 +341,9 @@ pub fn whoami(context: &Context, status: bool) -> Outcome {
     });
     if status {
         out["listening"] = json!(context.listening);
-        out["contacts"] = json!(client.contacts().len());
-        out["friends"] = json!(client.friends().len());
+        // Counted, not listed: svc-host asks every minute, and a bot has thousands.
+        out["contacts"] = json!(client.contact_count());
+        out["friends"] = json!(client.friend_count());
         out["groups"] = json!(client.groups().iter().filter(|g| !g.left).count());
         out["waiting"] = json!(client.waiting());
         out["dropped"] = json!(client.dropped());
