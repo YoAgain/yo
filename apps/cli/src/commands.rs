@@ -61,19 +61,34 @@ pub const STATELESS_HINT_FRIENDS: usize = 1_000;
 /// Once a normal account has about a thousand friends: a hint, once (a file of the directory remembers it).
 fn stateless_hint(context: &Context) {
     const SHOWN: &str = "stateless-hint";
-    if crate::account::read_file(context.config, SHOWN).is_some() {
-        return;
-    }
     let client = context.client();
-    if client.is_stateless() || client.friends().len() < STATELESS_HINT_FRIENDS {
+    let shown = || crate::account::read_file(context.config, SHOWN).is_some();
+    if !hint_due(client.is_stateless(), || client.friend_count(), shown) {
         return;
     }
     drop(client);
-    eprintln!(
-        "yo: this account has {STATELESS_HINT_FRIENDS}+ friends. A bot that answers many people runs better \
-         stateless (no friend list): yo stateless on"
-    );
+    eprintln!("{STATELESS_HINT}");
     let _ = crate::account::write_file(context.config, SHOWN, b"1");
+}
+
+const STATELESS_HINT: &str = "yo: this account has 1,000+ friends. A bot that answers many people runs better \
+                              stateless (no friend list): yo stateless on";
+
+/// Whether the hint is due: a normal account past the mark, not told yet. Cheapest question first.
+fn hint_due(stateless: bool, friends: impl FnOnce() -> usize, shown: impl FnOnce() -> bool) -> bool {
+    !stateless && friends() >= STATELESS_HINT_FRIENDS && !shown()
+}
+
+#[cfg(test)]
+mod hint {
+    #[test]
+    fn the_hint_is_due_past_a_thousand_friends_once_and_never_stateless() {
+        let due = |stateless, friends, shown| super::hint_due(stateless, || friends, || shown);
+        assert!(due(false, 1_000, false));
+        assert!(!due(false, 999, false));
+        assert!(!due(false, 5_000, true), "once");
+        assert!(!due(true, 5_000, false), "stateless");
+    }
 }
 
 fn run_command(context: &Context, command: &[String]) -> Outcome {
