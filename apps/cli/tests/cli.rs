@@ -672,6 +672,62 @@ fn listen_with_a_large_state_stays_small() {
     assert!(peak <= LISTEN_PEAK, "yo listen took {} MB with a {} MB state", peak >> 20, size >> 20);
 }
 
+/// A new device of an account of many friends signs in as small as one of an account of ten: its state is read on
+/// demand from the start (`register_into`, as `open` after a restart), never all in memory (Oy 0.7.0).
+#[test]
+#[cfg(target_os = "linux")]
+fn a_new_device_of_an_account_of_many_friends_signs_in_small() {
+    use yo_core::statedb::{DbStore, Loaded, StateDb};
+    use yo_core::Store;
+    const SLACK: u64 = 6 << 20;
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let kb = |status: &str, name: &str| -> u64 {
+        let line = status.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("0");
+        line.trim().trim_end_matches("kB").trim().parse::<u64>().unwrap_or(0) << 10
+    };
+    // An account of `friends` friends in its storage at the hub; its new device's own peak memory while it signs in.
+    let signin_peak = |friends: usize| -> u64 {
+        let yo = Yo::new(&hub);
+        yo.ok(&["register", &format!("Many{}", random_u64() % 1_000_000)]);
+        let key: [u8; 32] = std::fs::read(yo.state.join("key")).unwrap().try_into().unwrap();
+        let db = Arc::new(StateDb::open_fresh(yo.state.join("state.sqlite"), key, Arc::new(|_| {})).unwrap());
+        let Loaded::Newer { word, mut state, records } = db.load::<Content>(None, &key).unwrap() else { panic!() };
+        for i in 0..friends {
+            let user = format!("{:032x}", 0xF4_0000_0000u128 + i as u128);
+            let name = (Some(format!("Friend {i}")), 1_765_000_000_000 + i as u64).into();
+            state.storage.friends.insert(user.clone(), oyip::seal::storage::Friend { name, ..Default::default() });
+        }
+        // Every user onto its page with the next write, as a state of before the pages.
+        state.storage_paged = false;
+        state.storage_dirty = true;
+        DbStore::new(db.clone(), Some(word), None).save_state(&state, records).unwrap();
+        drop((state, db));
+        yo.ok(&["sync"]);
+        let key = yo.ok(&["recovery", "rotate"])["recovery_key"].as_str().unwrap().to_owned();
+        assert_eq!(yo.ok(&["vault", "migrate"])["migrated"], "Made");
+        let phone = Yo::new(&hub);
+        let mut command = phone.command();
+        command.args(["signin", "--recovery-key", &key]).stdout(std::process::Stdio::null());
+        let mut child = command.spawn().unwrap();
+        let path = format!("/proc/{}/status", child.id());
+        let mut most = 0;
+        while child.try_wait().unwrap().is_none() {
+            if let Ok(status) = std::fs::read_to_string(&path) {
+                most = most.max(kb(&status, "RssAnon:") + kb(&status, "RssShmem:"));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(phone.ok(&["friends"]).as_array().unwrap().len(), friends, "every friend on the new device");
+        most
+    };
+    let (small, big) = (signin_peak(10), signin_peak(10_000));
+    eprintln!("signin: 10 friends {} KB, 10,000 friends {} KB", small >> 10, big >> 10);
+    assert!(big <= small + SLACK, "10,000 friends: {} KB, 10: {} KB", big >> 10, small >> 10);
+}
+
 /// Many people write to a bot whose `yo listen` reads its sessions on demand; it is stopped hard (as a crash) after
 /// each round, once right while Yos come in: after every restart each one's Yo opens and each one gets the answer,
 /// so no session lost a step of its ratchet, also over the crash between a step and its save.

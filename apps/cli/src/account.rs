@@ -808,7 +808,9 @@ pub fn register_into(
     put_account_secret(config, secret)?;
     let Some((lock, _, key)) = lock(config, true)? else { return Ok(Open::Busy) };
     let db = database(config, key)?;
-    let store = Arc::new(DbStore::new(db, None, None));
+    // Read on demand from the start (Oy 0.7.0): a device linked to an account of thousands of friends keeps them in its
+    // database, not in memory, as `open` does after a restart.
+    let store = Arc::new(DbStore::new(db, None, None).read_on_demand());
     let mut client = make(transport(config)?, store, key)?;
     configure(&mut client, config)?;
     Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
@@ -825,7 +827,8 @@ fn register_new(
     transport: Arc<dyn Transport>,
     legacy: Option<[u8; 32]>,
 ) -> Result<Open, Failure> {
-    let store = Arc::new(DbStore::new(db, None, None));
+    // Read on demand from the start, as `register_into` and `open`.
+    let store = Arc::new(DbStore::new(db, None, None).read_on_demand());
     let mut client =
         Client::register_username_saved(transport, store, key, username, account, legacy, None, Push::none(), None)?;
     configure(&mut client, config)?;
