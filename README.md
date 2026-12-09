@@ -122,7 +122,7 @@ Protocol, client core and server come from [Oy](https://github.com/chriopter/Oy)
 | Rust tests, lint, fuzz | ✓ (fuzz: main and nightly) | ✓ | ✓ |
 | Android, Watch, CLI builds | ✓ (each when its files change) | Android, CLI (Watch: –) | Android, CLI (Watch: –) |
 | iPhone | – | TestFlight: internal + Public beta | the newest RC's build to App Review, released when approved |
-| Android (Play) | – | internal + closed testing | production |
+| Android (Play) | – | internal testing only | production only |
 | Android (APK) | – | APKs on the GitHub release | APKs on the GitHub release |
 | F-Droid | – | as F-Droid's metadata takes pre-releases | F-Droid builds the tag itself |
 | CLI | – | binaries on the release | binaries on the release |

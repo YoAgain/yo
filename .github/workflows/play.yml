@@ -1,6 +1,8 @@
 # Builds the signed Android App Bundle and uploads it to Google Play, as testflight.yml does for the iPhone. Only a
-# published GitHub release (pre-release included) or a manual run builds: internal testing and closed testing (alpha). The upload key (Play App Signing holds the app signing key) and the Play service account are
-# secrets of the environment `play` (main and tags v*); never run this on pull requests.
+# published GitHub release (pre-release included) or a manual run builds: a release candidate goes to internal testing
+# only (no Google review, minutes), a stable release to production only; closed testing (alpha) is not used. The
+# upload key (Play App Signing holds the app signing key) and the Play service account are secrets of the
+# environment `play` (main and tags v*); never run this on pull requests.
 name: Google Play
 
 on:
@@ -27,7 +29,7 @@ concurrency:
 
 jobs:
   play:
-    # Every published release: a release candidate to internal and closed testing, a stable one (v1.0.1) to
+    # Every published release: a release candidate to internal testing only, a stable one (v1.0.1) to
     # production for everyone, with the release's notes as its "What's new". A CLI-only release (tag cli-v…) never.
     if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'cli-')
     runs-on: ubuntu-latest
@@ -136,7 +138,6 @@ jobs:
           # Unsigned or signed with anything but the upload key: Play would refuse it, fail here.
           "$JAVA_HOME/bin/jarsigner" -verify "$aab" | grep -q "jar verified" || { echo "::error::$aab is not signed"; exit 1; }
 
-      # Closed testing (alpha) gets only released builds, as TestFlight's outside testers; one upload for both tracks.
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && !inputs.upload
         with:
@@ -150,7 +151,6 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           tracks=internal notes=()
-          [ "${{ github.event_name }}" = release ] && tracks=internal,alpha
           if [ "$STABLE" = true ]; then
             tracks=production
             notes=(apps/android/release-notes/${TAG#v}.txt)
