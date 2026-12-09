@@ -30,7 +30,7 @@ const GIVE_WAY: Duration = Duration::from_millis(20);
 const GIVE_WAY_MAX: Duration = Duration::from_millis(500);
 
 /// Where a listener's lines go: stdout (`yo listen`), or the connection of whoever listens through `yo serve`, which
-/// may go (None then: nothing is printed, so nothing is saved or acknowledged, and the hub hands it out again).
+/// may go (None then: what is to be printed is held for the next listener, nothing of it saved or acknowledged).
 pub(crate) type Out = Mutex<Option<Box<dyn Write + Send>>>;
 
 pub(crate) struct Listener<'a> {
@@ -47,6 +47,9 @@ pub(crate) struct Listener<'a> {
     pub(crate) begun: AtomicUsize,
     /// The account secret, when Oy runs this account as a service (`OY_SVC_SOCKET`): each message carries its claim id.
     pub(crate) claims: Option<[u8; 32]>,
+    /// `yo serve`: the lines nobody took (its listener went), for the next one, and the events of them, acknowledged
+    /// once they went out.
+    pub(crate) held: Mutex<(Vec<Value>, Vec<Event>)>,
 }
 
 impl Listener<'_> {
@@ -54,10 +57,14 @@ impl Listener<'_> {
         self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// One line, flushed: whether it went out. The reader gone ends `yo listen`; of `yo serve` it is gone.
+    /// One line, flushed: whether it went out. The reader gone ends `yo listen`; of `yo serve` it is gone, and the
+    /// line is held for the next (`deliver_held`).
     pub(crate) fn line(&self, value: &Value) -> bool {
         let mut out = self.out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(writer) = out.as_mut() else { return false };
+        let Some(writer) = out.as_mut() else {
+            self.hold(value);
+            return false;
+        };
         if !crate::mode().json {
             drop(out);
             let Some(text) = self.text(value) else { return true };
@@ -72,8 +79,47 @@ impl Listener<'_> {
                 std::process::exit(FAILED);
             }
             *out = None;
+            self.hold(value);
             return false;
         }
+        true
+    }
+
+    fn hold(&self, value: &Value) {
+        if !self.exit_on_close && value["type"] != "ready" {
+            self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.push(value.clone());
+        }
+    }
+
+    /// Whether lines wait for a listener.
+    pub(crate) fn holds(&self) -> bool {
+        !self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.is_empty()
+    }
+
+    /// The lines held to the listener that came, then their events saved and acknowledged (as a round's after it
+    /// printed them). Whether all went out.
+    pub(crate) fn deliver_held(&self) -> bool {
+        let (lines, events) = std::mem::take(&mut *self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        if lines.is_empty() && events.is_empty() {
+            return true;
+        }
+        let mut all = true;
+        for line in &lines {
+            // One that does not go holds itself again (`line`), and those after it are held behind it.
+            if all {
+                all = self.line(line);
+            } else {
+                self.hold(line);
+            }
+        }
+        if !all {
+            self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1 = events;
+            return false;
+        }
+        if let Err(error) = self.client().save_handed() {
+            eprintln!("yo: {}", crate::reason(&error));
+        }
+        self.acknowledge(&events);
         true
     }
 
@@ -248,6 +294,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         config,
         out: &out,
         exit_on_close: true,
+        held: Mutex::default(),
         manual_ack,
         drain: drain_media.then_some(drain),
         running: AtomicUsize::new(0),
@@ -292,9 +339,8 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
     })
 }
 
-/// What `receive` returns when what it fetched went to nobody (`yo serve`, its reader gone): nothing of it was saved or
-/// acknowledged, but the client has it (its sessions moved on): it must be dropped unsaved and opened again, or what
-/// the hub hands out again does not open.
+/// What `receive` returns when what it fetched went to nobody (`yo serve`, its reader gone): held for the next listener
+/// (`deliver_held`), nothing of it acknowledged until it went out.
 pub(crate) const LOST: i32 = -1;
 
 /// The long poll, without holding the client while it waits: until the hub no longer knows the device (`GONE`), or
@@ -347,6 +393,7 @@ pub(crate) fn receive(
                 // Its reader gone (`yo serve`): nothing saved or acknowledged, the hub hands it all out again; a
                 // claim id makes one that went out twice answered once.
                 if !printed {
+                    listener.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.extend(events);
                     return (LOST, maintained);
                 }
                 if message || probed {

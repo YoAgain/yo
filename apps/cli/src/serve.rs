@@ -28,6 +28,8 @@ pub const USAGE: &str = "usage: yo serve SOCKET --root DIR (the accounts of a no
 const MAX_REQUEST: u64 = 64 * 1024;
 /// Connections at once; more are told to come again.
 const MAX_CONNECTIONS: usize = 1024;
+/// Commands of one account at once (a listener's control socket takes as many); more are told to come again.
+const MAX_COMMANDS: usize = 32;
 /// How long an account stays open after its last use: a service woken again soon finds it ready.
 const LINGER: Duration = Duration::from_secs(10);
 /// How often an open account looks whether it is idle or lost.
@@ -51,10 +53,16 @@ enum Job {
     Listen(UnixStream),
 }
 
+/// An open account in the table: its jobs, whether it drains media, its opening's number.
+type Opened = (Sender<Job>, bool, u64);
+
 /// The open accounts, by directory: each a thread of its own while open, its jobs through this.
 #[derive(Default)]
 struct Table {
-    open: Mutex<HashMap<PathBuf, Sender<Job>>>,
+    /// Each open account's jobs, and whether it was opened to drain media.
+    open: Mutex<HashMap<PathBuf, Opened>>,
+    /// Numbers each opening (`open`'s third): a thread that could not start takes out only its own entry.
+    openings: AtomicU64,
     /// When each account's maintenance ran last (spec 3: hourly): a short entry per account, kept across openings.
     maintained: Mutex<HashMap<PathBuf, Instant>>,
 }
@@ -63,8 +71,6 @@ struct Table {
 enum Closed {
     /// Nothing for it a while: out of the table.
     Idle,
-    /// What it fetched went to nobody: dropped unsaved, to be opened again; the jobs that came meanwhile.
-    Again(Vec<Job>),
     /// Its device is gone for good.
     Gone,
 }
@@ -141,6 +147,9 @@ fn read_request(stream: &UnixStream, root: &Path) -> Result<Request, Failure> {
 fn parse_request(request: &Value, root: &Path, stream: &UnixStream) -> Result<Request, Failure> {
     let state = request["state"].as_str().ok_or_else(|| Failure::usage("state: an account's directory"))?;
     let state = inside(Path::new(state), root)?;
+    if !peer_may(peer_cgroup(stream).as_deref(), &state, root) {
+        return Err(Failure::usage("state: not this service's account"));
+    }
     let mut env = BTreeMap::new();
     for (key, value) in request["env"].as_object().into_iter().flatten() {
         let value = value.as_str().ok_or_else(|| Failure::usage("env: text values"))?;
@@ -161,6 +170,40 @@ fn parse_request(request: &Value, root: &Path, stream: &UnixStream) -> Result<Re
     Ok(Request { state, env, drain: request["drain"] == true, job })
 }
 
+/// The leaf of the cgroup the other end of `stream` runs in (the runner gives each process of a service its own,
+/// `NAME_PROC`), if it can be told.
+fn peer_cgroup(stream: &UnixStream) -> Option<String> {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: getsockopt writes at most `len` bytes into `cred`, a plain struct of this process.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let done = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    };
+    if done != 0 {
+        return None;
+    }
+    let text = std::fs::read_to_string(format!("/proc/{}/cgroup", cred.pid)).ok()?;
+    text.lines().find_map(|l| l.strip_prefix("0::")).and_then(|path| path.rsplit('/').next()).map(str::to_owned)
+}
+
+/// Whether a process in cgroup `leaf` may use the account in `state`: a service's main process (`NAME_main`) its own
+/// service's accounts only (`root/NAME/…`); another process of a service (its script) none; a process outside the
+/// runner's cgroups (no runner, a test) any.
+fn peer_may(leaf: Option<&str>, state: &Path, root: &Path) -> bool {
+    match leaf.and_then(|leaf| leaf.rsplit_once('_')) {
+        Some((name, "main")) => !name.is_empty() && state.starts_with(root.join(name)),
+        Some(_) => false,
+        None => true,
+    }
+}
+
 /// `state`, links resolved, a directory inside `root` (not `root` itself).
 fn inside(state: &Path, root: &Path) -> Result<PathBuf, Failure> {
     let resolved = state.canonicalize().map_err(|_| Failure::usage("state: no such directory"))?;
@@ -176,7 +219,12 @@ impl Table {
         let Request { state, env, drain, job } = request;
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let job = match open.get(&state) {
-            Some(jobs) => match jobs.send(job) {
+            // Opened to drain media or not: every request of it says the same (its host's `SERVICES_DRAIN`).
+            Some((_, opened, _)) if *opened != drain => {
+                let (Job::Command(_, stream) | Job::Listen(stream)) = job;
+                return answer(&stream, Err(Failure::usage("drain: not as the account was opened")));
+            }
+            Some((jobs, _, _)) => match jobs.send(job) {
                 Ok(()) => return,
                 // Its thread ended a moment ago (closed): opened anew.
                 Err(back) => back.0,
@@ -185,49 +233,53 @@ impl Table {
         };
         let (jobs, queue) = channel();
         let _ = jobs.send(job);
-        open.insert(state.clone(), jobs);
+        let opening = self.openings.fetch_add(1, Ordering::SeqCst);
+        open.insert(state.clone(), (jobs, drain, opening));
         drop(open);
         let table = self.clone();
         let account = state.clone();
         let started = std::thread::Builder::new().spawn(move || {
-            let mut carried = Vec::new();
-            let why = loop {
-                match table.run_account(&state, &env, drain, &queue, std::mem::take(&mut carried)) {
-                    // Dropped unsaved (what it fetched went to nobody): opened again from what was saved, with the
-                    // jobs that came meanwhile.
-                    Ok(Closed::Again(jobs)) => carried = jobs,
-                    // Out of the table already, idle: what it held goes back to the system (a thousand accounts
-                    // opened once each leave nothing behind).
-                    Ok(Closed::Idle) => {
-                        // SAFETY: glibc's malloc_trim takes no pointers; it only returns free memory.
-                        unsafe { libc::malloc_trim(0) };
-                        return;
-                    }
-                    Ok(Closed::Gone) => break Failure { code: GONE, ..Failure::new("this device was replaced") },
-                    Err(failure) => break failure,
+            let why = match table.run_account(&state, &env, drain, &queue) {
+                // Out of the table already, idle: what it held goes back to the system (a thousand accounts opened
+                // once each leave nothing behind).
+                Ok(Closed::Idle) => {
+                    // SAFETY: glibc's malloc_trim takes no pointers; it only returns free memory.
+                    unsafe { libc::malloc_trim(0) };
+                    return;
                 }
+                Ok(Closed::Gone) => Failure { code: GONE, ..Failure::new("this device was replaced") },
+                Err(failure) => failure,
             };
-            // Out of the table first, then what came meanwhile is told why (the next one opens it anew).
+            // Out of the table first, then what came meanwhile is told why (the next one opens it anew); a listener
+            // as a listener is told an end (`{"exit": 3}` of a device gone).
             table.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&state);
-            for job in carried.into_iter().chain(queue.try_iter()) {
-                let (Job::Command(_, stream) | Job::Listen(stream)) = job;
-                answer(&stream, Err(why.clone_failure()));
+            for job in queue.try_iter() {
+                match job {
+                    Job::Listen(stream) if why.code == GONE => {
+                        let _ = (&stream).write_all(format!("{}\n", json!({ "exit": GONE })).as_bytes());
+                    }
+                    Job::Command(_, stream) | Job::Listen(stream) => answer(&stream, Err(why.clone_failure())),
+                }
             }
         });
-        // No thread for it (the tasks taken): out of the table, its jobs' connections close unanswered.
+        // No thread for it (the tasks taken): out of the table (if it is still this one), its jobs' connections close
+        // unanswered.
         if started.is_err() {
-            self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&account);
+            let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            if open.get(&account).is_some_and(|(_, _, held)| *held == opening) {
+                open.remove(&account);
+            }
         }
     }
 
-    /// An account, open: its jobs until none came for `LINGER` and nobody listens, or its device is gone.
+    /// An account, open: its jobs until none came for `LINGER`, nobody listens and nothing is held for a listener, or
+    /// its device is gone.
     fn run_account(
         &self,
         state: &Path,
         env: &BTreeMap<String, String>,
         drain: bool,
         jobs: &Receiver<Job>,
-        carried: Vec<Job>,
     ) -> Result<Closed, Failure> {
         let args = vec!["--state".to_owned(), state.to_string_lossy().into_owned()];
         let (config, _) = Config::parse_with(&args, &|name| env.get(name).cloned())?;
@@ -257,40 +309,45 @@ impl Table {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             claims,
+            held: Mutex::default(),
         };
-        // Which listener is the one now (a second takes over), and whether the long poll runs.
+        // Which listener is the one now (a second takes over), whether the long poll runs, and whether it closes.
         let generation = AtomicU64::new(0);
         let receiving = AtomicBool::new(false);
         let gone = AtomicBool::new(false);
-        let lost = AtomicBool::new(false);
-        // Every listener's connection, let go when the account closes.
-        let readers: Mutex<Vec<UnixStream>> = Mutex::default();
+        let closing = AtomicBool::new(false);
+        // The listener's connection now, let go when another takes over or the account closes.
+        let reader: Mutex<Option<UnixStream>> = Mutex::default();
         let maintained = self.maintained.lock().unwrap_or_else(PoisonError::into_inner).get(state).copied();
         let maintained = Mutex::new(maintained);
         let closed = std::thread::scope(|scope| {
+            let (listener, out, generation, receiving, gone, maintained, reader, closing) =
+                (&listener, &out, &generation, &receiving, &gone, &maintained, &reader, &closing);
             if drain {
                 let transport = transport.clone();
-                spawn_in(scope, move || listen::drainer(transport.as_ref(), &drained));
+                // Until the account closes (its sender is the listener's, which outlives this scope).
+                spawn_in(scope, move || {
+                    while !closing.load(Ordering::SeqCst) {
+                        match drained.recv_timeout(TICK) {
+                            Ok(blob) => listen::drain(transport.as_ref(), &blob),
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Err(RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                });
             }
-            let (listener, out, generation, receiving, gone, maintained, readers, lost) =
-                (&listener, &out, &generation, &receiving, &gone, &maintained, &readers, &lost);
-            let mut carried = carried.into_iter();
-            let mut pending = Vec::new();
             let mut last = Instant::now();
             let closed = loop {
                 if gone.load(Ordering::SeqCst) {
                     break Closed::Gone;
                 }
-                // Lost (and its long poll ended): dropped unsaved, opened again with what waits.
-                if lost.load(Ordering::SeqCst) && !receiving.load(Ordering::SeqCst) {
-                    break Closed::Again(std::mem::take(&mut pending));
-                }
-                let job = match carried.next().map(Ok).unwrap_or_else(|| jobs.recv_timeout(TICK)) {
+                let job = match jobs.recv_timeout(TICK) {
                     Ok(job) => job,
                     Err(RecvTimeoutError::Timeout) => {
                         let idle = last.elapsed() >= LINGER
                             && !receiving.load(Ordering::SeqCst)
                             && listener.running.load(Ordering::SeqCst) == 0
+                            && !listener.holds()
                             && out.lock().unwrap_or_else(PoisonError::into_inner).is_none();
                         if !idle {
                             continue;
@@ -309,31 +366,41 @@ impl Table {
                 };
                 last = Instant::now();
                 match job {
-                    // Not on a client that is to be dropped: on the one opened again.
-                    job if lost.load(Ordering::SeqCst) => {
-                        pending.push(job);
-                        continue;
+                    // Bounded, as a listener's control socket: one service cannot take every thread of all.
+                    Job::Command(_, stream) if listener.running.load(Ordering::SeqCst) >= MAX_COMMANDS => {
+                        answer(&stream, Err(Failure { retryable: true, ..Failure::new("busy") }));
                     }
                     Job::Command(command, stream) => {
                         spawn_in(scope, move || {
                             let line = listener.run(Some(command));
+                            let _ = stream.set_write_timeout(Some(REQUEST_TIME));
                             let _ = (&stream).write_all(format!("{line}\n").as_bytes());
                         });
                     }
                     Job::Listen(stream) => {
-                        let (Ok(reader), Ok(kept)) = (stream.try_clone(), stream.try_clone()) else { continue };
-                        readers.lock().unwrap_or_else(PoisonError::into_inner).push(kept);
+                        let (Ok(watched), Ok(kept)) = (stream.try_clone(), stream.try_clone()) else { continue };
                         let mine = generation.fetch_add(1, Ordering::SeqCst) + 1;
+                        // A listener before is let go: it takes over.
+                        if let Some(before) = reader.lock().unwrap_or_else(PoisonError::into_inner).replace(kept) {
+                            let _ = before.shutdown(std::net::Shutdown::Both);
+                        }
                         *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(stream));
                         listener.line(&json!({ "type": "ready", "user": user, "username": username }));
+                        // What nobody took before (its host went to sleep as it came) goes first.
+                        listener.deliver_held();
                         // Its reader gone (it closed, or went to sleep): nobody listens, unless another took over.
-                        spawn_in(scope, move || {
+                        let watching = spawn_in(scope, move || {
                             // Read into nothing until it ends: a listener says nothing more.
-                            let _ = std::io::copy(&mut &reader, &mut std::io::sink());
+                            let _ = std::io::copy(&mut &watched, &mut std::io::sink());
                             if generation.load(Ordering::SeqCst) == mine {
                                 *out.lock().unwrap_or_else(PoisonError::into_inner) = None;
                             }
                         });
+                        // Unwatched, it would hold the account open: let go now, its host listens again.
+                        if !watching {
+                            *out.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                            continue;
+                        }
                         if !receiving.swap(true, Ordering::SeqCst) {
                             let warming = transport.clone();
                             spawn_in(scope, move || warming.warm());
@@ -342,11 +409,6 @@ impl Table {
                                 let since = *maintained.lock().unwrap_or_else(PoisonError::into_inner);
                                 let (code, at) = listen::receive(listener, &nobody, since);
                                 *maintained.lock().unwrap_or_else(PoisonError::into_inner) = at;
-                                if code == listen::LOST {
-                                    lost.store(true, Ordering::SeqCst);
-                                    receiving.store(false, Ordering::SeqCst);
-                                    return;
-                                }
                                 if code == GONE {
                                     eprintln!("yo serve: an account's device was removed for good");
                                     listener.line(&json!({ "exit": GONE }));
@@ -355,8 +417,9 @@ impl Table {
                                     return;
                                 }
                                 receiving.store(false, Ordering::SeqCst);
-                                // A listener that came just as it stopped: it goes on for that one.
-                                if nobody() || receiving.swap(true, Ordering::SeqCst) {
+                                // Held (`LOST`): the next listener starts it again. A listener that came just as it
+                                // stopped: it goes on for that one.
+                                if code == listen::LOST || nobody() || receiving.swap(true, Ordering::SeqCst) {
                                     return;
                                 }
                             });
@@ -368,10 +431,10 @@ impl Table {
                     }
                 }
             };
-            // Closing: whoever still listens is let go (the long poll ends at its next round; one that listened
-            // as it was lost listens again, see its host).
+            // Closing: whoever still listens is let go (the long poll ends at its next round).
+            closing.store(true, Ordering::SeqCst);
             *out.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            for reader in readers.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
+            if let Some(reader) = reader.lock().unwrap_or_else(PoisonError::into_inner).take() {
                 let _ = reader.shutdown(std::net::Shutdown::Both);
             }
             closed
@@ -418,6 +481,20 @@ mod tests {
         assert!(inside(&root.join("../other"), &root).is_err(), "outside");
         assert!(inside(&root.join("nobody"), &root).is_err(), "not there");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A service's main process uses its own accounts only; its script none (Oy runs each in a cgroup of its own).
+    #[test]
+    fn a_service_reaches_its_own_account_only() {
+        let root = Path::new("/var/lib/oy-svc");
+        let ping = root.join("ping/account");
+        assert!(peer_may(Some("ping_main"), &ping, root));
+        assert!(!peer_may(Some("yogpt_main"), &ping, root), "another service's");
+        assert!(!peer_may(Some("ping_script"), &ping, root), "its script");
+        assert!(!peer_may(Some("pingx_main"), &root.join("ping/account"), root));
+        assert!(!peer_may(Some("_main"), &ping, root));
+        assert!(peer_may(Some("user@1000.service"), &ping, root), "no runner: a test, by hand");
+        assert!(peer_may(None, &ping, root));
     }
 
     #[test]
