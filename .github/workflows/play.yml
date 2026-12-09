@@ -30,8 +30,7 @@ concurrency:
 jobs:
   play:
     # Every published release: a release candidate to internal testing only, a stable one (v1.0.1) to
-    # production for everyone, with the release's notes as its "What's new". A CLI-only release (tag cli-v…) never.
-    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'cli-')
+    # production for everyone, with the release's notes as its "What's new".
     runs-on: ubuntu-latest
     environment: play
     timeout-minutes: 90

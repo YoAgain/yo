@@ -125,9 +125,12 @@ Protocol, client core and server come from [Oy](https://github.com/chriopter/Oy)
 | Android (Play) | – | internal testing only | production only |
 | Android (APK) | – | APKs on the GitHub release | APKs on the GitHub release |
 | F-Droid | – | as F-Droid's metadata takes pre-releases | F-Droid builds the tag itself |
-| CLI | – | binaries on the release | binaries on the release |
+| CLI | signed binaries as workflow artifacts (main, 90 days) | binaries on the release | binaries on the release |
 
-A release is `dev/release.sh VERSION notes.md` (or Actions → Release); a CLI-only release (`cli-v…`) builds only the CLI.
+A release is `dev/release.sh VERSION notes.md` (or Actions → Release). The CLI ships in the same release as the apps;
+there are no CLI-only releases (the `cli-v1.0.4`–`cli-v1.0.7` of December 2026 stay as they are). A service node's
+`yo-svc` is a signed build of a main commit: pinned by commit and sha256, checked with
+`gh attestation verify yo-linux-x86_64 -R YoAgain/yo`.
 
 #### Benchmark
 

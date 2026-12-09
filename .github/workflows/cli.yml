@@ -4,8 +4,9 @@ name: CLI
 # runner) and macOS arm64: every push → workflow artifacts, a published release → `yo-linux-x86_64`, `yo-linux-aarch64`,
 # `yo-macos-arm64` and a `.sha256` for each attached to it, signed keyless (Sigstore through GitHub's OIDC token: build
 # provenance, `yo.sigstore.json`), and a CLI section in the release notes saying how to verify them.
-# A CLI-only release: tag cli-vX.Y.Z on main, published with --latest=false (the apps' release stays "latest");
-# testflight.yml, play.yml and android.yml skip a release whose tag starts with cli- (YO_VERSION X.Y.Z, build.rs).
+# The CLI ships only with the apps' release (v1.1.0 and on): there are no CLI-only releases. A push to main also signs
+# its binaries (build provenance), kept 90 days as workflow artifacts: a node's `yo-svc` is such a build of a main
+# commit, pinned by commit and sha256, checked with `gh attestation verify FILE -R YoAgain/yo` before it is installed.
 on:
   push:
     branches: ['**']  # not tags: a release runs once, by its release event
@@ -80,6 +81,30 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: dist/
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
+
+  # A push to main: its binaries signed (build provenance in GitHub's attestations, which outlive the artifacts).
+  attest:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: yo-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/yo-linux-x86_64
+            dist/yo-linux-aarch64
+            dist/yo-macos-arm64
 
   release:
     if: github.event_name == 'release'
