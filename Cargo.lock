@@ -1159,7 +1159,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 1.0.109",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2551,7 +2551,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 [[package]]
 name = "libsignal-account-keys"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "aes",
  "argon2",
@@ -2579,7 +2579,7 @@ dependencies = [
 [[package]]
 name = "libsignal-core"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "curve25519-dalek",
  "derive_more",
@@ -2598,7 +2598,7 @@ dependencies = [
 [[package]]
 name = "libsignal-debug"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "cfg-if",
 ]
@@ -2606,7 +2606,7 @@ dependencies = [
 [[package]]
 name = "libsignal-protocol"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "aes",
  "aes-gcm-siv",
@@ -2874,8 +2874,8 @@ checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 
 [[package]]
 name = "murmur"
-version = "0.7.1"
-source = "git+https://github.com/chriopter/murmur?tag=v0.7.1#f369b91549695646f0f9d31496582c2f6c2bb0b8"
+version = "0.7.2"
+source = "git+https://github.com/chriopter/murmur?tag=v0.7.2#1601d901bce427c7b07891860b5875e3bfa22c23"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -3163,8 +3163,8 @@ dependencies = [
 
 [[package]]
 name = "oy-client"
-version = "0.6.19"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.19#19046f940ca3f3eda75e7fc4cff2aaeb31a4edce"
+version = "0.7.0"
+source = "git+https://github.com/chriopter/Oy?tag=v0.7.0#17ec69132e90328d81c92268aa49f0b81332bb3d"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3189,8 +3189,8 @@ dependencies = [
 
 [[package]]
 name = "oy-hub"
-version = "0.6.19"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.19#19046f940ca3f3eda75e7fc4cff2aaeb31a4edce"
+version = "0.7.0"
+source = "git+https://github.com/chriopter/Oy?tag=v0.7.0#17ec69132e90328d81c92268aa49f0b81332bb3d"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3241,7 +3241,7 @@ dependencies = [
 [[package]]
 name = "oy-svc-host"
 version = "0.1.0"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.19#19046f940ca3f3eda75e7fc4cff2aaeb31a4edce"
+source = "git+https://github.com/chriopter/Oy?tag=v0.7.0#17ec69132e90328d81c92268aa49f0b81332bb3d"
 dependencies = [
  "ab_glyph",
  "base64 0.23.1",
@@ -3260,8 +3260,8 @@ dependencies = [
 
 [[package]]
 name = "oyip"
-version = "0.6.19"
-source = "git+https://github.com/chriopter/Oy?tag=v0.6.19#19046f940ca3f3eda75e7fc4cff2aaeb31a4edce"
+version = "0.7.0"
+source = "git+https://github.com/chriopter/Oy?tag=v0.7.0#17ec69132e90328d81c92268aa49f0b81332bb3d"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -3274,6 +3274,7 @@ dependencies = [
  "libsignal-account-keys",
  "libsignal-core",
  "libsignal-protocol",
+ "miniz_oxide 0.9.1",
  "ml-dsa",
  "ml-kem",
  "serde",
@@ -3635,7 +3636,7 @@ dependencies = [
 [[package]]
 name = "poksho"
 version = "0.7.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "curve25519-dalek",
  "hmac",
@@ -3828,7 +3829,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
 dependencies = [
  "heck",
- "itertools 0.15.0",
+ "itertools 0.14.0",
  "log",
  "multimap",
  "petgraph",
@@ -3849,7 +3850,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -4779,7 +4780,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "signal-crypto"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "aes",
  "cbc",
@@ -6639,7 +6640,7 @@ dependencies = [
 [[package]]
 name = "zkcredential"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "cfg-if",
  "curve25519-dalek",
@@ -6657,7 +6658,7 @@ dependencies = [
 [[package]]
 name = "zkgroup"
 version = "0.9.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.2#99d56dde75071cfdb886d3fefb41da3dda409f10"
 dependencies = [
  "aes",
  "aes-gcm-siv",

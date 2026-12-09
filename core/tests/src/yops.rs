@@ -39,78 +39,79 @@ impl Device {
     fn new(account: &Key, user: [u8; 16], number: u8) -> Device {
         let device_key: Key = identity::random();
         let registration_id = 1 + u32::from(number);
-        let state = State {
-            attestation: Default::default(),
-            user_id: state::hex(&user),
-            username: None,
-            account_secret: *account,
-            auth_secret: identity::random(),
-            device_id: identity::random(),
-            device_key,
-            device_number: number,
-            certificate: identity::certify(&identity::account_pair(account).unwrap(), &device_key).to_bytes(),
-            registration_id,
-            name: None,
-            siblings: Vec::new(),
-            own_roster_at: 0,
-            seen_through: Default::default(),
-            seen_due: Default::default(),
-            sibling_names: Default::default(),
-            siblings_retired: Vec::new(),
-            own_roster_known: false,
-            last_in: Default::default(),
-            contacts: Default::default(),
-            outbox: VecDeque::new(),
-            next_seq: 0,
-            events: Vec::new(),
-            handed: Vec::new(),
-            seen: VecDeque::new(),
-            prekeys: Default::default(),
-            signed_until: 0,
-            storage: Default::default(),
-            storage_version: 0,
-            storage_fetched: false,
-            storage_dirty: false,
-            legacy_storage_key: None,
-            storage_key_before: None,
-            storage_locked: false,
-            storage_saved_at: 0,
-            request_wait: Default::default(),
-            block_access_due: false,
-            last_sent_ms: 0,
-            received: VecDeque::new(),
-            profile_key: None,
-            profile_key_gen: 0,
-            requests_open: true,
-            access_key_told: false,
-            sender_certificate: None,
-            certificate_clock: 0,
-            registering: None,
-            groups: Default::default(),
-            roster_asked: Default::default(),
-            recovery_lookups: (0, 0),
-            group_held: Vec::new(),
-            deferred: Default::default(),
-            unread: 0,
-            unread_at: Default::default(),
-            bots: Default::default(),
-            bot: false,
-            // No vault (Oy spec 2.6): Yo's hub does not turn it on.
-            vault: None,
-            mailbox_seed: None,
-            hub_password: None,
-            roster_serial: 0,
-            vault_join_due: false,
-            identities: Default::default(),
-            vault_profile_due: false,
-            backup_v3_due: false,
-            vault_migrating: None,
-            keychain_door_due: None,
-            vault_enforced: false,
-            storage_vault_only: false,
-            roster_devices: Vec::new(),
-            admit_hash: None,
-        };
+        // A new device's state: the fields set here, the others as Oy makes them (State has a Drop: no `..`).
+        let mut state = State::default();
+        state.attestation = Default::default();
+        state.user_id = state::hex(&user);
+        state.username = None;
+        state.account_secret = *account;
+        state.auth_secret = identity::random();
+        state.device_id = identity::random();
+        state.device_key = device_key;
+        state.device_number = number;
+        state.certificate = identity::certify(&identity::account_pair(account).unwrap(), &device_key).to_bytes();
+        state.registration_id = registration_id;
+        state.name = None;
+        state.siblings = Vec::new();
+        state.own_roster_at = 0;
+        state.seen_through = Default::default();
+        state.seen_due = Default::default();
+        state.sibling_names = Default::default();
+        state.siblings_retired = Vec::new();
+        state.own_roster_known = false;
+        state.last_in = Default::default();
+        state.contacts = Default::default();
+        state.outbox = VecDeque::new();
+        state.next_seq = 0;
+        state.events = Vec::new();
+        state.handed = Vec::new();
+        state.seen = VecDeque::new();
+        state.prekeys = Default::default();
+        state.signed_until = 0;
+        state.storage = Default::default();
+        state.storage_version = 0;
+        state.storage_fetched = false;
+        state.storage_dirty = false;
+        state.legacy_storage_key = None;
+        state.storage_key_before = None;
+        state.storage_locked = false;
+        state.storage_saved_at = 0;
+        state.request_wait = Default::default();
+        state.block_access_due = false;
+        state.last_sent_ms = 0;
+        state.received = VecDeque::new();
+        state.profile_key = None;
+        state.profile_key_gen = 0;
+        state.requests_open = true;
+        state.access_key_told = false;
+        state.sender_certificate = None;
+        state.certificate_clock = 0;
+        state.registering = None;
+        state.groups = Default::default();
+        state.roster_asked = Default::default();
+        state.recovery_lookups = (0, 0);
+        state.group_held = Vec::new();
+        state.deferred = Default::default();
+        state.unread = 0;
+        state.unread_at = Default::default();
+        state.bots = Default::default();
+        state.bot = false;
+        // No vault (Oy spec 2.6): Yo's hub does not turn it on.
+        state.vault = None;
+        state.mailbox_seed = None;
+        state.hub_password = None;
+        state.roster_serial = 0;
+        state.vault_join_due = false;
+        state.identities = Default::default();
+        state.vault_profile_due = false;
+        state.backup_v3_due = false;
+        state.vault_migrating = None;
+        state.keychain_door_due = None;
+        state.vault_enforced = false;
+        state.storage_vault_only = false;
+        state.roster_devices = Vec::new();
+        state.admit_hash = None;
+
         let records = Records::new(&Default::default(), &state.account_secret, registration_id).unwrap();
         Device { account: *account, user, state, records }
     }
