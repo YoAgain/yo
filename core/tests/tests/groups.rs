@@ -237,8 +237,9 @@ fn a_blocked_member_is_not_heard_but_the_group_stays_one() {
 }
 
 /// The groups' master keys are in the account's storage, as Signal keeps them (GroupV2Record): a new phone of the
-/// account fetches its groups from the hub with its first sync, named and with their members, before anyone writes to
-/// them. Requests and groups left stay off the new phone.
+/// account has them from its first sync (`stored_groups`) and fetches each from the hub when it is used or listed (Oy
+/// 0.7.0, spec 4.3: a bot of hundreds of groups fetches none at its link), named and with their members, before anyone
+/// writes to them. Requests and groups left stay off the new phone.
 #[test]
 fn a_new_phone_gets_its_groups_back_before_any_yo() {
     let hub = TestHub::start();
@@ -259,7 +260,13 @@ fn a_new_phone_gets_its_groups_back_before_any_yo() {
     // Ann's new phone: both groups, joined, before anyone writes to them.
     let mut ann = yo_tests::new_phone(Http::new(hub.url()), &names[0], a);
     assert_eq!(ann.user_id(), a.user_id());
-    let events = ann.sync(0).unwrap();
+    let mut events = ann.sync(0).unwrap();
+    let stored = ann.stored_groups();
+    assert!(stored.contains(&id), "known from the storage, not fetched yet: {stored:?}");
+    // The list shows them: fetched (as the apps and the CLI do before a list).
+    for group in stored {
+        events.extend(ann.fetch_stored_group(&group).unwrap());
+    }
     assert!(events.iter().any(|e| matches!(e, Event::GroupChanged { group } if *group == id)), "{events:?}");
     let g = view(&ann, &id);
     assert_eq!((g.name.as_str(), g.revision, g.left, g.accepted), ("FAMILY", 1, false, true));
@@ -280,6 +287,8 @@ fn a_new_phone_gets_its_groups_back_before_any_yo() {
     assert_eq!(b.signed_for_tests("PUT", oyip::net::api::STORAGE, &body).unwrap().status, 204);
     let mut ben = yo_tests::new_phone(Http::new(hub.url()), &names[1], b);
     ben.sync(0).unwrap();
+    // Neither listed nor there to be fetched: a request and a left group stay out.
+    assert!(ben.stored_groups().is_empty(), "{:?}", ben.stored_groups());
     assert!(!ben.groups().iter().any(|g| g.id == id));
     assert!(!ben.groups().iter().any(|g| g.id == gone), "{:?}", ben.groups());
 

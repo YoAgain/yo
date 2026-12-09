@@ -42,9 +42,10 @@ fn a_new_phone_gets_friends_blocks_and_icon_back_before_the_first_message() {
     me.set_blocked(pest.user_id(), true).unwrap();
     me.set_app_icon(Some("Negative".into())).unwrap();
     me.maintenance().unwrap();
-    // The hub has it, sealed: not a name in it.
+    // The hub has it, sealed: not a name in it. Version 2: the block's key rotation is in the storage at once (begun,
+    // for another device to finish if this one is gone first; Oy 0.7.0), the icon with the maintenance after.
     let sealed = stored(&mut me);
-    assert_eq!(sealed.version, 1);
+    assert_eq!(sealed.version, 2);
     assert!(!sealed.data.as_slice().windows(8).any(|w| w == b"Best Pal"));
     assert!(!sealed.data.as_slice().windows(8).any(|w| w == &pal.user_id().as_bytes()[..8]));
 

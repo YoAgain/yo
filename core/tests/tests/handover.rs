@@ -185,10 +185,11 @@ fn the_work_after_a_sync_waits_until_its_events_are_out() {
     let sent = requests(&hb);
     assert!(acked(&sent), "{sent:?}");
     assert!(sent.iter().any(|r| r == "PUT /v1/storage"), "{sent:?}");
-    // A change written at once, beside the wait.
+    // A change written at once, beside the wait: the friend's page first, then the record (which keeps the friends
+    // that fit, for a reader of before the pages; Oy 0.7.0, spec 4.3).
     b.set_friend(a.user_id(), Some("Alexa".into()), None).unwrap();
     b.write_storage().unwrap();
-    assert_eq!(requests(&hb), ["PUT /v1/storage"]);
+    assert_eq!(requests(&hb), ["PUT /v1/storage/pages", "PUT /v1/storage"]);
     assert!(b.storage_saved_at().is_some());
 }
 

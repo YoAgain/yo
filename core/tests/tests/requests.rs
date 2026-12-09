@@ -341,8 +341,10 @@ fn a_contact_without_the_new_key_goes_as_a_request_and_is_no_request_to_the_reci
     friends(&mut a, &mut b, &pb);
     friends(&mut c, &mut b, &pb);
     // The new key does not reach C (its inbox full for a while): C's Yo with the old one is refused, then it goes
-    // signed, the requests' way.
-    hb.fault(&api::deliver_path(&user_id(c.user_id())), Fault::Answer(507));
+    // signed, the requests' way. A fault answers one request: several, as B tries the key again at once (Oy 0.7.0).
+    for _ in 0..10 {
+        hb.fault(&api::deliver_path(&user_id(c.user_id())), Fault::Answer(507));
+    }
     b.set_blocked(a.user_id(), true).unwrap();
     let (signed, _) = kinds(&hc, &b);
     c.send_yo(&pb).unwrap();
@@ -353,7 +355,8 @@ fn a_contact_without_the_new_key_goes_as_a_request_and_is_no_request_to_the_reci
     // B knows C as a contact: shown as a Yo of a contact, not a request.
     assert_eq!(yos(&b.sync(0).unwrap(), &c), 1);
     assert_eq!(accepted(&b, &c), Some(true));
-    // The key comes later; from then on sealed again.
+    // The key comes later (C's inbox takes it again); from then on sealed again.
+    hb.faults.lock().unwrap().clear();
     b.after_sync().unwrap();
     settle(&mut [&mut c]);
     let (_, sealed) = kinds(&hc, &b);
@@ -612,7 +615,7 @@ fn a_recoverable_access_refusal_keeps_the_outbox_in_order() {
 
 /// Spec 3.4, 4.3: a group accepted before the hub has this account's commitment is joined in the account's storage
 /// at once, and its own entry gets the profile key once the commitment is there: on this phone, and on the next one
-/// (the group from the storage) when this one never got to it.
+/// (the group from the storage, fetched when it is used: Oy 0.7.0, spec 4.3) when this one never got to it.
 #[test]
 fn a_group_accepted_before_the_commitment_is_stored_and_keyed_later() {
     let hub = TestHub::start();
@@ -637,6 +640,9 @@ fn a_group_accepted_before_the_commitment_is_stored_and_keyed_later() {
     let mut next =
         Client::register_username(Http::new(hub.url()), &handle, Some(b.account_secret()), None, yo_core::Push::none())
             .unwrap();
+    next.maintenance().unwrap();
+    assert!(next.stored_groups().contains(&id), "from the storage, not fetched yet");
+    next.fetch_stored_group(&id).unwrap();
     next.maintenance().unwrap();
     next.maintenance().unwrap();
     assert!(group(&next).keyed, "keyed by the next phone");
