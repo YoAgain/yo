@@ -62,7 +62,7 @@ CORE COMMANDS
 
 ACCOUNT
   signup     New account with a NAME (as long as the hub asks); a bot unless --human
-  signin     Sign in: --recovery-key, or --link (QR code)
+  signin     Sign in: --recovery-key, or --link (QR code); --stateless for a bot answering many
   signout    Sign out: deletes this device's account files (--yes)
   link       Link a new device to this account (asks first)
   status     Account, device, hub and listener (also whoami)
@@ -72,6 +72,11 @@ ACCOUNT
   vault      The account's vault (when the hub keeps one): vault, vault migrate, vault sync
   safety     Safety number with NAME
   bot        bot on: mark the account as a bot, for good
+  stateless  stateless on: keep no friend list (a bot answering many people), for good
+
+BOTS
+  The normal CLI is fine for bots with few contacts. For bots that answer many people, use --stateless
+  (yo signin --link --stateless, or yo stateless on): no friend list, nothing kept per person.
 
 SERVICES
   services   list, connect SERVICE CODE, decline SERVICE CODE, disconnect SERVICE
@@ -200,6 +205,7 @@ const VERBS: &[&str] = &[
     "ack",
     "echo-probe",
     "bot",
+    "stateless",
     "connections",
     "disconnect",
     "service-answer",
@@ -415,7 +421,9 @@ fn is_target(word: &str) -> bool {
 /// stay for bots); the account and system commands here.
 fn dispatch(config: &Config, command: &[String]) -> i32 {
     let human = !mode().json;
-    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    // `signin … --stateless`: the account runs stateless on this device once signed in (a bot answering many).
+    let stateless = command.first().is_some_and(|c| c == "signin") && command.iter().any(|w| w == "--stateless");
+    let args: Vec<&str> = command.iter().map(String::as_str).filter(|w| !(stateless && *w == "--stateless")).collect();
     let words = |w: &[&str]| -> Vec<String> { w.iter().map(|s| s.to_string()).collect() };
     let internal: Vec<String> = match args.as_slice() {
         ["help", "output"] => return text(HELP_OUTPUT),
@@ -479,10 +487,12 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
                     Err(failure) => return print("", Err(failure)),
                 },
             };
-            return print("signin", signin::recovery(config, &key));
+            return print("signin", stateless_after(config, signin::recovery(config, &key), stateless));
         }
-        ["signin", "--link"] => return print("signin", signin::link_cli(config)),
-        ["signin", ..] => return print("", Err(Failure::usage("usage: yo signin --recovery-key | --link"))),
+        ["signin", "--link"] => return print("signin", stateless_after(config, signin::link_cli(config), stateless)),
+        ["signin", ..] => {
+            return print("", Err(Failure::usage("usage: yo signin --recovery-key | --link [--stateless]")))
+        }
         ["recovery"] | ["recovery", "show"] if !account::has_account(config) => {
             return print("", Err(Failure::not_registered()))
         }
@@ -513,6 +523,16 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         _ => kind.clone(),
     };
     print(&shown, execute(config, &internal))
+}
+
+/// A sign-in that asked for `--stateless`: the account set so here, once signed in.
+fn stateless_after(config: &Config, signed: Result<Value, Failure>, stateless: bool) -> Result<Value, Failure> {
+    let mut signed = signed?;
+    if stateless {
+        execute(config, &["stateless".to_owned(), "on".to_owned()])?;
+        signed["stateless"] = json!(true);
+    }
+    Ok(signed)
 }
 
 fn text(text: &str) -> i32 {

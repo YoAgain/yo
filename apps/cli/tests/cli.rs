@@ -723,3 +723,43 @@ fn many_peers_keep_their_sessions_across_restarts_and_crashes() {
     drop(listener);
     let _ = std::fs::remove_dir_all(&yo.state);
 }
+
+/// `yo stateless on` (a bot that answers many people): set once, said by `whoami`; answering befriends nobody, while
+/// a normal account befriends whom it answers.
+#[test]
+fn a_stateless_bot_answers_and_keeps_no_friend() {
+    let hub = TestHub::start();
+    for stateless in [true, false] {
+        let yo = Yo::new(&hub);
+        let name = format!("Clibot{}", random_u64() % 1_000_000);
+        yo.ok(&["register", &name]);
+        assert_eq!(yo.ok(&["whoami"])["stateless"], false);
+        if stateless {
+            assert_eq!(yo.ok(&["stateless", "on"])["stateless"], true);
+            assert_eq!(yo.ok(&["whoami"])["stateless"], true);
+            assert_eq!(yo.ok(&["stateless"])["stateless"], true);
+        }
+        assert_eq!(yo.run(&["stateless", "off"]).0, 2, "never off");
+        let mut alice = someone(&hub);
+        let me = yo.ok(&["whoami"])["user"].as_str().unwrap().to_owned();
+        alice.send_yo(&me).unwrap();
+        let events = yo.ok(&["sync", "--wait", "1"]);
+        assert!(events.as_array().unwrap().iter().any(|e| e["type"] == "message"), "{events}");
+        yo.ok(&["send", alice.user_id()]);
+        assert_eq!(yos_until_quiet(&mut alice, Duration::from_millis(500)), [me.as_str()], "the answer came");
+        let friends = yo.ok(&["friends"]).as_array().unwrap().len();
+        assert_eq!(friends, if stateless { 0 } else { 1 }, "stateless {stateless}");
+        let _ = std::fs::remove_dir_all(&yo.state);
+    }
+}
+
+/// `signin` takes `--stateless` with either way in; anything else is a usage error.
+#[test]
+fn signin_takes_stateless() {
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    assert_eq!(yo.run(&["signin", "--stateless"]).0, 2);
+    let (code, said) = yo.run(&["signin", "--recovery-key", "nope", "--stateless"]);
+    assert_eq!(code, 2, "{said}");
+    assert!(said["error"].as_str().is_some_and(|e| e.contains("Recovery Key")), "{said}");
+}

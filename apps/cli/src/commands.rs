@@ -49,8 +49,31 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
         if client.storage_saved_at().is_none() {
             let _ = client.write_storage();
         }
+        drop(client);
+        stateless_hint(context);
     }
     outcome
+}
+
+/// Friends past which a normal account is told, once, of `--stateless`.
+pub const STATELESS_HINT_FRIENDS: usize = 1_000;
+
+/// Once a normal account has about a thousand friends: a hint, once (a file of the directory remembers it).
+fn stateless_hint(context: &Context) {
+    const SHOWN: &str = "stateless-hint";
+    if crate::account::read_file(context.config, SHOWN).is_some() {
+        return;
+    }
+    let client = context.client();
+    if client.is_stateless() || client.friends().len() < STATELESS_HINT_FRIENDS {
+        return;
+    }
+    drop(client);
+    eprintln!(
+        "yo: this account has {STATELESS_HINT_FRIENDS}+ friends. A bot that answers many people runs better \
+         stateless (no friend list): yo stateless on"
+    );
+    let _ = crate::account::write_file(context.config, SHOWN, b"1");
 }
 
 fn run_command(context: &Context, command: &[String]) -> Outcome {
@@ -149,6 +172,11 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
             let code = oyip::unb64(code).ok().and_then(|c| c.try_into().ok());
             let code = code.ok_or_else(|| Failure::usage("services answer: CODE must be 32 bytes"))?;
             done(context, |c| c.answer_connection(user, kind, code))
+        }
+        ["stateless"] => Ok(json!({ "stateless": context.client().is_stateless() })),
+        ["stateless", "on"] => {
+            context.client().set_stateless()?;
+            Ok(json!({ "stateless": true }))
         }
         ["bot", switch @ ("on" | "off")] => {
             context.client().set_bot(*switch == "on").map_err(|e| match e {
@@ -293,6 +321,7 @@ pub fn whoami(context: &Context, status: bool) -> Outcome {
         "device_number": client.device_number(),
         "device_id": yo_core::state::hex(&client.device_id()),
         "bot": client.is_bot(),
+        "stateless": client.is_stateless(),
         "hub": context.config.hub,
     });
     if status {
