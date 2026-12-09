@@ -32,6 +32,25 @@ if post {
   asked.wait()
 }
 
+/// The memory iOS counts against an extension's limit (about 24 MB for a notification service): this process's
+/// footprint now and at its peak (TASK_VM_INFO, as Xcode's memory gauge). This probe is an app, so its start (UIKit)
+/// is more than an extension's: what the service adds is the difference.
+func footprint(_ when: String) {
+  var vm = task_vm_info_data_t()
+  var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+  let read = withUnsafeMutablePointer(to: &vm) {
+    $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+      task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+    }
+  }
+  guard read == KERN_SUCCESS else { return }
+  let mb = { (bytes: Double) in String(format: "%.1f", bytes / 1_048_576) }
+  FileHandle.standardError.write(
+    Data("probe: footprint \(when) \(mb(Double(vm.phys_footprint))) MB, peak \(mb(Double(vm.ledger_phys_footprint_peak))) MB\n".utf8))
+}
+
+footprint("before the service")
+
 final class Out: @unchecked Sendable { var content: UNNotificationContent? }
 let out = Out()
 let done = DispatchSemaphore(value: 0)
@@ -57,6 +76,7 @@ var payload: [String: Any] = ["aps": aps]
 for (key, value) in made.userInfo { if let key = key as? String { payload[key] = value } }
 let json = try! JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
 FileHandle.standardError.write(Data("probe: \(String(format: "%.2f", Date.now.timeIntervalSince(start))) s\n".utf8))
+footprint("after the service")
 print(String(decoding: json, as: UTF8.self))
 if post {
   let added = DispatchSemaphore(value: 0)
