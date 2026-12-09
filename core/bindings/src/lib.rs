@@ -269,7 +269,9 @@ struct Shared {
 impl Shared {
     fn new(db: &StateDb, word: Option<String>, lock: Option<Arc<dyn StateLock>>) -> Self {
         let held = lock.clone().map(|lock| Box::new(move || lock.held()) as Box<dyn Fn() -> bool + Send + Sync>);
-        Shared { store: Arc::new(DbStore::new(db.0.clone(), word, held)), lock }
+        // Read on demand in every process (app, extensions, watch): none holds the whole state, each reads again
+        // only what another one saved (`Client::catch_up`), and a save over another's state is refused (its word).
+        Shared { store: Arc::new(DbStore::new(db.0.clone(), word, held).read_on_demand()), lock }
     }
 }
 
@@ -684,6 +686,20 @@ impl From<Event> for YoEvent {
 }
 
 // The core's own view types, exported as they are under the names the apps know.
+
+/// A page of the contacts list (`contacts_page`), and where the next one starts (none: no more).
+#[derive(uniffi::Record)]
+pub struct YoContactPage {
+    pub contacts: Vec<ContactInfo>,
+    pub next: Option<String>,
+}
+
+/// A page of the friends list (`friends_page`), and where the next one starts (none: no more).
+#[derive(uniffi::Record)]
+pub struct YoFriendPage {
+    pub friends: Vec<FriendInfo>,
+    pub next: Option<String>,
+}
 
 #[uniffi::remote(Record)]
 #[uniffi(name = "YoContact")]
@@ -1306,17 +1322,7 @@ impl YoClient {
             return Ok(client);
         }
         let store = &self.shared.store;
-        let current = match client.load_db(store)? {
-            Loaded::Same => true,
-            Loaded::Newer { word, state, records } => {
-                let taken = client.reload_snapshot(*state, records).is_ok();
-                if taken {
-                    store.took(Some(word));
-                }
-                taken
-            }
-            Loaded::Gone => false,
-        };
+        let current = client.catch_up(store)?;
         if !current {
             client.stop_persisting();
             store.took(None);
@@ -1467,11 +1473,13 @@ impl YoClient {
     ) -> Result<Arc<Self>, YoError> {
         let key = key_of(state_key)?;
         let http: Arc<dyn yo_core::Transport> = wire(transport);
+        // On demand: its sessions, contacts and friends each read when used, never the whole state (an extension's
+        // memory is small).
         let open = || -> Result<(Client, bool, Shared), YoError> {
-            let Loaded::Newer { word, state, records } = db.0.load(None, &key)? else {
+            let (Loaded::Newer { word, state, records }, backing) = db.0.load_backed(&key)? else {
                 return Err(YoError::State);
             };
-            let (mut client, changed) = Client::from_snapshot(http.clone(), *state, records, guest)?;
+            let (mut client, changed) = Client::from_backed_snapshot_as(http.clone(), *state, records, backing, guest)?;
             // Pinned before anything runs: a registration finished here may take its place in the vault.
             vault::pin_vault(&mut client);
             Ok((client, changed, Shared::new(&db, Some(word), lock.clone())))
@@ -1510,10 +1518,10 @@ impl YoClient {
         let key = key_of(state_key)?;
         let secret = key_of(account_secret)?;
         let mut turn = first_turn(&lock)?;
-        let Ok(Loaded::Newer { word, state, records }) = db.0.load(None, &key) else {
+        let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(&key) else {
             return Err(YoError::State);
         };
-        let (mut client, _) = Client::from_snapshot(wire(transport), *state, records, false)?;
+        let (mut client, _) = Client::from_backed_snapshot(wire(transport), *state, records, backing)?;
         vault::pin_vault(&mut client);
         if !client.is_registering() || client.account_secret() != secret {
             return Err(YoError::State);
@@ -1559,8 +1567,9 @@ impl YoClient {
         let http: Arc<dyn yo_core::Transport> = wire(transport);
         // This account's registration saved and not answered yet (a lost answer, a kill): finished as it is. A new
         // device would replace the one the hub may have taken already, and what came for it since.
-        if let (Some(secret), Ok(Loaded::Newer { word, state, records })) = (account, db.0.load(None, &key)) {
-            let (mut client, _) = Client::from_snapshot(http.clone(), *state, records, false)?;
+        if let (Some(secret), Ok((Loaded::Newer { word, state, records }, backing))) = (account, db.0.load_backed(&key))
+        {
+            let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
             vault::pin_vault(&mut client);
             if client.is_registering() && client.account_secret() == secret {
                 let shared = Shared::new(&db, Some(word), lock.clone());
@@ -1804,6 +1813,17 @@ impl YoClient {
         self.look(|c| c.contacts()).unwrap_or_default()
     }
 
+    /// A page of the contacts (by user, after `after`): the contacts screen asks page by page, read on demand.
+    pub fn contacts_page(&self, after: Option<String>, limit: u32) -> YoContactPage {
+        let (contacts, next) = self.look(|c| c.contacts_page(after.as_deref(), limit as usize)).unwrap_or_default();
+        YoContactPage { contacts, next }
+    }
+
+    /// One contact (by user id), read on demand; none if not a contact.
+    pub fn contact(&self, user: String) -> Option<ContactInfo> {
+        self.look(|c| c.contact_info(&user)).ok().flatten()
+    }
+
     /// Who a name is, as the hub says, without holding the client; `None`: nobody by that name.
     pub fn whois(&self, name: String) -> Result<Option<YoWhois>, YoError> {
         // A name no one can own (an invite link's malformed name) is nobody, not a failed lookup to retry.
@@ -1930,6 +1950,12 @@ impl YoClient {
     /// The friends the account's storage keeps (spec 4.3): after a restore, the list to show.
     pub fn friends(&self) -> Vec<FriendInfo> {
         self.look(|c| c.friends()).unwrap_or_default()
+    }
+
+    /// A page of the friends (by user, after `after`): the list asks page by page.
+    pub fn friends_page(&self, after: Option<String>, limit: u32) -> YoFriendPage {
+        let (friends, next) = self.look(|c| c.friends_page(after.as_deref(), limit as usize)).unwrap_or_default();
+        YoFriendPage { friends, next }
     }
 
     /// Adds a friend (by user id) to the stored list, or changes its name or colour; to the hub with `write_storage`.
