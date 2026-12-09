@@ -50,6 +50,40 @@ func footprint(_ when: String) {
 }
 
 footprint("before the service")
+// YO_PROBE_BARE=1: without the service at all (the process alone). YO_PROBE_HOLD=SECONDS: stays that long at the end,
+// for `footprint` and `vmmap`. YO_PROBE_SAMPLE=1: the footprint every 10 ms where it changed by 0.5 MB, with the
+// time Perf's marks have (YO_PERF=stderr).
+let probeEnv = ProcessInfo.processInfo.environment
+func hold() {
+  guard let seconds = probeEnv["YO_PROBE_HOLD"].flatMap(Double.init) else { return }
+  FileHandle.standardError.write(Data("probe: pid \(ProcessInfo.processInfo.processIdentifier) holds\n".utf8))
+  Thread.sleep(forTimeInterval: seconds)
+}
+if probeEnv["YO_PROBE_BARE"] == "1" {
+  hold()
+  exit(0)
+}
+if probeEnv["YO_PROBE_SAMPLE"] == "1" {
+  Thread.detachNewThread {
+    var last = 0.0
+    while true {
+      var vm = task_vm_info_data_t()
+      var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+      _ = withUnsafeMutablePointer(to: &vm) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+          task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+      }
+      let mb = Double(vm.phys_footprint) / 1_048_576
+      if abs(mb - last) >= 0.5 {
+        last = mb
+        FileHandle.standardError.write(
+          Data(String(format: "%.6f probe sample %.1f MB\n", ProcessInfo.processInfo.systemUptime, mb).utf8))
+      }
+      usleep(10_000)
+    }
+  }
+}
 
 final class Out: @unchecked Sendable { var content: UNNotificationContent? }
 let out = Out()
@@ -102,3 +136,4 @@ if let linger = ProcessInfo.processInfo.environment["YO_PROBE_LINGER"].flatMap(D
   FileHandle.standardError.write(Data("probe: lingered \(linger) s\n".utf8))
 }
 exit(0)
+hold()
