@@ -18,6 +18,7 @@ mod multi_device;
 mod ohttp;
 mod probe;
 mod push;
+mod relay;
 mod requests;
 mod restore;
 mod review;

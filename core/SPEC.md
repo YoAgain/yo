@@ -275,7 +275,9 @@ padding, signed requests and answers, endpoints and status codes are OyIP's.
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
 - **Relay** (`Oy-Relay`, OyIP §4.1 Relay). Adopted from Yo 1.1 by oy-client's `relay`: the apps send their OHTTP
   posts and ticket transfers to the nearest node's host the hub names (`hub-N.justyo.app`), kept across launches in a
-  file of the app's (`use_relay_store`); on no answer, a timeout or a `5xx` once more to `hub.justyo.app`. The hub the
+  file of the app's (`use_relay_store`). Once more to `hub.justyo.app` only when the relay provably passed nothing on, or
+  for what is safe twice (reads, acknowledgements, ticket transfers); a Yo whose relay gave no answer is never sent
+  again by it (OyIP §4.1 Relay: nothing lost or taken twice). The hub the
   app talks to stays `hub.justyo.app`: its pins, trust roots, zkgroup parameters and the vault's scope are by that host,
   and discovery, help and every direct request go only there. The CLI does not follow it.
 - **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP.
