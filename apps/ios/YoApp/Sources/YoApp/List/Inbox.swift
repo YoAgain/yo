@@ -294,9 +294,10 @@ final class Inbox {
     if let group = friend.group {
       do {
         let (events, contacts) = try await Hub.run { (try client.send(target: .group(id: group), kind: .yo), client.contacts()) }
+        let went = Date.now
         guard client === accounts.client else { return nil }
         await take(events, contacts: contacts, client: client, friends: friends)
-        Stats.sentYo(to: friend.name)
+        Stats.sentYo(to: friend.name, at: went)
         return nil
       } catch YoError.Replaced {
         accounts.replaced(client)
@@ -319,6 +320,7 @@ final class Inbox {
           (try client.send(target: .contact(id: target), kind: .yo), client.contacts(), client.waiting(), client.waitingUnheld())
         }
       }
+      let went = Date.now
       guard client === accounts.client else { return nil }  // signed out meanwhile: nothing of it stays
       if waiting > 0 {
         // The core keeps it and sends it; until the hub took it the banner says so. Not a request past its bucket:
@@ -333,7 +335,7 @@ final class Inbox {
         _ = friends.friend(user: contact.user, handles: contact.handles)
       }
       await take(events, contacts: contacts, client: client, friends: friends)
-      Stats.sentYo(to: friend.name)
+      Stats.sentYo(to: friend.name, at: went)
       if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
       return nil
     } catch YoError.NotOnYo {
@@ -758,7 +760,9 @@ final class Inbox {
           _ = friend(user)
         case .identityChanged:
           break  // reconciled with the batch before publication
-        case .sent(let user, _, _):
+        case .sent(let user, let sentAtMs, _):
+          // Sent by another device of this account (the Watch on its own, a linked phone): when it went.
+          Stats.sent(to: friend(user).name, at: Date(timeIntervalSince1970: Double(sentAtMs) / 1000))
           sentUsers.append(user)
           sentElsewhere += 1
         case .connectionChanged:
@@ -825,6 +829,10 @@ final class Inbox {
     }
     Perf.timed("inbox.arrived") {
       guard taken.insert(id).inserted else { return }
+      // The bar's last Yo is when it was sent (its id's time), also when taken from Notification Center hours later.
+      if let sentAt = ShareBridge.sentAt(id) {
+        Stats.received(from: sender, at: Date(timeIntervalSince1970: Double(sentAt) / 1000))
+      }
       takenOrder.append(id)
       if takenOrder.count > Self.takenKept {
         let gone = takenOrder.prefix(takenOrder.count - Self.takenKept)

@@ -57,6 +57,7 @@ extension FriendList {
         // A photo or video that did not go at first and went now: its bar tells it.
         outbox.wentLater = { to, kind in
           guard let friend = friends.all.first(where: { $0.target == to }) else { return }
+          Stats.sent(to: friend.name, at: .now)  // its time; counts stay as they were
           showSent(to: friend, kind == .video ? BarSendText.sentVideo : BarSendText.sentPhoto, thenOnTop: true)
         }
       }

@@ -1248,6 +1248,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             try {
                 Lat.mark("send.begin")
                 val events = c.send(sendTarget(friend.target), MessageKind.Yo)
+                val went = System.currentTimeMillis()
                 Lat.mark("send.end")
                 // The hub has it: the bar says so now; what the send brought along and the bookkeeping follow. A
                 // request past the hub's bucket (spec 3.3) waits by itself, at once with their yes: the bar says
@@ -1261,7 +1262,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 // Taken by the core, not by the hub yet (offline after sealing): "Waiting to Send" until it went.
                 if (c.waitingUnheld() > 0u) Problems.report(ProductProblem.WAITING, ::retryNow)
                 absorb(events, c)
-                recordStat(friend,true)
+                recordStat(friend, true, went)
                 persist()
                 if (vault.read("first-yo") == null) {
                     vault.write("first-yo", byteArrayOf(1)); mutable.update { it.copy(firstYo = true) }
@@ -1344,24 +1345,27 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         listFriends()
         present { time -> if (failure == null) sendFinished(time, friend.key, kind) else sendFailed(time, friend.key, failure) }
     }
+    /** `time`: when the Yo happened (a received one's own sent time, a send's success), not when it is taken here;
+     *  never past now nor before the one noted (`productLastYoNoted`). */
     private fun recordStat(friend: Friend, sent: Boolean, time: Long = System.currentTimeMillis()) {
+        val now = System.currentTimeMillis()
         mutable.update { s -> s.copy(sent=s.sent+if(sent) 1 else 0,received=s.received+if(sent) 0 else 1,
             byFriend=s.byFriend+(friend.key to ((s.byFriend[friend.key] ?: 0)+1)),
-            lastSent=if(sent) s.lastSent+(friend.key to maxOf(time, s.lastSent[friend.key] ?: 0L)) else s.lastSent,
-            lastReceived=if(sent) s.lastReceived else s.lastReceived+(friend.key to time)) }
+            lastSent=if(sent) s.lastSent+(friend.key to uniffi.yo.productLastYoNoted(s.lastSent[friend.key], time, now)) else s.lastSent,
+            lastReceived=if(sent) s.lastReceived else s.lastReceived+(friend.key to uniffi.yo.productLastYoNoted(s.lastReceived[friend.key], time, now))) }
     }
     private val notifications = YoNotifications(context)
     /** A Yo shown on a bar while Yo is in front: the list plays its haptic (one per frame at most, as iOS). */
     val arrivals = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
-    private fun arrival(friend: Friend, user: String?, kind: MessageKind, token: String) {
+    private fun arrival(friend: Friend, user: String?, kind: MessageKind, token: String, at: Long) {
         Lat.mark("arrival ${token.substringAfterLast('/')}"); Lat.frame("arrival")
         present { received(it, friend.key, when(kind) {
             is MessageKind.Photo -> ListKind.PHOTO
             is MessageKind.Video -> ListKind.VIDEO
             else -> ListKind.YO
         }, token, if(friend.group != null) user else null) }
-        recordStat(friend,false)
+        recordStat(friend, false, at)
         if (inFront) { chime(); arrivals.tryEmit(Unit) }
     }
     suspend fun refresh() = changes.withLock {
@@ -1435,7 +1439,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                             is MessageKind.Video -> ListKind.VIDEO
                             else -> ListKind.YO
                         })
-                        recordStat(friend, true, event.sentAtMs.toLong())
+                        recordStat(friend, true, minOf(event.sentAtMs, Long.MAX_VALUE.toULong()).toLong())
                     }
                 }
                 if (event is YoEvent.IdentityChanged) {
@@ -1485,7 +1489,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // First save the media descriptor; an unsuccessful save leaves the event in the Rust journal.
         media.expect(id, friend.target, user, kind, at.toLong())
         if (!firstPresentation(id)) return
-        arrival(friend, user, kind, id)
+        arrival(friend, user, kind, id, minOf(at, Long.MAX_VALUE.toULong()).toLong())
         val contact = contacts[user]
         val sender = friends.firstOrNull { it.user == user }
         val name = profiles[user]?.takeIf { it.isNotBlank() }

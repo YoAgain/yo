@@ -495,6 +495,9 @@ extension FriendList {
       let bar = friends.all.first { $0.target == sent.to }
         ?? friends.all.first { $0.group == nil && $0.user == nil && Username.skeleton($0.name) == skeleton }
       guard let bar, !bar.blocked else { continue }
+      // Its last Yo is when the extension sent it, not when the list heard of it; on top only if that was today.
+      Stats.sent(to: bar.name, at: sent.at)
+      guard sent.at > .now - IntentSent.kept else { continue }
       showSent(to: bar, BarSendText.sentYo, thenOnTop: true)
     }
   }

@@ -1,6 +1,7 @@
 // Statistics: how many Yos went and came, counted on this iPhone only (the hub keeps no counts, spec 1), and the
 // friend with the most. Gone with the account on Sign Out or Delete Account.
 import Foundation
+import YoCore
 
 @MainActor
 enum Stats {
@@ -9,17 +10,25 @@ enum Stats {
 
   static var byFriend: [String: Int] { defaults.dictionary(forKey: "stats.friends") as? [String: Int] ?? [:] }
 
-  static func sentYo(to friend: String) {
+  /// A Yo the hub took from the list (or the media outbox): counted, its time when the send returned.
+  static func sentYo(to friend: String, at: Date = .now) {
     writes.async {
       count("stats.sent", friend)
-      stamp("stats.lastSent", friend)
+      stamp("stats.lastSent", friend, at: at)
     }
   }
+  /// A Yo that went from outside the list (a widget, the Action button, a Shortcut, Siri, the share sheet, the Watch,
+  /// another device of this account): its time only, when it went, however late the list hears of it.
+  static func sent(to friend: String, at: Date) {
+    writes.async { stamp("stats.lastSent", friend, at: at) }
+  }
   static func receivedYos(from friend: String, _ n: Int) {
-    writes.async {
-      count("stats.received", friend, n)
-      stamp("stats.lastReceived", friend)
-    }
+    writes.async { count("stats.received", friend, n) }
+  }
+  /// A Yo from `friend` taken here: its own time (the sender's `sent_at`), not the taking's, which may be hours later
+  /// (pushed while Yo was closed, taken on opening).
+  static func received(from friend: String, at: Date) {
+    writes.async { stamp("stats.lastReceived", friend, at: at) }
   }
 
   /// For a bar's menu, by name as the counts.
@@ -53,10 +62,14 @@ enum Stats {
     }
   }
 
-  nonisolated private static func stamp(_ key: String, _ friend: String) {
+  /// Never past now (a sender's clock ahead), never back (an older Yo taken late): productLastYoNoted.
+  nonisolated private static func stamp(_ key: String, _ friend: String, at: Date) {
     let defaults = UserDefaults.standard
     var times = defaults.dictionary(forKey: key) as? [String: Double] ?? [:]
-    times[friend] = Date.now.timeIntervalSince1970
+    func ms(_ seconds: Double) -> Int64 { Int64(min(max(seconds * 1000, 0), 1e15)) }  // never traps on a bad time
+    let noted = productLastYoNoted(
+      notedMs: times[friend].map(ms), atMs: ms(at.timeIntervalSince1970), nowMs: ms(Date.now.timeIntervalSince1970))
+    times[friend] = Double(noted) / 1000
     defaults.set(times, forKey: key)
   }
 

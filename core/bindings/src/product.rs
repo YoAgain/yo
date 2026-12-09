@@ -234,6 +234,12 @@ pub fn product_last_activity(
     product::last_activity(sent_ms, received_ms, now_ms, lang)
 }
 
+/// A bar's last Yo one way after one more (ms): when it happened, never past now nor before the one noted.
+#[uniffi::export]
+pub fn product_last_yo_noted(noted_ms: Option<i64>, at_ms: i64, now_ms: i64) -> i64 {
+    product::last_yo_noted(noted_ms, at_ms, now_ms)
+}
+
 #[uniffi::export]
 pub fn product_failed_to_send(name: Option<String>, lang: Language) -> String {
     product::failed_to_send(name.as_deref(), lang)

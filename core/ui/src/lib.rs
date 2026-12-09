@@ -618,6 +618,14 @@ pub struct LastActivity {
     pub direction: Direction,
 }
 
+/// A bar's last Yo one way after one more, in milliseconds: when it happened (a received Yo's own `sent_at`, a send's
+/// success wherever it ran), not when the app took it. Never past `now_ms` (a sender's clock ahead) and never before
+/// the one noted already (an older Yo taken late), nor before 1970.
+pub fn last_yo_noted(noted_ms: Option<i64>, at_ms: i64, now_ms: i64) -> i64 {
+    let at = at_ms.min(now_ms).max(0);
+    noted_ms.map_or(at, |noted| noted.max(at))
+}
+
 pub fn last_activity(sent_ms: Option<i64>, received_ms: Option<i64>, now_ms: i64, lang: Language) -> LastActivity {
     let (at, direction) = match (sent_ms, received_ms) {
         (None, None) => {
@@ -657,6 +665,26 @@ mod tests {
         let back = last_activity(Some(0), Some(30_000), 60_000, English);
         assert_eq!((back.text.as_str(), back.direction), ("Yo now", Direction::Received));
         assert_eq!(last_activity(None, Some(0), 2 * 86_400_000, German).text, "Yo vor 2d");
+    }
+
+    #[test]
+    fn the_last_yo_is_when_it_happened_not_when_it_was_taken() {
+        let hour = 3_600_000;
+        let now = 10 * hour;
+        // A Yo sent two hours ago, taken as the app opens: "2h ago", not "now".
+        let received = last_yo_noted(None, now - 2 * hour, now);
+        assert_eq!(last_activity(None, Some(received), now, English).text, "Yo 2h ago");
+        // An older one taken after it never moves it back.
+        assert_eq!(last_yo_noted(Some(received), now - 5 * hour, now), received);
+        // A sender's clock ahead is now at most.
+        assert_eq!(last_yo_noted(Some(received), now + hour, now), now);
+        assert_eq!(last_yo_noted(None, i64::MIN, now), 0);
+        // A newer one moves it on.
+        assert_eq!(last_yo_noted(Some(received), now - hour, now), now - hour);
+        // A send from the Action button an hour before the app opened: "1h ago", sent.
+        let sent = last_yo_noted(None, now - hour, now);
+        let shown = last_activity(Some(sent), Some(received), now, English);
+        assert_eq!((shown.text.as_str(), shown.direction), ("Yo 1h ago", Direction::Sent));
     }
 
     #[test]

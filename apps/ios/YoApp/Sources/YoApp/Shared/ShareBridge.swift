@@ -446,12 +446,12 @@ struct IntentSent: Codable, Sendable {
       CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(darwinName as CFString), nil, nil, true)
   }
 
-  /// Oldest first; the file goes.
+  /// Oldest first, also those older than `kept` (still the bar's last Yo); the file goes.
   static func take() -> [IntentSent] {
     guard let file else { return [] }
     let notes = read(file)
     try? FileManager.default.removeItem(at: file)
-    return notes.filter { $0.at > .now - kept }
+    return notes
   }
 
   private static func read(_ file: URL) -> [IntentSent] {
