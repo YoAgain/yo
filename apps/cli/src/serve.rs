@@ -243,8 +243,12 @@ impl Table {
                 // Out of the table already, idle: what it held goes back to the system (a thousand accounts opened
                 // once each leave nothing behind).
                 Ok(Closed::Idle) => {
-                    // SAFETY: glibc's malloc_trim takes no pointers; it only returns free memory.
-                    unsafe { libc::malloc_trim(0) };
+                    // SAFETY: glibc's malloc_trim takes no pointers; it only returns free memory (musl, macOS:
+                    // their allocators give back on their own).
+                    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                    unsafe {
+                        libc::malloc_trim(0)
+                    };
                     return;
                 }
                 Ok(Closed::Gone) => Failure { code: GONE, ..Failure::new("this device was replaced") },
