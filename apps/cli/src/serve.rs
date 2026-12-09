@@ -103,14 +103,18 @@ pub fn serve(args: &[String]) -> i32 {
             answer(&stream, Err(Failure { retryable: true, ..Failure::new("busy") }));
             continue;
         }
-        let (table, root, connections) = (table.clone(), root.clone(), connections.clone());
-        std::thread::spawn(move || {
+        let (table, root, counted) = (table.clone(), root.clone(), connections.clone());
+        // No thread to be had (the tasks taken): this connection closes unanswered, nothing else goes.
+        let started = std::thread::Builder::new().spawn(move || {
             match read_request(&stream, &root) {
                 Ok(request) => table.hand(request),
                 Err(failure) => answer(&stream, Err(failure)),
             }
-            connections.fetch_sub(1, Ordering::SeqCst);
+            counted.fetch_sub(1, Ordering::SeqCst);
         });
+        if started.is_err() {
+            connections.fetch_sub(1, Ordering::SeqCst);
+        }
     }
     1
 }
@@ -184,15 +188,21 @@ impl Table {
         open.insert(state.clone(), jobs);
         drop(open);
         let table = self.clone();
-        std::thread::spawn(move || {
+        let account = state.clone();
+        let started = std::thread::Builder::new().spawn(move || {
             let mut carried = Vec::new();
             let why = loop {
                 match table.run_account(&state, &env, drain, &queue, std::mem::take(&mut carried)) {
                     // Dropped unsaved (what it fetched went to nobody): opened again from what was saved, with the
                     // jobs that came meanwhile.
                     Ok(Closed::Again(jobs)) => carried = jobs,
-                    // Out of the table already, idle.
-                    Ok(Closed::Idle) => return,
+                    // Out of the table already, idle: what it held goes back to the system (a thousand accounts
+                    // opened once each leave nothing behind).
+                    Ok(Closed::Idle) => {
+                        // SAFETY: glibc's malloc_trim takes no pointers; it only returns free memory.
+                        unsafe { libc::malloc_trim(0) };
+                        return;
+                    }
                     Ok(Closed::Gone) => break Failure { code: GONE, ..Failure::new("this device was replaced") },
                     Err(failure) => break failure,
                 }
@@ -204,6 +214,10 @@ impl Table {
                 answer(&stream, Err(why.clone_failure()));
             }
         });
+        // No thread for it (the tasks taken): out of the table, its jobs' connections close unanswered.
+        if started.is_err() {
+            self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&account);
+        }
     }
 
     /// An account, open: its jobs until none came for `LINGER` and nobody listens, or its device is gone.
@@ -256,7 +270,7 @@ impl Table {
         let closed = std::thread::scope(|scope| {
             if drain {
                 let transport = transport.clone();
-                scope.spawn(move || listen::drainer(transport.as_ref(), &drained));
+                spawn_in(scope, move || listen::drainer(transport.as_ref(), &drained));
             }
             let (listener, out, generation, receiving, gone, maintained, readers, lost) =
                 (&listener, &out, &generation, &receiving, &gone, &maintained, &readers, &lost);
@@ -301,7 +315,7 @@ impl Table {
                         continue;
                     }
                     Job::Command(command, stream) => {
-                        scope.spawn(move || {
+                        spawn_in(scope, move || {
                             let line = listener.run(Some(command));
                             let _ = (&stream).write_all(format!("{line}\n").as_bytes());
                         });
@@ -313,16 +327,17 @@ impl Table {
                         *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(stream));
                         listener.line(&json!({ "type": "ready", "user": user, "username": username }));
                         // Its reader gone (it closed, or went to sleep): nobody listens, unless another took over.
-                        scope.spawn(move || {
-                            let _ = (&reader).bytes().count();
+                        spawn_in(scope, move || {
+                            // Read into nothing until it ends: a listener says nothing more.
+                            let _ = std::io::copy(&mut &reader, &mut std::io::sink());
                             if generation.load(Ordering::SeqCst) == mine {
                                 *out.lock().unwrap_or_else(PoisonError::into_inner) = None;
                             }
                         });
                         if !receiving.swap(true, Ordering::SeqCst) {
                             let warming = transport.clone();
-                            scope.spawn(move || warming.warm());
-                            scope.spawn(move || loop {
+                            spawn_in(scope, move || warming.warm());
+                            let started = spawn_in(scope, move || loop {
                                 let nobody = || out.lock().unwrap_or_else(PoisonError::into_inner).is_none();
                                 let since = *maintained.lock().unwrap_or_else(PoisonError::into_inner);
                                 let (code, at) = listen::receive(listener, &nobody, since);
@@ -345,6 +360,10 @@ impl Table {
                                     return;
                                 }
                             });
+                            // None to be had: the next listener tries again.
+                            if !started {
+                                receiving.store(false, Ordering::SeqCst);
+                            }
                         }
                     }
                 }
@@ -361,6 +380,18 @@ impl Table {
             self.maintained.lock().unwrap_or_else(PoisonError::into_inner).insert(state.to_owned(), at);
         }
         Ok(closed)
+    }
+}
+
+/// A thread of the account's scope, if one is to be had (the tasks of `yo serve`'s cgroup are bounded): never a
+/// panic that would take every account with it. Whether it started.
+fn spawn_in<'scope, 'env>(scope: &'scope std::thread::Scope<'scope, 'env>, f: impl FnOnce() + Send + 'scope) -> bool {
+    match std::thread::Builder::new().spawn_scoped(scope, f) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("yo serve: no thread: {error}");
+            false
+        }
     }
 }
 
