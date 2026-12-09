@@ -46,7 +46,7 @@ final class NotificationService: UNNotificationServiceExtension {
           // Read just before writing: what the app wrote meanwhile is in it. The newest few, after very many at once:
           // each is a notification with a picture made, and a name looked up.
           let senders = ShareBridge.yos(
-          in: Array(events.suffix(Self.mostShown)), name: { ShareBridge.name(of: $0, client: client) },
+          in: Self.lastYos(of: events), name: { ShareBridge.name(of: $0, client: client) },
           group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" }, requests: ShareBridge.requests(of: client))
           ShareBridge.noteLast(senders, client: client)
           Self.rise(senders, client: client)
@@ -129,6 +129,17 @@ final class NotificationService: UNNotificationServiceExtension {
 
   /// Notifications one push shows at most, its own among them.
   static let mostShown = 20
+
+  /// The last Yos to come, of people or in groups: what else came (a changed name, what was read elsewhere) takes
+  /// none of their places.
+  static func lastYos(of events: [YoEvent]) -> [YoEvent] {
+    events.filter {
+      switch $0 {
+      case .message, .groupMessage: true
+      default: false
+      }
+    }.suffix(mostShown)
+  }
 
   /// The Yos new since, and whether that is all of them (`InboxPages`).
   private static func newest(until end: Date) -> Result<(YoClient, [YoEvent], Bool), NotifyFallback.Reason> {

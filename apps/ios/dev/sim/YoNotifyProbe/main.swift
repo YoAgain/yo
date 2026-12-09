@@ -50,17 +50,12 @@ func footprint(_ when: String) {
 }
 
 footprint("before the service")
-// YO_PROBE_BARE=1: without the service at all (the process alone). YO_PROBE_HOLD=SECONDS: stays that long at the end,
-// for `footprint` and `vmmap`. YO_PROBE_SAMPLE=1: the footprint every 10 ms where it changed by 0.5 MB, with the
+// YO_PROBE_BARE=1: without the service at all (the process alone; YO_PROBE_LINGER holds it and the other, for
+// `footprint` and `vmmap`). YO_PROBE_SAMPLE=1: the footprint every 10 ms where it changed by 0.5 MB, with the
 // time Perf's marks have (YO_PERF=stderr).
 let probeEnv = ProcessInfo.processInfo.environment
-func hold() {
-  guard let seconds = probeEnv["YO_PROBE_HOLD"].flatMap(Double.init) else { return }
-  FileHandle.standardError.write(Data("probe: pid \(ProcessInfo.processInfo.processIdentifier) holds\n".utf8))
-  Thread.sleep(forTimeInterval: seconds)
-}
 if probeEnv["YO_PROBE_BARE"] == "1" {
-  hold()
+  Thread.sleep(forTimeInterval: probeEnv["YO_PROBE_LINGER"].flatMap(Double.init) ?? 0)
   exit(0)
 }
 if probeEnv["YO_PROBE_SAMPLE"] == "1" {
@@ -136,4 +131,3 @@ if let linger = ProcessInfo.processInfo.environment["YO_PROBE_LINGER"].flatMap(D
   FileHandle.standardError.write(Data("probe: lingered \(linger) s\n".utf8))
 }
 exit(0)
-hold()
