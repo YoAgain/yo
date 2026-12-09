@@ -573,6 +573,11 @@ impl Disk {
         self.dir.join("state.sqlite").to_string_lossy().into_owned()
     }
 
+    /// A process's own opening of the database at `path` (another process's `Disk`).
+    pub fn open_at(path: &str) -> Arc<yo::StateDb> {
+        yo::StateDb::open_fresh(path.to_owned(), vec![7; 32], Arc::new(StateDiagnostics)).unwrap()
+    }
+
     /// A process's own opening of the database.
     pub fn db(&self) -> Arc<yo::StateDb> {
         yo::StateDb::open_fresh(self.path(), vec![7; 32], Arc::new(StateDiagnostics)).unwrap()

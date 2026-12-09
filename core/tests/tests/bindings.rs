@@ -1775,3 +1775,115 @@ fn the_app_layer_acknowledges_a_stored_group_photo_per_member() {
     assert_eq!(b.fetch_media(for_b.clone()).unwrap(), None, "acknowledged by every member: gone");
     b.ack_media(for_b.id).unwrap();
 }
+
+/// The notification service's memory with many contacts (spec: its limit is about 24 MB on iOS), as it runs: a process
+/// of its own opens the app's state as a guest (on demand), takes in one Yo, marks the requests and names the sender.
+/// `OY_NSE_CONTACTS=1000 cargo test --release -p yo-tests --test e2e nse_memory -- --ignored --nocapture`; each line
+/// `NSE {step} peak/now/anon MB`. `OY_NSE_WHOLE=1` instead reads the state whole, as the service did before.
+#[test]
+#[ignore = "a measurement"]
+fn nse_memory_with_many_contacts() {
+    let peak = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let kb = |name: &str| {
+            let line = status.lines().find_map(|l| l.strip_prefix(name)).unwrap().to_owned();
+            line.trim().trim_end_matches("kB").trim().parse::<u64>().unwrap()
+        };
+        format!(
+            "{:.1}/{:.1}/{:.1}",
+            kb("VmHWM:") as f64 / 1024.0,
+            kb("VmRSS:") as f64 / 1024.0,
+            kb("RssAnon:") as f64 / 1024.0
+        )
+    };
+    if let (Ok(path), Ok(hub)) = (std::env::var("OY_NSE_DB"), std::env::var("OY_NSE_HUB")) {
+        println!("NSE start {}", peak());
+        let started = std::time::Instant::now();
+        if std::env::var_os("OY_NSE_WHOLE").is_some() {
+            let db = yo_core::statedb::StateDb::open_fresh(&path, [7; 32], Arc::new(|_| {})).unwrap();
+            let loaded = db.load::<yo_core::Content>(None, &[7; 32]).unwrap();
+            println!("NSE whole {} {} ms", peak(), started.elapsed().as_millis());
+            drop(loaded);
+            return;
+        }
+        let db = yo_tests::Disk::open_at(&path);
+        let g = YoClient::open_db(Arc::new(App(Http::new(hub))), db, vec![7; 32], true, None).unwrap();
+        println!("NSE opened {} {} ms", peak(), started.elapsed().as_millis());
+        let events = g.sync(0).unwrap();
+        let from = events.iter().find_map(|e| match e {
+            YoEvent::Message { user, .. } => Some(user.clone()),
+            _ => None,
+        });
+        let requests = g.request_users();
+        let name = from.as_ref().and_then(|user| g.contact(user.clone())).map(|c| c.handles);
+        println!(
+            "NSE synced {} {} ms ({} events, {} requests, sender {name:?})",
+            peak(),
+            started.elapsed().as_millis(),
+            events.len(),
+            requests.len()
+        );
+        assert!(from.is_some(), "the Yo came");
+        return;
+    }
+    let n: usize = std::env::var("OY_NSE_CONTACTS").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
+    let hub = TestHub::start();
+    let base = random_u64() % 1_000_000_000;
+    let (pa, pb) = (username(base), username(base + 1));
+    let disk = Disk::new();
+    let a = shared_client(Arc::new(App(Http::new(hub.url()))), &disk, &pa, Some("ALICE"));
+    let b = client(&hub, &pb, "BOB", Disk::new());
+    a.send_yo(pb.clone()).unwrap();
+    drain(&b);
+    // The account's many contacts, each with a session and what was sent to it, written into its state.
+    {
+        let db = yo_core::statedb::StateDb::open_fresh(disk.path(), [7; 32], Arc::new(|_| {})).unwrap();
+        let yo_core::statedb::Loaded::Newer { word, mut state, mut records } =
+            db.load::<yo_core::Content>(None, &[7; 32]).unwrap()
+        else {
+            panic!()
+        };
+        for i in 0..n {
+            let user = yo_core::state::hex(&oyip::sha256(format!("contact{i}").as_bytes())[..16]);
+            let key = oyip::sha256(user.as_bytes());
+            let contact = yo_core::state::Contact {
+                account_key: key,
+                handles: vec![format!("person{i:05}")],
+                devices: vec![yo_core::state::Slot { key, slot: 1 }],
+                chat: true,
+                accepted: i % 10 != 0,
+                profile_key: Some(key),
+                sent: (0..7u8).map(|k| vec![k; 200]).collect(),
+                ..Default::default()
+            };
+            state.contacts.insert(user.clone(), contact);
+            records.insert(format!("s/{user}.1"), vec![(i % 251) as u8; 4200]);
+            records.insert(format!("i/{user}"), vec![5; 33]);
+        }
+        let store = yo_core::statedb::DbStore::new(Arc::new(db), Some(word), None);
+        yo_core::Store::save_state(&store, &state, records).unwrap();
+    }
+    // And as many friends, as the app adds them.
+    for i in 0..n {
+        let user = yo_core::state::hex(&oyip::sha256(format!("contact{i}").as_bytes())[..16]);
+        a.set_friend(user, Some(format!("Friend {i}")), Some((i % 8) as u8)).unwrap();
+    }
+    a.write_storage().unwrap();
+    b.send_yo(pa.clone()).unwrap();
+    let size = std::fs::metadata(disk.path()).map(|m| m.len() >> 20).unwrap_or(0);
+    for whole in [false, true] {
+        let mut run = std::process::Command::new(std::env::current_exe().unwrap());
+        run.args(["--ignored", "--exact", "bindings::nse_memory_with_many_contacts", "--nocapture"])
+            .env("OY_NSE_DB", disk.path())
+            .env("OY_NSE_HUB", hub.url());
+        if whole {
+            run.env("OY_NSE_WHOLE", "1");
+        }
+        let out = run.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines().filter(|l| l.starts_with("NSE")) {
+            println!("{n} contacts, db {size} MB: {line}");
+        }
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
