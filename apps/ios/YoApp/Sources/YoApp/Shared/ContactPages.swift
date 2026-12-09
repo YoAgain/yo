@@ -1,0 +1,76 @@
+// Paged and single-user reads of the core's contacts and stored friends (#37): nothing in the app calls the whole-list
+// `contacts()` or `friends()` directly.
+import Foundation
+import YoCore
+
+enum ContactPages {
+  static let pageSize: UInt32 = 200
+
+  /// Every contact, read page by page until `next` is nil.
+  static func contacts(_ client: YoClient, pageSize: UInt32 = Self.pageSize) -> [YoContact] {
+    var all: [YoContact] = []
+    var after: String?
+    while true {
+      let page = client.contactsPage(after: after, limit: pageSize)
+      all.append(contentsOf: page.contacts)
+      guard let next = page.next, next != after else { return all }
+      after = next
+    }
+  }
+
+  /// Every stored friend, read page by page until `next` is nil.
+  static func friends(_ client: YoClient, pageSize: UInt32 = Self.pageSize) -> [YoFriend] {
+    var all: [YoFriend] = []
+    var after: String?
+    while true {
+      let page = client.friendsPage(after: after, limit: pageSize)
+      all.append(contentsOf: page.friends)
+      guard let next = page.next, next != after else { return all }
+      after = next
+    }
+  }
+
+  /// First contact matching `predicate`, read page by page and stopping as soon as one matches (used for a typed-only
+  /// friend whose user id is not known yet).
+  static func contact(
+    _ client: YoClient, pageSize: UInt32 = Self.pageSize, matching predicate: (YoContact) -> Bool
+  ) -> YoContact? {
+    var after: String?
+    while true {
+      let page = client.contactsPage(after: after, limit: pageSize)
+      if let found = page.contacts.first(where: predicate) { return found }
+      guard let next = page.next, next != after else { return nil }
+      after = next
+    }
+  }
+
+  /// Unique user ids touched by `events` plus `extra`, skipping `excluding`.
+  static func eventUsers(
+    _ events: [YoEvent], extra: [String] = [], excluding: Set<String> = []
+  ) -> [String] {
+    var users: [String] = []
+    var seen = excluding
+    func take(_ user: String) {
+      if seen.insert(user).inserted { users.append(user) }
+    }
+    for event in events {
+      switch event {
+      case .message(let user, _, _), .newChat(let user), .profile(let user, _),
+           .identityChanged(let user), .groupMessage(_, let user, _, _),
+           .sent(let user, _, _), .connectionChanged(let user):
+        take(user)
+      case .groupChanged, .deviceAdded:
+        break
+      }
+    }
+    for user in extra { take(user) }
+    return users
+  }
+
+  /// Contacts for the users touched by `events` (plus `extra`), read on demand one by one.
+  static func forEvents(
+    _ events: [YoEvent], extra: [String] = [], excluding: Set<String> = [], client: YoClient
+  ) -> [YoContact] {
+    eventUsers(events, extra: extra, excluding: excluding).compactMap { client.contact(user: $0) }
+  }
+}

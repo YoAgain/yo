@@ -527,12 +527,13 @@ final class MediaOutbox {
   private func upload(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
     let media = item.media.media
     let blob = Self.blob(item.id)
+    let targetUser = item.to.hasPrefix("group:") ? nil : item.to
     return await outcome {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       guard let ciphertext = try await Self.ciphertext(blob) else { return .dropped }
       let (events, contacts) = try await Hub.run {
-        (try client.uploadMediaTo(target: sendTarget(to: item.to), media: media, ciphertext: ciphertext),
-         client.contacts())
+        let events = try client.uploadMediaTo(target: sendTarget(to: item.to), media: media, ciphertext: ciphertext)
+        return (events, ContactPages.forEvents(events, extra: targetUser.map { [$0] } ?? [], client: client))
       }
       await received?(events, contacts, client)
       guard generation == self.generation else { return .dropped }
@@ -557,13 +558,15 @@ final class MediaOutbox {
   private func send(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
     guard generation == self.generation else { return .dropped }
     let media = item.media.media
+    let targetUser = item.to.hasPrefix("group:") ? nil : item.to
     return await outcome {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       let (events, after) = try await Hub.run {
-        switch item.kind {
-        case .photo: (try client.send(target: sendTarget(to: item.to), kind: .photo(media: media)), client.contacts())
-        case .video: (try client.send(target: sendTarget(to: item.to), kind: .video(media: media, durationMs: item.durationMs)), client.contacts())
+        let events: [YoEvent] = switch item.kind {
+        case .photo: try client.send(target: sendTarget(to: item.to), kind: .photo(media: media))
+        case .video: try client.send(target: sendTarget(to: item.to), kind: .video(media: media, durationMs: item.durationMs))
         }
+        return (events, ContactPages.forEvents(events, extra: targetUser.map { [$0] } ?? [], client: client))
       }
       await received?(events, after, client)
       return .sent

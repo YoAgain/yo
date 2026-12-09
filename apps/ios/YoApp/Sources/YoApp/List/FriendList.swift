@@ -299,7 +299,13 @@ struct FriendList: View {
         }
         guard let events else { showSent(to: bar, "Not Accepted"); return }
         await inbox.absorb(events, client: client, friends: friends)
-        if let contacts = try? await Hub.run({ client.contacts() }) { friends.markRequests(contacts) }
+        let acceptedUser = bar.user
+        if let (requests, contact) = try? await Hub.run({
+          (Set(client.requestUsers()), acceptedUser.flatMap { client.contact(user: $0) })
+        }), client === accounts.client {
+          if let contact { inbox.noteContact(contact, client: client) }
+          friends.markRequests(requests)
+        }
         if let groups = try? await Hub.run({ try client.groups() }) { friends.takeGroups(groups) }
         guard client === accounts.client else { return }
         await yoNow(bar)  // accepting sends a Yo
@@ -421,10 +427,10 @@ struct FriendList: View {
         }
         // Whether the contact whose key changed waits for a confirmation (was verified): asked as the alert comes.
         .task(id: keyChanged?.key) {
-          guard let client = accounts.client, keyChanged != nil,
-            let contacts = try? await Hub.run({ client.contacts() })
-          else { return }
-          unconfirmed = Set(contacts.filter(\.unconfirmed).map(\.user))
+          guard let client = accounts.client, let user = keyChanged?.user else { return }
+          let contact = try? await Hub.run { client.contact(user: user) }
+          guard client === accounts.client else { return }
+          if contact?.unconfirmed == true { unconfirmed.insert(user) } else { unconfirmed.remove(user) }
         }
         // A contact's account key changed (spec 2.1): said once; Contacts shows it until their details are opened.
         .alert(

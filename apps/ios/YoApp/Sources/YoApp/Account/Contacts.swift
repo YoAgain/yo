@@ -46,7 +46,7 @@ struct ContactState: Sendable {
   func overall(_ friend: Friend) -> Check { productContactCheck(contact: facts(friend)) }
 
   static func load(_ client: YoClient, user: String) throws -> ContactState {
-    let contact = client.contacts().first { $0.user == user }
+    let contact = client.contact(user: user)
     return ContactState(
       contact: contact,
       accountKey: client.accountKeyOf(user: user),

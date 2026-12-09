@@ -447,7 +447,7 @@ final class StandaloneSession {
     }
     let refreshed = loadFriends(client)
     let byUser = Dictionary(refreshed.map { ($0.user, $0) }, uniquingKeysWith: { _, newer in newer })
-    let contacts = Dictionary(client.contacts().map { ($0.user, $0) }, uniquingKeysWith: { _, newer in newer })
+    var seenContacts: [String: YoContact?] = [:]
     var receivedFrom: String?
     for event in events {
       let sender: String? = switch event {
@@ -456,7 +456,14 @@ final class StandaloneSession {
       default: nil
       }
       guard let sender else { continue }
-      let contact = contacts[sender]
+      let contact: YoContact?
+      if let cached = seenContacts[sender] {
+        contact = cached
+      } else {
+        let fetched = client.contact(user: sender)
+        seenContacts[sender] = fetched
+        contact = fetched
+      }
       if contact?.blocked == true { continue }
       receivedFrom = nonBlank(profiles[sender])
         ?? nonBlank(byUser[sender]?.name)
@@ -484,9 +491,31 @@ final class StandaloneSession {
     return Absorbed(friends: refreshed, receivedFrom: receivedFrom)
   }
 
+  private nonisolated static func allContacts(_ client: YoClient) -> [YoContact] {
+    var all: [YoContact] = []
+    var after: String?
+    while true {
+      let page = client.contactsPage(after: after, limit: 200)
+      all.append(contentsOf: page.contacts)
+      guard let next = page.next, next != after else { return all }
+      after = next
+    }
+  }
+
+  private nonisolated static func allFriends(_ client: YoClient) -> [YoFriend] {
+    var all: [YoFriend] = []
+    var after: String?
+    while true {
+      let page = client.friendsPage(after: after, limit: 200)
+      all.append(contentsOf: page.friends)
+      guard let next = page.next, next != after else { return all }
+      after = next
+    }
+  }
+
   private nonisolated static func loadFriends(_ client: YoClient) -> [StandaloneFriend] {
-    let stored = Dictionary(client.friends().map { ($0.user, $0) }, uniquingKeysWith: { _, newer in newer })
-    let contacts = client.contacts()
+    let stored = Dictionary(allFriends(client).map { ($0.user, $0) }, uniquingKeysWith: { _, newer in newer })
+    let contacts = allContacts(client)
     var result: [String: StandaloneFriend] = [:]
     for contact in contacts {
       if contact.blocked || contact.gone { continue }

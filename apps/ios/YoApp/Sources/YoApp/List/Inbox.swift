@@ -92,6 +92,42 @@ final class Inbox {
   static let batchSeconds = 0.2
   /// Group members' names by user id, as their Yos came: who a group's photo is from in the viewer.
   var memberNames: [String: String] = [:]
+  /// Contacts seen so far, by user id: updated per event or send instead of reading the whole list every time.
+  @ObservationIgnored private var contactsByUser: [String: YoContact] = [:]
+  @ObservationIgnored private weak var contactsClient: YoClient?
+  @ObservationIgnored private var contactUpdates = 0
+
+  func noteContact(_ contact: YoContact, client: YoClient) {
+    updateContacts([contact], client: client)
+  }
+
+  private func updateContacts(_ contacts: [YoContact], client: YoClient) {
+    if contactsClient !== client {
+      contactsByUser = [:]
+      contactsClient = client
+    }
+    guard !contacts.isEmpty else { return }
+    contactUpdates &+= 1
+    for contact in contacts { contactsByUser[contact.user] = contact }
+  }
+
+  private func seedContacts(_ contacts: [YoContact], client: YoClient, friends: Friends, overwrite: Bool) {
+    if contactsClient !== client {
+      contactsByUser = [:]
+      contactsClient = client
+    }
+    let friendNames = Dictionary(
+      friends.all.compactMap { friend in friend.user.map { ($0, friend.name) } },
+      uniquingKeysWith: { first, _ in first })
+    for contact in contacts {
+      if overwrite || contactsByUser[contact.user] == nil { contactsByUser[contact.user] = contact }
+      if let name = friendNames[contact.user] ?? contact.handles.first ?? contact.name, name != "?", !name.isEmpty,
+        overwrite || memberNames[contact.user] == nil
+      {
+        memberNames[contact.user] = name
+      }
+    }
+  }
 
   /// Who a group's photo or video is from (their user id, hex): its id is the group's id (64 hex, spec 3.4), the
   /// sender's (32 hex), then the rest (`mediaID`).
@@ -168,6 +204,9 @@ final class Inbox {
     taken = []
     takenOrder = []
     unsentSeen = []
+    contactsByUser = [:]
+    contactsClient = nil
+    memberNames = [:]
   }
 
   /// A few players taking turns, so Yos close together sound over each other, as the original's did. Made off the
@@ -276,9 +315,13 @@ final class Inbox {
 
   /// Once per opening: the core's spellings, and up to 20 friends known only by a typed name looked up.
   private func respell(client: YoClient, accounts: AccountStore, friends: Friends) async {
-    if let contacts = try? await Hub.run({ client.contacts() }), client === accounts.client {
+    let generation = contactUpdates
+    if let contacts = try? await Hub.run({ ContactPages.contacts(client) }), client === accounts.client {
+      let fresh = contactUpdates == generation
+      seedContacts(contacts, client: client, friends: friends, overwrite: fresh)
       friends.spell(contacts)
       friends.markGone(contacts)
+      if fresh { _ = friends.reconcile(contacts, users: [], changedKeys: []) }
     }
     if let groups = try? await Hub.run({ try client.groups() }), client === accounts.client { friends.takeGroups(groups) }
     let typed = friends.all.filter { $0.user == nil && $0.group == nil && !$0.blocked }.prefix(20).map(\.name)
@@ -293,7 +336,10 @@ final class Inbox {
   private func sendNow(to friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async -> String? {
     if let group = friend.group {
       do {
-        let (events, contacts) = try await Hub.run { (try client.send(target: .group(id: group), kind: .yo), client.contacts()) }
+        let (events, contacts) = try await Hub.run {
+          let events = try client.send(target: .group(id: group), kind: .yo)
+          return (events, ContactPages.forEvents(events, client: client))
+        }
         let went = Date.now
         guard client === accounts.client else { return nil }
         await take(events, contacts: contacts, client: client, friends: friends)
@@ -314,10 +360,26 @@ final class Inbox {
       }
     }
     let target = friend.user ?? friend.name
+    let friendUser = friend.user
+    let friendSkeleton = friendUser == nil ? Username.skeleton(friend.name) : nil
     do {
-      let (events, contacts, waiting, unheld) = try await Hub.run {
+      let (events, contacts, targetContact, waiting, unheld) = try await Hub.run {
         try Perf.timed("send.core") {
-          (try client.send(target: .contact(id: target), kind: .yo), client.contacts(), client.waiting(), client.waitingUnheld())
+          let events = try client.send(target: .contact(id: target), kind: .yo)
+          let targetContact: YoContact? =
+            if let friendUser {
+              client.contact(user: friendUser)
+            } else if let friendSkeleton {
+              ContactPages.contact(client) { contact in
+                contact.handles.contains { Username.skeleton($0) == friendSkeleton }
+              }
+            } else {
+              nil
+            }
+          var contacts = ContactPages.forEvents(
+            events, excluding: targetContact.map { [$0.user] } ?? [], client: client)
+          if let targetContact { contacts.append(targetContact) }
+          return (events, contacts, targetContact, client.waiting(), client.waitingUnheld())
         }
       }
       let went = Date.now
@@ -328,19 +390,20 @@ final class Inbox {
         if unheld > 0 { Problems.shared.report(.waiting, retry: { self.resume(accounts: accounts, friends: friends) }) }
         deliverLater(accounts: accounts, friends: friends)
       }
-      let user = friend.user ?? contacts.first(where: { contact in
-        contact.handles.contains { Username.skeleton($0) == Username.skeleton(friend.name) }
-      })?.user
-      if friend.user == nil, let user, let contact = contacts.first(where: { $0.user == user }) {
-        _ = friends.friend(user: contact.user, handles: contact.handles)
+      let user = friend.user ?? targetContact?.user
+      if friend.user == nil, let targetContact {
+        _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
       }
       await take(events, contacts: contacts, client: client, friends: friends)
       Stats.sentYo(to: friend.name, at: went)
       if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
       return nil
     } catch YoError.NotOnYo {
-      if let contacts = try? await Hub.run({ client.contacts() }), client === accounts.client {
-        friends.markGone(contacts)
+      if let user = friendUser, let contact = try? await Hub.run({ client.contact(user: user) }),
+        client === accounts.client
+      {
+        noteContact(contact, client: client)
+        friends.markGone([contact])
       }
       lastProblem = .notOnYo
       return productText(text: .notOnYo, lang: .english)
@@ -409,7 +472,8 @@ final class Inbox {
         deliverAgain = false
         try? await Task.sleep(for: .seconds(pause))
         guard let (events, contacts, waiting, unheld) = try? await Hub.run({
-          (try client.deliver(), client.contacts(), client.waiting(), client.waitingUnheld())
+          let events = try client.deliver()
+          return (events, ContactPages.forEvents(events, client: client), client.waiting(), client.waitingUnheld())
         }) else {
           pause = min(pause * 2, 30)
           continue
@@ -446,7 +510,7 @@ final class Inbox {
   /// While the list is on screen: the inbox's long wait at the hub (spec 4.1). Replaced elsewhere: signed out; this
   /// build too old (426): no more waits.
   func listen(accounts: AccountStore, friends: Friends) async {
-    var respelled = false
+    weak var respelledFor: YoClient?
     var storageTaken = false
     // After a failure (also one in the background) or while the hub counts as unreachable: a short look first, so
     // "Offline" goes as soon as the hub answers, not only at the end of a 25 s wait.
@@ -477,8 +541,8 @@ final class Inbox {
         await nap(1)
         continue
       }
-      if !respelled {
-        respelled = true
+      if respelledFor !== client {
+        respelledFor = client
         Task { await respell(client: client, accounts: accounts, friends: friends) }
       }
       retryNow = false
@@ -490,13 +554,22 @@ final class Inbox {
       do {
         // What the notification service saved: on the bars before the hub is asked.
         // Best effort: a turn not given now (the notification service at work) never keeps the hub from being asked.
-        if let (saved, known) = try? await Hub.run(reportErrors: false, { try Perf.timed("inbox.listen.saved.core") { (try client.savedEvents(), client.contacts()) } }),
-          !saved.isEmpty, client === accounts.client {
+        if let (saved, known) = try? await Hub.run(reportErrors: false, {
+          try Perf.timed("inbox.listen.saved.core") {
+            let saved = try client.savedEvents()
+            return (saved, ContactPages.forEvents(saved, client: client))
+          }
+        }), !saved.isEmpty, client === accounts.client {
           await take(saved, contacts: known, client: client, friends: friends)
           fetchMedia(client: client)
         }
         let wait: UInt64 = failed || Availability.shared.remote ? 0 : 25
-        let (events, contacts) = try await Hub.run(reportErrors: false) { try Perf.timed("inbox.listen.sync.core") { (try client.sync(waitS: wait), client.contacts()) } }
+        let (events, contacts) = try await Hub.run(reportErrors: false) {
+          try Perf.timed("inbox.listen.sync.core") {
+            let events = try client.sync(waitS: wait)
+            return (events, ContactPages.forEvents(events, client: client))
+          }
+        }
         failed = false
         failures = 0
         limited = 0
@@ -590,12 +663,20 @@ final class Inbox {
   /// An extension wrote the shared state (`StateChanged`): its saved Yos and the stored friends, without the hub.
   func takeSaved(accounts: AccountStore, friends: Friends) async {
     guard let client = accounts.client else { return }
-    guard let (saved, known) = try? await Hub.run({ (try client.savedEvents(), client.contacts()) }),
-      client === accounts.client
+    guard let (saved, known, requests) = try? await Hub.run({
+      let saved = try client.savedEvents()
+      return (saved, ContactPages.forEvents(saved, client: client), Set(client.requestUsers()))
+    }), client === accounts.client
     else { return }
     if !saved.isEmpty {
       await take(saved, contacts: known, client: client, friends: friends)
       fetchMedia(client: client)
+    }
+    friends.markRequests(requests)
+    if contactsClient === client {
+      for (user, contact) in contactsByUser where !contact.accepted && !requests.contains(user) {
+        contactsByUser[user] = nil
+      }
     }
     await clearSeen(client: client)
     await accounts.takeStorage(into: friends)
@@ -609,7 +690,10 @@ final class Inbox {
       !HubTransport.unsupported
     else { return nil }
     do {
-      let (events, contacts) = try await Hub.run(reportErrors: false) { (try client.sync(waitS: 0), client.contacts()) }
+      let (events, contacts) = try await Hub.run(reportErrors: false) {
+        let events = try client.sync(waitS: 0)
+        return (events, ContactPages.forEvents(events, client: client))
+      }
       guard client === accounts.client else { return nil }
       await take(events, contacts: contacts, client: client, friends: friends)
       await clearSeen(client: client)
@@ -636,7 +720,10 @@ final class Inbox {
   func maintain(accounts: AccountStore, friends: Friends) async -> Bool {
     guard let client = accounts.client, !HubTransport.unsupported else { return false }
     do {
-      let (events, contacts) = try await Hub.run { (try client.maintenance(), client.contacts()) }
+      let (events, contacts) = try await Hub.run {
+        let events = try client.maintenance()
+        return (events, ContactPages.forEvents(events, client: client))
+      }
       guard client === accounts.client else { return false }  // signed out meanwhile: not for this account
       await take(events, contacts: contacts, client: client, friends: friends)
       await clearSeen(client: client)
@@ -653,15 +740,19 @@ final class Inbox {
 
   /// What a call besides the sync brought from the inbox (a group made, renamed or left): taken as a sync's.
   func absorb(_ events: [YoEvent], client: YoClient, friends: Friends) async {
-    guard !events.isEmpty, let contacts = try? await Hub.run({ client.contacts() }) else { return }
+    guard !events.isEmpty,
+      let contacts = try? await Hub.run({ ContactPages.forEvents(events, client: client) })
+    else { return }
     await take(events, contacts: contacts, client: client, friends: friends)
   }
 
   /// What the core handed over, onto the bars; then the core may forget what was kept (the rest comes again after a
-  /// restart). `contacts`: the core's, read with the events.
+  /// restart). `contacts`: the touched users' contacts, read with the events and merged into `contactsByUser`.
   private func take(_ events: [YoEvent], contacts: [YoContact], client: YoClient, friends: Friends) async {
     let start = Perf.on ? CACurrentMediaTime() : 0
     defer { if Perf.on { Perf.mark("take \(events.count) " + String(format: "%.1f ms", (CACurrentMediaTime() - start) * 1000)) } }
+    updateContacts(contacts, client: client)
+    guard !events.isEmpty || !contacts.isEmpty else { return }
     var users: [String] = []
     var seenUsers: Set<String> = []
     var changedKeys: Set<String> = []
@@ -698,9 +789,6 @@ final class Inbox {
       }
     }
     guard !events.isEmpty else { return }
-    let contactsByUser = Perf.timed("inbox.take.contacts.index") {
-      Dictionary(contacts.map { ($0.user, $0) }, uniquingKeysWith: { first, _ in first })
-    }
     // Resolve metadata once before the synchronous batch, never suspend between plain Yos.
     let needsGroups = events.contains { event in
       switch event { case .groupMessage, .groupChanged: true; default: false }

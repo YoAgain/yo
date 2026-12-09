@@ -368,15 +368,18 @@ final class Friends {
   }
 
   /// Contacts not yet said yes to are requests (spec 3.3).
-  func markRequests(_ contacts: [YoContact]) {
+  func markRequests(_ users: Set<String>) {
     Perf.timed("friends.requests") {
-      let open = Set(contacts.filter { !$0.accepted && !$0.blocked }.map(\.user))
-      let changed = all.contains { friend in friend.group == nil && friend.user.map(open.contains) != nil
-        && friend.request != open.contains(friend.user ?? "") }
+      let changed = all.contains { friend in
+        guard friend.group == nil, let user = friend.user else { return false }
+        return friend.request != (!friend.blocked && users.contains(user))
+      }
       guard changed else { return }
       all = all.map { friend in
         var friend = friend
-        if friend.group == nil, let user = friend.user { friend.request = open.contains(user) }
+        if friend.group == nil, let user = friend.user {
+          friend.request = !friend.blocked && users.contains(user)
+        }
         return friend
       }
     }

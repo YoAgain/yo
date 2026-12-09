@@ -1327,15 +1327,14 @@ final class AccountStore {
       let known = Set(friends.all.compactMap(\.user))
       guard
         let (kept, icon, leftHanded, names) = try? await Hub.run(reportErrors: false, { () throws -> ([YoFriend], String?, Bool?, [String: String]) in
-          // `friends()` answers an unreadable store as empty: reads that throw around it show the core answered.
+          // `friendsPage` answers an unreadable store as empty: reads that throw around it show the core answered.
           _ = try client.storageSavedAt()
-          let kept = client.friends()
+          let kept = ContactPages.friends(client)
           _ = try client.storageSavedAt()
-          let contacts = client.contacts()
           var names: [String: String] = [:]
           for friend in kept where friend.name == nil && !known.contains(friend.user) {
             names[friend.user] =
-              contacts.first { $0.user == friend.user }?.handles.first ?? Diagnostics.attempt({ try client.whois(name: friend.user) }).flatMap({ $0 })?.username
+              client.contact(user: friend.user)?.handles.first ?? Diagnostics.attempt({ try client.whois(name: friend.user) }).flatMap({ $0 })?.username
           }
           return (kept, client.appIcon(), client.leftHanded(), names)
         }), client === self.client
