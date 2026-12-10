@@ -45,9 +45,11 @@ final class NotificationService: UNNotificationServiceExtension {
           Prefetch.fetch(events, client: client, startingBefore: start + 5)
           // Read just before writing: what the app wrote meanwhile is in it. The newest few, after very many at once:
           // each is a notification with a picture made, and a name looked up.
+          let yos = Self.lastYos(of: events)
           let senders = ShareBridge.yos(
-          in: Self.lastYos(of: events), name: { ShareBridge.name(of: $0, client: client) },
-          group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" }, requests: ShareBridge.requests(of: client))
+            in: yos, name: { ShareBridge.name(of: $0, client: client) },
+            group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" },
+            requests: ShareBridge.requests(of: client, in: yos))
           ShareBridge.noteLast(senders, client: client)
           Self.rise(senders, client: client)
           // What another device of this account showed (Sync Read): its notifications go and its Yos are not shown
@@ -121,8 +123,8 @@ final class NotificationService: UNNotificationServiceExtension {
   /// How long the app may hold the state before the push goes out unread.
   static let lockWait = 10.0
 
-  /// Until when after the push the inbox is read on (`InboxPages`): iOS gives about 30 s, and a page under way may
-  /// take its network's 10.
+  /// How long after the push the inbox is read on (`InboxPages`): iOS gives about 30 s, and a page under way may take
+  /// its network's 10.
   /// Yo Dev only: YO_NSE_SECONDS sets it (0: the first page alone), to measure.
   static let readingTime: TimeInterval =
     (Hub.isDevApp ? ProcessInfo.processInfo.environment["YO_NSE_SECONDS"].flatMap(Double.init) : nil) ?? 18

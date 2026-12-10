@@ -434,7 +434,7 @@ enum YoSend {
     let yos = ShareBridge.yos(
       in: events, name: { ShareBridge.name(of: $0, client: client) },
       group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" },
-      requests: ShareBridge.requests(of: client))
+      requests: ShareBridge.requests(of: client, in: events))
     guard !yos.isEmpty else { return }
     ShareBridge.noteLast(yos, client: client)
     Task { await ShareBridge.post(yos) }

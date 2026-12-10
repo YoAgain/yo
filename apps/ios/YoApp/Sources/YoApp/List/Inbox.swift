@@ -907,7 +907,7 @@ final class Inbox {
     switch UIApplication.shared.applicationState {
     case .background:
       let groups = (try? await Hub.run { try client.groups() }) ?? []
-      let requests = (try? await Hub.run { ShareBridge.requests(of: client) }) ?? []
+      let requests = (try? await Hub.run { [kept] in ShareBridge.requests(of: client, in: kept) }) ?? []
       let unread = try? await Hub.run { client.unread() }
       await ShareBridge.post(
         ShareBridge.yos(

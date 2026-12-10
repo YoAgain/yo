@@ -148,7 +148,7 @@ enum ShareBridge {
     var sentAtMs: UInt64 { UInt64(id.split(separator: "/").last ?? "") ?? 0 }
   }
 
-  /// The Yos among `events`, newest first. `requests`: senders and groups not accepted yet (`requests(of:)`).
+  /// The Yos among `events`, newest first. `requests`: senders and groups not accepted yet (`requests(of:in:)`).
   static func yos(
     in events: [YoEvent], name: (String) -> String, group: (String) -> String = { _ in "" },
     requests: Set<String> = []
@@ -177,11 +177,27 @@ enum ShareBridge {
     return all.sorted { $0.sentAtMs > $1.sentAtMs }
   }
 
-  /// Contacts and groups not accepted yet (spec 3.3): the contacts from the core's index, never its whole list (the
-  /// notification service's memory is small).
-  static func requests(of client: YoClient) -> Set<String> {
-    Set((Diagnostics.attempt({ try client.requestUsers() })) ?? [])
-      .union(((Diagnostics.attempt({ try client.groups() })) ?? []).filter { !$0.accepted && !$0.left }.map { "group:" + $0.id })
+  /// Who of `events`' senders, and which of their groups, are not accepted yet (spec 3.3): those contacts alone read,
+  /// never every request there is (the notification service's memory is small).
+  static func requests(of client: YoClient, in events: [YoEvent]) -> Set<String> {
+    var senders = Set<String>()
+    var groups = Set<String>()
+    for event in events {
+      switch event {
+      case .message(let user, _, _): senders.insert(user)
+      case .groupMessage(let id, _, _, _): groups.insert(id)
+      default: continue
+      }
+    }
+    var requests = senders.filter { user in
+      Diagnostics.attempt({ try client.contact(user: user) }).flatMap { $0 }.map { !$0.accepted } ?? false
+    }
+    if !groups.isEmpty {
+      for group in Diagnostics.attempt({ try client.groups() }) ?? [] where groups.contains(group.id) && !group.accepted && !group.left {
+        requests.insert("group:" + group.id)
+      }
+    }
+    return requests
   }
 
   /// The name as the app's list shows it, else as the core knows them.

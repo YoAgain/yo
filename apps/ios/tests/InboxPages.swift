@@ -5,11 +5,11 @@ struct Failed: Error {}
 func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL \(what)"); exit(1) } }
 
 /// Pages of `sizes`, failing at call `failing`; the clock moves 5 s a call.
-func read(_ sizes: [Int], failing: Int? = nil, seconds: Double = 100) throws -> (events: [Int], whole: Bool) {
+func read(_ sizes: [Int], failing: Int? = nil, seconds: Double = 100, keeping: Int = 1000) throws -> (events: [Int], whole: Bool) {
   var call = 0, next = 0
   let start = Date(timeIntervalSince1970: 0)
   return try InboxPages.read(
-    until: start + seconds, now: { start + 5 * Double(call) },
+    until: start + seconds, keeping: keeping, now: { start + 5 * Double(call) },
     sync: {
       defer { call += 1 }
       if call == failing { throw Failed() }
@@ -25,6 +25,8 @@ do {
   check(all.events == Array(0..<230) && all.whole, "every page, in order")
   let late = try read([100, 100, 100, 100], seconds: 10)
   check(late.events.count == 200 && !late.whole, "out of time: the rest left, said so")
+  let few = try read([100, 100, 30], keeping: 50)
+  check(few.events == Array(180..<230) && few.whole, "the newest kept")
   let broke = try read([100, 100, 100], failing: 1)
   check(broke.events.count == 100 && !broke.whole, "a failure past the first page")
   do {

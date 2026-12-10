@@ -5,13 +5,14 @@ import Foundation
 enum InboxPages {
   /// Every page until none waits (`whole`), or until `end` or a failure past the first page (not `whole`: newer Yos
   /// than the last one read wait at the hub still, for the next push or the app). The first page's failure throws.
+  /// The newest `keeping` are returned, so nothing piles up here either (the state has each, for the app).
   static func read<Event>(
-    until end: Date, now: () -> Date = { .now }, sync: () throws -> [Event], more: () -> Bool
+    until end: Date, keeping: Int = 100, now: () -> Date = { .now }, sync: () throws -> [Event], more: () -> Bool
   ) throws -> (events: [Event], whole: Bool) {
     var events = try sync()
     while more() {
       guard now() < end, let page = try? sync() else { return (events, false) }
-      events += page
+      events = Array((events + page).suffix(keeping))
     }
     return (events, true)
   }
