@@ -26,3 +26,10 @@ internal object HubTrail {
 internal object Repository {
     const val REFERRER_READ = "install-referrer-read"
 }
+
+/** The names of the phone's record of its own device (OwnDeviceCleanup.kt), for the shared Vault alone: the watch keeps
+ *  none and removes no device, never the phone's. */
+internal object OwnDeviceCleanup {
+    const val KEY = "own-device"
+    const val REMOVED_INACTIVE_KEY = "removed-inactive"
+}

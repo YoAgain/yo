@@ -828,3 +828,126 @@ fn signin_takes_stateless() {
     assert_eq!(code, 2, "{said}");
     assert!(said["error"].as_str().is_some_and(|e| e.contains("Recovery Key")), "{said}");
 }
+
+#[test]
+fn own_device_cleanup_across_cli_signins() {
+    let mut cfg = oy_hub::config::Config::for_tests();
+    cfg.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(cfg, "127.0.0.1:0");
+
+    let yo1 = Yo::new(&hub);
+    let name = format!("Clean{}", random_u64() % 1_000_000);
+    yo1.ok(&["register", &name]);
+    let account_secret = std::fs::read(yo1.state.join("account")).unwrap();
+    assert_eq!(yo1.ok(&["devices"]).as_array().unwrap().len(), 1);
+
+    // Signed out here only (`--local`: its device stays at the hub) and registered again twice without ever fetching: previous never-fetched devices are removed.
+    for _ in 0..2 {
+        yo1.ok(&["signout", "--yes", "--local"]);
+        std::fs::write(yo1.state.join("account"), &account_secret).unwrap();
+        yo1.ok(&["register", &name]);
+        let devices = yo1.ok(&["devices"]).as_array().unwrap().clone();
+        assert_eq!(devices.len(), 1, "stray never-fetched device left behind: {devices:?}");
+    }
+
+    // Fetch once, then sign out and register again: the fetched device must stay.
+    yo1.ok(&["sync"]);
+    yo1.ok(&["signout", "--yes", "--local"]);
+    std::fs::write(yo1.state.join("account"), &account_secret).unwrap();
+    yo1.ok(&["register", &name]);
+    let devices = yo1.ok(&["devices"]).as_array().unwrap().clone();
+    assert_eq!(devices.len(), 2, "fetched device must not be removed: {devices:?}");
+
+    // Another install (separate state dir) registers the same account: never touches yo1's devices.
+    let yo2 = Yo::new(&hub);
+    std::fs::create_dir_all(&yo2.state).unwrap();
+    std::fs::write(yo2.state.join("account"), &account_secret).unwrap();
+    yo2.ok(&["register", &name]);
+    let devices = yo2.ok(&["devices"]).as_array().unwrap().clone();
+    assert_eq!(devices.len(), 3, "other install must not remove existing devices: {devices:?}");
+
+    let _ = std::fs::remove_dir_all(&yo1.state);
+    let _ = std::fs::remove_dir_all(&yo2.state);
+}
+
+/// `yo signout` takes its device out of the account at the hub; with the hub out of reach nothing is deleted; an
+/// account's only device stays there.
+#[test]
+fn a_signout_leaves_no_device_behind() {
+    let mut cfg = oy_hub::config::Config::for_tests();
+    cfg.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(cfg, "127.0.0.1:0");
+    let (a, b) = (Yo::new(&hub), Yo::new(&hub));
+    let name = format!("Leave{}", random_u64() % 1_000_000);
+    a.ok(&["register", &name]);
+    let secret = std::fs::read(a.state.join("account")).unwrap();
+    std::fs::create_dir_all(&b.state).unwrap();
+    std::fs::write(b.state.join("account"), &secret).unwrap();
+    b.ok(&["register", &name]);
+    assert_eq!(a.ok(&["devices"]).as_array().unwrap().len(), 2);
+
+    let out = b.command().env("YO_HUB", "http://127.0.0.1:9").args(["signout", "--yes"]).output().unwrap();
+    assert!(!out.status.success(), "the hub out of reach: not signed out");
+    assert!(b.state.join("account").exists(), "nothing deleted");
+
+    b.ok(&["signout", "--yes"]);
+    assert!(!b.state.join("account").exists());
+    assert_eq!(a.ok(&["devices"]).as_array().unwrap().len(), 1, "its device is gone at the hub");
+    a.ok(&["signout", "--yes"]);
+    std::fs::write(b.state.join("account"), &secret).unwrap();
+    b.ok(&["register", &name]);
+    assert_eq!(b.ok(&["devices"]).as_array().unwrap().len(), 2, "the only device had stayed");
+    let _ = std::fs::remove_dir_all(&a.state);
+    let _ = std::fs::remove_dir_all(&b.state);
+}
+
+#[test]
+fn removed_as_inactive_shows_clear_message_and_gone_exit_code() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    let name = format!("Inact{}", random_u64() % 1_000_000);
+    yo.ok(&["register", &name]);
+
+    let serve_410 = |body: &'static [u8]| -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let header =
+                    format!("HTTP/1.1 410 Gone\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        format!("http://{addr}")
+    };
+
+    let inactive_url = serve_410(b"inactive");
+    let out = yo.command().env("YO_HUB", &inactive_url).args(["--direct", "devices"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "expected GONE exit code");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 1, "expected one clear line, got: {stderr}");
+    let json: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(
+        json["error"].as_str(),
+        Some("This device was removed because it wasn't used for a long time. Link it again from your other device.")
+    );
+
+    let plain_url = serve_410(b"");
+    let out = yo.command().env("YO_HUB", &plain_url).args(["--direct", "devices"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "expected GONE exit code");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let json: serde_json::Value = serde_json::from_str(stderr.trim()).unwrap();
+    assert_ne!(
+        json["error"].as_str(),
+        Some("This device was removed because it wasn't used for a long time. Link it again from your other device.")
+    );
+
+    let _ = std::fs::remove_dir_all(&yo.state);
+}

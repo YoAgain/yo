@@ -290,6 +290,10 @@ pub fn gone(error: &yo_core::Error) -> bool {
     matches!(error, yo_core::Error::Replaced)
 }
 
+/// Message shown when the hub removed this device as dormant beside another device in use (410 `inactive`).
+pub const REMOVED_INACTIVE: &str =
+    "This device was removed because it wasn't used for a long time. Link it again from your other device.";
+
 /// `401`: the hub did not take this device's signature. A clock far off (before NTP after a reboot) or a hub
 /// restarting gives it too, so it is never final: later, again.
 pub fn unauthorized(error: &yo_core::Error) -> bool {
@@ -469,7 +473,7 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["serve", rest @ ..] => return serve::serve(&words(rest)),
         ["register", rest @ ..] => return signup(config, rest, false),
         ["signup", rest @ ..] => return signup(config, rest, true),
-        ["signout"] | ["signout", "--yes"] => {
+        ["signout"] | ["signout", "--yes"] | ["signout", "--yes", "--local"] => {
             if args.len() == 1 {
                 if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                     return print("", Err(Failure::usage("piped: use yo signout --yes")));
@@ -483,9 +487,10 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
                     return print("signout", Ok(json!({"signed_out": false})));
                 }
             }
-            return print("signout", account::signout(config).map(|()| json!({"signed_out": true})));
+            let local = args.contains(&"--local");
+            return print("signout", account::signout_everywhere(config, local).map(|()| json!({"signed_out": true})));
         }
-        ["signout", ..] => return print("", Err(Failure::usage("usage: yo signout [--yes]"))),
+        ["signout", ..] => return print("", Err(Failure::usage("usage: yo signout [--yes [--local]]"))),
         ["signin", "--recovery-key", key @ ..] => {
             let key = match key {
                 [key] => key.to_string(),

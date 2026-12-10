@@ -87,6 +87,8 @@
 <string name="hub_refused">The hub refused this request (%1$d).</string>
 <string name="account_unavailable">Can’t open your account. Sign in again with your recovery key.</string>
 <string name="generic_failure">Something went wrong. Try again.</string>
+<string name="device_replaced">Your account is in use on another device.</string>
+<string name="device_removed_inactive">This device was removed because it wasn\'t used for a long time. Link it again from your other device.</string>
 <string name="report_spam">Spam</string>
 <string name="report_abuse">Abuse</string>
 <string name="report_other">Something Else</string>

@@ -600,6 +600,7 @@ final class Inbox {
             return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
           }
         }
+        AccountStore.ownDevice.markFetched(userID: client.userId(), deviceKey: client.deviceKey())
         failed = false
         failures = 0
         limited = 0
@@ -719,6 +720,7 @@ final class Inbox {
         let events = try client.sync(waitS: 0)
         return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
       }
+      AccountStore.ownDevice.markFetched(userID: client.userId(), deviceKey: client.deviceKey())
       guard client === accounts.client else { return nil }
       await take(events, contacts: contacts, client: client, friends: friends)
       await clearSeen(client: client)

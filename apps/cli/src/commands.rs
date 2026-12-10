@@ -44,13 +44,23 @@ type Outcome = Result<Value, Failure>;
 /// yet" in an account the CLI made).
 pub fn run(context: &Context, command: &[String]) -> Outcome {
     let outcome = run_command(context, command);
-    if outcome.is_ok() {
-        let mut client = context.client();
-        if client.storage_saved_at().is_none() {
-            let _ = client.write_storage();
+    match &outcome {
+        Ok(_) => {
+            let mut client = context.client();
+            if client.storage_saved_at().is_none() {
+                let _ = client.write_storage();
+            }
+            drop(client);
+            stateless_hint(context);
         }
-        drop(client);
-        stateless_hint(context);
+        Err(failure) if failure.code == crate::GONE && context.client().removed_as_inactive() => {
+            return Err(Failure {
+                code: failure.code,
+                error: crate::REMOVED_INACTIVE.into(),
+                retryable: failure.retryable,
+            });
+        }
+        Err(_) => {}
     }
     outcome
 }
@@ -608,6 +618,7 @@ fn sync(context: &Context, args: &[&str]) -> Outcome {
         client.forget_media_keys();
     }
     let events = client.sync(wait)?;
+    crate::account::mark_own_device_fetched(context.config, &client);
     let mut out: Vec<Value> = events.iter().map(|e| event(e, !drain_media)).collect();
     out.extend(client.take_probe_requests().into_iter().map(|(user, token)| probe(&user, &token)));
     out.extend(client.take_connect_requests().into_iter().map(|request| connect(&request)));

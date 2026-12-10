@@ -174,6 +174,10 @@ final class NotificationService: UNNotificationServiceExtension {
             return try autoreleasepool { lastYos(of: try client.sync(waitS: 0)) }
           }, more: { client.inboxMore() })
       })
+      // A fetch as the app's: this device is in use, not one to clean up at a next sign-in.
+      OwnDeviceCleanup(
+        folder: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ShareBridge.group)
+      ).markFetched(userID: client.userId(), deviceKey: client.deviceKey())
       return .success((client, events, whole))
     } catch YoError.Network(let message) {
       // A step's turn refused (SharedAccess.unavailable): the app held the state, not the network.

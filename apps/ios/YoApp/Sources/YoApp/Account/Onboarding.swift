@@ -151,9 +151,12 @@ struct Onboarding: View {
     .task {
       guard !looked else { return }
       looked = true
-      // Another phone took the account: said on the welcome and on the Sign In card over it.
-      let moved = accounts.replacedHere ? AccountError.hub(.Replaced).errorDescription : nil
+      // Another phone took the account, or this device was removed as unused: said on the welcome and Sign In card.
+      let moved = accounts.replacedHere
+        ? replacedDeviceMessage(inactive: accounts.removedInactiveHere)
+        : nil
       accounts.replacedHere = false
+      accounts.removedInactiveHere = false
       problem = moved
       // A cold start signs in from the iCloud Keychain silently (also a fresh install after a Sign Out on the old one);
       // right after a Sign Out in this run the card comes instead.

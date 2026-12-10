@@ -81,7 +81,7 @@ class Vault(private val context: Context) : Secrets {
          * waking this phone (`PushOff`).
          */
         val KEPT = setOf("state-key", "migration", "migration-storage", "left", "synced-pending", "google-backup", InstallId.NAME,
-            Repository.REFERRER_READ)
+            Repository.REFERRER_READ, OwnDeviceCleanup.KEY, OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
         /** Whether `clear` leaves the entry (or its backup copy) in place. */
         fun keeps(name: String) = name.removeSuffix(".bak").let { it in KEPT || it.startsWith(PushOff.KEY) }
     }

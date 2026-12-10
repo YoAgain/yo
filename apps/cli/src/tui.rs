@@ -662,7 +662,11 @@ impl App {
                 }
                 match child.wait() {
                     Ok(exit) if exit.code() == Some(crate::GONE) => {
-                        self.listener_status = "Stopped: this device was removed".into();
+                        self.listener_status = if last.contains(crate::REMOVED_INACTIVE) {
+                            crate::REMOVED_INACTIVE.into()
+                        } else {
+                            "Stopped: this device was removed".into()
+                        };
                     }
                     Ok(exit) => {
                         let reason = serde_json::from_str::<Value>(&last)
@@ -1385,7 +1389,7 @@ impl App {
             let _ = child.kill();
             let _ = child.wait();
         }
-        match crate::account::signout(&self.config) {
+        match crate::account::signout_everywhere(&self.config, false) {
             Ok(()) => {
                 *self = Self::new(&self.config, self.tx.clone());
                 self.screen = Screen::Welcome;

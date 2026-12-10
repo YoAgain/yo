@@ -333,7 +333,10 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         listener.line(&json!({ "type": "ready", "user": user, "username": username }));
         let (code, _) = receive(&listener, &|| false, None);
         if code == GONE {
-            eprintln!("yo: this device was removed for good (replaced, or the name released)");
+            match listener.client().removed_as_inactive() {
+                true => eprintln!("yo: {}", crate::REMOVED_INACTIVE),
+                false => eprintln!("yo: this device was removed for good (replaced, or the name released)"),
+            }
         }
         std::process::exit(code)
     })
@@ -377,6 +380,7 @@ pub(crate) fn receive(
         match result {
             Ok(events) => {
                 failures = 0;
+                crate::account::mark_own_device_fetched(listener.config, &listener.client());
                 let probes = listener.client().take_probe_requests();
                 let connects = listener.client().take_connect_requests();
                 let message = events.iter().any(|e| matches!(e, Event::Message { .. } | Event::GroupMessage { .. }));

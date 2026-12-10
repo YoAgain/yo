@@ -325,6 +325,7 @@ struct StatusPage: View {
           let events = try client.sync(waitS: 0)
           return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
         }
+        AccountStore.ownDevice.markFetched(userID: client.userId(), deviceKey: client.deviceKey())
         let took = ContinuousClock.now - began
         syncMilliseconds = UInt64(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)
         guard !Task.isCancelled, client === accounts.client else { return }

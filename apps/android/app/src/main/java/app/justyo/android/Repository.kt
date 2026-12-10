@@ -52,6 +52,42 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         })
     }
     private fun retryPushOff() { if (pushOff.pending) scope.launch(Dispatchers.IO) { runCatching { pushOff.retry(transport) } } }
+    /** This install's own device registration, to clean up a previous never-fetched one on re-register. */
+    private val ownDevice by lazy {
+        OwnDeviceCleanup(
+            read = { vault.read(OwnDeviceCleanup.KEY) },
+            write = { vault.write(OwnDeviceCleanup.KEY, it) },
+        )
+    }
+    private fun recordRegistration(c: YoClient) {
+        val pending = ownDevice.onRegistered(c.userId(), c.deviceKey())
+        if (pending.isNotEmpty()) cleanupOwnDevice(c)
+    }
+    private fun cleanupOwnDevice(c: YoClient) {
+        val userId = c.userId()
+        if (!ownDevice.hasPending(userId)) return
+        val current = c.deviceKey()
+        scope.launch(Dispatchers.IO) {
+            val errors = ownDevice.cleanup(userId, current) { key ->
+                try {
+                    c.removeDeviceByKey(key)
+                    OwnDeviceRemovalResult.Done
+                } catch (e: YoException.Refused) {
+                    if (e.status.toInt() == 404 || e.status.toInt() == 400) OwnDeviceRemovalResult.Done
+                    else OwnDeviceRemovalResult.Retry("refused ${e.status}")
+                } catch (_: YoException.Replaced) {
+                    OwnDeviceRemovalResult.Stop
+                } catch (_: YoException.Closed) {
+                    OwnDeviceRemovalResult.Stop
+                } catch (e: Exception) {
+                    OwnDeviceRemovalResult.Retry(e.message ?: e::class.simpleName.orEmpty())
+                }
+            }
+            for ((_, reason) in errors) {
+                android.util.Log.w("Yo", "own-device cleanup deferred: $reason")
+            }
+        }
+    }
     /** A friend without a name yet. */
     private val yoUser = context.getString(R.string.yo_user)
     val transport = HubTransport(context.getString(R.string.hub_unreachable), reached = { connection.reached(it) },
@@ -388,6 +424,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 refreshMedia()
                 media.wake()
                 deliverLater(restored)
+                cleanupOwnDevice(restored)
                 scope.launch(Dispatchers.IO) { vaultStep(restored); syncItem() }
             } else if (state.value.username != null) error(context.getString(R.string.ui_account_state_missing_use_your_recovery_key))
             // The automatic sign-in (iOS: from the iCloud Keychain): an old install's kept sign-in, else the synced item.
@@ -395,6 +432,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 val unmarked = !settleSynced()
                 val item = runCatching { synced.read() }.getOrNull()
                 if (SyncedAccountRules.signsIn(item, vault.read("left"), unmarked)) runCatching { signIn(item!!) }
+            }
+            if (client == null && vault.read(OwnDeviceCleanup.REMOVED_INACTIVE_KEY) != null) {
+                vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+                mutable.update { it.copy(error = context.getString(R.string.device_removed_inactive)) }
             }
             mutable.update { it.copy(loading = false) }
             if (foreground) {
@@ -614,9 +655,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             try {
                 val db = file.database(key)
                 // After DeviceLimit: the saved registration finishes in place of the device the owner picked.
-                return number?.let { YoClient.registerReplacingDb(transport, db, key, null, account, it) }
+                val c = number?.let { YoClient.registerReplacingDb(transport, db, key, null, account, it) }
                     ?: YoClient.registerUsernameDb(transport, db, key, null, name, account,
                         seed, storageKey, null, 0u, "", attest)
+                recordRegistration(c)
+                vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+                return c
             } catch (limit: YoException.DeviceLimit) {
                 val request = Replacement(limit.devices, CompletableDeferred())
                 pendingReplacement.value = request
@@ -652,7 +696,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         check(client == null)
         val key = vault.secret("state-key")
         val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
-        pin(c); client = c; sessionId++; vault.delete("left")
+        recordRegistration(c)
+        pin(c); client = c; sessionId++; vault.delete("left"); vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
         vault.write("keychain-door", c.renewKeychainDoor())
         // The recovery key is the person's alone with the vault, on no phone (issue #20): its door says there is one.
         val doors = c.vaultDoors()
@@ -700,7 +745,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = try {
             YoClient.registerThroughDoorDb(transport, file.database(key), key, null, door, 0u, "")
         } catch (_: YoException.NotOnYo) { return false }
-        pin(c); client = c; sessionId++; vault.delete("left")
+        recordRegistration(c)
+        pin(c); client = c; sessionId++; vault.delete("left"); vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
         if (door !is YoDoorSecret.Keychain) vault.write("keychain-door", c.renewKeychainDoor())
         // A recovery key typed in is not kept (issue #20): with the vault it is the person's alone.
         vault.delete("recovery"); vault.delete("recovery-pending")
@@ -1026,6 +1072,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         Lat.mark("sync.wait")
                         // Shown first, saved right after (`saveReceived`); unsaved, nothing is acknowledged at the hub.
                         val events = c.syncUnsaved(25u)
+                        ownDevice.markFetched(c.userId(), c.deviceKey())
                         Lat.mark("sync.got ${events.size}")
                         val wake = if (events.isNotEmpty() && state.value.keepConnection && !inFront)
                             context.getSystemService(android.os.PowerManager::class.java)
@@ -1089,6 +1136,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             val c = client ?: return run { if (pushOff.pending) runCatching { pushOff.retry(transport) } }
             absorb(c.savedEvents(), c)
             absorb(c.sync(0u), c)
+            ownDevice.markFetched(c.userId(), c.deviceKey())
             if (c === client) clearSeen(c)
             if (c === client) {
                 mutable.update { it.copy(lastSync = android.os.SystemClock.elapsedRealtime()) }
@@ -1102,6 +1150,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             syncing.withLock {
                 val c = client ?: return@withLock
                 absorb(c.sync(0u), c)
+                ownDevice.markFetched(c.userId(), c.deviceKey())
                 if (c === client) clearSeen(c)
             }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { /* The next pass sends it. */ }
@@ -1759,6 +1808,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         notifications.clear()
         val old = client; client = null; passkeyBackup = false; sessionId++
+        val removedInactive = replaced && old?.removedAsInactive() == true
+        if (removedInactive) vault.write(OwnDeviceCleanup.REMOVED_INACTIVE_KEY, byteArrayOf(1))
+        else vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
         doorKey = null // a recovery key shown once, gone with the account (issue #20)
         Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
         listening?.cancel(); listening = null; retrying?.cancel(); retrying = null; storedGroupsJob?.cancel(); storedGroupsJob = null; syncing = Mutex()
@@ -1773,7 +1825,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }
             media.clear(); file.delete(vault.read("state-key")); vault.clear(); seen.clear(); removedUsers.clear(); clearTemporaryMedia()
             synchronized(listLock) {
-                listJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList();mutable.value=AppState(loading=false, googleBackup=backupWanted())
+                listJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()
+                val removedNote = if (removedInactive) context.getString(R.string.device_removed_inactive) else null
+                mutable.value=AppState(loading=false, googleBackup=backupWanted(), error=removedNote)
             }
         }
         syncShortcuts(context, emptyList())
@@ -1835,8 +1889,9 @@ class ContactDetails(val contact: YoContact?, val accountKey: String?, val safet
 fun String.hexBytes() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 fun ByteArray.sha256Hex(): String = java.security.MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
-fun friendlyError(context: Context,error: Exception): String = when (error) {
+fun friendlyError(context: Context, error: Exception, removedAsInactive: Boolean = false): String = when (error) {
     is YoException.Network -> context.getString(R.string.ui_yo_can_t_reach_its_server_check_your_connection_and_try_again)
+    is YoException.Replaced -> context.getString(if (removedAsInactive) R.string.device_removed_inactive else R.string.device_replaced)
     is YoException.Refused -> when (error.status.toInt()) {
         409 -> context.getString(R.string.ui_that_name_is_taken_try_another)
         429 -> context.getString(R.string.ui_too_many_tries_try_again_later)

@@ -379,11 +379,13 @@ final class AccountStore {
         Availability.shared.local = false
         accountLog.notice("opened")
         StuckOffline.trail.note("account opened")
+        if let c = client { cleanupOwnDevice(c) }
         return
       } catch YoError.Replaced {
         accountLog.error("open: replaced")
         reset()
         replacedHere = true
+        removedInactiveHere = false
         return
       } catch YoError.State where account.flatMap({ SyncedAccount.load($0.userID) }) != nil {
         accountLog.error("open: state does not open, signing in again from the iCloud Keychain")
@@ -684,7 +686,7 @@ final class AccountStore {
     let transport = Hub.transport
     let push = Push.shared.registration
     do {
-      return try await Hub.run {
+      let (client, secret) = try await Hub.run {
         let make = { (db: StateDb, key: Data, lock: StateLock?) in
           // Linked by v2 into an account with a vault: the device takes its place in the vault (Oy spec 2.5, 2.6).
           if let linked {
@@ -721,8 +723,12 @@ final class AccountStore {
           let key = try StateKey.make()
           client = try make(StateFile.database(), key, nil)
         }
+        Self.ownDevice.onRegistered(
+          userID: client.userId(), deviceKey: client.deviceKey())
         return (client, client.accountSecret())
       }
+      cleanupOwnDevice(client)
+      return (client, secret)
     } catch YoError.Refused(let status) where status == 409 {
       throw AccountError.taken
     } catch YoError.Refused(let status) where status == 429 {
@@ -1382,10 +1388,38 @@ final class AccountStore {
     reset(fullLocalReset: true, signedOut: true)
   }
 
+  nonisolated static let ownDevice = OwnDeviceCleanup(
+    folder: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ShareBridge.group))
+
+  private func cleanupOwnDevice(_ client: YoClient) {
+    let userID = client.userId()
+    guard Self.ownDevice.hasPending(userID: userID) else { return }
+    let current = client.deviceKey()
+    Task.detached(priority: .utility) {
+      let errors = Self.ownDevice.cleanup(userID: userID, currentKey: current) { key in
+        do {
+          _ = try client.removeDeviceByKey(key: key)
+          return .done
+        } catch YoError.Refused(let status) where status == 404 || status == 400 {
+          return .done
+        } catch YoError.Replaced, YoError.Closed {
+          return .stop
+        } catch {
+          return .retry("\(error)")
+        }
+      }
+      for (_, reason) in errors {
+        accountLog.error("own-device cleanup deferred: \(reason, privacy: .public)")
+      }
+    }
+  }
+
   func replaced(_ client: YoClient) {
     guard client === self.client else { return }
+    let inactive = client.removedAsInactive()
     reset()
     replacedHere = true
+    removedInactiveHere = inactive
   }
 
   /// The hub said another phone took the account (410): the welcome says so, once, instead of only showing the way
@@ -1393,6 +1427,12 @@ final class AccountStore {
   var replacedHere: Bool {
     get { UserDefaults.standard.bool(forKey: "account.replacedHere") }
     set { UserDefaults.standard.set(newValue, forKey: "account.replacedHere") }
+  }
+
+  /// The hub removed this device as dormant beside another device in use (410 `inactive`).
+  var removedInactiveHere: Bool {
+    get { UserDefaults.standard.bool(forKey: "account.removedInactiveHere") }
+    set { UserDefaults.standard.set(newValue, forKey: "account.removedInactiveHere") }
   }
 
   /// This phone forgets the account (the hub keeps the backup; the iCloud Keychain keeps it for the phone that has it).
@@ -1458,7 +1498,7 @@ final class AccountStore {
 }
 
 enum AccountError: LocalizedError {
-  case taken, noBackup, noPRF, tooMany, busy, keychain, restoreLater, hub(YoError)
+  case taken, noBackup, noPRF, tooMany, busy, keychain, restoreLater, removedInactive, hub(YoError)
 
   var errorDescription: String? {
     switch self {
@@ -1469,8 +1509,9 @@ enum AccountError: LocalizedError {
     case .tooMany: "Too many tries. Try again later."
     case .busy: "Signing in already. Wait a moment."
     case .keychain: "Yo can’t use the keychain right now. Unlock your device and try again."
+    case .removedInactive: replacedDeviceMessage(inactive: true)
     case .hub(.Network): "Yo can’t reach its server. Check your connection and try again."
-    case .hub(.Replaced): "Your account is in use on another device."
+    case .hub(.Replaced): replacedDeviceMessage(inactive: false)
     case .hub(.Clock): productProblemText(problem: .wrongClock, lang: .english)
     // The raw error goes to the error log (Hub.run records it), never on screen.
     case .hub: "Something went wrong. Try again."

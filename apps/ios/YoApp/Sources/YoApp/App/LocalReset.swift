@@ -20,6 +20,8 @@ enum LocalReset {
         if item.lastPathComponent == PushOff.folderName || item.lastPathComponent == PushOff.folderName + ".lock" {
           continue
         }
+        // This install's own device, for its next sign-in to clean up (OwnDeviceCleanup).
+        if item.lastPathComponent == OwnDeviceCleanup.fileName { continue }
         if item.lastPathComponent == "Library" { continue }  // the App Group's Preferences go below
         // The container's own record (.com.apple.mobile_container_manager.metadata.plist): without it iOS took the
         // App Group for gone and gave the app a new, empty one at its next start, so the account signed in after a

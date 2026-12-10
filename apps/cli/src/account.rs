@@ -574,6 +574,33 @@ fn directory_lock(dir: &Path) -> Result<Option<std::fs::File>, Failure> {
 pub const SIGNOUT_PROMPT: &str =
     "Sign out on this device? Its account files are deleted; you need your Recovery Key to sign in again.";
 
+/// Signs out: this device leaves the account at the hub, then its files go. The hub out of reach: nothing is deleted
+/// (the device would stay in the account, each Yo copied for it) and the failure says so; `local`: the files alone.
+/// An account that does not open here (damaged, gone at the hub) is signed out all the same.
+pub fn signout_everywhere(config: &Config, local: bool) -> Result<(), Failure> {
+    if !local && has_account(config) {
+        let left = match open(config) {
+            Ok(Open::Busy) => return Err(Failure::new("stop yo listen first")),
+            Ok(Open::Opened(mut opened)) => opened.client.leave(),
+            Err(failure) if failure.retryable => return Err(Failure { error: SIGNOUT_OFFLINE.into(), ..failure }),
+            Err(_) => Ok(false),
+        };
+        match left {
+            Err(error) if yo_core::retryable(&error) => {
+                return Err(Failure { error: SIGNOUT_OFFLINE.into(), ..Failure::from(error) });
+            }
+            // Gone there, or it stays (the account's only device, an older hub): signed out here.
+            _ => {}
+        }
+    }
+    signout(config)
+}
+
+/// Why a sign-out did not happen.
+pub const SIGNOUT_OFFLINE: &str =
+    "not signed out: the hub can't be reached to remove this device (yo signout --yes --local deletes the files only)";
+
+/// Deletes the account's files here.
 pub fn signout(config: &Config) -> Result<(), Failure> {
     if !config.state.try_exists().map_err(|e| Failure::new(e.to_string()))? {
         return Ok(());
@@ -688,7 +715,13 @@ pub fn open(config: &Config) -> Result<Open, Failure> {
             client.persist_to(Arc::new(DbStore::new(db, Some(word), None)), key)?;
             note("open: persist_to");
             configure(&mut client, config)?;
+            let was_registering = client.is_registering();
             client.finish_registration()?;
+            if was_registering {
+                record_registration(config, &mut client);
+            } else {
+                retry_own_device_cleanup(config, &mut client);
+            }
             // A recovery key saved here before the vault (for its migration) goes at every opening once the vault holds
             // (issue #20), also for `yo listen`: the vault needs only its door's public half.
             if client.has_vault() {
@@ -792,6 +825,7 @@ pub fn register_with(config: &Config, username: &str, force: bool, legacy: Optio
                 return Err(Failure::new(format!("already signed up as {name}")));
             }
             client.finish_registration()?;
+            record_registration(config, &mut client);
             Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
         }
         _ => register_new(config, lock, account, key, username, db, transport, legacy),
@@ -813,6 +847,7 @@ pub fn register_into(
     let store = Arc::new(DbStore::new(db, None, None).read_on_demand());
     let mut client = make(transport(config)?, store, key)?;
     configure(&mut client, config)?;
+    record_registration(config, &mut client);
     Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
 }
 
@@ -832,7 +867,46 @@ fn register_new(
     let mut client =
         Client::register_username_saved(transport, store, key, username, account, legacy, None, Push::none(), None)?;
     configure(&mut client, config)?;
+    record_registration(config, &mut client);
     Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
+}
+
+fn own_device_path(config: &Config) -> std::path::PathBuf {
+    config.state.join("own-device")
+}
+
+/// Records this install's registration and best-effort removes its own previous never-fetched device of the same
+/// account. Failures stay queued for the next start and are never shown.
+fn record_registration(config: &Config, client: &mut Client) {
+    let path = own_device_path(config);
+    let prev = yo_core::own_device::OwnDeviceRecord::load(&path);
+    let id = yo_core::own_device::device_key_hex(&client.device_key());
+    let mut record = yo_core::own_device::OwnDeviceRecord::on_registered(prev, client.user_id(), &id);
+    let _ = record.save(&path);
+    if !record.pending_remove.is_empty() {
+        let _ = record.cleanup(client);
+        let _ = record.save(&path);
+    }
+}
+
+/// Marks this install's recorded device as having fetched the inbox at least once.
+pub fn mark_own_device_fetched(config: &Config, client: &Client) {
+    let path = own_device_path(config);
+    let Some(mut record) = yo_core::own_device::OwnDeviceRecord::load(&path) else { return };
+    let id = yo_core::own_device::device_key_hex(&client.device_key());
+    if record.mark_fetched(client.user_id(), &id) {
+        let _ = record.save(&path);
+    }
+}
+
+fn retry_own_device_cleanup(config: &Config, client: &mut Client) {
+    let path = own_device_path(config);
+    let Some(mut record) = yo_core::own_device::OwnDeviceRecord::load(&path) else { return };
+    if record.pending_remove.is_empty() || record.user_id != client.user_id() {
+        return;
+    }
+    let _ = record.cleanup(client);
+    let _ = record.save(&path);
 }
 
 /// The state directory: made private (0700) when this makes it; one that exists keeps its mode (a directory made

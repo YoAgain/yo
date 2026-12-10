@@ -16,6 +16,7 @@ mod media;
 mod migration;
 mod multi_device;
 mod ohttp;
+mod own_device_cleanup;
 mod probe;
 mod push;
 mod relay;

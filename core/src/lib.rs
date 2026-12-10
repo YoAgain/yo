@@ -6,6 +6,7 @@
 
 pub mod connect;
 pub mod content;
+pub mod own_device;
 
 pub use connect::Connections;
 pub use content::{Content, Media};

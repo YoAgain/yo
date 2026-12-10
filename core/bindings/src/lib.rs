@@ -1682,6 +1682,17 @@ impl YoClient {
         self.read(|c| c.device_number())
     }
 
+    /// This device's key (64 hex digits), another one at each registration.
+    pub fn device_key(&self) -> String {
+        self.read(|c| yo_core::own_device::device_key_hex(&c.device_key()))
+    }
+
+    /// Whether this device is gone (`Replaced`) because the hub removed it as dormant beside another device in use,
+    /// not replaced or removed by the account.
+    pub fn removed_as_inactive(&self) -> bool {
+        self.read(|c| c.removed_as_inactive())
+    }
+
     /// The username as its owner writes it ("José").
     pub fn username(&self) -> Option<String> {
         self.read(|c| c.username().map(str::to_owned))
@@ -2068,6 +2079,13 @@ impl YoClient {
     /// Removes another device of this account: it gets `Replaced` from then on and forgets what it held.
     pub fn remove_device(&self, number: u8) -> Result<(), YoError> {
         Ok(self.with(|c| c.remove_device(number))??)
+    }
+
+    /// Removes the account's device with this key (`device_key`), if it still has it: by its key, since a number is
+    /// given again to another device. Whether one went.
+    pub fn remove_device_by_key(&self, key: String) -> Result<bool, YoError> {
+        let Some(key) = yo_core::own_device::device_key_of(&key) else { return Ok(false) };
+        Ok(self.with(|c| c.remove_device_by_key(&key))??)
     }
 
     /// Fetches, verifies and opens media without the client. The app stores it, then acknowledges it (`ack_media`).
