@@ -51,8 +51,8 @@ func footprint(_ when: String) {
 
 footprint("before the service")
 // YO_PROBE_BARE=1: without the service at all (the process alone; YO_PROBE_LINGER holds it and the other, for
-// `footprint` and `vmmap`). YO_PROBE_SAMPLE=1: the footprint every 10 ms where it changed by 0.5 MB, with the
-// time Perf's marks have (YO_PERF=stderr).
+// `footprint` and `vmmap`). YO_PROBE_SAMPLE=1: the footprint, or its peak, where it changed by
+// 0.5 MB (looked at every half millisecond), with the time Perf's marks have (YO_PERF=stderr).
 let probeEnv = ProcessInfo.processInfo.environment
 if probeEnv["YO_PROBE_BARE"] == "1" {
   Thread.sleep(forTimeInterval: probeEnv["YO_PROBE_LINGER"].flatMap(Double.init) ?? 0)
@@ -60,7 +60,7 @@ if probeEnv["YO_PROBE_BARE"] == "1" {
 }
 if probeEnv["YO_PROBE_SAMPLE"] == "1" {
   Thread.detachNewThread {
-    var last = 0.0
+    var last = 0.0, top = 0.0
     while true {
       var vm = task_vm_info_data_t()
       var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -70,12 +70,13 @@ if probeEnv["YO_PROBE_SAMPLE"] == "1" {
         }
       }
       let mb = Double(vm.phys_footprint) / 1_048_576
-      if abs(mb - last) >= 0.5 {
-        last = mb
+      let peak = Double(vm.ledger_phys_footprint_peak) / 1_048_576
+      if abs(mb - last) >= 0.5 || peak - top >= 0.3 {
+        (last, top) = (mb, peak)
         FileHandle.standardError.write(
-          Data(String(format: "%.6f probe sample %.1f MB\n", ProcessInfo.processInfo.systemUptime, mb).utf8))
+          Data(String(format: "%.6f probe sample %.1f MB, peak %.1f\n", ProcessInfo.processInfo.systemUptime, mb, peak).utf8))
       }
-      usleep(10_000)
+      usleep(500)
     }
   }
 }
