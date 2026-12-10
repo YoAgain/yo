@@ -46,7 +46,14 @@ def main(key, aab, tracks, status="completed", notes=None):
             release["releaseNotes"] = [{"language": "en-US", "text": text}]
         for track in tracks.split(","):
             check(session.put(f"{API}/edits/{edit}/tracks/{track}", json={"track": track, "releases": [release]}))
-        check(session.post(f"{API}/edits/{edit}:commit"))  # Play checks the draft rule here, not at the track
+        try:
+            check(session.post(f"{API}/edits/{edit}:commit"))  # Play checks the draft rule here, not at the track
+        except Refused as err:
+            if "changesNotSentForReview" not in str(err):
+                raise
+            # After a rejection Play refuses automatic submission; commit unsubmitted so the Console sends it for review.
+            check(session.post(f"{API}/edits/{edit}:commit", params={"changesNotSentForReview": "true"}))
+            print("committed with changesNotSentForReview=true; submit in Play Console")
         return code
 
     try:
