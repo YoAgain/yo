@@ -45,10 +45,14 @@ final class NotificationService: UNNotificationServiceExtension {
           Prefetch.fetch(events, client: client, startingBefore: start + 5)
           // Read just before writing: what the app wrote meanwhile is in it. The newest few, after very many at once:
           // each is a notification with a picture made, and a name looked up.
-          let senders = ShareBridge.yos(
-            in: events, name: { ShareBridge.name(of: $0, client: client) },
-            group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" },
-            requests: ShareBridge.requests(of: client, in: events))
+          let senders = autoreleasepool {
+            ShareBridge.yos(
+              in: events,
+              name: { user in autoreleasepool { ShareBridge.name(of: user, client: client) } },
+              group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" },
+              requests: ShareBridge.requests(of: client, in: events))
+          }
+          Self.letGo()
           ShareBridge.noteLast(senders, client: client)
           Self.rise(senders, client: client)
           // What another device of this account showed (Sync Read): its notifications go and its Yos are not shown
@@ -122,6 +126,9 @@ final class NotificationService: UNNotificationServiceExtension {
   /// How long the app may hold the state before the push goes out unread.
   static let lockWait = 10.0
 
+  /// Memory freed goes back to iOS now: it counts against the service's 24 MB until then.
+  private static func letGo() { malloc_zone_pressure_relief(nil, 0) }
+
   /// How long after the push the inbox is read on (`InboxPages`): iOS gives about 30 s, and a page under way may take
   /// its network's 10.
   /// Yo Dev only: YO_NSE_SECONDS sets it (0: the first few alone), to measure.
@@ -162,7 +169,10 @@ final class NotificationService: UNNotificationServiceExtension {
       let (events, whole) = try Perf.timed("nse.sync", {
         try InboxPages.read(
           until: end, keeping: mostShown,
-          sync: { try autoreleasepool { lastYos(of: try client.sync(waitS: 0)) } }, more: { client.inboxMore() })
+          sync: {
+            defer { letGo() }
+            return try autoreleasepool { lastYos(of: try client.sync(waitS: 0)) }
+          }, more: { client.inboxMore() })
       })
       return .success((client, events, whole))
     } catch YoError.Network(let message) {
