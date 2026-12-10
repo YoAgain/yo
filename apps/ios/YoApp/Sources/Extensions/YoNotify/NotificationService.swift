@@ -45,11 +45,10 @@ final class NotificationService: UNNotificationServiceExtension {
           Prefetch.fetch(events, client: client, startingBefore: start + 5)
           // Read just before writing: what the app wrote meanwhile is in it. The newest few, after very many at once:
           // each is a notification with a picture made, and a name looked up.
-          let yos = Self.lastYos(of: events)
           let senders = ShareBridge.yos(
-            in: yos, name: { ShareBridge.name(of: $0, client: client) },
+            in: events, name: { ShareBridge.name(of: $0, client: client) },
             group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" },
-            requests: ShareBridge.requests(of: client, in: yos))
+            requests: ShareBridge.requests(of: client, in: events))
           ShareBridge.noteLast(senders, client: client)
           Self.rise(senders, client: client)
           // What another device of this account showed (Sync Read): its notifications go and its Yos are not shown
@@ -125,9 +124,9 @@ final class NotificationService: UNNotificationServiceExtension {
 
   /// How long after the push the inbox is read on (`InboxPages`): iOS gives about 30 s, and a page under way may take
   /// its network's 10.
-  /// Yo Dev only: YO_NSE_SECONDS sets it (0: the first page alone), to measure.
+  /// Yo Dev only: YO_NSE_SECONDS sets it (0: the first few alone), to measure.
   static let readingTime: TimeInterval =
-    (Hub.isDevApp ? ProcessInfo.processInfo.environment["YO_NSE_SECONDS"].flatMap(Double.init) : nil) ?? 18
+    (Hub.isDevApp ? ProcessInfo.processInfo.environment["YO_NSE_SECONDS"].flatMap(Double.init) : nil) ?? 15
 
   /// Notifications one push shows at most, its own among them.
   static let mostShown = 20
@@ -143,7 +142,7 @@ final class NotificationService: UNNotificationServiceExtension {
     }.suffix(mostShown)
   }
 
-  /// The Yos new since, and whether that is all of them (`InboxPages`).
+  /// The last Yos new since, and whether the inbox was read to its end (`InboxPages`).
   private static func newest(until end: Date) -> Result<(YoClient, [YoEvent], Bool), NotifyFallback.Reason> {
     let client: YoClient
     switch Perf.timed("nse.open", { Guest.opened(within: lockWait, timeout: 10) }) {
@@ -158,8 +157,12 @@ final class NotificationService: UNNotificationServiceExtension {
     case .failure(.keychain): return .failure(.other)
     }
     do {
+      // Within a page too: it is several requests.
+      client.readInboxFor(ms: UInt64(max(0, end.timeIntervalSinceNow) * 1000))
       let (events, whole) = try Perf.timed("nse.sync", {
-        try InboxPages.read(until: end, sync: { try autoreleasepool { try client.sync(waitS: 0) } }, more: { client.inboxMore() })
+        try InboxPages.read(
+          until: end, keeping: mostShown,
+          sync: { try autoreleasepool { lastYos(of: try client.sync(waitS: 0)) } }, more: { client.inboxMore() })
       })
       return .success((client, events, whole))
     } catch YoError.Network(let message) {

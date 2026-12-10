@@ -1630,6 +1630,11 @@ impl YoClient {
         self.read(|c| c.inbox_more())
     }
 
+    /// An extension's `sync` begins no more requests after `ms` from now: what is left then waits (`inbox_more`).
+    pub fn read_inbox_for(&self, ms: u64) {
+        _ = self.configure(|c| c.read_inbox_for(std::time::Duration::from_millis(ms)));
+    }
+
     /// Envelopes the hub has not taken yet: `deliver` them again in a while.
     pub fn waiting(&self) -> u32 {
         self.look(|c| c.waiting()).map_or(0, |n| n.try_into().unwrap_or(u32::MAX))
