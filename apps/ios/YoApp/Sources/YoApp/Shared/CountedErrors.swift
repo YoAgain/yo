@@ -12,6 +12,8 @@ import Glibc
 
 enum NotifyFallback {
   static let text = productText(text: .notificationFallback, lang: .english)
+  /// Yos came, whose not said: the push's own was not reached among very many.
+  static let newYos = productText(text: .newYos, lang: .english)
 
   enum Reason: Error, Equatable, Sendable {
     /// `busy`: the app held the state longer than the extension may wait (its own send, an Action button's Yo).

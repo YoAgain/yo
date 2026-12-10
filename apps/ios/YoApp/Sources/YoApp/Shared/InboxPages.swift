@@ -1,0 +1,18 @@
+// An extension's inbox, page after page: the core takes in up to a hundred Yos a `sync`, in small saved batches, so
+// the memory does not grow with what waits, and the turn on the state is free between the pages (#54).
+import Foundation
+
+enum InboxPages {
+  /// Every page until none waits (`whole`), or until `end` or a failure past the first page (not `whole`: newer Yos
+  /// than the last one read wait at the hub still, for the next push or the app). The first page's failure throws.
+  static func read<Event>(
+    until end: Date, now: () -> Date = { .now }, sync: () throws -> [Event], more: () -> Bool
+  ) throws -> (events: [Event], whole: Bool) {
+    var events = try sync()
+    while more() {
+      guard now() < end, let page = try? sync() else { return (events, false) }
+      events += page
+    }
+    return (events, true)
+  }
+}

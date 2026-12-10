@@ -244,6 +244,15 @@ fn a_guest_acknowledges_nothing_it_could_not_save() {
     assert_eq!(texts(&b.sync(0).unwrap()), ["keep me"]);
 }
 
+/// A guest's inbox as the notification service reads it: a page a sync, until none waits (Oy #54's `inbox_more`).
+fn every_page(guest: &mut Client) -> Vec<Event> {
+    let mut events = guest.sync(0).unwrap();
+    while guest.inbox_more() {
+        events.extend(guest.sync(0).unwrap());
+    }
+    events
+}
+
 /// A guest holds at most `GUEST_EVENTS` events for the app (an app not opened for long, the notification service
 /// woken again and again): past them the oldest go, the guest still reads every envelope, and a push always shows its
 /// Yo. The app gets the newest `GUEST_EVENTS`, once.
@@ -260,7 +269,7 @@ fn a_guest_past_its_bound_still_reads_the_newest() {
         for i in burst {
             a.send(b.user_id(), text(&format!("{i}"))).unwrap();
         }
-        shown.extend(texts(&guest.sync(0).unwrap()));
+        shown.extend(texts(&every_page(&mut guest)));
         guest.after_sync().unwrap();
     }
     assert_eq!(shown, (0..n).map(|i| i.to_string()).collect::<Vec<_>>(), "the guest reads and shows every one");
@@ -294,12 +303,12 @@ fn a_guest_after_one_that_did_not_acknowledge_shows_the_new_one() {
     }
     let mut guest = Client::restore_guest(Http::new(hub.url()), &disk.blob()).unwrap();
     guest.persist_to(disk.clone(), KEY).unwrap();
-    assert_eq!(texts(&guest.sync(0).unwrap()).len(), n);
+    assert_eq!(texts(&every_page(&mut guest)).len(), n);
     drop(guest);
     for round in 0..2 {
         a.send(b.user_id(), text(&format!("new {round}"))).unwrap();
         let mut guest = Client::restore_guest(Http::new(hub.url()), &disk.blob()).unwrap();
         guest.persist_to(disk.clone(), KEY).unwrap();
-        assert_eq!(texts(&guest.sync(0).unwrap()), [format!("new {round}")]);
+        assert_eq!(texts(&every_page(&mut guest)), [format!("new {round}")]);
     }
 }

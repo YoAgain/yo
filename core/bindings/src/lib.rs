@@ -1624,6 +1624,12 @@ impl YoClient {
         events(Ok(shared::upload(self, &target.into(), &media, &ciphertext)?))
     }
 
+    /// Whether an extension's last `sync` left Yos at the hub (it takes in up to a hundred a call): `sync` again for
+    /// the rest, as long as there is time.
+    pub fn inbox_more(&self) -> bool {
+        self.read(|c| c.inbox_more())
+    }
+
     /// Envelopes the hub has not taken yet: `deliver` them again in a while.
     pub fn waiting(&self) -> u32 {
         self.look(|c| c.waiting()).map_or(0, |n| n.try_into().unwrap_or(u32::MAX))

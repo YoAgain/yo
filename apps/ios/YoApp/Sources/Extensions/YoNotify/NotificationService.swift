@@ -29,15 +29,24 @@ final class NotificationService: UNNotificationServiceExtension {
     UNUserNotificationCenter.current().getDeliveredNotifications { listing.set($0) }
     CoreThreads.start {
       pending.lifetime.run {
-        switch Self.newest() {
+        switch Self.newest(until: start + Self.readingTime) {
         case .failure(let reason):
           pending.fallback(reason)
-        case .success(let (client, events)):
+        case .success(let (client, _, false)):
+          // Newer Yos than those read wait at the hub still, the push's among them: no sender is named (it would be
+          // another's). What was read waits in the state for the app.
+          _ = pending.update { content in
+            content.body = NotifyFallback.newYos
+            content.badge = NSNumber(value: client.unread())
+          }
+          pending.deliver()
+        case .success(let (client, events, true)):
           // Before delivery (see header); new fetches start only within 5 s of the push.
           Prefetch.fetch(events, client: client, startingBefore: start + 5)
-          // Read just before writing: what the app wrote meanwhile is in it.
+          // Read just before writing: what the app wrote meanwhile is in it. The newest few, after very many at once:
+          // each is a notification with a picture made, and a name looked up.
           let senders = ShareBridge.yos(
-          in: events, name: { ShareBridge.name(of: $0, client: client) },
+          in: Array(events.suffix(Self.mostShown)), name: { ShareBridge.name(of: $0, client: client) },
           group: { id in (try? client.groups())?.first { $0.id == id }?.name ?? "" }, requests: ShareBridge.requests(of: client))
           ShareBridge.noteLast(senders, client: client)
           Self.rise(senders, client: client)
@@ -112,7 +121,17 @@ final class NotificationService: UNNotificationServiceExtension {
   /// How long the app may hold the state before the push goes out unread.
   static let lockWait = 10.0
 
-  private static func newest() -> Result<(YoClient, [YoEvent]), NotifyFallback.Reason> {
+  /// Until when after the push the inbox is read on (`InboxPages`): iOS gives about 30 s, and a page under way may
+  /// take its network's 10.
+  /// Yo Dev only: YO_NSE_SECONDS sets it (0: the first page alone), to measure.
+  static let readingTime: TimeInterval =
+    (Hub.isDevApp ? ProcessInfo.processInfo.environment["YO_NSE_SECONDS"].flatMap(Double.init) : nil) ?? 18
+
+  /// Notifications one push shows at most, its own among them.
+  static let mostShown = 20
+
+  /// The Yos new since, and whether that is all of them (`InboxPages`).
+  private static func newest(until end: Date) -> Result<(YoClient, [YoEvent], Bool), NotifyFallback.Reason> {
     let client: YoClient
     switch Perf.timed("nse.open", { Guest.opened(within: lockWait, timeout: 10) }) {
     case .success(let opened): client = opened
@@ -126,8 +145,10 @@ final class NotificationService: UNNotificationServiceExtension {
     case .failure(.keychain): return .failure(.other)
     }
     do {
-      let events = try Perf.timed("nse.sync", { try client.sync(waitS: 0) })
-      return .success((client, events))
+      let (events, whole) = try Perf.timed("nse.sync", {
+        try InboxPages.read(until: end, sync: { try autoreleasepool { try client.sync(waitS: 0) } }, more: { client.inboxMore() })
+      })
+      return .success((client, events, whole))
     } catch YoError.Network(let message) {
       // A step's turn refused (SharedAccess.unavailable): the app held the state, not the network.
       return .failure(message == SharedAccess.unavailableMessage ? .busy : .network)
