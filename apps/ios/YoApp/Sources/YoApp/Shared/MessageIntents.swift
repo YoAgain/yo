@@ -2,9 +2,12 @@
 // name as title, an Amethyst circle with their initial (a group's: its own), so Focus, Siri announce and CarPlay see a
 // person. Made from the notification's userInfo (ShareBridge.yo), so any place that hands one to iOS can apply it. The
 // picture is drawn here, nothing is fetched; the donation stays on the phone.
+import CoreGraphics
 import CoreText
+import Foundation
+import ImageIO
 import Intents
-import UIKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 enum CommunicationNotification {
@@ -59,43 +62,49 @@ enum YoAvatar {
 
   static func image(for name: String, group: Bool) -> INImage? {
     let letter = initial(of: name, group: group)
-    let data = cache.lock.withLock {
+    let data: Data? = cache.lock.withLock {
       if let data = cache.images[letter] { return data }
-      let data = render(letter)
+      guard let data = render(letter) else { return nil }
       if cache.images.count >= 64 { cache.images.removeAll(keepingCapacity: true) }
       cache.images[letter] = data
       return data
     }
-    return INImage(imageData: data)
+    return data.map { INImage(imageData: $0) }
   }
 
-  private static let font: UIFont = {
-    if let font = UIFont(name: "Montserrat-Bold", size: 100) { return font }
-    if let url = Bundle.main.url(forResource: "Montserrat-Bold", withExtension: "ttf") {
-      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+  private static func font() -> CTFont {
+    if let url = Bundle.main.url(forResource: "Montserrat-Bold", withExtension: "ttf"),
+      let found = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor], let montserrat = found.first
+    {
+      return CTFontCreateWithFontDescriptor(montserrat, 100, nil)
     }
-    return UIFont(name: "Montserrat-Bold", size: 100) ?? .boldSystemFont(ofSize: 100)
-  }()
+    return CTFontCreateUIFontForLanguage(.emphasizedSystem, 100, nil) ?? CTFontCreateWithName("Helvetica-Bold" as CFString, 100, nil)
+  }
 
-  private static func render(_ letter: String) -> Data {
-    let size = CGSize(width: 192, height: 192)
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    format.opaque = false
-    return UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
-      let context = renderer.cgContext
-      context.setFillColor(UIColor(red: 0x9B/255, green: 0x59/255, blue: 0xB6/255, alpha: 1).cgColor)
-      context.fillEllipse(in: CGRect(origin: .zero, size: size))
-      // Core Text draws up from the baseline. Centre the ink, including accents.
-      context.translateBy(x: 0, y: size.height)
-      context.scaleBy(x: 1, y: -1)
-      context.textMatrix = .identity
-      context.textPosition = .zero
-      let line = CTLineCreateWithAttributedString(NSAttributedString(string: letter,
-        attributes: [.font: font, .foregroundColor: UIColor.white]))
-      let ink = CTLineGetImageBounds(line, context)
-      context.textPosition = CGPoint(x: size.width / 2 - ink.midX, y: size.height / 2 - ink.midY)
-      CTLineDraw(line, context)
-    }
+  /// Core Graphics, Core Text and ImageIO alone: UIKit's renderer took 3 MB more, the notification service's most (it
+  /// has 24 in all; #54).
+  private static func render(_ letter: String) -> Data? {
+    let side = 192
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    context.setFillColor(CGColor(srgbRed: 0x9B / 255, green: 0x59 / 255, blue: 0xB6 / 255, alpha: 1))
+    context.fillEllipse(in: CGRect(x: 0, y: 0, width: side, height: side))
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: letter, attributes: [
+      NSAttributedString.Key(kCTFontAttributeName as String): font(),
+      NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1),
+    ]))
+    // Centre the ink, including accents.
+    context.textPosition = .zero
+    let ink = CTLineGetImageBounds(line, context)
+    context.textPosition = CGPoint(x: CGFloat(side) / 2 - ink.midX, y: CGFloat(side) / 2 - ink.midY)
+    CTLineDraw(line, context)
+    let png = NSMutableData()
+    guard let image = context.makeImage(),
+      let file = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)
+    else { return nil }
+    CGImageDestinationAddImage(file, image, nil)
+    return CGImageDestinationFinalize(file) ? png as Data : nil
   }
 }
