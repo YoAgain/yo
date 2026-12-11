@@ -26,7 +26,7 @@ const MAX_REQUEST: u64 = 64 * 1024;
 const MAX_DRAINING: usize = 64;
 /// How long after printing a message the listener waits for a command to come on the socket (a bot's answer), and
 /// how long at most for the commands under way to finish, before the work after a fetch takes the client again.
-const GIVE_WAY: Duration = Duration::from_millis(20);
+const GIVE_WAY: Duration = Duration::from_millis(100);
 const GIVE_WAY_MAX: Duration = Duration::from_millis(500);
 
 /// Where a listener's lines go: stdout (`yo listen`), or the connection of whoever listens through `yo serve`, which
@@ -52,9 +52,69 @@ pub(crate) struct Listener<'a> {
     pub(crate) held: Mutex<(Vec<Value>, Vec<Event>)>,
 }
 
+impl yo_core::shared::Locked for Listener<'_> {
+    type Content = Content;
+    type Error = yo_core::Error;
+
+    fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> yo_core::Result<T> {
+        Ok(step(&mut self.client()))
+    }
+}
+
 impl Listener<'_> {
     fn client(&self) -> std::sync::MutexGuard<'_, Client> {
         self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Sends waiting outbox deliveries (receipts, transcripts, retries) without holding `self.client`, so commands on
+    /// the control socket or `yo serve` never wait for them. Non-retryable errors (e.g. `Replaced`) surface; retryable
+    /// ones leave the envelopes in the outbox for the next round.
+    fn deliver_shared(&self, deliveries: yo_core::Deliveries) -> yo_core::Result<Vec<Event>> {
+        match yo_core::shared::deliver(self, deliveries) {
+            Ok(events) => Ok(events),
+            Err(error) if !yo_core::retryable(&error) => Err(error),
+            Err(_) => Ok(Vec::new()),
+        }
+    }
+
+    /// Takes and sends waiting outbox envelopes without holding `self.client`.
+    fn deliver_waiting(&self) -> yo_core::Result<Vec<Event>> {
+        let begun = self.client().deliver_begin();
+        let deliveries = match begun {
+            Ok(deliveries) if !deliveries.is_empty() => deliveries,
+            Ok(_) => return Ok(Vec::new()),
+            Err(error) if !yo_core::retryable(&error) => return Err(error),
+            Err(_) => return Ok(Vec::new()),
+        };
+        self.deliver_shared(deliveries)
+    }
+
+    /// Sends saved inbox acknowledgements (`POST /v1/inbox/ack`) without holding `self.client`, so a slow cross-region
+    /// ack never blocks concurrent commands on the control socket or `yo serve`. Retries once on `401` after `ack_end`
+    /// adjusts the hub clock, checks `stop` between requests, and loops until all batches (including ids added while
+    /// an ack was in flight) are drained. Returns `Ok(true)` once `unacked` is empty, `Ok(false)` if stopped or a
+    /// non-fatal ack failure left ids queued for retry.
+    fn ack_waiting(&self, stop: &dyn Fn() -> bool) -> yo_core::Result<bool> {
+        let mut retried = false;
+        loop {
+            if stop() {
+                return Ok(false);
+            }
+            let ack = self.client().ack_begin();
+            let Some(ack) = ack else { return Ok(true) };
+            let response = ack.send();
+            let retry_401 = matches!(&response, Ok(r) if r.status == oyip::net::api::status::UNAUTHORIZED);
+            let acked = self.client().ack_end(&ack, response)?;
+            if acked {
+                retried = false;
+                continue;
+            }
+            if retry_401 && !retried {
+                retried = true;
+                continue;
+            }
+            return Ok(false);
+        }
     }
 
     /// One line, flushed: whether it went out. The reader gone ends `yo listen`; of `yo serve` it is gone, and the
@@ -367,15 +427,15 @@ pub(crate) fn receive(
             if listener.client().has_vault() {
                 let _ = crate::account::forget_recovery(listener.config);
             }
-            listener.client().maintenance()
+            match maintain_round(listener, stop) {
+                Some(result) => result,
+                None => return (0, maintained),
+            }
         } else {
-            let wait = listener.client().sync_begin(WAIT_S);
-            wait.and_then(|wait| {
-                let response = wait.send();
-                yo_core::timing::note("listen: inbox answered");
-                // Printed before they are saved: a bot's answer goes first (`sync_end_unsaved`), the save after.
-                listener.client().sync_end_unsaved(&wait, response)
-            })
+            match sync_round(listener, WAIT_S, stop) {
+                Some(result) => result,
+                None => return (0, maintained),
+            }
         };
         match result {
             Ok(events) => {
@@ -436,4 +496,739 @@ fn chrono_free_time() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let day = (now + offset).rem_euclid(86400);
     format!("{:02}:{:02}", day / 3600, (day % 3600) / 60)
+}
+
+/// One maintenance round: pending inbox acks and waiting outbox deliveries run without holding the client mutex.
+/// Returns `None` if `stop()` became true before `maintenance_shared` started. If `ack_waiting` cannot drain pending
+/// acks due to a transient failure, stops with a retryable error instead of falling back to synchronous ack under the
+/// client mutex inside `maintenance_shared`.
+fn maintain_round(listener: &Listener, stop: &dyn Fn() -> bool) -> Option<yo_core::Result<Vec<Event>>> {
+    match listener.ack_waiting(stop) {
+        Ok(true) => {}
+        Ok(false) if stop() => return None,
+        Ok(false) => return Some(Err(yo_core::Error::Network("inbox ack did not complete".into()))),
+        Err(error) => return Some(Err(error)),
+    }
+    let mut events = match listener.deliver_waiting() {
+        Ok(events) => events,
+        Err(error) => return Some(Err(error)),
+    };
+    if stop() {
+        if !events.is_empty() {
+            listener.client().hand_back(&events);
+        }
+        return None;
+    }
+    // Bind before matching so the MutexGuard drops before `hand_back` locks the client on error.
+    let maintained = listener.client().maintenance_shared();
+    match maintained {
+        Ok(received) => events.extend(received),
+        Err(error) => {
+            if !events.is_empty() {
+                listener.client().hand_back(&events);
+            }
+            return Some(Err(error));
+        }
+    }
+    match listener.deliver_waiting() {
+        Ok(more) => events.extend(more),
+        Err(error) => {
+            if !events.is_empty() {
+                listener.client().hand_back(&events);
+            }
+            return Some(Err(error));
+        }
+    }
+    Some(Ok(events))
+}
+
+/// One sync round: pending inbox acks, waiting outbox deliveries, and the inbox long poll all run without holding the
+/// client mutex, so concurrent commands on the control socket or `yo serve` do not wait behind them. Returns `None` if
+/// `stop()` became true before the long poll started.
+fn sync_round(listener: &Listener, wait_s: u64, stop: &dyn Fn() -> bool) -> Option<yo_core::Result<Vec<Event>>> {
+    if let Err(error) = listener.ack_waiting(stop) {
+        return Some(Err(error));
+    }
+    if stop() {
+        return None;
+    }
+    let begun = listener.client().sync_begin_shared_no_ack(wait_s);
+    let (wait, deliveries) = match begun {
+        Ok(pair) => pair,
+        Err(error) => return Some(Err(error)),
+    };
+    let mut events = match deliveries {
+        Some(deliveries) => match listener.deliver_shared(deliveries) {
+            Ok(events) => events,
+            Err(error) => return Some(Err(error)),
+        },
+        None => Vec::new(),
+    };
+    if stop() {
+        if !events.is_empty() {
+            listener.client().hand_back(&events);
+        }
+        return None;
+    }
+    let response = wait.send();
+    yo_core::timing::note("listen: inbox answered");
+    // Printed before they are saved: a bot's answer goes first (`sync_end_unsaved`), the save after.
+    // Bind before matching so the MutexGuard drops before `hand_back` locks the client on error.
+    let received = listener.client().sync_end_unsaved(&wait, response);
+    match received {
+        Ok(received) => {
+            events.extend(received);
+            Some(Ok(events))
+        }
+        Err(error) => {
+            if !events.is_empty() {
+                listener.client().hand_back(&events);
+            }
+            Some(Err(error))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+    use yo_core::statedb::{DbStore, Loaded, StateDb};
+    use yo_core::{Push, Response, SendYo};
+
+    /// Transport wrapper that blocks one matching request until `release` fires (or `delay` elapses).
+    /// Blocking on a channel makes overlap with a concurrent command deterministic while still timing out at `delay`
+    /// if the caller holds the client mutex across the request.
+    struct GatedTransport {
+        inner: Arc<yo_tests::Http>,
+        method: &'static str,
+        path: String,
+        delay: Duration,
+        armed: AtomicBool,
+        in_flight: AtomicBool,
+        entered: Mutex<Option<SyncSender<()>>>,
+        release: Mutex<Option<Receiver<()>>>,
+    }
+
+    impl Transport for GatedTransport {
+        fn request(
+            &self,
+            method: &str,
+            path: &str,
+            headers: &[(String, String)],
+            body: &[u8],
+        ) -> Result<Response, String> {
+            if method == self.method && path == self.path && self.armed.swap(false, Ordering::SeqCst) {
+                self.in_flight.store(true, Ordering::SeqCst);
+                if let Some(tx) = self.entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.release.lock().unwrap().take() {
+                    let _ = rx.recv_timeout(self.delay);
+                } else {
+                    std::thread::sleep(self.delay);
+                }
+                self.in_flight.store(false, Ordering::SeqCst);
+            }
+            self.inner.request(method, path, headers, body)
+        }
+    }
+
+    fn test_config(name: &str) -> Config {
+        let dir =
+            std::env::temp_dir().join(format!("yo-listen-{name}-{}-{}", std::process::id(), yo_tests::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Config {
+            state: dir,
+            hub: None,
+            hub_keys: Vec::new(),
+            trust_roots: Vec::new(),
+            zk_params: None,
+            recovery_lookups: None,
+            direct: true,
+            ohttp_keys: Vec::new(),
+            small_envelopes: false,
+        }
+    }
+
+    /// Registers a `StateDb`-backed client with `transport` and warms sessions with `alice` and `bob`.
+    fn backed_bot(
+        config: &Config,
+        key: [u8; 32],
+        transport: Arc<dyn Transport>,
+        alice: &mut Client,
+        bob: &mut Client,
+    ) -> (Client, Arc<StateDb>) {
+        let db = Arc::new(StateDb::open_fresh(config.state.join("state.sqlite"), key, Arc::new(|_| {})).unwrap());
+        let store = Arc::new(DbStore::new(db.clone(), None, None).read_on_demand());
+        let mut bot = Client::register_username_saved(
+            transport,
+            store,
+            key,
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+            None,
+            None,
+            Push::none(),
+            None,
+        )
+        .unwrap();
+        bot.set_hub_keys(vec![yo_tests::hub_key()]);
+
+        alice.send_yo(bot.user_id()).unwrap();
+        let events = bot.sync(0).unwrap();
+        assert_eq!(events.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        bot.after_sync().unwrap();
+        bot.send_yo(alice.user_id()).unwrap();
+        let _ = alice.sync(0).unwrap();
+        bot.send_yo(bob.user_id()).unwrap();
+        let bob_init = bob.sync(0).unwrap();
+        assert_eq!(bob_init.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        bob.after_sync().unwrap();
+        let _ = bot.sync(0).unwrap();
+        bot.after_sync().unwrap();
+        (bot, db)
+    }
+
+    #[test]
+    fn concurrent_send_does_not_wait_for_slow_inbox_ack() {
+        let hub = yo_tests::TestHub::start();
+        let mut alice = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+        let mut bob = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+
+        let config = test_config("ack");
+        let key = [6u8; 32];
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let transport = Arc::new(GatedTransport {
+            inner: yo_tests::Http::new(hub.url()),
+            method: "POST",
+            path: oyip::net::api::INBOX_ACK.to_owned(),
+            delay: Duration::from_millis(300),
+            armed: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let (mut bot, db) = backed_bot(&config, key, transport.clone(), &mut alice, &mut bob);
+        // Stateless bot (like PING): no receipts or transcripts, so POST /v1/inbox/ack is the sole pre-poll request.
+        bot.set_stateless().unwrap();
+        let bot_user = bot.user_id().to_owned();
+
+        let client = Mutex::new(bot);
+        let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+        let listener = Listener {
+            client: &client,
+            config: &config,
+            out: &out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            claims: None,
+            held: Mutex::default(),
+        };
+
+        // Round 1: receive Alice's Yo and persist it so its inbox id is queued for POST /v1/inbox/ack in round 2.
+        alice.send_yo(&bot_user).unwrap();
+        let round1 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert_eq!(round1.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        listener.client().save_handed().unwrap();
+        listener.acknowledge(&round1);
+
+        // Round 2: delay POST /v1/inbox/ack by 300 ms and fire a concurrent `send` to Bob while it is in flight.
+        transport.armed.store(true, Ordering::SeqCst);
+        let (send_elapsed, completed_while_in_flight) = std::thread::scope(|scope| {
+            let syncing = scope.spawn(|| sync_round(&listener, 0, &|| false));
+            entered_rx.recv_timeout(Duration::from_secs(5)).expect("POST /v1/inbox/ack started");
+            let start = Instant::now();
+            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]));
+            let elapsed = start.elapsed();
+            let in_flight = transport.in_flight.load(Ordering::SeqCst);
+            let _ = release_tx.send(());
+            assert_eq!(answer["code"], 0, "{answer}");
+            assert_eq!(answer["out"]["sent"], true, "{answer}");
+            let round2 = syncing.join().unwrap().unwrap().unwrap();
+            assert!(round2.is_empty(), "no redelivery after ack in round2: {round2:?}");
+            (elapsed, in_flight)
+        });
+
+        assert!(completed_while_in_flight, "send did not finish while POST /v1/inbox/ack was still in flight");
+        assert!(
+            send_elapsed < Duration::from_millis(150),
+            "concurrent send waited {send_elapsed:?} behind 300 ms POST /v1/inbox/ack"
+        );
+
+        // Round 3 confirms Alice's message was acknowledged at the hub (0 duplicates).
+        let round3 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert!(round3.is_empty(), "alice message reappeared after ack: {round3:?}");
+
+        // Verify Bob received the Yo exactly once (0 lost, 0 duplicates).
+        let bob_events = bob.sync(0).unwrap();
+        assert_eq!(bob_events.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        let bob_again = bob.sync(0).unwrap();
+        assert!(bob_again.iter().all(|e| !matches!(e, Event::Message { .. })));
+
+        // Reopen state.sqlite from disk: outbox drained and state intact.
+        let (loaded, backing) = db.load_backed(&key).unwrap();
+        let Loaded::Newer { state, records, .. } = loaded else {
+            panic!("state.sqlite did not load");
+        };
+        let (reopened, _) =
+            Client::from_backed_snapshot(yo_tests::Http::new(hub.url()), *state, records, backing).unwrap();
+        assert_eq!(reopened.waiting(), 0, "outbox must be drained on disk");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    #[test]
+    fn concurrent_send_does_not_wait_for_slow_outbox_delivery() {
+        let hub = yo_tests::TestHub::start();
+        let mut alice = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+        let mut bob = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+
+        let config = test_config("deliver");
+        let key = [7u8; 32];
+        let alice_deliver = oyip::net::api::deliver_path(&yo_tests::user_id(alice.user_id()));
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let transport = Arc::new(GatedTransport {
+            inner: yo_tests::Http::new(hub.url()),
+            method: "POST",
+            path: alice_deliver,
+            delay: Duration::from_millis(300),
+            armed: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let (bot, db) = backed_bot(&config, key, transport.clone(), &mut alice, &mut bob);
+        let bot_user = bot.user_id().to_owned();
+
+        let client = Mutex::new(bot);
+        let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+        let listener = Listener {
+            client: &client,
+            config: &config,
+            out: &out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            claims: None,
+            held: Mutex::default(),
+        };
+
+        // Alice sends a fresh Yo; round 1 receives and saves it, queueing a delivery receipt for Alice in round 2.
+        alice.send_yo(&bot_user).unwrap();
+        let round1 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert_eq!(round1.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        listener.client().save_handed().unwrap();
+        listener.acknowledge(&round1);
+
+        // Arm a 300 ms gated delay on the listener's outbox delivery (receipt to Alice) in round 2.
+        transport.armed.store(true, Ordering::SeqCst);
+        let (send_elapsed, completed_while_in_flight) = std::thread::scope(|scope| {
+            let syncing = scope.spawn(|| sync_round(&listener, 0, &|| false));
+            entered_rx.recv_timeout(Duration::from_secs(5)).expect("outbox delivery started");
+            let start = Instant::now();
+            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]));
+            let elapsed = start.elapsed();
+            let in_flight = transport.in_flight.load(Ordering::SeqCst);
+            let _ = release_tx.send(());
+            assert_eq!(answer["code"], 0, "{answer}");
+            assert_eq!(answer["out"]["sent"], true, "{answer}");
+            let round2 = syncing.join().unwrap().unwrap().unwrap();
+            assert!(round2.is_empty(), "no spurious events in round2: {round2:?}");
+            (elapsed, in_flight)
+        });
+
+        assert!(completed_while_in_flight, "send did not finish while outbox delivery was still in flight");
+        assert!(
+            send_elapsed < Duration::from_millis(100),
+            "concurrent send waited {send_elapsed:?} behind 300 ms outbox delivery"
+        );
+
+        // Verify Bob received the Yo exactly once (0 lost, 0 duplicates).
+        let bob_events = bob.sync(0).unwrap();
+        let bob_msgs: Vec<_> = bob_events.iter().filter(|e| matches!(e, Event::Message { .. })).collect();
+        assert_eq!(bob_msgs.len(), 1, "bob expected 1 message, got {bob_events:?}");
+        let bob_again = bob.sync(0).unwrap();
+        assert!(
+            bob_again.iter().all(|e| !matches!(e, Event::Message { .. })),
+            "bob got duplicate message: {bob_again:?}"
+        );
+
+        // Reopen state.sqlite from disk: outbox drained and acknowledged events cleared (no replay after restart).
+        let (loaded, backing) = db.load_backed(&key).unwrap();
+        let Loaded::Newer { state, records, .. } = loaded else {
+            panic!("state.sqlite did not load");
+        };
+        let (reopened, _) =
+            Client::from_backed_snapshot(yo_tests::Http::new(hub.url()), *state, records, backing).unwrap();
+        assert_eq!(reopened.waiting(), 0, "outbox must be drained on disk");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    #[test]
+    fn concurrent_send_does_not_wait_for_slow_maintenance_delivery() {
+        let hub = yo_tests::TestHub::start();
+        let mut alice = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+        let mut bob = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+
+        let config = test_config("maint");
+        let key = [8u8; 32];
+        let alice_deliver = oyip::net::api::deliver_path(&yo_tests::user_id(alice.user_id()));
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let transport = Arc::new(GatedTransport {
+            inner: yo_tests::Http::new(hub.url()),
+            method: "POST",
+            path: alice_deliver,
+            delay: Duration::from_millis(300),
+            armed: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let (bot, db) = backed_bot(&config, key, transport.clone(), &mut alice, &mut bob);
+        let bot_user = bot.user_id().to_owned();
+
+        let client = Mutex::new(bot);
+        let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+        let listener = Listener {
+            client: &client,
+            config: &config,
+            out: &out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            claims: None,
+            held: Mutex::default(),
+        };
+
+        // Alice sends a Yo; maintenance_shared receives it and queues a receipt delivered outside the lock.
+        alice.send_yo(&bot_user).unwrap();
+        transport.armed.store(true, Ordering::SeqCst);
+        let (send_elapsed, completed_while_in_flight) = std::thread::scope(|scope| {
+            let maintaining = scope.spawn(|| maintain_round(&listener, &|| false));
+            entered_rx.recv_timeout(Duration::from_secs(5)).expect("maintenance outbox delivery started");
+            let start = Instant::now();
+            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]));
+            let elapsed = start.elapsed();
+            let in_flight = transport.in_flight.load(Ordering::SeqCst);
+            let _ = release_tx.send(());
+            assert_eq!(answer["code"], 0, "{answer}");
+            assert_eq!(answer["out"]["sent"], true, "{answer}");
+            let events = maintaining.join().unwrap().unwrap().unwrap();
+            assert_eq!(events.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+            listener.acknowledge(&events);
+            (elapsed, in_flight)
+        });
+
+        assert!(completed_while_in_flight, "send did not finish while maintenance delivery was still in flight");
+        assert!(
+            send_elapsed < Duration::from_millis(100),
+            "concurrent send waited {send_elapsed:?} behind 300 ms maintenance delivery"
+        );
+
+        let bob_events = bob.sync(0).unwrap();
+        assert_eq!(bob_events.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        let (loaded, backing) = db.load_backed(&key).unwrap();
+        let Loaded::Newer { state, records, .. } = loaded else {
+            panic!("state.sqlite did not load");
+        };
+        let (reopened, _) =
+            Client::from_backed_snapshot(yo_tests::Http::new(hub.url()), *state, records, backing).unwrap();
+        assert_eq!(reopened.waiting(), 0, "outbox must be drained on disk");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    #[test]
+    fn sync_round_stops_before_long_poll_when_stop_turns_true_during_delivery() {
+        let hub = yo_tests::TestHub::start();
+        let mut alice = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+        let mut bob = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+
+        let config = test_config("stop");
+        let key = [9u8; 32];
+        let alice_deliver = oyip::net::api::deliver_path(&yo_tests::user_id(alice.user_id()));
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let transport = Arc::new(GatedTransport {
+            inner: yo_tests::Http::new(hub.url()),
+            method: "POST",
+            path: alice_deliver,
+            delay: Duration::from_millis(300),
+            armed: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let (bot, _db) = backed_bot(&config, key, transport.clone(), &mut alice, &mut bob);
+        let bot_user = bot.user_id().to_owned();
+
+        let client = Mutex::new(bot);
+        let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+        let listener = Listener {
+            client: &client,
+            config: &config,
+            out: &out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            claims: None,
+            held: Mutex::default(),
+        };
+
+        alice.send_yo(&bot_user).unwrap();
+        let round1 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        listener.client().save_handed().unwrap();
+        listener.acknowledge(&round1);
+
+        // While outbox delivery is in flight, flip `stop` to true: sync_round must return None without starting the
+        // 25-second long poll.
+        let stopped = AtomicBool::new(false);
+        transport.armed.store(true, Ordering::SeqCst);
+        let outcome = std::thread::scope(|scope| {
+            let syncing = scope.spawn(|| sync_round(&listener, WAIT_S, &|| stopped.load(Ordering::SeqCst)));
+            entered_rx.recv_timeout(Duration::from_secs(5)).expect("delivery started");
+            stopped.store(true, Ordering::SeqCst);
+            let _ = release_tx.send(());
+            syncing.join().unwrap()
+        });
+        assert!(outcome.is_none(), "sync_round should stop before long poll");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    #[test]
+    fn ack_waiting_retries_on_401_drains_new_unacked_and_surfaces_410() {
+        let hub = yo_tests::TestHub::start();
+        let mut alice = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+        let mut bob = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+
+        let config = test_config("ack-edges");
+        let key = [11u8; 32];
+        let http = yo_tests::Http::new(hub.url());
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let transport = Arc::new(GatedTransport {
+            inner: http.clone(),
+            method: "POST",
+            path: oyip::net::api::INBOX_ACK.to_owned(),
+            delay: Duration::from_secs(5),
+            armed: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let (mut bot, _db) = backed_bot(&config, key, transport.clone(), &mut alice, &mut bob);
+        bot.set_stateless().unwrap();
+        let bot_user = bot.user_id().to_owned();
+
+        let client = Mutex::new(bot);
+        let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+        let listener = Listener {
+            client: &client,
+            config: &config,
+            out: &out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            claims: None,
+            held: Mutex::default(),
+        };
+
+        // 1) 401 on POST /v1/inbox/ack: ack_waiting retries once with a fresh signature and drains the ack.
+        alice.send_yo(&bot_user).unwrap();
+        let round1 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert_eq!(round1.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        listener.client().save_handed().unwrap();
+        listener.acknowledge(&round1);
+
+        http.fault(oyip::net::api::INBOX_ACK, yo_tests::Fault::Answer(401));
+        assert!(listener.ack_waiting(&|| false).unwrap());
+        assert!(listener.client().ack_begin().is_none(), "401 retry should have drained unacked");
+        let after_401 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert!(after_401.is_empty(), "hub must not redeliver after retried ack: {after_401:?}");
+
+        // 2) New unacked id saved while ack_waiting()'s first POST is in flight: the SAME ack_waiting() call loops
+        // and drains the second batch too.
+        alice.send_yo(&bot_user).unwrap();
+        let round2 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert_eq!(round2.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        listener.client().save_handed().unwrap();
+        listener.acknowledge(&round2);
+
+        transport.armed.store(true, Ordering::SeqCst);
+        let drained = std::thread::scope(|scope| {
+            let acking = scope.spawn(|| listener.ack_waiting(&|| false));
+            entered_rx.recv_timeout(Duration::from_secs(5)).expect("first ack in flight");
+            // While batch 1 is in flight, receive and save another Yo from Alice so its id enters `unacked`.
+            alice.send_yo(&bot_user).unwrap();
+            let wait = listener.client().sync_begin_shared_no_ack(0).unwrap().0;
+            let resp = wait.send();
+            let extra = listener.client().sync_end_unsaved(&wait, resp).unwrap();
+            assert_eq!(extra.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+            listener.client().save_handed().unwrap();
+            listener.acknowledge(&extra);
+            let _ = release_tx.send(());
+            acking.join().unwrap().unwrap()
+        });
+        assert!(drained, "single ack_waiting() call should have drained both batches");
+        assert!(listener.client().ack_begin().is_none(), "second batch must be drained in the same call");
+        let after_both = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert!(after_both.is_empty(), "neither message should be redelivered: {after_both:?}");
+
+        // 3) 410 GONE (`inactive`) surfaces Error::Replaced and preserves removed_as_inactive().
+        alice.send_yo(&bot_user).unwrap();
+        let round3 = sync_round(&listener, 0, &|| false).unwrap().unwrap();
+        assert_eq!(round3.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
+        listener.client().save_handed().unwrap();
+        listener.acknowledge(&round3);
+
+        http.fault(oyip::net::api::INBOX_ACK, yo_tests::Fault::Body(410, b"inactive"));
+        let err = listener.ack_waiting(&|| false).unwrap_err();
+        assert!(crate::gone(&err), "expected Replaced error on 410, got {err:?}");
+        assert!(listener.client().removed_as_inactive(), "inactive reason must be preserved");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    #[test]
+    fn sync_round_surfaces_replaced_without_deadlocking() {
+        let hub = yo_tests::TestHub::start();
+        let mut alice = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+        let mut bob = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+
+        let config = test_config("replaced");
+        let key = [10u8; 32];
+        let http = yo_tests::Http::new(hub.url());
+        let (bot, _db) = backed_bot(&config, key, http.clone(), &mut alice, &mut bob);
+
+        let client = Mutex::new(bot);
+        let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+        let listener = Listener {
+            client: &client,
+            config: &config,
+            out: &out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            claims: None,
+            held: Mutex::default(),
+        };
+
+        http.fault("/v1/inbox", yo_tests::Fault::Answer(410));
+        let err = sync_round(&listener, 0, &|| false).unwrap().unwrap_err();
+        assert!(crate::gone(&err), "expected Replaced/gone error, got {err:?}");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    #[test]
+    fn give_way_waits_for_a_reply_past_the_old_20ms_window() {
+        let hub = yo_tests::TestHub::start();
+        let mut bot = yo_tests::register(
+            yo_tests::Http::new(hub.url()),
+            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            None,
+        );
+        bot.set_hub_keys(vec![yo_tests::hub_key()]);
+        let config = test_config("giveway");
+        let client = Mutex::new(bot);
+        let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+        let listener = Listener {
+            client: &client,
+            config: &config,
+            out: &out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            claims: None,
+            held: Mutex::default(),
+        };
+
+        let begun = listener.begun.load(Ordering::SeqCst);
+        let (started_tx, started_rx) = sync_channel(1);
+        let finished_after_cmd = std::thread::scope(|scope| {
+            let cmd_done = Arc::new(AtomicBool::new(false));
+            let done_flag = cmd_done.clone();
+            let listener_ref = &listener;
+            let waiting = scope.spawn(move || {
+                let _ = started_tx.send(());
+                listener_ref.give_way(begun);
+                done_flag.load(Ordering::SeqCst)
+            });
+            started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            // Simulate a bot script taking 45 ms before invoking `yo send`, then 25 ms running it.
+            std::thread::sleep(Duration::from_millis(45));
+            listener.running.fetch_add(1, Ordering::SeqCst);
+            listener.begun.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(25));
+            cmd_done.store(true, Ordering::SeqCst);
+            listener.running.fetch_sub(1, Ordering::SeqCst);
+            waiting.join().unwrap()
+        });
+        assert!(finished_after_cmd, "give_way returned before the 45 ms bot reply finished");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
 }
