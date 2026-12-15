@@ -154,6 +154,7 @@
 "Only if the codes match. Compare them with %@ in person or on a call." = "Μόνο αν οι κωδικοί ταιριάζουν. Σύγκρινέ τους με %@ από κοντά ή σε κλήση.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "Μόνο αυτή η συσκευή μπαίνει στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα passkey.";
 "Only your devices can read it." = "Μόνο οι συσκευές σου μπορούν να το διαβάσουν.";
+"Operated by Christopher Eller" = "Διαχείριση: Christopher Eller";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "Προαιρετικά, κράτα αντίγραφο του κλειδιού λογαριασμού με ένα passkey. Το Face ID ή ο διαχειριστής κωδικών πρόσβασης το ξεκλειδώνει σε νέα συσκευή.";
 "Optionally, keep a recovery key. Enter it on another device to get your account back." = "Προαιρετικά, κράτα ένα κλειδί ανάκτησης. Πληκτρολόγησέ το σε άλλη συσκευή για να πάρεις πίσω τον λογαριασμό σου.";
 "Passkey" = "Passkey";
@@ -251,6 +252,7 @@
 "Website" = "Ιστότοπος";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "Χωρίς passkey ή αποθηκευμένο κλειδί ανάκτησης, ο λογαριασμός σου μπορεί να χαθεί μαζί με αυτό το τηλέφωνο. Αποθήκευσε πρώτα το κλειδί ανάκτησης.";
 "Yesterday" = "Χθες";
+"Yo by Or Arbel" = "Yo από Or Arbel";
 "Yo Team" = "Ομάδα Yo";
 "Yo team" = "Ομάδα Yo";
 "Yo: MIT. libsignal: AGPL-3.0. Complete source: the commit above." = "Yo: MIT. libsignal: AGPL-3.0. Πλήρης πηγαίος κώδικας: το commit παραπάνω.";

@@ -154,6 +154,7 @@
 "Only if the codes match. Compare them with %@ in person or on a call." = "コードが一致する場合のみ。%@と直接または通話で照合してください。";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "アカウントにアクセスできるのはこのデバイスだけです。今すぐ復旧キーを保存するか、パスキーを追加してください。";
 "Only your devices can read it." = "読めるのはあなたのデバイスだけです。";
+"Operated by Christopher Eller" = "Operated by Christopher Eller";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "必要に応じて、アカウントキーをパスキーでバックアップできます。新しいデバイスではFace IDかパスワードマネージャーで解除します。";
 "Optionally, keep a recovery key. Enter it on another device to get your account back." = "必要に応じて、復旧キーを保管できます。別のデバイスで入力するとアカウントを復旧できます。";
 "Passkey" = "パスキー";
@@ -251,6 +252,7 @@
 "Website" = "Webサイト";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "パスキーも保存済みの復旧キーもないと、このデバイスと一緒にアカウントを失う可能性があります。先に復旧キーを保存してください。";
 "Yesterday" = "昨日";
+"Yo by Or Arbel" = "Yo by Or Arbel";
 "Yo Team" = "Yoチーム";
 "Yo team" = "Yoチーム";
 "Yo: MIT. libsignal: AGPL-3.0. Complete source: the commit above." = "Yo：MIT。libsignal：AGPL-3.0。完全なソース：上記のコミット。";
