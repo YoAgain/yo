@@ -2,10 +2,10 @@
 <!-- Settings in Greek (#39): every string of values/settings.xml (dev/check-settings-l10n.py). -->
 <resources>
     <string name="about_and_licenses">Πληροφορίες &amp; νομικά</string>
-    <string name="about_operated_by">Διαχείριση: Christopher Eller</string>
+    <string name="about_operated_by">Operated by Christopher Eller</string>
     <string name="about_version">Έκδοση</string>
     <string name="about_website">Ιστότοπος</string>
-    <string name="about_yo_by">Yo από Or Arbel</string>
+    <string name="about_yo_by">Yo by Or Arbel</string>
     <string name="account_backup">Αντίγραφο λογαριασμού</string>
     <string name="allow_yo_requests">Να επιτρέπονται αιτήματα Yo</string>
     <string name="backup_failed">Απέτυχε</string>

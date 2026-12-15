@@ -154,7 +154,6 @@
 "Only if the codes match. Compare them with %@ in person or on a call." = "코드가 일치할 때만 표시하세요. %@ 님과 직접 또는 통화로 비교하세요.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "이 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.";
 "Only your devices can read it." = "내 기기만 읽을 수 있어요.";
-"Operated by Christopher Eller" = "Operated by Christopher Eller";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "원하면 패스키로 계정 키를 백업하세요. 새 기기에서는 Face ID나 비밀번호 관리자로 잠금 해제해요.";
 "Optionally, keep a recovery key. Enter it on another device to get your account back." = "원하면 복구 키를 보관하세요. 다른 기기에서 입력하면 계정을 복구할 수 있어요.";
 "Passkey" = "패스키";
@@ -252,7 +251,6 @@
 "Website" = "웹사이트";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "패스키나 저장한 복구 키가 없으면 이 휴대전화와 함께 계정을 잃을 수 있어요. 먼저 복구 키를 저장하세요.";
 "Yesterday" = "어제";
-"Yo by Or Arbel" = "Yo by Or Arbel";
 "Yo Team" = "Yo 팀";
 "Yo team" = "Yo 팀";
 "Yo: MIT. libsignal: AGPL-3.0. Complete source: the commit above." = "Yo: MIT. libsignal: AGPL-3.0. 전체 소스: 위의 커밋.";

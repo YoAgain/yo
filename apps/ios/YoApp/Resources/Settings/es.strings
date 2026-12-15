@@ -154,7 +154,6 @@
 "Only if the codes match. Compare them with %@ in person or on a call." = "Solo si los códigos coinciden. Compáralos con %@ en persona o en una llamada.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "Solo este dispositivo puede entrar en tu cuenta. Guarda ahora tu clave de respaldo o añade una llave de acceso.";
 "Only your devices can read it." = "Solo tus dispositivos pueden leerlo.";
-"Operated by Christopher Eller" = "Operated by Christopher Eller";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "Si quieres, guarda la clave de tu cuenta con una llave de acceso. Face ID o tu gestor de contraseñas la desbloquea en un dispositivo nuevo.";
 "Optionally, keep a recovery key. Enter it on another device to get your account back." = "Si quieres, guarda una clave de respaldo. Introdúcela en otro dispositivo para recuperar tu cuenta.";
 "Passkey" = "Llave de acceso";
@@ -252,7 +251,6 @@
 "Website" = "Sitio web";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "Sin llave de acceso ni clave de respaldo guardada, podrías perder tu cuenta con este teléfono. Guarda antes tu clave de respaldo.";
 "Yesterday" = "Ayer";
-"Yo by Or Arbel" = "Yo by Or Arbel";
 "Yo Team" = "Equipo de Yo";
 "Yo team" = "Equipo de Yo";
 "Yo: MIT. libsignal: AGPL-3.0. Complete source: the commit above." = "Yo: MIT. libsignal: AGPL-3.0. Código completo: el commit de arriba.";

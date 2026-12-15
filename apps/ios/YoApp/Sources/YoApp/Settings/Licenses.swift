@@ -14,9 +14,9 @@ struct LicensesPage: View {
           .accessibilityIdentifier("about.privacy")
       }
       Section {
-        Link(tr("Yo by Or Arbel"), destination: URL(string: "https://justyo.co/p/legal#imprint")!)
+        Link("Yo by Or Arbel", destination: URL(string: "https://justyo.co/p/legal#imprint")!)
         LabeledContent(tr("Version"), value: HelpPage.shownVersion)
-        Text(tr("Operated by Christopher Eller")).foregroundStyle(.secondary)
+        Text("Operated by Christopher Eller").foregroundStyle(.secondary)
         Link(destination: URL(string: "https://justyo.co")!) { LabeledContent(tr("Website"), value: "justyo.co") }
       }
       Section {
