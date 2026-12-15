@@ -214,7 +214,7 @@
     <string name="ui_no_reply">Καμία απάντηση</string>
     <string name="ui_not_checked">Δεν ελέγχθηκε</string>
     <string name="ui_on_yo">Στο Yo</string>
-    <string name="ui_post_quantum">Μετακβαντικές</string>
+    <string name="ui_post_quantum">Post-Quantum</string>
     <string name="ui_privacy_relay">Ιδιωτική αναμετάδοση</string>
     <string name="ui_round_trip">Μετάβαση-επιστροφή</string>
     <string name="ui_save">Αποθήκευση…</string>
