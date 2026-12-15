@@ -101,7 +101,7 @@
 "Hide Recovery Key" = "Απόκρυψη κλειδιού ανάκτησης";
 "How Account Recovery Works" = "Πώς λειτουργεί η ανάκτηση";
 "How can we help?" = "Πώς μπορούμε να βοηθήσουμε;";
-"iCloud Keychain" = "Κλειδοθήκη iCloud";
+"iCloud Keychain" = "iCloud Keychain";
 "Icon Couldn’t Be Changed" = "Το εικονίδιο δεν άλλαξε";
 "Identity" = "Ταυτότητα";
 "If someone might have used it: also make a new Recovery Key." = "Αν μπορεί να το χρησιμοποίησε κάποιος: φτιάξε και νέο κλειδί ανάκτησης.";
@@ -150,7 +150,7 @@
 "On" = "Ενεργό";
 "One-Time Keys" = "Κλειδιά μίας χρήσης";
 "Online" = "Σε σύνδεση";
-"Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Θα μείνει μόνο η Κλειδοθήκη iCloud. Αν χάσεις την πρόσβαση σε αυτήν, μπορεί να χάσεις τον λογαριασμό σου. Διάγραψε το passkey και από τον διαχειριστή κωδικών πρόσβασης.";
+"Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Θα μείνει μόνο το iCloud Keychain. Αν χάσεις την πρόσβαση σε αυτό, μπορεί να χάσεις τον λογαριασμό σου. Διάγραψε το passkey και από τον διαχειριστή κωδικών πρόσβασης.";
 "Only if the codes match. Compare them with %@ in person or on a call." = "Μόνο αν οι κωδικοί ταιριάζουν. Σύγκρινέ τους με %@ από κοντά ή σε κλήση.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "Μόνο αυτή η συσκευή μπαίνει στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα passkey.";
 "Only your devices can read it." = "Μόνο οι συσκευές σου μπορούν να το διαβάσουν.";
@@ -260,10 +260,10 @@
 "You won’t get their Yos." = "Δεν θα λαμβάνεις τα Yo τους.";
 "Your account is protected by an account key that only your devices hold." = "Ο λογαριασμός σου προστατεύεται από ένα κλειδί λογαριασμού που έχουν μόνο οι συσκευές σου.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "Ο λογαριασμός σου δεν είναι ασφαλισμένος. Ρύθμισε τρόπους ανάκτησης για να έχεις πρόσβαση στον λογαριασμό σου.";
-"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "Το κλειδί λογαριασμού σου είναι αποθηκευμένο στην Κλειδοθήκη iCloud, ώστε οι άλλες συσκευές Apple σου να μπορούν να συνδεθούν στο Yo.";
+"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "Το κλειδί λογαριασμού σου είναι αποθηκευμένο στο iCloud Keychain, ώστε οι άλλες συσκευές Apple σου να μπορούν να συνδεθούν στο Yo.";
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Οι επαφές, οι ομάδες και οι ρυθμίσεις σου φυλάσσονται στον διακομιστή του Yo, κρυπτογραφημένες με κλειδί που παράγεται από το κλειδί λογαριασμού σου, ώστε μια νέα συσκευή να τις βρει ξανά. Τα Yo, οι φωτογραφίες και τα βίντεο δεν περιλαμβάνονται στο αντίγραφο.";
-"Your password manager can’t do this. Try iCloud Keychain." = "Ο διαχειριστής κωδικών πρόσβασης δεν το υποστηρίζει. Δοκίμασε την Κλειδοθήκη iCloud.";
+"Your password manager can’t do this. Try iCloud Keychain." = "Ο διαχειριστής κωδικών πρόσβασης δεν το υποστηρίζει. Δοκίμασε το iCloud Keychain.";
 "Your recovery key isn’t on this device." = "Το κλειδί ανάκτησης δεν είναι σε αυτή τη συσκευή.";
 "Your saved recovery key will stop working." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί.";
-"Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί. Θα μείνει μόνο η Κλειδοθήκη iCloud. Αν χάσεις την πρόσβαση σε αυτήν, μπορεί να χάσεις τον λογαριασμό σου.";
+"Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί. Θα μείνει μόνο το iCloud Keychain. Αν χάσεις την πρόσβαση σε αυτό, μπορεί να χάσεις τον λογαριασμό σου.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί. Το νέο εμφανίζεται μόνο μία φορά: αποθήκευσέ το αμέσως.";
