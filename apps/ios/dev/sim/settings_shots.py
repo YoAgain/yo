@@ -118,11 +118,11 @@ def check(out: str, codes: list[str]) -> list[str]:
 
 def main() -> int:
     if sys.argv[1:2] == ["--check"]:  # settings_shots.py --check OUT [CODE ...]: an earlier run's texts again
-        found = check(sys.argv[2], sys.argv[3:] or ["de", "fr", "ja", "ru", "es", "pt-BR", "it", "ko"])
+        found = check(sys.argv[2], sys.argv[3:] or ["de", "fr", "ja", "ru", "es", "pt-BR", "it", "ko", "el"])
         print("\n".join(found) or "No Settings text wraps or is cut.")
         return 1 if found else 0
     d, udid, out = sys.argv[1:4]
-    codes = sys.argv[4:] or ["en", "de", "fr", "ja", "ru", "es", "pt-BR", "it", "ko"]
+    codes = sys.argv[4:] or ["en", "de", "fr", "ja", "ru", "es", "pt-BR", "it", "ko", "el"]
     pathlib.Path(out).mkdir(parents=True, exist_ok=True)
     subprocess.run(["xcrun", "simctl", "status_bar", udid, "override", "--time", "9:41", "--batteryState", "charged",
                     "--batteryLevel", "100", "--cellularBars", "4", "--wifiBars", "3"], check=False)
