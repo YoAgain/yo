@@ -80,14 +80,19 @@ encoding, libsignal and the identifiers and keys. The structures below use OyIP'
 ### 2.2 Username
 
 **Configured** ([OyIP §2.2](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#22-username)). The name rules
-are OyIP's; the minimums are Yo's (`[apps.yo.names]`):
+are OyIP's; the minimums are Yo's (`[apps.yo.names]`). An operator may override the defaults (§4.4), and Yo's own hub
+(`hub.justyo.app`) does:
 
-| Key | Value | Meaning |
-|---|---|---|
-| `min` | 3 | the minimum for everyone while `attest` is off |
-| `attest` | false | not yet: the minimum does not depend on attestation |
-| `min_attested` | 4 | once `attest` is on: with a valid attestation (§4.2) |
-| `min_unattested` | 8 | once `attest` is on: without |
+| Key | Default | Yo's hub | Meaning |
+|---|---|---|---|
+| `min` | 3 | unused | the minimum for everyone while `attest` is off |
+| `attest` | false | true | whether the minimum depends on attestation |
+| `min_attested` | 4 | 4 | while `attest` is on: with a valid attestation (§4.2) |
+| `min_unattested` | 8 | 4 | while `attest` is on: without |
+
+So a new name on Yo's hub has at least 4 characters today, on every client. The minimum follows trust signals such as
+device attestation and may change at any time: clients take it from `Yo-Name-Min` and never fix it. Short names are
+meant for people, longer ones for bot and CLI accounts (planned). Names already taken stay valid.
 
 ### 2.3 Verification
 
@@ -310,8 +315,8 @@ hub prekeys and several hubs (the split fetch) are OyIP's.
 
 - **Devices.** Up to 16 per account, by `link = true` (§2.5).
 - **Minimum builds.** `min_build = []`: no build is refused (`426`) yet.
-- **Attestation.** `[apps.yo.attestation] enabled = false`; `play_package = "app.justyo.android"`; the operator fills
-  in the Play Integrity keys and `apple_app_ids`. `apple_development` is for the development hub only, never live.
+- **Attestation.** `[apps.yo.attestation] enabled = false` by default, on at Yo's hub; `play_package =
+  "app.justyo.android"`; the operator fills in the Play Integrity keys and `apple_app_ids`. `apple_development` is for the development hub only, never live.
 - **Push** (`[apps.yo.push]`). On. Senders SHOULD mark a Yo, with a photo or video or not, urgent (OyIP §4.2). The
   push carries no content; its text is the server's configuration for Yo: alert "You may have received a Yo", sound
   `yo.caf`, category `yo`, data key `yo`, APNs topic `app.justyo.ios`; the APNs key and FCM service account are the
