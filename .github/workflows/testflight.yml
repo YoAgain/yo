@@ -79,10 +79,13 @@ jobs:
             # The newest release candidate of this version (v1.0.1-RC2 before v1.0.1-RC1).
             rc=$(gh release list --repo "$REPO" --limit 200 --json tagName -q '.[].tagName' \
               | grep -E "^v${version//./\\.}-RC[0-9]+$" | sort -t C -k 2 -n | tail -1 || true)
-            [ -n "$rc" ] || { echo "::error::no release candidate v$version-RCn: release one to TestFlight first"; exit 1; }
-            build=$(gh release view "$rc" --repo "$REPO" --json body -q .body \
+            # By hand an iPhone-only version needs none (a GitHub release would run Play and Android too): a manual run
+            # uploaded its build, App Store Connect's newest of the version.
+            [ -n "$rc" ] || [ "$RELEASE" = false ] \
+              || { echo "::error::no release candidate v$version-RCn: release one to TestFlight first"; exit 1; }
+            [ -z "$rc" ] || build=$(gh release view "$rc" --repo "$REPO" --json body -q .body \
               | grep -oE 'TestFlight build [0-9]+' | tail -1 | grep -oE '[0-9]+$' || true)
-            echo "release candidate $rc, TestFlight build ${build:-unknown: the newest of $version}"
+            echo "release candidate ${rc:-none}, TestFlight build ${build:-unknown: the newest of $version}"
             build=${build:-latest}
           elif [ "$SUBMIT" = true ]; then
             echo "::error::submit is for a stable version (x.y.z), not '${version:-none}'"; exit 1
