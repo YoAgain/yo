@@ -213,10 +213,7 @@ final class HubTransport: HttpTransport {
   /// Signed and anonymous requests never share a connection, cookies, cache or credentials (spec 1).
   /// The two lines' sessions, replaced by `reconnect`: a session from before a suspension (or another network) may
   /// keep connections that are dead without saying so; new sessions start from nothing.
-  private static let sessions = Mutex((signed: URLSession(configuration: plain()),
-                                       anonymous: URLSession(configuration: plain())))
-  private static var signedSession: URLSession { sessions.withLock { $0.signed } }
-  private static var anonymousSession: URLSession { sessions.withLock { $0.anonymous } }
+  private static let sessions = HubSessions { plain() }
 
   /// The inbox's waits under way; cut off by `reconnect`.
   private static let polls = Mutex<[URLSessionTask]>([])
@@ -228,13 +225,7 @@ final class HubTransport: HttpTransport {
     if tooOld.exchange(false, ordering: .relaxed) {
       Task { @MainActor in AppUpdate.shared.cleared() }
     }
-    // New sessions; the old ones' requests are cancelled (each caller gets its failure and tries again on a new one).
-    let old = sessions.withLock { sessions in
-      defer { sessions = (URLSession(configuration: plain()), URLSession(configuration: plain())) }
-      return sessions
-    }
-    old.signed.invalidateAndCancel()
-    old.anonymous.invalidateAndCancel()
+    sessions.replace()
     dropPolls()
   }
 
@@ -247,13 +238,13 @@ final class HubTransport: HttpTransport {
   static func warmAnonymous() async {
     var request = URLRequest(url: Hub.url, timeoutInterval: 10)
     request.httpMethod = "HEAD"
-    _ = try? await anonymousSession.data(for: request)
+    _ = try? await sessions.anonymousData(for: request)
   }
 
   /// An account-free request of the app's own (the hub's `.well-known` files) on the anonymous line's warm
   /// connection, never a session of its own.
   static func publicData(for request: URLRequest) async throws -> (Data, URLResponse) {
-    try await anonymousSession.data(for: request)
+    try await sessions.anonymousData(for: request)
   }
 
   /// One session per line for the process: its HTTP/2 connection stays open between requests (no new TCP+TLS for the
@@ -319,7 +310,7 @@ final class HubTransport: HttpTransport {
     if let access, !longPoll {
       request.timeoutInterval = access.requestTimeout(timeout)
     }
-    let task = (anonymous ? Self.anonymousSession : Self.signedSession).dataTask(with: request)
+    let task = Self.sessions.task(request, anonymous: anonymous)
     let diagnosticUpload = path == "/v1/help/error" || path == "/v1/help/crash"
     let attestation = route == "/v1/attest" || route == "/v1/attest/challenge"
     // Only static route components: never account, blob, group or username path values.
