@@ -1,0 +1,1 @@
+Yo no longer closes when you come back to it or switch networks.
