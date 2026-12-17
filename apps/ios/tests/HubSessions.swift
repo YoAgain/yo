@@ -119,5 +119,33 @@ for _ in 0..<5 {
   precondition(probes.lock.withLock { probes.ended } == 200, "every probe ended")
 }
 precondition(made.wait(timeout: .now() + 120) == .success, "no task waits on the sessions' lock for good")
+// 4. The same for ten seconds without a pause, from more threads than there are cores (hub-sessions.sh gives it two on
+// Linux): a thread loses its core between two steps all the time. 1.0.3's way ended here in every run.
+do {
+  final class Tasks: @unchecked Sendable { let lock = NSLock(); var made = 0 }
+  let tasks = Tasks()
+  let refused = URLRequest(url: URL(string: "http://127.0.0.1:9/")!, timeoutInterval: 5)
+  let until = Date.now + 10
+  let all = DispatchGroup()
+  for thread in 0..<64 {
+    all.enter()
+    Thread.detachNewThread {
+      var made = 0
+      while Date.now < until {
+        sessions.task(refused, anonymous: (made + thread) % 2 == 0).cancel()
+        made += 1
+      }
+      tasks.lock.withLock { tasks.made += made }
+      all.leave()
+    }
+  }
+  all.enter()
+  Thread.detachNewThread {
+    while Date.now < until { sessions.replace() }
+    all.leave()
+  }
+  precondition(all.wait(timeout: .now() + 120) == .success, "every thread ends")
+  precondition(tasks.lock.withLock { tasks.made } > 64, "tasks made")
+}
 print("hub-sessions: ok")
 exit(0)
