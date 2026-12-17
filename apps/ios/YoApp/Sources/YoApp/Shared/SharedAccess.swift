@@ -41,6 +41,11 @@ final class SharedAccess: @unchecked Sendable {
   private static var lifetime: Lifetime? { Thread.current.threadDictionary[lifetimeKey] as? Lifetime }
   /// Within a request's lifetime (an extension's, an App Intent's): the request keeps the process up until its end.
   static var inRequest: Bool { lifetime != nil }
+  /// That request's time is over: its turns are taken back, and it gets no more.
+  static var requestEnded: Bool { lifetime?.ended ?? false }
+  static func isUnavailable(_ error: YoError) -> Bool {
+    if case .Network(let message) = error { message == unavailableMessage } else { false }
+  }
 
   /// Each extension request has its own lifetime: the system may reuse the process for another request.
   final class Lifetime: @unchecked Sendable {
@@ -59,6 +64,8 @@ final class SharedAccess: @unchecked Sendable {
     fileprivate func remove(_ turn: SharedAccess) {
       gate.withLock { turns.removeAll { $0 === turn } }
     }
+
+    var ended: Bool { gate.withLock { stopped } }
 
     func stop() {
       let active = gate.withLock {

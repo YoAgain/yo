@@ -457,9 +457,9 @@ struct IntentSent: Codable, Sendable {
   /// A Yo sent a day ago is no news on opening.
   static let kept: TimeInterval = 24 * 3600
 
-  static func note(to: String, back: Bool) {
+  static func note(to: String, back: Bool, at: Date = .now) {
     guard let file else { return }
-    let notes = (read(file) + [IntentSent(to: to, back: back, at: .now)]).suffix(20)
+    let notes = (read(file) + [IntentSent(to: to, back: back, at: at)]).suffix(20)
     guard let data = try? JSONEncoder().encode(Array(notes)) else { return }
     try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     CFNotificationCenterPostNotification(

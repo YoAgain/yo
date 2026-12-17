@@ -1,0 +1,67 @@
+// The notification for a Yo iOS cut off (LateYo): planned as its time ends, since the app may not run again by then;
+// taken back when it goes after all.
+import Foundation
+import UserNotifications
+
+extension LateYo {
+  static let shared = ShareBridge.container?.appending(path: "late-yos")
+
+  /// Late enough that a Yo sent in the last moment takes it back first.
+  private static let noticeAfter: TimeInterval = 3
+  private static let noticePrefix = "late-yo/"
+  private var noticeID: String { Self.noticePrefix + tap.id }
+  static func isNotice(_ identifier: String) -> Bool { identifier.hasPrefix(noticePrefix) }
+
+  /// Plans (or changes) it for when the Yo may no longer go; at once when that is over. `why`: refused, told now.
+  func tell(_ why: String? = nil) async {
+    guard step != nil || why != nil else { return }
+    // In the outbox: the hub may have it already, only its answer was cut off. Said so that both are true.
+    let unsure = step == .queued && why == nil
+    let name = ShareBridge.Friend.title(tap.name, to: tap.to)
+    let content = UNMutableNotificationContent()
+    content.title = unsure ? "Yo to \(name)?" : tap.back ? "No Yo back to \(name)" : "No Yo to \(name)"
+    content.body = why ?? (unsure ? "Open Yo to make sure it goes." : "It was not sent in time. Send it again.")
+    content.sound = .default
+    let wait = until.timeIntervalSinceNow + Self.noticeAfter
+    let trigger = why == nil && !over && wait > 0
+      ? UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false) : nil
+    told = true
+    do {
+      try await UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: noticeID, content: content, trigger: trigger))
+    } catch {
+      told = false
+    }
+    // Sent meanwhile, in another process or on another thread: what that took back was not planned yet.
+    if step == nil, why == nil { untell() }
+  }
+
+  /// For an expiry block, whose return lets iOS suspend the process: waits at most a second.
+  func tellWaiting(_ why: String? = nil) {
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+      await self.tell(why)
+      done.signal()
+    }
+    _ = done.wait(timeout: .now() + 1)
+  }
+
+  func untell() {
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: [noticeID])
+    center.removeDeliveredNotifications(withIdentifiers: [noticeID])
+    told = false
+  }
+
+  /// Signed out: none of them goes, nor is told to whoever comes next.
+  static func forgetAll() {
+    guard let shared else { return }
+    for late in all(in: shared) { late.settle() }
+  }
+
+  /// It went, or its sender heard that it did not: no notification, and nothing kept.
+  func settle() {
+    done()
+    untell()
+  }
+}
