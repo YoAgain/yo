@@ -981,7 +981,7 @@ final class Inbox {
       }
       Perf.timed("inbox.notifications.remove") {
         center.removeDeliveredNotifications(
-          withIdentifiers: delivered.map(\.request.identifier))
+          withIdentifiers: delivered.map(\.request.identifier).filter { !LateYo.isNotice($0) })
       }
       let threads = Set(delivered.filter { $0.request.content.categoryIdentifier == Self.category }
         .map(\.request.content.threadIdentifier).filter { !$0.isEmpty })

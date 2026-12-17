@@ -90,20 +90,25 @@ enum YoSentActivity {
     return await request(.init(outcome: .sending, name: name, color: color, back: back), staleDate: .now + sendingFor)
   }
 
-  static func finish(_ activity: Activity<YoSentAttributes>?, failed: Bool) async {
+  /// `.sending`: not yet, iOS cut it off (LateYo): "Yo?" at once.
+  static func finish(
+    _ activity: Activity<YoSentAttributes>?, as outcome: YoSentAttributes.ContentState.Outcome
+  ) async {
     guard let activity else { return }
     var state = activity.content.state
-    state.outcome = failed ? .failed : .sent
-    await activity.update(ActivityContent(state: state, staleDate: nil))
+    state.outcome = outcome
+    await activity.update(ActivityContent(state: state, staleDate: outcome == .sending ? .now : nil))
     endLater(activity)
   }
 
   /// For a performExpiringActivity block, whose return lets iOS suspend the process: waits at most two seconds.
-  static func finishWaiting(_ activity: Activity<YoSentAttributes>?, failed: Bool) {
+  static func finishWaiting(
+    _ activity: Activity<YoSentAttributes>?, as outcome: YoSentAttributes.ContentState.Outcome
+  ) {
     let box = Box(activity)
     let done = DispatchSemaphore(value: 0)
     Task.detached {
-      await finish(box.activity, failed: failed)
+      await finish(box.activity, as: outcome)
       done.signal()
     }
     _ = done.wait(timeout: .now() + 2)

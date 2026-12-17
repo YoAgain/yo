@@ -154,7 +154,17 @@ struct YoApp: App {
     accounts.wiping = { outbox.clear(wiping: true) }
     notifications = NotificationDelegate(inbox: inbox, friends: friends, accounts: accounts)
     friends.stored = { [weak accounts] changed, removed in accounts?.store(changed, removed: removed) }
-    AppDelegate.silentSync = { await inbox.syncOnce(accounts: accounts, friends: friends) }
+    AppDelegate.silentSync = {
+      let result = await inbox.syncOnce(accounts: accounts, friends: friends)
+      var settled = false
+      if let client = accounts.client { settled = (try? await Hub.run { client.waiting() == 0 }) ?? false }
+      await YoSend.sendLate(settled: settled)
+      return result
+    }
+    // Yos from outside the app that iOS cut off (LateYo): now, or told. For as long as the app runs.
+    _ = NotificationCenter.default.addObserver(
+      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
+    ) { _ in Task.detached { await YoSend.sendLate(settled: true) } }
     Reconnect.inbox = { inbox.reconnect() }
     Reconnect.accounts = { accounts.openNow(wake: true) }
     HubTransport.answered = { Problems.hubAnswered() }
@@ -173,6 +183,7 @@ struct YoApp: App {
     inbox.forgetMedia()
     outbox.clear()
     ShareInbox.clear()
+    LateYo.forgetAll()
   }
 
   private func updateBanner() {
@@ -436,6 +447,10 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
     withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
   ) {
     let info = notification.request.content.userInfo
+    // A Yo that did not go: said also while Yo is in front.
+    if LateYo.isNotice(notification.request.identifier) {
+      return DispatchQueue.main.async { completionHandler([.banner, .list, .sound]) }
+    }
     // A push that names nobody: the app's own wait at the hub brings the Yo.
     guard let sender = info["from"] as? String else { return DispatchQueue.main.async { completionHandler([]) } }
     let senderName = info["sender"] as? String
