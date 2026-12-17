@@ -195,6 +195,61 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// One Yo that more than one process may try to send (a widget's, cut off by iOS, then the app): kept by the app where
+/// all of them see it. Every call comes in the turn (`StateLock`), so `take` gives it to one of them only.
+#[uniffi::export(with_foreign)]
+pub trait OneSend: Send + Sync {
+    /// Takes it to queue it. False: another has, or its time is over.
+    fn take(&self) -> bool;
+    /// Nothing was queued after `take`: it is there to be taken again.
+    fn put_back(&self);
+    /// It is in the saved outbox: it goes from there, never sent a second time.
+    fn queued(&self);
+}
+
+/// A send's steps, noting whether a step after its Yo was queued found no turn (`Locked::forget`).
+struct Sending<'a> {
+    client: &'a YoClient,
+    left: AtomicBool,
+}
+
+impl<'a> Sending<'a> {
+    fn new(client: &'a YoClient) -> Self {
+        Sending { client, left: AtomicBool::new(false) }
+    }
+
+    /// What a send answers: with its Yo in the saved outbox it succeeded (spec 3.2), though the turn was taken back
+    /// before the hub's answer could be. Told as failed, it would be sent a second time.
+    fn answer(&self, sent: Result<Vec<Event>, YoError>) -> Result<Vec<YoEvent>, YoError> {
+        match sent {
+            Err(_) if self.left.load(Ordering::Relaxed) => Ok(Vec::new()),
+            sent => events(Ok(sent?)),
+        }
+    }
+}
+
+impl shared::Locked for Sending<'_> {
+    type Content = Content;
+    type Error = YoError;
+
+    fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
+        self.client.with(step)
+    }
+
+    fn forget(&self, deliveries: &yo_core::Deliveries) {
+        self.left.store(true, Ordering::Relaxed);
+        self.client.forget(deliveries);
+    }
+}
+
+/// A step of `send_once`.
+enum Once {
+    /// Another has it, or its time is over.
+    NotOurs,
+    Queued(yo_core::Deliveries),
+    /// No session yet: nothing changed.
+    NoSession,
+}
 /// Around each access to a `StateDb` (iOS: background time, so the app is never suspended inside SQLite with a lock on
 /// the shared database, 0xdead10cc). `begin` false refuses the access; `end` follows every accepted one, its
 /// connection closed.
@@ -1609,9 +1664,81 @@ impl YoClient {
     /// A Yo, with a photo or video or not. Its way to the hub does not hold the client where a session is in place.
     pub fn send(&self, target: SendTarget, kind: MessageKind) -> Result<Vec<YoEvent>, YoError> {
         let content = Content::try_from(kind)?;
-        events(Ok(shared::send(self, &target.into(), content)?))
+        let sending = Sending::new(self);
+        sending.answer(shared::send(&sending, &target.into(), content))
     }
 
+    /// `send` for a Yo that another process may send too (`OneSend`): none when this one was not to. The sessions it
+    /// needs are opened before it is taken, so no request of the hub's lies between `take` and `queued`.
+    pub fn send_once(
+        &self,
+        target: SendTarget,
+        kind: MessageKind,
+        once: Arc<dyn OneSend>,
+    ) -> Result<Option<Vec<YoEvent>>, YoError> {
+        let content = Content::try_from(kind)?;
+        let target = match target.into() {
+            shared::Target::User(to) => shared::Target::User(shared::user_for(self, &to)?),
+            group => group,
+        };
+        let begin = |c: &mut Client| {
+            if !once.take() {
+                return Once::NotOurs;
+            }
+            let begun = match &target {
+                shared::Target::User(user) => c.send_begin(user, content.clone()),
+                shared::Target::Group(id) => c.send_group_begin(id, content.clone()),
+            };
+            match begun {
+                Some(deliveries) => {
+                    once.queued();
+                    Once::Queued(deliveries)
+                }
+                None => {
+                    once.put_back();
+                    Once::NoSession
+                }
+            }
+        };
+        let mut received = Vec::new();
+        let mut begun = self.with(begin)?;
+        if let Once::NoSession = begun {
+            received = self
+                .with(|c| match &target {
+                    shared::Target::User(user) => c.open_chat(user),
+                    shared::Target::Group(id) => c.open_group(id),
+                })??
+                .1;
+            begun = self.with(begin)?;
+        }
+        let sent = match begun {
+            Once::NotOurs => return Ok(None),
+            Once::Queued(deliveries) => {
+                let sending = Sending::new(self);
+                let sent = shared::deliver(&sending, deliveries);
+                sending.answer(sent)
+            }
+            // Not to be sent in steps: the core's own way in one, from here on never again.
+            Once::NoSession => {
+                let sent = self.with(|c| {
+                    once.take().then(|| {
+                        once.queued();
+                        match &target {
+                            shared::Target::User(user) => c.send(user, content.clone()),
+                            shared::Target::Group(id) => c.send_group(id, content.clone()),
+                        }
+                    })
+                })?;
+                match sent {
+                    Some(sent) => events(sent),
+                    None => return Ok(None),
+                }
+            }
+        }?;
+        let mut all = events(Ok(received))?;
+        all.extend(sent);
+        Ok(Some(all))
+    }
     /// Uploads a sealed photo or video for its Yo to `target`: the chat or the group's sessions opened first if
     /// needed, the upload without the client. What opening received.
     pub fn upload_media_to(
