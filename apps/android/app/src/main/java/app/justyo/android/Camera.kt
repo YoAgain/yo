@@ -206,8 +206,9 @@ class YoCamera(private val context: Context) {
         }
     }
     private val main = Handler(Looper.getMainLooper())
-    private var waiting: Pair<Runnable, (Uri?) -> Unit>? = null
-    fun startVideo(done: (Uri?) -> Unit) {
+    private var waiting: Pair<Runnable, (Uri?, VideoEnd) -> Unit>? = null
+    /** [done] with the file, or null and why: [VideoEnd.EMPTY] (nothing captured) or [VideoEnd.FAILED]. */
+    fun startVideo(done: (Uri?, VideoEnd) -> Unit) {
         if(recording!=null || waiting!=null) return
         val capture=video
         if(capture==null) {
@@ -219,7 +220,7 @@ class YoCamera(private val context: Context) {
                     when {
                         video!=null -> { waiting=null; startVideo(done) }
                         android.os.SystemClock.uptimeMillis()<until -> main.postDelayed(this,50)
-                        else -> { waiting=null; done(null) }
+                        else -> { waiting=null; done(null, VideoEnd.FAILED) }
                     }
                 }
             }
@@ -233,7 +234,7 @@ class YoCamera(private val context: Context) {
         var pending=capture.output.prepareRecording(context,options)
         if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) pending=pending.withAudioEnabled()
         var finished=false
-        fun finish(uri: Uri?) {
+        fun finish(end: VideoEnd) {
             if(finished) return
             finished=true
             stopWatch?.let(main::removeCallbacks)
@@ -241,20 +242,19 @@ class YoCamera(private val context: Context) {
             finishStuck=null
             recording=null
             filming=false
-            done(uri)
-            if(uri==null) file.delete()
+            done(if(end==VideoEnd.FILE) Uri.fromFile(file) else null, end)
+            if(end!=VideoEnd.FILE) file.delete()
         }
         // A recorder whose encoder never delivers a frame stays in "stopping" and never finalizes: the bar said
         // "Recording" for good and the camera could not be closed. Past this wait it counts as a failed recording.
         stopWatch=null
         recording=pending.start(ContextCompat.getMainExecutor(context)) { event ->
             if(event is VideoRecordEvent.Finalize) {
-                val ok=!event.hasError() || event.error==VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
-                finish(if(ok) Uri.fromFile(file) else null)
+                finish(VideoEnd.of(event.hasError(), event.error))
             }
         }
         val started=recording
-        finishStuck={ started?.close(); finish(null) }
+        finishStuck={ started?.close(); finish(VideoEnd.FAILED) }
         filming=true
     }
     private var stopWatch: Runnable?=null
@@ -265,7 +265,10 @@ class YoCamera(private val context: Context) {
         active.stop()
         if(stopWatch==null) stopWatch=Runnable { stopWatch=null; finishStuck?.invoke() }.also { main.postDelayed(it, StopTimeoutMs) }
     }
-    private fun cancelWaiting() { waiting?.let { (retry, done) -> waiting=null; main.removeCallbacks(retry); done(null) } }
+    /** Let go (or closed) before the recorder was bound: nothing captured, no failure. */
+    private fun cancelWaiting() {
+        waiting?.let { (retry, done) -> waiting=null; main.removeCallbacks(retry); done(null, VideoEnd.EMPTY) }
+    }
     fun close() {
         binding++
         cancelWaiting()

@@ -75,9 +75,10 @@ final class Camera: NSObject, @unchecked Sendable {
   private var photosWaiting: [CheckedContinuation<Data?, Never>] = []
   /// The capture under way, until its last callback (`didFinishCaptureFor`).
   private var capturing: Int64?
-  private var movie: CheckedContinuation<URL?, Never>?
-  /// A video that hit the length limit before the name was let go; `stopVideo()` hands it over then.
-  private var finishedAlone: URL?
+  private var movie: CheckedContinuation<Recorded, Never>?
+  /// A video that ended before the name was let go (the length limit; nothing captured, cut off before its first
+  /// frame); `stopVideo()` hands it over then.
+  private var finishedAlone: Recorded?
   /// While true, `stopVideo()` waits for the file even when the limit stopped it and AVFoundation is still writing.
   private var videoActive = false
   /// The preview angle is only right while the layer is in a window: the last one read there is kept
@@ -328,21 +329,21 @@ final class Camera: NSObject, @unchecked Sendable {
     }
   }
 
-  /// Nil when none was recording or it failed.
-  func stopVideo() async -> URL? {
+  /// `.failed` also when none was recording.
+  func stopVideo() async -> Recorded {
     await withCheckedContinuation { continuation in
       queue.async { [self] in
         if movieOutput.isRecording {
           movie = continuation
           movieOutput.stopRecording()
-        } else if let file = finishedAlone {
+        } else if let ended = finishedAlone {
           finishedAlone = nil
           videoActive = false
-          continuation.resume(returning: file)
+          continuation.resume(returning: ended)
         } else if videoActive {
           movie = continuation  // stopped by the limit, still being written: the delegate hands it over
         } else {
-          continuation.resume(returning: nil)
+          continuation.resume(returning: .failed)
         }
       }
     }
@@ -521,18 +522,25 @@ extension Camera: AVCaptureFileOutputRecordingDelegate {
     _ output: AVCaptureFileOutput, didFinishRecordingTo file: URL, from connections: [AVCaptureConnection],
     error: Error?
   ) {
-    // Reaching the longest length reports an "error" but the file is complete.
-    let done = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool ?? (error == nil)
-    if !done, let error { Diagnostics.record(error) }
-    if !done { try? FileManager.default.removeItem(at: file) }
+    let ended = Recorded.of(file, error: error, finishedKey: AVErrorRecordingSuccessfullyFinishedKey)
+    if let error = error as NSError? {
+      switch ended {
+      case .failed: Diagnostics.record(error)
+      // Nothing captured (held too briefly, cut off before the first frame): no fault of the app, counted only.
+      case .empty:
+        CountedErrors.record(domain: error.domain, place: "Camera.fileOutput", code: String(error.code), expected: true)
+      case .file: break
+      }
+    }
+    if case .file = ended {} else { try? FileManager.default.removeItem(at: file) }
     queue.async { [self] in
       keepLens(false)
       if let movie {
         self.movie = nil
         videoActive = false
-        movie.resume(returning: done ? file : nil)
-      } else if done {
-        finishedAlone = file
+        movie.resume(returning: ended)
+      } else if ended != .failed {
+        finishedAlone = ended
       } else {
         videoActive = false
       }
