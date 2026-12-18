@@ -125,6 +125,11 @@ class MediaQueue(
             .put("sender",item.sender).put("media",mediaJson(item.media)).put("video",item.video).put("duration",item.duration)
             .put("at",item.at).put("ready",item.ready).put("consumed",item.consumed) }).toString().toByteArray())
     }
+    /** A photo or video written: a full phone says so (once), and the hint goes when one is written again. */
+    private fun keep(name: String, bytes: ByteArray) {
+        try { vault.write(name, bytes) } catch (e: Exception) { StorageFull.failed(e); throw e }
+        StorageFull.written()
+    }
     suspend fun stage(target: String, bytes: ByteArray, width: Int, height: Int, video: Boolean = false, duration: Int = 0, held: Boolean = true): String {
         load()
         val c = client() ?: error(context.getString(R.string.sign_in_first))
@@ -134,7 +139,7 @@ class MediaQueue(
         val item = Outgoing(UUID.randomUUID().toString(), c.userId(), target, sealed.media, video, duration, held)
         gate.withLock {
             check(c === client() && version == generation)
-            vault.write("out-${item.id}", sealed.ciphertext)
+            keep("out-${item.id}", sealed.ciphertext)
             val before = outgoing
             outgoing = outgoing + item
             if(thumbnail!=null) vault.write("thumb-${item.id}",thumbnail)
@@ -324,7 +329,7 @@ class MediaQueue(
                                 gate.withLock {
                                     if(c !== client() || version != generation) return@withLock
                                     if(thumbnail!=null) vault.write("in-thumb-${item.id}",thumbnail)
-                                    vault.write(receivedFile(item.id),bytes)
+                                    keep(receivedFile(item.id),bytes)
                                     // Stored: its fetch is to be acknowledged at the hub (never before; `MediaAcks`),
                                     // noted before it counts as ready: cut off in between, it is fetched and noted again.
                                     acks.add(item.media.id.hex())
