@@ -66,9 +66,13 @@ precondition(!Noise.status(403, method: "POST", route: "/v1/inbox/ack", signed: 
 precondition(!Noise.status(403, method: "GET", route: "/v1/vault", signed: true))
 precondition(!Noise.status(404, method: "GET", route: "/v1/support", signed: true))
 precondition(!Noise.status(500, method: "GET", route: "/v1/inbox", signed: true))
+// Cloudflare's 520 (the origin's answer empty or cut): the edge's, like 502 and 504; the hub logs its own.
+precondition(Noise.status(520, method: "GET", route: "/v1/inbox?wait=0&split=1", signed: true))
+precondition(Noise.status(520, method: "PUT", route: "/v1/blobs/x", signed: false))
 precondition(Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, badDates: false))
 precondition(!Noise.urlError(domain: "other", code: NSURLErrorTimedOut, badDates: true))
 precondition(Noise.fallback("network") && !Noise.fallback("decrypt") && !Noise.fallback("hubStatus/503"))
+precondition(Noise.fallback("hubStatus/520") && !Noise.fallback("hubStatus/500"))
 let defaults = UserDefaults.standard
 Diagnostics.clear()
 defaults.set(false, forKey: "crashReports.on")
@@ -114,6 +118,10 @@ Diagnostics.recordUnreported(outOfGroup)
 precondition(CountedErrors.calls.withLock { $0 } == countedBefore + 3)
 // Replaced elsewhere is expected (signed out and shown), never a report.
 Diagnostics.recordUnreported(YoError.Replaced)
+// The phone's storage full (NSFileWriteOutOfSpaceError, 640): the device's state, counted, never a report.
+let countedFull = CountedErrors.calls.withLock { $0 }
+Diagnostics.recordUnreported(NSError(domain: NSCocoaErrorDomain, code: 640))
+precondition(CountedErrors.calls.withLock { $0 } == countedFull + 1)
 usleep(50_000)
 precondition(Transport.state.withLock { $0.bodies.count } == 14 && Diagnostics.pending("error").isEmpty)
 Transport.state.withLock { $0.online = false }
