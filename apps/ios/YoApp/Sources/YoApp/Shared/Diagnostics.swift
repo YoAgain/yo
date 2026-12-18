@@ -10,7 +10,8 @@ import YoCore
 /// The one place that decides which network failures and hub answers are expected, never reported as problems: the
 /// phone offline or timing out, a request cancelled, the phone's clock, the update the hub asks for (426), a limit,
 /// the device replaced, a signed request's first 401 (the core signs again and retries), and answers the core takes as
-/// protocol outcomes, the proxy in front of the hub with the hub away (502, 504: a deploy's restart), a TLS handshake or
+/// protocol outcomes, the proxy in front of the hub with the hub away (502, 504: a deploy's restart; 520: the edge's
+/// answer for an origin's reply empty or cut), a TLS handshake or
 /// answer broken on the way (-1200 without a refused certificate, -1017, a socket's POSIX error: a captive portal, a bad
 /// network). A problem, reported: a 401 left after that retry, the hub failing (500, 503), a certificate refused, a
 /// storage failure, a message that does not decrypt.
@@ -21,8 +22,9 @@ enum Noise {
     // A 410: this device was replaced, which the app shows. 426: the app asks for the update. A limit, or no room
     // now (inbox, blobs or disk): try later.
     if [410, 426, 429, 507].contains(status) { return true }
-    // The proxy in front of the hub while the hub restarts (a deploy) or answers late: the core tries again.
-    if status == 502 || status == 504 { return true }
+    // The proxy in front of the hub while the hub restarts (a deploy) or answers late: the core tries again. 520:
+    // Cloudflare's for an origin's answer empty or cut, passing; the hub logs its own failures.
+    if [502, 504, 520].contains(status) { return true }
     switch method {
     case "GET":
       // A username checked while typed, no storage yet, or no backup behind the chosen passkey or key.
@@ -68,7 +70,7 @@ enum Noise {
   }
 
   static func fallback(_ code: String) -> Bool {
-    ["network", "hubStatus/426", "hubStatus/429", "hubStatus/502", "hubStatus/504"].contains(code)
+    ["network", "hubStatus/426", "hubStatus/429", "hubStatus/502", "hubStatus/504", "hubStatus/520"].contains(code)
   }
 }
 
@@ -91,6 +93,13 @@ enum Diagnostics {
     if (error as NSError).domain == "CSIndexErrorDomain" {
       CountedErrors.record(domain: "CSIndexErrorDomain", place: "\(file):\(line) \(place)",
         code: String((error as NSError).code), expected: true)
+      return
+    }
+    // The phone's storage full (NSFileWriteOutOfSpaceError): the device's state, no fault of the app. What could not be
+    // written says so where it matters (a send not done is its banner); the database's "Full" stays a problem.
+    if (error as NSError).domain == NSCocoaErrorDomain, (error as NSError).code == NSFileWriteOutOfSpaceError {
+      CountedErrors.record(domain: NSCocoaErrorDomain, place: "\(file):\(line) \(place)",
+        code: String(NSFileWriteOutOfSpaceError), expected: true)
       return
     }
     if let yo = error as? YoError {
