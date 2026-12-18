@@ -935,5 +935,11 @@ mod tests {
         assert!(!Problem::NotSent.passing() && !Problem::Failed.passing());
         assert_eq!(Problem::NoConnection.text(English), "No Connection");
         assert_eq!(Problem::Waiting.text(German), "Wartet auf Senden");
+        // A full phone: said until a write goes through again (the apps take it away then), never by the hub.
+        assert!(!Problem::StorageFull.passing());
+        assert_eq!(Problem::StorageFull.text(English), "Phone Storage Full · Free Up Space");
+        assert_eq!(Problem::StorageFull.text(German), "Telefonspeicher voll · Speicher freigeben");
+        assert_eq!(Text::StorageFullIPhone.get(English), "iPhone Storage Full · Free Up Space");
+        assert_eq!(Text::StorageFullIPhone.get(German), "iPhone-Speicher voll · Speicher freigeben");
     }
 }
