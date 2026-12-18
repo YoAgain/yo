@@ -15,7 +15,9 @@ enum Recorded: Sendable, Equatable {
   static func of(_ file: URL, error: Error?, finishedKey: String) -> Recorded {
     // Reaching the longest length reports an "error" but the file is complete.
     let done = (error as NSError?)?.userInfo[finishedKey] as? Bool ?? (error == nil)
-    return done ? .file(file) : .failed
+    if done { return .file(file) }
+    let error = error as NSError?
+    return error?.domain == noDataCaptured.domain && error?.code == noDataCaptured.code ? .empty : .failed
   }
 
   var reported: Bool { self == .failed }

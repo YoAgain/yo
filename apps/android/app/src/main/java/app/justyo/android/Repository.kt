@@ -275,6 +275,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if(undo == null) tick(time) else sendStarted(time, friend.key, undo.kind,
             (undo.until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0).toULong())
     }
+    /** A video with no data: the bar says "Canceled", as an undo, and nothing is reported. */
+    fun videoCanceled(friend: Friend) = present { notice(it, friend.key, copy(ProductText.CANCELED), false) }
     suspend fun cancelMedia(friend: Friend) { media.cancel(friend.target);present { sendUndone(it,friend.key) } }
     fun requestRemove(friend: Friend) = present { delete(it,friend.key) }
     fun undoRemove() = present { undoDelete(it) }

@@ -420,7 +420,7 @@ extension FriendList {
       if recordingFor != nil {  // a hold the camera closed under: no video waits
         recordingChanged(nil)
         Task {
-          if let file = await camera.stopVideo() { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) } }
+          if case .file(let file) = await camera.stopVideo() { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) } }
           flushRise()
         }
       }

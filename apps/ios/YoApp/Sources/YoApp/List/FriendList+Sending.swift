@@ -295,7 +295,13 @@ extension FriendList {
       let client = accounts.client
       let at = Date.now
       run(friend, BarSendText.sentVideo, origin: origin, placeholder: camera.previewThumbnail()) { thumbnail in
-        guard let recording = await camera.stopVideo() else { return nil }
+        let recording: URL
+        switch await camera.stopVideo() {
+        case .file(let file): recording = file
+        // Held too briefly, or cut off before the first frame: no video, and nothing failed ("Canceled").
+        case .empty: return .nothing
+        case .failed: return nil
+        }
         Perf.mark("thumb.capture.done")
         defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: recording) } }
         guard !Task.isCancelled else { return nil }
@@ -390,17 +396,25 @@ extension FriendList {
       let releasing = Task {
         await before?.value
         var failed = false
+        var went: [Outgoing] = []
         for one in stack {
           guard let prepared = await bars.preparing.removeValue(forKey: one.id)?.value else {
             failed = true
             continue
           }
-          if !(await prepared.send()) { failed = true }
+          if prepared.nothing { continue }
+          if !(await prepared.send()) { failed = true } else { went.append(one) }
         }
         // Starts already counted every item: finish the batch once, without replaying those counts.
         if bar.sendingBatch?.id == batchID {
           bar.sentStack = failed ? [] : bar.sendingBatch?.items ?? []
           bar.sendingBatch = nil
+        }
+        // Only videos with no data: nothing went and nothing failed, as an undo.
+        if !failed, went.isEmpty {
+          bar.sentStack = []
+          showSent(to: friend, BarSendText.canceled)
+          return
         }
         // A request past the hub's bucket (spec 3.3) is not sent yet: it waits by itself, at once with their yes, and
         // the bar says so, as for a Yo sent at once.
@@ -410,7 +424,7 @@ extension FriendList {
           showSent(to: friend, Inbox.requestWaiting)
           return
         }
-        showSent(to: friend, failed ? BarSendText.notSent : (stack.last?.text ?? BarSendText.notSent), thenOnTop: !failed)
+        showSent(to: friend, failed ? BarSendText.notSent : (went.last?.text ?? BarSendText.notSent), thenOnTop: !failed)
       }
       bars.releasing[key] = releasing
       await releasing.value
@@ -471,6 +485,10 @@ extension FriendList {
   /// Prepared bytes, without an outbox entry or media key yet; `send` makes the attempt.
   struct Prepared {
     let send: @MainActor () async -> Bool
+    /// Nothing to send (a video with no data): neither sent nor failed.
+    var nothing = false
+
+    static let nothing = Prepared(send: { true }, nothing: true)
   }
 
   func cancelSending(_ friend: Friend) {

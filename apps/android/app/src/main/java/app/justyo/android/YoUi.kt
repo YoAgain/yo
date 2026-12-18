@@ -1013,12 +1013,16 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
             val pause=scope.launch(start=CoroutineStart.UNDISPATCHED) {
                 repo.media.pause(friend.target,session)
             }
-            camera.startVideo { uri ->
+            camera.startVideo { uri, end ->
                 repo.command {
                     try {
                         pause.join()
-                        if(uri!=null) model.stage(friend,listOf(uri),true,session).join()
-                        else error(uiResources.getString(R.string.ui_couldn_t_record_video))
+                        when {
+                            uri!=null -> model.stage(friend,listOf(uri),true,session).join()
+                            // Held too briefly, or cut off before the first frame: no video, and nothing failed.
+                            end==VideoEnd.EMPTY -> videoCanceled(friend)
+                            else -> error(uiResources.getString(R.string.ui_couldn_t_record_video))
+                        }
                     } finally {
                         media.resume(friend.target,session)
                     }
