@@ -1,11 +1,39 @@
 package app.justyo.android
 
-/** The phone's storage full as a photo or video is written (MediaQueue), as iOS's `StorageFullGate`. */
+import uniffi.yo.ProductProblem
+
+/** The hint "Phone Storage Full" is told once, not at each failed write, and goes when a write went through again
+ *  (then a full phone later is told again). As iOS's `StorageFullGate`. */
 internal class StorageFullGate {
-    fun failed(): Boolean = true
-    fun written(): Boolean = false
+    private var told = false
+
+    /** A write failed for want of room: true when the hint is to show now. */
+    @Synchronized fun failed(): Boolean = (!told).also { told = true }
+
+    /** A write went through: true when the hint shown is to go. */
+    @Synchronized fun written(): Boolean = told.also { told = false }
 
     companion object {
-        fun isFull(error: Throwable): Boolean = false
+        /** No room for the write: the system's ENOSPC ("No space left on device"), also beneath the error thrown. */
+        fun isFull(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(8).any {
+            val message = it.message ?: return@any false
+            "ENOSPC" in message || "No space left on device" in message
+        }
+    }
+}
+
+/** For the photos and videos written (MediaQueue) and the error any action failed with (Problems.report). */
+internal object StorageFull {
+    private val gate = StorageFullGate()
+
+    /** True when [error] was the phone's storage full: then the hint shows (once), not another banner. */
+    fun failed(error: Throwable): Boolean {
+        if (!StorageFullGate.isFull(error)) return false
+        if (gate.failed()) Problems.report(ProductProblem.STORAGE_FULL)
+        return true
+    }
+
+    fun written() {
+        if (gate.written()) Problems.resolve(ProductProblem.STORAGE_FULL)
     }
 }

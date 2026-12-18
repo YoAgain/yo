@@ -140,6 +140,8 @@ copy! {
     AccountBackup => ("Account Backup", "Kontobackup"),
     Done => ("Done", "Fertig"),
     ShowOrSaveKey => ("Show or Save Recovery Key", "Wiederherstellungsschlüssel anzeigen oder sichern"),
+    StorageFull => ("Phone Storage Full · Free Up Space", "Telefonspeicher voll · Speicher freigeben"),
+    StorageFullIPhone => ("iPhone Storage Full · Free Up Space", "iPhone-Speicher voll · Speicher freigeben"),
 }
 
 /// Why a user action did not happen, for the one red banner at the top (every action reports through it, none fails
@@ -164,6 +166,9 @@ pub enum Problem {
     WrongClock,
     /// Refused for good, or something else broke.
     Failed,
+    /// A photo or video could not be written: the phone's storage is full. The apps tell it once and take it away
+    /// when a write goes through again (iOS says "iPhone": `Text::StorageFullIPhone`).
+    StorageFull,
 }
 
 impl Problem {
@@ -179,6 +184,7 @@ impl Problem {
             Self::Waiting => Text::WaitingToSend,
             Self::WrongClock => Text::CheckDateTime,
             Self::Failed => Text::SomethingWentWrong,
+            Self::StorageFull => Text::StorageFull,
         }
         .get(lang)
     }

@@ -19,7 +19,8 @@ import YoCore
 
   func report(_ problem: ProductProblem, retry: (@MainActor () -> Void)? = nil) {
     if retry != nil || shown != problem { self.retry = retry }
-    let message = productProblemText(problem: problem, lang: .english)
+    let message = problem == .storageFull
+      ? productText(text: .storageFullIPhone, lang: .english) : productProblemText(problem: problem, lang: .english)
     if text != message {
       text = message
       UIAccessibility.post(notification: .announcement, argument: message)
