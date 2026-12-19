@@ -34,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: play
     timeout-minutes: 90
+    permissions:
+      contents: write  # the release gets the build's R8 mapping (step R8 mapping on the release)
     env:
       CARGO_BUILD_JOBS: 4
     steps:
@@ -131,12 +133,52 @@ jobs:
           export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"
           . apps/android/dev/env.sh
           export YO_BUILD=$(date -u +%Y%m%d%H%M)  # the Yo-App build: the UTC minute, as iOS and the CLI
+          echo "$YO_BUILD" > "$RUNNER_TEMP/yo-build"  # names the R8 mapping (step R8 mappings)
           cd apps/android
           nice -n 10 ./gradlew --max-workers=4 :app:bundlePlayRelease -PyoCorePrebuilt "-PyoVersionCode=$(( $(date +%s) / 60 ))" "${version[@]}"
           aab=app/build/outputs/bundle/playRelease/app-play-release.aab
           # Unsigned or signed with anything but the upload key: Play would refuse it, fail here.
           "$JAVA_HOME/bin/jarsigner" -verify "$aab" | grep -q "jar verified" || { echo "::error::$aab is not signed"; exit 1; }
 
+      # R8's mapping.txt of each release build (the AAB Play ships; android.yml keeps its test build's): a crash report names renamed
+      # classes ("a1.b.c:12", CrashFrames), and only this build's mapping puts them back (retrace). Named by the build
+      # (YO_BUILD, the "android/<build>" of a report), kept with the run for 90 days and, for a release, as
+      # yo-android-mapping-<build>.zip on the release for good, as the iPhone's dSYMs. Reading the build's output
+      # only: the APKs, and F-Droid's build from the tag, are the same as without it.
+      - id: mapping
+        name: R8 mappings
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -s "$RUNNER_TEMP/yo-build" ] || exit 0
+          build=$(cat "$RUNNER_TEMP/yo-build")
+          mkdir -p "$RUNNER_TEMP/mapping"
+          for variant in playRelease; do
+            m=apps/android/app/build/outputs/mapping/$variant/mapping.txt
+            if [ -s "$m" ]; then cp "$m" "$RUNNER_TEMP/mapping/$variant-mapping.txt"; else echo "::warning::no mapping.txt for $variant"; fi
+          done
+          ls "$RUNNER_TEMP/mapping"/*-mapping.txt || exit 0
+          echo "$build" > "$RUNNER_TEMP/mapping/build.txt"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.mapping.outputs.build != ''
+        continue-on-error: true
+        with:
+          name: yo-android-mapping-play-${{ steps.mapping.outputs.build }}
+          path: ${{ runner.temp }}/mapping
+          retention-days: 90
+      - name: R8 mapping on the release
+        if: github.event_name == 'release' && steps.mapping.outputs.build != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          BUILD: ${{ steps.mapping.outputs.build }}
+        run: |
+          zip="$RUNNER_TEMP/yo-android-mapping-play-$BUILD.zip"
+          (cd "$RUNNER_TEMP" && zip -qr "$zip" mapping)
+          gh release upload "$TAG" "$zip" --clobber --repo "$GITHUB_REPOSITORY"
+          echo "::notice::$TAG: yo-android-mapping-play-$BUILD.zip"
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && !inputs.upload
         with:

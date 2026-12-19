@@ -96,10 +96,38 @@ jobs:
           export JAVA_HOME="$HOME/Android/jdk" ANDROID_HOME="$HOME/Android/sdk" ANDROID_SDK_ROOT="$HOME/Android/sdk"
           . apps/android/dev/env.sh
           export YO_BUILD=$(date -u +%Y%m%d%H%M)  # the Yo-App build: the UTC minute, as iOS and the CLI
+          echo "$YO_BUILD" > "$RUNNER_TEMP/yo-build"  # names the R8 mappings (step R8 mappings)
           cd apps/android
           nice -n 10 ./gradlew --max-workers=4 assemblePlayDebug assemblePlayRelease assembleFlossDebug assembleFlossRelease \
             testPlayDebugUnitTest testFlossDebugUnitTest lint -PyoCorePrebuilt "${version[@]}" \
             "-PyoVersionCode=$(( $(date +%s) / 60 ))"  # rising, as play.yml: a directly installed floss APK updates
+      # R8's mapping.txt of each release build (the floss APK, and Play's in play.yml): a crash report names renamed
+      # classes ("a1.b.c:12", CrashFrames), and only this build's mapping puts them back (retrace). Named by the build
+      # (YO_BUILD, the "android/<build>" of a report), kept with the run for 90 days and, for a release, as
+      # yo-android-mapping-<build>.zip on the release for good, as the iPhone's dSYMs. Reading the build's output
+      # only: the APKs, and F-Droid's build from the tag, are the same as without it.
+      - id: mapping
+        name: R8 mappings
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -s "$RUNNER_TEMP/yo-build" ] || exit 0
+          build=$(cat "$RUNNER_TEMP/yo-build")
+          mkdir -p "$RUNNER_TEMP/mapping"
+          for variant in playRelease flossRelease; do
+            m=apps/android/app/build/outputs/mapping/$variant/mapping.txt
+            if [ -s "$m" ]; then cp "$m" "$RUNNER_TEMP/mapping/$variant-mapping.txt"; else echo "::warning::no mapping.txt for $variant"; fi
+          done
+          ls "$RUNNER_TEMP/mapping"/*-mapping.txt || exit 0
+          echo "$build" > "$RUNNER_TEMP/mapping/build.txt"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.mapping.outputs.build != ''
+        continue-on-error: true
+        with:
+          name: yo-android-mapping-${{ steps.mapping.outputs.build }}
+          path: ${{ runner.temp }}/mapping
+          retention-days: 90
       # F-Droid takes no Google or other proprietary library: the floss runtime classpath must have none.
       - name: floss has no Google dependency
         run: |
@@ -166,6 +194,20 @@ jobs:
         with:
           name: yo-floss
           path: dist
+      # The release build's R8 mappings (step R8 mappings), zipped as yo-android-mapping-<build>.zip.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: yo-android-mapping-*
+          path: mapping
+      - name: R8 mappings as one zip
+        continue-on-error: true
+        run: |
+          for dir in mapping/yo-android-mapping-*; do
+            [ -d "$dir" ] || continue
+            (cd mapping && zip -qr "../dist/$(basename "$dir").zip" "$(basename "$dir")")
+          done
+          ls dist
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
