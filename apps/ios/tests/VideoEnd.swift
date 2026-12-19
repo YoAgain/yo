@@ -34,4 +34,15 @@ check(Recorded.photoExpected(error("AVFoundationErrorDomain", -11803)), "session
 check(!Recorded.photoExpected(error("AVFoundationErrorDomain", -11800)), "unknown failure")
 check(!Recorded.photoExpected(error("AVFoundationErrorDomain", -11830)), "too many in flight")
 check(!Recorded.photoExpected(error("NSOSStatusErrorDomain", -11803)), "other domain")
+// AVFoundation's "unknown" (-11800) names its cause only in the error beneath it: reported with it, by domain and
+// code (never a description). Any other error keeps its own code alone.
+let beneath = NSError(domain: "NSOSStatusErrorDomain", code: -16800)
+check(Recorded.reportCode(NSError(domain: "AVFoundationErrorDomain", code: -11800,
+  userInfo: [NSUnderlyingErrorKey: beneath, NSLocalizedDescriptionKey: "private"])) == "-11800/NSOSStatusErrorDomain -16800",
+  "unknown with its cause")
+check(Recorded.reportCode(NSError(domain: "AVFoundationErrorDomain", code: -11800)) == "-11800", "unknown alone")
+check(Recorded.reportCode(NSError(domain: "AVFoundationErrorDomain", code: -11830,
+  userInfo: [NSUnderlyingErrorKey: beneath])) == "-11830", "another code keeps its own")
+check(Recorded.reportCode(NSError(domain: "AVFoundationErrorDomain", code: -11800,
+  userInfo: [NSUnderlyingErrorKey: NSError(domain: "bad|domain\nx", code: 1)])) == "-11800/bad domain x 1", "a clean domain")
 print("video end: ok")
