@@ -28,4 +28,10 @@ check(Recorded.of(file, error: error("AVFoundationErrorDomain", -11805, finished
   "whole after all")
 // Only a failure is a problem to report; no data is counted as expected.
 check(!Recorded.empty.reported && Recorded.failed.reported && !Recorded.file(file).reported, "reported")
+// A photo asked for as the camera stopped (AVError.sessionNotRunning: the app left, a call, the camera closed):
+// counted as expected, the photo told as not sent; any other failure of a photo is reported.
+check(Recorded.photoExpected(error("AVFoundationErrorDomain", -11803)), "session not running")
+check(!Recorded.photoExpected(error("AVFoundationErrorDomain", -11800)), "unknown failure")
+check(!Recorded.photoExpected(error("AVFoundationErrorDomain", -11830)), "too many in flight")
+check(!Recorded.photoExpected(error("NSOSStatusErrorDomain", -11803)), "other domain")
 print("video end: ok")
