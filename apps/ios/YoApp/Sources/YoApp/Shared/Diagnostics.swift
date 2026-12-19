@@ -230,12 +230,16 @@ enum Diagnostics {
     }
   }
 
-  static func record(_ error: Error, place: String = #function, file: String = #fileID, line: Int = #line) {
+  /// `code`: instead of the error's own (a camera failure with its cause, `Recorded.reportCode`).
+  static func record(_ error: Error, code given: String? = nil, place: String = #function, file: String = #fileID,
+    line: Int = #line) {
     // Reflection's enum case name only, never its associated values (which can contain private data).
     let mirror = Mirror(reflecting: error)
     let domain = mirror.displayStyle == .enum ? String(reflecting: type(of: error)) : (error as NSError).domain
     let code: String
-    if let yo = error as? YoError {
+    if let given {
+      code = given
+    } else if let yo = error as? YoError {
       code = name(yo)
     } else if mirror.displayStyle == .enum {
       code = mirror.children.first?.label ?? String((error as NSError).code)
