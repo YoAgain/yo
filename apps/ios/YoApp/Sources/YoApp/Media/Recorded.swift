@@ -22,6 +22,8 @@ enum Recorded: Sendable, Equatable {
 
   var reported: Bool { self == .failed }
 
+  static func reportCode(_ error: Error) -> String { String((error as NSError).code) }
+
   /// AVError.sessionNotRunning (AVFoundation is not on Linux).
   static let sessionNotRunning = (domain: "AVFoundationErrorDomain", code: -11803)
 
