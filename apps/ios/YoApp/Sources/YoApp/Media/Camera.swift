@@ -497,7 +497,13 @@ extension Camera: AVCaptureMetadataOutputObjectsDelegate {
 
 extension Camera: AVCapturePhotoCaptureDelegate {
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-    if let error { Diagnostics.record(error) }
+    if let error = error as NSError? {
+      if Recorded.photoExpected(error) {
+        CountedErrors.record(domain: error.domain, place: "Camera.photoOutput", code: String(error.code), expected: true)
+      } else {
+        Diagnostics.record(error)
+      }
+    }
     let data = photo.fileDataRepresentation()
     let id = photo.resolvedSettings.uniqueID
     queue.async { [self] in

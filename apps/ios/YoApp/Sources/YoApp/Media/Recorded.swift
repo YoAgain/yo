@@ -22,5 +22,13 @@ enum Recorded: Sendable, Equatable {
 
   var reported: Bool { self == .failed }
 
-  static func photoExpected(_ error: Error) -> Bool { false }
+  /// AVError.sessionNotRunning (AVFoundation is not on Linux).
+  static let sessionNotRunning = (domain: "AVFoundationErrorDomain", code: -11803)
+
+  /// A photo asked for as the camera stopped (the app left, a call, the camera closed): no fault of the app, counted
+  /// only; the photo is told as not sent. Any other failure of a photo is a problem.
+  static func photoExpected(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == sessionNotRunning.domain && error.code == sessionNotRunning.code
+  }
 }
