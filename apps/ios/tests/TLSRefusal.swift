@@ -19,10 +19,11 @@ check(TLSRefusal.foreignRoot.expected, "foreign root expected")
 check(!TLSRefusal.wrongName.expected && !TLSRefusal.other(-67609).expected && !TLSRefusal.other(nil).expected,
   "the rest a problem")
 
-// Counted by the reason with the URL error's code, the same for every route: one row a day, not one per route.
-check(TLSRefusal.foreignRoot.code(NSURLErrorSecureConnectionFailed) == "-1200/foreignRoot", "code foreign root")
-check(TLSRefusal.wrongName.code(NSURLErrorSecureConnectionFailed) == "-1200/wrongName", "code wrong name")
-check(TLSRefusal.other(-67609).code(NSURLErrorServerCertificateUntrusted) == "-1202/other/-67609", "code other")
-check(TLSRefusal.other(nil).code(NSURLErrorSecureConnectionFailed) == "-1200/other", "code other, none")
+// Counted by the reason with the URL error's code (iOS: -1200 TLS failed, -1202 untrusted; Linux Foundation numbers them
+// otherwise), the same for every route: one row a day, not one per route.
+check(TLSRefusal.foreignRoot.code(-1200) == "-1200/foreignRoot", "code foreign root")
+check(TLSRefusal.wrongName.code(-1200) == "-1200/wrongName", "code wrong name")
+check(TLSRefusal.other(-67609).code(-1202) == "-1202/other/-67609", "code other")
+check(TLSRefusal.other(nil).code(-1200) == "-1200/other", "code other, none")
 check(TLSRefusal.place == "HubTransport TLS", "one place for all routes")
 print("tls refusal: ok")
