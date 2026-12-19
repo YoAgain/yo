@@ -17,6 +17,7 @@ internal object CrashFrames {
     private fun frame(owner: String,method: String,line: Int): String? =
         if(owner.startsWith("app.justyo.android.") || owner.startsWith("uniffi.yo."))
             "$owner.${method.replace(unsafeMethod,"").take(100)}:$line" else null
+    fun uncaught(error: Throwable): Pair<String,String> = "Managed crash" to javaFrames(error)
     fun javaFrames(error: Throwable): String = error.stackTrace.take(64).mapNotNull {
         frame(it.className,it.methodName,it.lineNumber)
     }.joinToString("\n")
