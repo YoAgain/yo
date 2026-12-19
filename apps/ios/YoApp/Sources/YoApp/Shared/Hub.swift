@@ -177,12 +177,18 @@ final class HubTransport: HttpTransport {
   /// Phone's Date & Time").
   /// The TLS failure carries the hub's certificate and it fails its trust evaluation (another certificate in the way:
   /// a proxy or a wrong one). Without a trust the handshake broke before one came: the network's.
-  static func certificateRefused(_ error: NSError) -> Bool {
+  static func certificateRefused(_ error: NSError) -> Bool { refusal(error) != nil }
+
+  /// Why the hub's certificate failed its trust evaluation (TLSRefusal: a foreign root, another name, other); nil
+  /// when it did not, or no trust came (the handshake broke before one: the network's).
+  static func refusal(_ error: NSError) -> TLSRefusal? {
     guard error.domain == NSURLErrorDomain,
       let value = error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey],
       CFGetTypeID(value as CFTypeRef) == SecTrustGetTypeID()
-    else { return false }
-    return !SecTrustEvaluateWithError(value as! SecTrust, nil)
+    else { return nil }
+    var failure: CFError?
+    guard !SecTrustEvaluateWithError(value as! SecTrust, &failure) else { return nil }
+    return TLSRefusal(trustCode: failure.map { Int(CFErrorGetCode($0)) })
   }
 
   static func badDates(_ error: NSError) -> Bool {
@@ -508,10 +514,16 @@ final class HubTransport: HttpTransport {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
       let dates = (error as NSError?).map(HubTransport.badDates) ?? false
-      if let error = error as NSError?, let diagnosticPlace,
-        !Noise.urlError(domain: error.domain, code: error.code, badDates: dates,
-          refused: HubTransport.certificateRefused(error)) {
-        Diagnostics.record(error, place: diagnosticPlace)
+      if let error = error as NSError?, let diagnosticPlace {
+        let refusal = dates ? nil : HubTransport.refusal(error)
+        if let refusal {
+          // The hub's certificate refused (the phone's clock is right): counted by the trust's reason, once a day for
+          // every route; a network's own root expected, another name or reason a problem.
+          CountedErrors.record(domain: error.domain, place: TLSRefusal.place, code: refusal.code(error.code),
+            expected: refusal.expected)
+        } else if !Noise.urlError(domain: error.domain, code: error.code, badDates: dates) {
+          Diagnostics.record(error, place: diagnosticPlace)
+        }
       }
       if tooLarge {
         if let diagnosticPlace { Diagnostics.record(NSError(domain: "HubTransport", code: 413), place: diagnosticPlace) }
