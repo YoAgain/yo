@@ -20,8 +20,41 @@ class CrashFramesTest {
     }
     @Test fun managedCrashNeverContainsMessageOrFilePath() {
         val error=IllegalStateException("private message")
-        error.stackTrace=arrayOf(StackTraceElement("app.justyo.android.Repository","send","/private/name.kt",42),StackTraceElement("private.account.Name","run","secret",1))
-        assertEquals("app.justyo.android.Repository.send:42",CrashFrames.javaFrames(error))
+        error.stackTrace=arrayOf(StackTraceElement("app.justyo.android.Repository","send","/private/name.kt",42),StackTraceElement("kotlinx.coroutines.DispatchedTask","run","secret",1))
+        val (exception,frames)=CrashFrames.uncaught(error)
+        assertEquals("java.lang.IllegalStateException",exception)
+        assertEquals("app.justyo.android.Repository.send:42\nkotlinx.coroutines.DispatchedTask.run:1",frames)
+        assertFalse(frames.contains("private message") || frames.contains("/private") || frames.contains("secret"))
+    }
+    // R8 renames the app's classes (and keeps their lines by -keepattributes): their frames are kept as they are, put
+    // back by the build's mapping.txt. Before, only the original package names passed, and a release build sent none.
+    @Test fun renamedAppFramesAndTheSystemsAreKept() {
+        val error=IllegalArgumentException()
+        error.stackTrace=arrayOf(StackTraceElement("a1.b","c","SourceFile",12),StackTraceElement("android.os.Handler","dispatchMessage","Handler.java",102),
+            StackTraceElement("bad name/path","run","x",3))
+        assertEquals("a1.b.c:12\nandroid.os.Handler.dispatchMessage:102",CrashFrames.uncaught(error).second)
+    }
+    // The causes too, by class only: a core error under the app's own lost which call it was.
+    @Test fun theCauseChainByClassNeverItsMessage() {
+        val core=uniffi.yo.YoException.Network("private hub text")
+        core.stackTrace=arrayOf(StackTraceElement("uniffi.yo.FfiConverterTypeYoError","read","yo.kt",9))
+        val top=IllegalStateException("private top",core)
+        top.stackTrace=arrayOf(StackTraceElement("a1.b","c","SourceFile",12))
+        val (exception,frames)=CrashFrames.uncaught(top)
+        assertEquals("java.lang.IllegalStateException",exception)
+        assertEquals("a1.b.c:12\nCaused by: uniffi.yo.YoException\$Network\nuniffi.yo.FfiConverterTypeYoError.read:9",frames)
+        assertFalse(frames.contains("private"))
+    }
+    @Test fun aCauseLoopEnds() {
+        val a=RuntimeException();val b=RuntimeException(a);a.initCause(b)
+        a.stackTrace=arrayOf();b.stackTrace=arrayOf()
+        assertEquals("Caused by: java.lang.RuntimeException",CrashFrames.uncaught(a).second)
+    }
+    // Without the line table R8 sends no real line (1.0.3: "read:32"), and mapping.txt then cannot place a frame.
+    @Test fun theReleaseBuildKeepsLineNumbers() {
+        val rules=java.io.File("proguard-rules.pro").readText()
+        assertTrue(rules.contains("-keepattributes SourceFile,LineNumberTable"))
+        assertTrue(rules.contains("-renamesourcefileattribute SourceFile"))
     }
     @Test fun anrKeepsOnlyMainThreadAppFrames() {
         val trace="""
@@ -33,6 +66,6 @@ class CrashFramesTest {
             "worker" prio=5 tid=5 Runnable
               at uniffi.yo.Worker.run(Worker.kt:12)
         """.trimIndent()
-        assertEquals("app.justyo.android.Repository.syncPush:670",CrashFrames.anrFrames(trace))
+        assertEquals("app.justyo.android.Repository.syncPush:670\nandroid.os.Looper.loop:1",CrashFrames.anrFrames(trace))
     }
 }
