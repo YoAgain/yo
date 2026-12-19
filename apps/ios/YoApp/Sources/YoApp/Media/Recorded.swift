@@ -21,4 +21,6 @@ enum Recorded: Sendable, Equatable {
   }
 
   var reported: Bool { self == .failed }
+
+  static func photoExpected(_ error: Error) -> Bool { false }
 }
