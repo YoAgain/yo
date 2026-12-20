@@ -87,6 +87,7 @@ copy! {
     ShareUnavailable => ("Sharing to Yo isn’t set up on this iPhone yet.", "Teilen mit Yo ist auf diesem iPhone noch nicht eingerichtet."),
     ShareAddFriend => ("Add a friend in Yo first.", "Füge zuerst einen Freund in Yo hinzu."),
     VideoTooLong => ("Video too long", "Video zu lang"),
+    VideoUnreadable => ("Video too long", "Video zu lang"),
     NotOnYo => ("Not on Yo", "Nicht auf Yo"),
     GroupEmpty => ("Group Is Empty", "Gruppe ist leer"),
     ConfirmNewKey => ("Confirm New Key", "Neuen Schlüssel bestätigen"),
@@ -891,6 +892,9 @@ mod tests {
     #[test]
     fn media_limits_and_undo_bounds() {
         assert_eq!(video_limit_label(), "max 10 s");
+        // A video that cannot be opened is said so, never "too long" (that one is for a video longer than a Yo's).
+        assert_eq!(Text::VideoUnreadable.get(English), "Can’t Open Video");
+        assert_eq!(Text::VideoUnreadable.get(German), "Video lässt sich nicht öffnen");
         assert_eq!(VIDEO_LIMIT_BYTES, 9_000_000);
         assert_eq!(PHOTO_LONG_SIDE, 2048);
         assert_eq!(media_sign(Video), "🎥");

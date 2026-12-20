@@ -55,6 +55,7 @@ pub enum Text {
     ShareUnavailable,
     ShareAddFriend,
     VideoTooLong,
+    VideoUnreadable,
     NotOnYo,
     GroupEmpty,
     ConfirmNewKey,
