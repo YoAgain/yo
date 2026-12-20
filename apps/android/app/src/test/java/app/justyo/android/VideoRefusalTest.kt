@@ -40,8 +40,7 @@ class VideoRefusalTest {
         assertEquals(VideoRefusal.TOO_LONG, refusal(read = metadata(METADATA_KEY_DURATION to "10001",
             METADATA_KEY_VIDEO_WIDTH to "1920", METADATA_KEY_VIDEO_HEIGHT to "1080")))
         assertEquals(null, refusal(read = video))
-        val facts = videoFacts(limit, {}, video)
-        assertEquals(listOf(8000L, 1920, 1080, 90), listOf(facts.lengthMs, facts.width, facts.height, facts.rotation))
+        assertEquals(VideoFacts(width = 1920, height = 1080, lengthMs = 8000L, rotation = 90), videoFacts(limit, {}, video))
         // No rotation, or one not a number: none.
         assertEquals(null, videoFacts(limit, {}, metadata(METADATA_KEY_VIDEO_WIDTH to "640", METADATA_KEY_VIDEO_HEIGHT to "480",
             METADATA_KEY_VIDEO_ROTATION to "?")).rotation)
