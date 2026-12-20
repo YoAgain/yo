@@ -86,7 +86,8 @@ final class ShareModel {
   private(set) var sending = false
   private(set) var counts = (photos: 0, videos: 0)
   /// Over the limit and the trimmer could not cut it: nothing of this share goes.
-  private(set) var tooLong = false
+  /// A video left out (too long and not cut, or one that cannot be opened): nothing of this share goes.
+  private(set) var refused: VideoRefusal?
   private var files: Task<[Shared], Never>?
   private var originals: [URL] = []
   private var cancelled = false
@@ -147,7 +148,7 @@ final class ShareModel {
               url = cut
             } else {
               for case .original(let other, _) in made { try? FileManager.default.removeItem(at: other) }
-              if case .cancelled = result { cancel() } else { tooLong = true }
+              if case .failed(let why) = result { refused = why } else { cancel() }
               return []
             }
           }
@@ -203,7 +204,7 @@ final class ShareModel {
   }
 
   func canGive(to friend: ShareBridge.Friend) -> Bool {
-    productShareCanSend(sending: sending, tooLong: tooLong, hasMedia: counts.photos + counts.videos > 0,
+    productShareCanSend(sending: sending, tooLong: refused != nil, hasMedia: counts.photos + counts.videos > 0,
       hasFeedback: feedback[friend.to] != nil)
   }
 
@@ -358,8 +359,8 @@ struct ShareView: View {
       Group {
         if !model.ready {
           note(productText(text: .shareUnavailable, lang: .english))
-        } else if model.tooLong {
-          TooLongCard()
+        } else if let refused = model.refused {
+          RefusedCard(refusal: refused)
             .transition(.scale(scale: 0.9).combined(with: .opacity))
         } else if let friends = model.friends {
           if friends.isEmpty {
@@ -402,7 +403,7 @@ struct ShareView: View {
         ToolbarItem(placement: .principal) {
           VStack(spacing: 0) {
             Text("Yo").font(.yo(Metrics.titleFont, relativeTo: .largeTitle))
-            if model.ready, model.friends?.isEmpty == false, !model.tooLong {
+            if model.ready, model.friends?.isEmpty == false, model.refused == nil {
               Text(model.subtitle)
                 .font(.system(size: 11, weight: .semibold))
                 .opacity(0.85)
@@ -422,7 +423,7 @@ struct ShareView: View {
         }
       }
       .animation(.smooth, value: model.feedback)
-      .animation(.smooth, value: model.tooLong)
+      .animation(.smooth, value: model.refused)
     }
     .preferredColorScheme(.dark)  // white on purple, as the app's list
   }
@@ -436,12 +437,19 @@ struct ShareView: View {
   }
 }
 
-struct TooLongCard: View {
+struct RefusedCard: View {
+  let refusal: VideoRefusal
+
   var body: some View {
     HStack(spacing: 10) {
-      Text(verbatim: productText(text: .videoTooLong, lang: .english)).foregroundStyle(Color.alizarin).fixedSize()
-      Text(verbatim: "·").foregroundStyle(.white.opacity(0.5)).fixedSize()
-      Text(verbatim: productVideoLimitLabel()).foregroundStyle(.white).fixedSize()
+      switch refusal {
+      case .tooLong:
+        Text(verbatim: productText(text: .videoTooLong, lang: .english)).foregroundStyle(Color.alizarin).fixedSize()
+        Text(verbatim: "·").foregroundStyle(.white.opacity(0.5)).fixedSize()
+        Text(verbatim: productVideoLimitLabel()).foregroundStyle(.white).fixedSize()
+      case .unreadable:
+        Text(verbatim: productText(text: .videoUnreadable, lang: .english)).foregroundStyle(Color.alizarin).fixedSize()
+      }
     }
     .font(.yo(22, relativeTo: .title2))
     .padding(.horizontal, 24)

@@ -87,7 +87,7 @@ copy! {
     ShareUnavailable => ("Sharing to Yo isn’t set up on this iPhone yet.", "Teilen mit Yo ist auf diesem iPhone noch nicht eingerichtet."),
     ShareAddFriend => ("Add a friend in Yo first.", "Füge zuerst einen Freund in Yo hinzu."),
     VideoTooLong => ("Video too long", "Video zu lang"),
-    VideoUnreadable => ("Video too long", "Video zu lang"),
+    VideoUnreadable => ("Can’t Open Video", "Video lässt sich nicht öffnen"),
     NotOnYo => ("Not on Yo", "Nicht auf Yo"),
     GroupEmpty => ("Group Is Empty", "Gruppe ist leer"),
     ConfirmNewKey => ("Confirm New Key", "Neuen Schlüssel bestätigen"),

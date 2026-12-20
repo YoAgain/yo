@@ -9,7 +9,10 @@ internal enum class VideoRefusal {
     /** Longer than a Yo's. */
     TOO_LONG;
 
-    fun text(): String = copy(uniffi.yo.ProductText.VIDEO_TOO_LONG) + " · " + uniffi.yo.productVideoLimitLabel()
+    fun text(): String = when (this) {
+        UNREADABLE -> copy(uniffi.yo.ProductText.VIDEO_UNREADABLE)
+        TOO_LONG -> copy(uniffi.yo.ProductText.VIDEO_TOO_LONG) + " · " + uniffi.yo.productVideoLimitLabel()
+    }
 }
 
 /** A video left out; its message is the banner's words. */
@@ -17,16 +20,17 @@ internal class VideoRefused(val why: VideoRefusal, cause: Throwable? = null) : I
     override val message: String get() = why.text()
 }
 
-internal class VideoFacts(val lengthMs: Long, val width: Int, val height: Int, val rotation: Int?)
+internal data class VideoFacts(val width: Int, val height: Int, val lengthMs: Long, val rotation: Int?)
 
 /** A video's length and size before it is made into a Yo's: [open] gives the file to the retriever (which throws for
  *  one it cannot open), [read] its metadata. Not opened, or no picture in it: [VideoRefusal.UNREADABLE]; longer than
  *  [maxInputMs]: [VideoRefusal.TOO_LONG]. */
 internal fun videoFacts(maxInputMs: Long, open: () -> Unit, read: (Int) -> String?): VideoFacts {
-    open()
+    try { open() } catch (e: RuntimeException) { throw VideoRefused(VideoRefusal.UNREADABLE, e) }
     val lengthMs = read(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
     if (lengthMs > maxInputMs) throw VideoRefused(VideoRefusal.TOO_LONG)
-    val width = checkNotNull(read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)).toInt()
-    val height = checkNotNull(read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)).toInt()
-    return VideoFacts(lengthMs, width, height, read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toInt())
+    val width = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.takeIf { it > 0 }
+    val height = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.takeIf { it > 0 }
+    if (width == null || height == null) throw VideoRefused(VideoRefusal.UNREADABLE)
+    return VideoFacts(width, height, lengthMs, read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull())
 }

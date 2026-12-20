@@ -51,6 +51,8 @@ extension FriendList {
   enum Fetched: Sendable {
     case photo(Picked)
     case movie(URL)
+    /// A video that could not be loaded from the library.
+    case unreadableMovie
   }
 
   /// `image` at most `side` pixels long, for the bar's thumbnail.
@@ -323,7 +325,8 @@ extension FriendList {
           next += 1
           group.addTask {
             if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-              return (index, (try? await item.loadTransferable(type: PickedMovie.self)).map { .movie($0.url) })
+              let movie = try? await item.loadTransferable(type: PickedMovie.self)
+              return (index, movie.map { .movie($0.url) } ?? (Task.isCancelled ? nil : .unreadableMovie))
             }
             guard let data = try? await item.loadTransferable(type: Data.self) else { return (index, nil) }
             Perf.mark("pick.fetched \(index) \(data.count)")
@@ -352,6 +355,7 @@ extension FriendList {
             switch one {
             case .photo(let photo): made.append(photo)
             case .movie(let url): if let video = await pickedVideo(url) { made.append(video) }
+            case .unreadableMovie: problem = (VideoRefusal.unreadable.text, "")
             case nil: break
             }
             if libraryItems == items {
@@ -375,7 +379,8 @@ extension FriendList {
   }
 
   /// A picked video: trimmed first where it is longer than a Yo's (closed, left out; where it cannot cut, refused),
-  /// shown with its first frame, and exported to a Yo's limits in the background (which removes the source).
+  /// shown with its first frame, and exported to a Yo's limits in the background (which removes the source). One that
+  /// cannot be opened (no first frame, or the trimmer could not open it) says so, never "too long".
   func pickedVideo(_ url: URL) async -> Picked? {
     var source = url
     if let seconds = await MediaFile.length(of: url), !MediaFile.fits(seconds) {
@@ -384,13 +389,14 @@ extension FriendList {
       switch result {
       case .cut(let cut): source = cut
       case .cancelled: return nil
-      case .failed:
-        problem = (productText(text: .videoTooLong, lang: .english) + " · " + productVideoLimitLabel(), "")
+      case .failed(let why):
+        problem = (why.text, "")
         return nil
       }
     }
     guard let image = await Self.outgoingVideoThumbnail(source) else {
       Self.removeLater(source)
+      problem = (VideoRefusal.unreadable.text, "")
       return nil
     }
     let export = source

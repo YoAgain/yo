@@ -10,8 +10,8 @@ final class VideoTrim: Identifiable {
     /// A new file in the temporary directory.
     case cut(URL)
     case cancelled
-    /// The trimmer could not open or save it.
-    case failed
+    /// The trimmer could not open it (`.unreadable`), or not save its cut (`.tooLong`).
+    case failed(VideoRefusal)
   }
 
   let video: URL
@@ -312,7 +312,7 @@ struct VideoTrimmer: View {
       let tracks = try await source.loadTracks(withMediaType: .video)
       try Task.checkCancellation()
       guard seconds.isFinite, seconds > 0, !tracks.isEmpty else {
-        trim.finish(.failed)
+        trim.finish(.failed(.unreadable))
         return
       }
 
@@ -325,7 +325,7 @@ struct VideoTrimmer: View {
     } catch {
       guard !Task.isCancelled else { return }
       Diagnostics.record(error)
-      trim.finish(.failed)
+      trim.finish(.failed(.unreadable))
     }
   }
 
@@ -375,7 +375,7 @@ struct VideoTrimmer: View {
         if !Task.isCancelled { Diagnostics.record(error) }
       }
     }
-    if !Task.isCancelled { trim.finish(.failed) }
+    if !Task.isCancelled { trim.finish(.failed(.tooLong)) }
   }
 }
 

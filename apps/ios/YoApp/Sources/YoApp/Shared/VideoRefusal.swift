@@ -11,6 +11,9 @@ enum VideoRefusal: Sendable, Equatable {
 
   /// One line, as every banner: "Can’t Open Video", or "Video too long · max 10 s".
   var text: String {
-    productText(text: .videoTooLong, lang: .english) + " · " + productVideoLimitLabel()
+    switch self {
+    case .unreadable: productText(text: .videoUnreadable, lang: .english)
+    case .tooLong: productText(text: .videoTooLong, lang: .english) + " · " + productVideoLimitLabel()
+    }
   }
 }

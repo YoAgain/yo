@@ -354,13 +354,10 @@ object MediaFiles {
             val (width, height, lengthMs) = withContext(Dispatchers.IO) {
                 val retriever = MediaMetadataRetriever()
                 try {
-                    retriever.setDataSource(context, uri)
-                    val lengthMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                     val maxInputMs = VideoLimitMs + if (fromCamera) 500L else 0L
-                    require(lengthMs <= maxInputMs) { copy(uniffi.yo.ProductText.VIDEO_TOO_LONG) + " · " + uniffi.yo.productVideoLimitLabel() }
-                    val w = checkNotNull(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)).toInt()
-                    val h = checkNotNull(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)).toInt()
-                    val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toInt()
+                    // One this phone cannot open says so, one too long so; never the system's words.
+                    val facts = videoFacts(maxInputMs, { retriever.setDataSource(context, uri) }, retriever::extractMetadata)
+                    val (w, h, lengthMs, rotation) = facts
                     val scale = minOf(1.0, Encoding.videoLongSide.toDouble() / maxOf(w, h), Encoding.videoShortSide.toDouble() / minOf(w, h))
                     fun fit(side: Int) = ((side * scale / 2).roundToInt() * 2).coerceAtLeast(2)
                     if (rotation == 90 || rotation == 270) Triple(fit(h), fit(w), lengthMs) else Triple(fit(w), fit(h), lengthMs)
