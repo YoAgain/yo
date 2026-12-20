@@ -22,20 +22,6 @@ enum Recorded: Sendable, Equatable {
 
   var reported: Bool { self == .failed }
 
-  /// AVError.unknown (AVFoundation is not on Linux).
-  static let unknown = (domain: "AVFoundationErrorDomain", code: -11800)
-
-  /// The code a camera failure is reported by: its own, and for AVFoundation's "unknown" (-11800) the error beneath it
-  /// by domain and code ("-11800/NSOSStatusErrorDomain -16800"), which alone names the cause. Never a description.
-  static func reportCode(_ error: Error) -> String {
-    let error = error as NSError
-    guard error.domain == unknown.domain, error.code == unknown.code,
-      let beneath = error.userInfo[NSUnderlyingErrorKey] as? NSError
-    else { return String(error.code) }
-    let domain = String(beneath.domain.map { $0 == "|" || $0.isNewline ? " " : $0 }.prefix(80))
-    return "\(error.code)/\(domain) \(beneath.code)"
-  }
-
   /// AVError.sessionNotRunning (AVFoundation is not on Linux).
   static let sessionNotRunning = (domain: "AVFoundationErrorDomain", code: -11803)
 

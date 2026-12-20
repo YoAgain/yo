@@ -501,7 +501,7 @@ extension Camera: AVCapturePhotoCaptureDelegate {
       if Recorded.photoExpected(error) {
         CountedErrors.record(domain: error.domain, place: "Camera.photoOutput", code: String(error.code), expected: true)
       } else {
-        Diagnostics.record(error, code: Recorded.reportCode(error))
+        Diagnostics.record(error)
       }
     }
     let data = photo.fileDataRepresentation()
@@ -531,7 +531,7 @@ extension Camera: AVCaptureFileOutputRecordingDelegate {
     let ended = Recorded.of(file, error: error, finishedKey: AVErrorRecordingSuccessfullyFinishedKey)
     if let error = error as NSError? {
       switch ended {
-      case .failed: Diagnostics.record(error, code: Recorded.reportCode(error))
+      case .failed: Diagnostics.record(error)
       // Nothing captured (held too briefly, cut off before the first frame): no fault of the app, counted only.
       case .empty:
         CountedErrors.record(domain: error.domain, place: "Camera.fileOutput", code: String(error.code), expected: true)

@@ -239,13 +239,11 @@ enum Diagnostics {
     }
   }
 
-  /// `code`: instead of the error's own (a camera failure with its cause, `Recorded.reportCode`).
-  static func record(_ error: Error, code given: String? = nil, place: String = #function, file: String = #fileID,
-    line: Int = #line) {
+  static func record(_ error: Error, place: String = #function, file: String = #fileID, line: Int = #line) {
     // Reflection's enum case name only, never its associated values (which can contain private data).
     let mirror = Mirror(reflecting: error)
     let domain = mirror.displayStyle == .enum ? String(reflecting: type(of: error)) : (error as NSError).domain
-    let code = given ?? self.code(of: error)
+    let code = self.code(of: error)
     let tag = "\(file):\(line) \(place)"
     let epoch = UserDefaults.standard.string(forKey: generation)
     let uuid = UUID().uuidString
@@ -260,11 +258,18 @@ enum Diagnostics {
   }
 
   /// The code an error is reported by: a core error's case by name, another enum's case name, else its NSError code.
+  /// AVFoundation's unknown error (-11800: a camera, a picked video, an export) names its cause only in the error
+  /// beneath it: "-11800/<domain> <code>" of that one. Never a description.
   static func code(of error: Error) -> String {
     let mirror = Mirror(reflecting: error)
     if let yo = error as? YoError { return name(yo) }
     if mirror.displayStyle == .enum { return mirror.children.first?.label ?? String((error as NSError).code) }
-    return String((error as NSError).code)
+    let error = error as NSError
+    guard error.domain == "AVFoundationErrorDomain", error.code == -11800,
+      let beneath = error.userInfo[NSUnderlyingErrorKey] as? NSError
+    else { return String(error.code) }
+    let domain = String(beneath.domain.map { $0 == "|" || $0.isNewline ? " " : $0 }.prefix(80))
+    return "\(error.code)/\(domain) \(beneath.code)"
   }
 
   /// A core error's case by name, never a number (a case without values had only its NSError code). Protocol carries
