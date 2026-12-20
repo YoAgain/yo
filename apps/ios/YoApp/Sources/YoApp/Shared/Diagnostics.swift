@@ -245,16 +245,7 @@ enum Diagnostics {
     // Reflection's enum case name only, never its associated values (which can contain private data).
     let mirror = Mirror(reflecting: error)
     let domain = mirror.displayStyle == .enum ? String(reflecting: type(of: error)) : (error as NSError).domain
-    let code: String
-    if let given {
-      code = given
-    } else if let yo = error as? YoError {
-      code = name(yo)
-    } else if mirror.displayStyle == .enum {
-      code = mirror.children.first?.label ?? String((error as NSError).code)
-    } else {
-      code = String((error as NSError).code)
-    }
+    let code = given ?? self.code(of: error)
     let tag = "\(file):\(line) \(place)"
     let epoch = UserDefaults.standard.string(forKey: generation)
     let uuid = UUID().uuidString
@@ -266,6 +257,14 @@ enum Diagnostics {
       append(text, kind: "error", epoch: epoch)
       send(epoch: epoch)
     }
+  }
+
+  /// The code an error is reported by: a core error's case by name, another enum's case name, else its NSError code.
+  static func code(of error: Error) -> String {
+    let mirror = Mirror(reflecting: error)
+    if let yo = error as? YoError { return name(yo) }
+    if mirror.displayStyle == .enum { return mirror.children.first?.label ?? String((error as NSError).code) }
+    return String((error as NSError).code)
   }
 
   /// A core error's case by name, never a number (a case without values had only its NSError code). Protocol carries

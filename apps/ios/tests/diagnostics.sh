@@ -108,6 +108,18 @@ precondition(Diagnostics.name(.Save(message: "the turn on the state ended")) == 
 precondition(Diagnostics.name(.Save(message: "an older state")) == "Save/Stale")
 precondition(Diagnostics.name(.Save(message: "Io/PRIVATE_SENTINEL")) == "Save/Io")
 precondition(Diagnostics.name(.Save(message: "PRIVATE_SENTINEL")) == "Save/Other")
+// AVFoundation's unknown error (-11800) wherever it comes from (camera, trimmer, export): with the error beneath it by
+// domain and code, which alone names the cause; never a description. Any other error: its own code alone.
+let beneath = NSError(domain: "NSOSStatusErrorDomain", code: -12746, userInfo: [NSLocalizedDescriptionKey: "PRIVATE_SENTINEL"])
+precondition(Diagnostics.code(of: NSError(domain: "AVFoundationErrorDomain", code: -11800,
+  userInfo: [NSUnderlyingErrorKey: beneath])) == "-11800/NSOSStatusErrorDomain -12746")
+precondition(Diagnostics.code(of: NSError(domain: "AVFoundationErrorDomain", code: -11800,
+  userInfo: [NSUnderlyingErrorKey: NSError(domain: "a|b\nc", code: 1)])) == "-11800/a b c 1")
+precondition(Diagnostics.code(of: NSError(domain: "AVFoundationErrorDomain", code: -11800)) == "-11800")
+precondition(Diagnostics.code(of: NSError(domain: "AVFoundationErrorDomain", code: -11819,
+  userInfo: [NSUnderlyingErrorKey: beneath])) == "-11819")
+precondition(Diagnostics.code(of: NSError(domain: "other", code: -11800, userInfo: [NSUnderlyingErrorKey: beneath])) == "-11800")
+precondition(Diagnostics.code(of: YoError.Replaced) == "Replaced")
 // iOS giving no time for a save is expected, counted; a database failure is a problem.
 let countedBefore = CountedErrors.calls.withLock { $0 }
 Diagnostics.recordUnreported(YoError.Save(message: "Busy"))
