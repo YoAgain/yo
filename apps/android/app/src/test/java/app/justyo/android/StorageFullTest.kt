@@ -13,6 +13,12 @@ class StorageFullTest {
         assertTrue(StorageFullGate.isFull(IllegalStateException("save", IOException("write failed: ENOSPC"))))
     }
 
+    /** The core's database out of room: a plain Yo not sent or received says so too. */
+    @Test fun theCoresDatabaseWithoutRoomIsAFullPhone() {
+        assertTrue(StorageFullGate.isFull(uniffi.yo.YoException.Save("Full")))
+        assertFalse(StorageFullGate.isFull(uniffi.yo.YoException.Save("Busy")))
+    }
+
     @Test fun anyOtherFailureIsNot() {
         assertFalse(StorageFullGate.isFull(IOException("write failed: EACCES (Permission denied)")))
         assertFalse(StorageFullGate.isFull(IOException()))

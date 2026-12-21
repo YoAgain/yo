@@ -34,19 +34,26 @@ enum MediaStorage {
   static func isQuarantined(_ name: String) -> Bool { name.contains(".unreadable-") }
 
   private static let storageFull = Mutex(StorageFullGate())
+  /// A write found no room (a photo or video here, a received Yo in `Inbox.listen`): said once, until one goes through.
+  static func noRoom() {
+    if storageFull.withLock({ $0.failed() }) { Task { @MainActor in Problems.shared.report(.storageFull) } }
+  }
+  static func hasRoom() {
+    if storageFull.withLock({ $0.written() }) { Task { @MainActor in Problems.shared.resolve(.storageFull) } }
+  }
 
   static func write(_ data: Data, to url: URL, _ protection: Data.WritingOptions) async -> Bool {
     await Task.detached(priority: .utility) {
       do {
         try data.write(to: url, options: [.atomic, protection])
-        if storageFull.withLock({ $0.written() }) { Task { @MainActor in Problems.shared.resolve(.storageFull) } }
+        hasRoom()
         return true
       } catch where StorageFullGate.isFull(error) {
         // The phone's storage full: its state, counted only. Said once ("iPhone Storage Full"), instead of a banner
         // that names no cause; gone when a write goes through again.
         CountedErrors.record(domain: (error as NSError).domain, place: "Media.swift write",
           code: String((error as NSError).code), expected: true)
-        if storageFull.withLock({ $0.failed() }) { Task { @MainActor in Problems.shared.report(.storageFull) } }
+        noRoom()
         return false
       } catch let error as NSError
         where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteNoPermissionError

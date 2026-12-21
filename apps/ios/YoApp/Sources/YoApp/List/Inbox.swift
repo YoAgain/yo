@@ -606,6 +606,7 @@ final class Inbox {
         limited = 0
         lastSync = .now
         Perf.mark("listen.events \(events.count)")
+        if !events.isEmpty { MediaStorage.hasRoom() }
         guard client === accounts.client else { continue }  // signed out meanwhile: not for this account
         await take(events, contacts: contacts, client: client, friends: friends)
         await clearSeen(client: client)
@@ -632,7 +633,11 @@ final class Inbox {
           continue
         }
         // Signed out meanwhile: the old client's wait fails with `State`, as expected.
-        if client === accounts.client { Diagnostics.recordUnreported(error) }
+        if client === accounts.client {
+          Diagnostics.recordUnreported(error)
+          // A Yo not saved for want of room stays at the hub: said, and fetched again.
+          if Problems.problem(of: error) == .storageFull { MediaStorage.noRoom() }
+        }
         // The hub's limit (`429`): a growing wait (`Backoff.limited`). Else the first failure is tried again soon,
         // before "Offline" shows; later ones every 5 s.
         if case YoError.Refused(429) = error {

@@ -1,6 +1,8 @@
 package app.justyo.android
 
 import uniffi.yo.ProductProblem
+import uniffi.yo.YoException
+import uniffi.yo.productProblemOf
 
 /** The hint "Phone Storage Full" is told once, not at each failed write, and goes when a write went through again
  *  (then a full phone later is told again). As iOS's `StorageFullGate`. */
@@ -14,15 +16,18 @@ internal class StorageFullGate {
     @Synchronized fun written(): Boolean = told.also { told = false }
 
     companion object {
-        /** No room for the write: the system's ENOSPC ("No space left on device"), also beneath the error thrown. */
+        /** No room for the write: the system's ENOSPC ("No space left on device"), also beneath the error thrown, or
+         *  the core's database full. */
         fun isFull(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(8).any {
+            if (it is YoException) return@any productProblemOf(it) == ProductProblem.STORAGE_FULL
             val message = it.message ?: return@any false
             "ENOSPC" in message || "No space left on device" in message
         }
     }
 }
 
-/** For the photos and videos written (MediaQueue) and the error any action failed with (Problems.report). */
+/** For the photos and videos written (MediaQueue), the Yos received and the list (Repository), and the error any action
+ *  failed with (Problems.report). */
 internal object StorageFull {
     private val gate = StorageFullGate()
 

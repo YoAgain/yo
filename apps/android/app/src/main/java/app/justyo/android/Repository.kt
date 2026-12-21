@@ -1149,6 +1149,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         try {
                             try { if (c === client) { absorb(events, c) { c.saveReceived() }; clearSeen(c) } }
                             finally { c.saveReceived() } // for an absorb that stopped early; a no-op after one
+                            if (events.isNotEmpty()) StorageFull.written()
                         } finally { if (wake?.isHeld == true) wake.release() }
                         Lat.mark("sync.absorbed")
                         // absorb refreshed the list for events; an empty answer may still have changed the core's lists
@@ -1160,7 +1161,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 } catch (e: CancellationException) { throw e }
                 catch (e: YoException.Replaced) { withContext(NonCancellable) { signOut(replaced = true) }; break }
                 catch (e: YoException.Closed) { if (!reopenClosed()) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) } }
-                catch (_: Exception) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) }
+                catch (e: Exception) {
+                    StorageFull.failed(e) // a Yo not saved stays at the hub: said, and fetched again
+                    withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000)
+                }
             }
         }
     }
@@ -1382,7 +1386,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (c.waitingUnheld() > 0u) Problems.report(ProductProblem.WAITING, ::retryNow)
                 absorb(events, c)
                 recordStat(friend, true, went)
-                persist()
+                saveList(c) // it went: a list not saved for want of room never makes it "Not Sent", and then sent twice
                 if (vault.read("first-yo") == null) {
                     vault.write("first-yo", byteArrayOf(1)); mutable.update { it.copy(firstYo = true) }
                 }
