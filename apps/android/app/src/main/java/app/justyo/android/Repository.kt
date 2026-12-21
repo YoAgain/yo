@@ -1925,7 +1925,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun report(friend: Friend, reason: ReportReason) { if (TestLab.isRunning(context)) return; client?.report(friend.target, reason, InstallId.current(context)) }
     suspend fun createGroup(name: String, members: List<String>) {
         val c = client ?: return
-        val made = c.createGroup(utf8Limit(name.trim(), 32), members.take(19))
+        val made = c.createGroup(utf8Limit(name.trim(), 32), members)
         absorb(made.events, c); if (c !== client) return; refreshGroups()
         // Its first Yo goes to the members: "Sent Yo", then the bar rises. Made empty: no Yo, it waits at the bottom.
         if (members.isNotEmpty()) state.value.friends.firstOrNull { it.group == made.id }?.let { bar -> command { send(bar) } }
@@ -1936,6 +1936,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val sentence=if(listed.isEmpty()) line else context.getString(R.string.with_members,line,android.icu.text.ListFormatter.getInstance().format(listed))
         groupNotice(c,made.id,sentence,names,listOf(name.trim()))
     }
+    /** The most members of a group: the hub's limit, asked now and given to the client; not answered: the one it has. */
+    fun groupSize(): Int {
+        val c = client ?: return GROUP_SIZE
+        runCatching { c.setGroupSize(hubGroupSize(transport)) }
+        return runCatching { c.groupSize().toInt() }.getOrDefault(GROUP_SIZE)
+    }
+    /** Whether a group of [members] reaches some of them only later (strangers past the hub's limit). */
+    fun groupWaits(members: List<String>): Boolean =
+        members.size > GROUP_SIZE && runCatching { client?.groupWaits(members) }.getOrNull() == true
     suspend fun groupMembers(friend: Friend) = client?.groups()?.firstOrNull { it.id == friend.group }?.members.orEmpty()
     suspend fun groupChange(friend: Friend, rename: String? = null, add: List<String> = emptyList(), remove: List<String> = emptyList()) {
         val c = client ?: return

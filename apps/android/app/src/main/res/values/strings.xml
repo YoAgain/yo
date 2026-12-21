@@ -17,7 +17,7 @@
     <string name="connect_allow">Allow</string>
     <string name="ui_invite">Invite</string>
     <string name="ui_members">Members</string>
-    <string name="group_member_limit">Members · %1$d of 20</string>
+    <string name="group_member_limit">Members · %1$d of %2$d</string>
     <string name="find_group_friends">Find Friends</string>
     <string name="ui_name">Name</string>
     <string name="ui_no">No</string>
@@ -93,7 +93,7 @@
 <string name="report_spam">Spam</string>
 <string name="report_abuse">Abuse</string>
 <string name="report_other">Something Else</string>
-<string name="member_count">%1$d of 20</string>
+<string name="member_count">%1$d of %2$d</string>
 <string name="group_unknown_member">Yo User</string>
 <string name="leave_group">Leave %1$s</string>
 <string name="leave_action">Leave</string>
@@ -161,7 +161,11 @@
     <string name="clear_selection">Clear Selection</string>
     <string name="share_selected_media">Tap a name to send selected media</string>
     <string name="group_create_failure">The group could not be made. Try again in a moment.</string>
-    <string name="group_member_footer">You can add up to 19 friends, plus yourself.</string>
+    <string name="group_waits">More than 20 of them haven’t answered you yet. 20 get the group now, the others about one an hour.</string>
+    <plurals name="group_member_footer">
+        <item quantity="one">You can add up to %1$d friend, plus yourself.</item>
+        <item quantity="other">You can add up to %1$d friends, plus yourself.</item>
+    </plurals>
     <string name="intro_page_of">Page %1$d of %2$d</string>
     <string name="report">Report</string>
     <string name="unable_to_report">Unable to Report</string>

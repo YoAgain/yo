@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -27,7 +28,7 @@ import kotlinx.coroutines.withContext
 import uniffi.yo.ReportReason
 import uniffi.yo.YoException
 
-/** A new group (iOS NewGroup): a name, then up to 19 friends. Standard sheet, fields and list items. */
+/** A new group (iOS NewGroup): a name, then friends, as many as the hub's groups take. Standard sheet, fields and list items. */
 @Composable
 fun GroupSheet(model: YoViewModel, state: AppState, onClose: () -> Unit) = YoSystemTheme {
     var name by remember { mutableStateOf("") }
@@ -35,6 +36,10 @@ fun GroupSheet(model: YoViewModel, state: AppState, onClose: () -> Unit) = YoSys
     var members by remember { mutableStateOf(setOf<String>()) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var size by remember { mutableIntStateOf(GROUP_SIZE) }
+    LaunchedEffect(Unit) { size = withContext(Dispatchers.IO) { model.repository.groupSize() } }
+    var waits by remember { mutableStateOf(false) }
+    LaunchedEffect(members) { waits = withContext(Dispatchers.IO) { model.repository.groupWaits(members.toList()) } }
     val canCreate = name.isNotBlank() && members.isNotEmpty() && !busy
     val friends = state.friends.filter { it.group == null && it.user != null && !it.blocked && !it.gone }
         .filter { it.name.contains(search, ignoreCase = true) }
@@ -77,19 +82,23 @@ fun GroupSheet(model: YoViewModel, state: AppState, onClose: () -> Unit) = YoSys
                 shape = CircleShape, colors = field,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
             if (failed) Text(stringResource(R.string.group_create_failure), Modifier.padding(start = 16.dp, bottom = 12.dp), color = MaterialTheme.colorScheme.error)
-            Section(stringResource(R.string.group_member_limit, members.size + 1), stringResource(R.string.group_member_footer),
+            Section(stringResource(R.string.group_member_limit, members.size + 1, size), listOfNotNull(pluralStringResource(R.plurals.group_member_footer, size - 1, size - 1),
+                stringResource(R.string.group_waits).takeIf { waits }).joinToString("\n\n"),
                 Setting(state.username.orEmpty(), leading = { SettingsAvatar(state.username.orEmpty(), 40) }, checked = true, checkbox = true, enabled = false),
                 *friends.map { friend ->
                     val user = checkNotNull(friend.user)
                     val selected = user in members
                     Setting(friend.name, leading = { SettingsAvatar(friend.name, 40) }, checked = selected, checkbox = true,
-                        enabled = !busy && (selected || members.size < 19),
+                        enabled = !busy && (selected || members.size < size - 1),
                         onChecked = { on -> focus.clearFocus(); members = if (on) members + user else members - user })
                 }.toTypedArray(),
             )
         }
     }
 }
+
+/** The most members of a group until the hub answers, and where it names none (Oy spec 3.4). */
+const val GROUP_SIZE = 20
 
 private enum class FriendAction { BLOCK, RENAME, LEAVE }
 
@@ -208,7 +217,7 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
 }
 
 /** A group's members, as iOS's sheet: this account ticked, each member removable (asked first), friends not in it to
- *  add (up to 20 in all), a search, Done. */
+ *  add (up to the hub's limit), a search, Done. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable private fun GroupMembersSheet(model: YoViewModel, group: Friend, onClose: () -> Unit) {
     val s by model.repository.state.collectAsStateWithLifecycle()
@@ -219,6 +228,8 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
     var failed by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var size by remember { mutableIntStateOf(GROUP_SIZE) }
+    LaunchedEffect(Unit) { size = withContext(Dispatchers.IO) { repo.groupSize() } }
     LaunchedEffect(group.group) { members = withContext(Dispatchers.IO) { repo.groupMembers(group) } }
     val me = repo.widgetAccount()
     fun nameOf(user: String) = s.friends.firstOrNull { it.user == user && it.group == null }?.name
@@ -257,10 +268,10 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
                     val selected = user in current
                     val name = nameOf(user)
                     return Setting(name, leading = { SettingsAvatar(name, 40) }, checked = selected, checkbox = true,
-                        enabled = !busy && (selected || current.size < 20),
+                        enabled = !busy && (selected || current.size < size),
                         onChecked = { on -> if (on) change(add = listOf(user)) else removing = user to name })
                 }
-                Section(res.getString(R.string.ui_members) + " · " + res.getString(R.string.member_count, current.size), null,
+                Section(res.getString(R.string.ui_members) + " · " + res.getString(R.string.member_count, current.size, maxOf(size, current.size)), null,
                     me?.let { Setting(s.username.orEmpty(), leading = { SettingsAvatar(s.username.orEmpty(), 40) }, checked = true, checkbox = true, enabled = false) },
                     *choices.filter { it in current }.map(::row).toTypedArray())
                 val others = choices.filter { it !in current }
