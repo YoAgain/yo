@@ -58,14 +58,17 @@ struct LiveBar: View, @MainActor Equatable {
       undoAvailable: !bar.outgoing.isEmpty, sendSeconds: bar.seconds, stop: stop,
       media: friend.request ? [] : media, mediaMarkCount: bar.modelMarkCount, mediaSign: bar.modelMediaSign, yo: friend.request ? nil : yo, hint: hint, hold: hold, cancelHold: cancelHold, holdDrag: holdDrag, press: press, flyBegan: flyBegan, view: view, faded: friend.gone && !bar.hasNotice,
       // A request's line brings its own "#" ("Yo Request: #FAMILIE") and is shown whole, smaller where it must be.
-      icon: friend.group == nil || friend.request ? nil : "person.3.fill",
-      bot: friend.bot && !friend.request && title == friend.name, line: friend.request ? .title : bar.modelLine,
+      icon: friend.group != nil && isName ? "person.3.fill" : nil,
+      bot: friend.bot && isName, line: friend.request ? .title : bar.modelLine,
       action: action)
       // Gone: still their name (whose bar it is), faded; a tap says "Not on Yo".
       .accessibilityValue(friend.gone ? productText(text: .notOnYo, lang: .english) : "")
   }
 
   private var title: String { bar.modelTitle.isEmpty ? friend.name : bar.modelTitle }
+  /// It says their name, not a request or "Not Sent", "Group Is Empty": only that gets the "#" or "/" (as Android's
+  /// `rowTitle`).
+  private var isName: Bool { !friend.request && title == friend.name }
   private var count: Int { bar.modelCount }
 }
 
