@@ -51,6 +51,15 @@ enum Noise {
     }
   }
 
+  /// Whether an answer inside OHTTP (`HubTransport.opened`) is a problem, by `status`'s rules. Who signed it is not told
+  /// there: a request that does not go anonymous names the account, so its first 401 (a wrong phone clock) is expected
+  /// too; one left after the core's retry is reported as the core's error (`Refused/401`). Never a report's own upload.
+  static func reported(_ status: UInt16, method: String, path: String, anonymous: Bool) -> Bool {
+    let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+    guard status >= 400, route != "/v1/help/error", route != "/v1/help/crash" else { return false }
+    return !Self.status(status, method: method, route: route, signed: !anonymous)
+  }
+
   // A "bad URL" for the fixed hub address can come from a proxy or VPN. An answer that does not parse (-1017) is a
   // captive portal's or a cut connection's.
   private static let offline: Set<Int> = [

@@ -239,9 +239,7 @@ final class HubTransport: HttpTransport {
       AppUpdate.tooOld()
       Diagnostics.record(NSError(domain: "HTTP", code: 426), place: "HubTransport.opened \(method) \(route)")
     }
-    if status >= 400, route != "/v1/help/error", route != "/v1/help/crash",
-      !Noise.status(status, method: method, route: route, signed: false)
-    {
+    if Noise.reported(status, method: method, path: path, anonymous: anonymousRequest(method: method, path: path)) {
       Diagnostics.record(NSError(domain: "HTTP", code: Int(status)),
         place: "HubTransport.request \(method) " + path.split(separator: "/").prefix(2).joined(separator: "/"))
     }
