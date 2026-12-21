@@ -8,7 +8,11 @@ its limits its defaults. A new CLI's group of 20 with two old ones in it grows t
 Checked: every old one receives every Yo and sends to everyone, each CLI command a fresh process on the saved state (a
 restart); after the hub itself restarted too; its refused rename, remove and leave change nothing on either side, and it
 still sends and receives after them. Then the same state opened by the new CLI (the update): it sends and receives,
-renames, removes and leaves, and the others see it. One line per check; exit 1 on any failure. Nothing leaves localhost.
+renames, removes and leaves, and the others see it.
+
+Two more old ones are strangers to everyone and invited once the group is past 20: one accepts, one declines. Checked: what
+they see, whose Yos arrive, that the no is refused until the update. One line per check; exit 1 on any failure. Nothing
+leaves localhost.
 
 --x25519: the old one is from before the ML-KEM OHTTP key (1.0.0-RC46) and is pinned to the hub's X25519 key."""
 
@@ -90,9 +94,12 @@ def main():
 
 def scenario(hub, args, work, pool):
     cli = lambda label, binary: Cli(label, Path(binary).resolve(), work, hub.keys, hub.url)
-    new = [cli(f"new{i:02}", args.new_yo) for i in range(args.members - 3)]
+    new = [cli(f"new{i:02}", args.new_yo) for i in range(args.members - 5)]
     joined, asked, late = old = [cli(f"old{name}", args.old_yo) for name in ("joined", "asked", "late")]
     for c in old:
+        c.keys = hub.x25519 if args.x25519 else hub.keys
+    yes, no = invited = [cli(f"old{name}", args.old_yo) for name in ("yes", "no")]
+    for c in invited:
         c.keys = hub.x25519 if args.x25519 else hub.keys
     everyone, maker, ids = new + old, new[0], {}
 
@@ -100,8 +107,8 @@ def scenario(hub, args, work, pool):
         ok, out = c("signup", f"{c.label.upper()}GROUPS", "--human")
         ids[c] = out.get("user") if ok else None
 
-    list(pool.map(signup, everyone))
-    if not check(all(ids.get(c) for c in everyone), f"{len(everyone)} accounts"):
+    list(pool.map(signup, everyone + invited))
+    if not check(all(ids.get(c) for c in everyone + invited), f"{len(everyone + invited)} accounts"):
         return False
     # Friends of the maker, as a group's members are. `asked` stays a stranger's: it is asked first.
     friends = [c for c in everyone[1:] if c is not asked]
@@ -141,18 +148,18 @@ def scenario(hub, args, work, pool):
     first = new[:18] + [joined, asked]
     ok, made = maker("groups", "create", "BIG", *[ids[c] for c in first[1:]])
     gid = made.get("group") if ok else None
-    if not check(gid, "a group of 20 with two old ones", made):
+    if not check(gid, "a group of 20 with two old ones", str(made)):
         return False
     rounds(first)
     list(pool.map(lambda c: c("groups", "accept", gid), first[1:]))
     rounds(first)
     ok, out = maker("groups", "add", gid, *[ids[c] for c in everyone if c not in first])
-    check(ok, f"grown to {len(everyone)}, a third old one added", out)
+    check(ok, f"grown to {len(everyone)}, a third old one added", str(out))
     rounds(everyone)
     list(pool.map(lambda c: c("groups", "accept", gid), [c for c in everyone if c not in first]))
     rounds(everyone)
     sizes = {c.label: len(view(c).get("members", [])) for c in everyone}
-    check(set(sizes.values()) == {len(everyone)}, "everyone sees everyone", sizes)
+    check(set(sizes.values()) == {len(everyone)}, "everyone sees everyone", str(sizes))
     all_send(everyone, "past 20")
     hub.stop()
     hub.start()
@@ -163,30 +170,59 @@ def scenario(hub, args, work, pool):
             ok, out = c("groups", *change)
             said = str(out.get("error", "")) if isinstance(out, dict) else str(out)
             check(not ok and "20 members at most" in said and out.get("retryable") is False,
-                  f"{c.label}: {change[0]} refused, for good", out)
+                  f"{c.label}: {change[0]} refused, for good", str(out))
     rounds(everyone)
     for c in (*old, maker):
         g = view(c)
         check((len(g.get("members", [])), g.get("name"), g.get("left")) == (len(everyone), "BIG", False),
-              f"{c.label}: the group as it was", g)
+              f"{c.label}: the group as it was", str(g))
     all_send(everyone, "after the refusals")
+
+    # Strangers to everyone, invited past 20: a request each.
+    ok, out = maker("groups", "add", gid, ids[yes], ids[no])
+    check(ok, "two more old ones invited, past 20", str(out))
+    full = everyone + invited
+    rounds(full)
+
+    def stands(c, accepted):
+        g = view(c)
+        return (g.get("accepted"), g.get("left"), len(g.get("members", []))) == (accepted, False, len(full))
+
+    for c in invited:
+        check(stands(c, False), f"{c.label}: sees the request, with all {len(full)}", str(view(c)))
+    ok, out = yes("groups", "accept", gid)
+    check(ok and stands(yes, True), "its yes is taken", str(out))
+    ok, out = no("groups", "leave", gid)
+    check(not ok and "20 members at most" in str(out) and stands(no, False),
+          "its no is refused, for good: the request stays", str(out))
+    rounds(full)
+    spread(maker, full, "a new one's Yo to the invited too")
+    spread(yes, full, "the one that accepted sends")
+    spread(yes, full, "the one that accepted sends again")
 
     for c in old:
         c.binary, c.keys = maker.binary, maker.keys
     all_send(everyone, "updated, the same state")
     ok, out = joined("groups", "rename", gid, "RENAMED")
-    check(ok, "updated: renames", out)
+    check(ok, "updated: renames", str(out))
     ok, out = asked("groups", "remove", gid, ids[new[5]])
-    check(ok, "updated: removes", out)
+    check(ok, "updated: removes", str(out))
     ok, out = late("groups", "leave", gid)
-    check(ok, "updated: leaves", out)
-    rest = [c for c in everyone if c not in (new[5], late)]
+    check(ok, "updated: leaves", str(out))
+    for c in invited:
+        c.binary, c.keys = maker.binary, maker.keys
+    rounds(invited)
+    ok, out = no("groups", "leave", gid)
+    check(ok, "updated: its no is taken", str(out))
+    rest = [c for c in full if c not in (new[5], late, no)]
+    rounds(rest)
     spread(maker, rest, "after it")
-    rounds(everyone)
-    for c in (new[5], late):
+    spread(yes, rest, "after it, the one that accepted")
+    rounds(full)
+    for c in (new[5], late, no):
         check(view(c).get("left", True), f"{c.label}: out")
     seen = {c.label: (len(view(c).get("members", [])), view(c).get("name")) for c in rest}
-    check(set(seen.values()) == {(len(rest), "RENAMED")}, "the others see it", seen)
+    check(set(seen.values()) == {(len(rest), "RENAMED")}, "the others see it", str(seen))
     return True
 
 
