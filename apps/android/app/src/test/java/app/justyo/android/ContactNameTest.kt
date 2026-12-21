@@ -39,6 +39,17 @@ class ContactNameTest {
         assertEquals(false, due(kept(null, 3), row.copy(name = "x".repeat(65))))
     }
 
+    /** A linked device's core knows removed friends as contacts nobody said yes to: no request without a Yo. */
+    @Test fun aRemovedFriendIsNoRequestOnALinkedDevice() {
+        val contact = uniffi.yo.YoContact(user = "u", handles = emptyList(), name = null, verified = false, unconfirmed = false,
+            blocked = false, gone = false, outdated = false, accepted = false, bot = false)
+        assertEquals(false, listed(contact, emptyList(), emptySet()))
+        assertEquals("their Yo came", true, listed(contact, emptyList(), setOf("u")))
+        assertEquals("asks already", true, listed(contact, listOf(Friend(name = "Mia", color = 0, user = "u")), emptySet()))
+        assertEquals(true, listed(contact.copy(accepted = true), emptyList(), emptySet()))
+        assertEquals("stays to unblock", true, listed(contact.copy(blocked = true), emptyList(), emptySet()))
+    }
+
     /** What the storage does not take is kept by the user id alone, as iOS does; their Yo goes all the same. */
     @Test fun onlyANameTheStorageTakesIsStored() {
         assertEquals("Mia B", storableName("Mia B"))

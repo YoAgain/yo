@@ -1544,7 +1544,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         refreshLocal()
         if (c === client) { fetchStoredGroups(c); askNames(c) }
     }
-    private suspend fun refreshLocal() = changes.withLock {
+    /** [asking]: whom something came from just now, the only ones that make a new request (as iOS). */
+    private suspend fun refreshLocal(asking: Set<String> = emptySet()) = changes.withLock {
         val c = client ?: return@withLock
         // A vault let in since the start (a sibling sealed it the key): the copy of before goes now (issue #20).
         forgetRecoveryOnceVaulted(c)
@@ -1561,7 +1562,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 ?: Friend(name = name, color = kept.color?.toInt() ?: nextColor(friends), user = kept.user, blocked = kept.blocked)
             friends = if (old == null) friends + row else friends.map { if (it.key == row.key) row else it }
         }
-        for (contact in contacts) friends = mergeContact(friends, contact)
+        for (contact in contacts) if (listed(contact, friends, asking)) friends = mergeContact(friends, contact)
         keepNames(c, keptFriends, friends)
         friends = mergeGroups(friends, groups); forgetLeft(groups)
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
@@ -1687,7 +1688,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
                 }
             }
-        } else refreshLocal()
+        } else refreshLocal(events.mapNotNull { (it as? YoEvent.Message)?.user ?: (it as? YoEvent.NewChat)?.user }.toSet())
         Lat.mark("absorb.refreshed")
         changes.withLock {
             if (c !== client) return
@@ -2023,6 +2024,10 @@ internal fun contactName(old: String?, handle: String?, profile: String?, placeh
 /** [name] as the account's storage takes it (up to 64 bytes, as iOS); none: the contact is kept by its user id alone. */
 internal fun storableName(name: String): String? =
     name.takeIf { it.isNotBlank() && it.toByteArray().size <= 64 && it.none(Char::isISOControl) }
+/** Whether [contact] belongs on the list. The core also has contacts of removed friends, not said yes to: on a device
+ *  linked later each was a "Yo Request from Yo User". */
+internal fun listed(contact: YoContact, friends: List<Friend>, asking: Set<String>): Boolean =
+    contact.accepted || contact.blocked || contact.user in asking || friends.any { it.user == contact.user }
 /** Whether the storage's [kept] lacks what its bar [row] shows. A name that is there stays: it may be another device's. */
 internal fun nameDue(kept: YoFriend, row: Friend, placeholder: String): Boolean =
     row.name != placeholder && !row.request && (kept.name == null && storableName(row.name) != null || kept.color == null)
