@@ -11,6 +11,19 @@ fn people(hub: &TestHub, n: usize) -> Vec<Client> {
     (0..n as u64).map(|i| register(Http::new(hub.url()), &username(base + i * 7), None)).collect()
 }
 
+/// A hub that lets an account have more than one device.
+fn several_devices() -> TestHub {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().add_devices = true;
+    TestHub::start_with(config, "127.0.0.1:0")
+}
+
+/// Another device of `client`'s account.
+fn second_device(http: std::sync::Arc<Http>, name: &str, client: &Client) -> Client {
+    let push = oyip::net::api::Push::none();
+    Client::register_username(http, name, Some(client.account_secret()), None, push).unwrap()
+}
+
 /// What a client gets in a few rounds of its inbox.
 fn take(c: &mut Client) -> Vec<Event> {
     (0..3).flat_map(|_| c.sync(0).unwrap()).collect()
@@ -188,6 +201,69 @@ fn the_last_member_can_leave() {
     assert!(matches!(a.send_group(&id, Content::Yo), Err(yo_core::Error::GroupEmpty)));
     a.leave_group(&id).unwrap();
     assert!(view(a, &id).left);
+}
+
+/// The hub ends a group only at the revision its last member knew: someone added meanwhile (from another device of the
+/// account) keeps the group, the one who leaves is out of it all the same (hub `end_group`, spec 3.4).
+#[test]
+fn leaving_what_looks_empty_never_ends_a_group_someone_joined_meanwhile() {
+    let hub = several_devices();
+    let http = || Http::new(hub.url());
+    let mut p = people(&hub, 2);
+    let [b, c] = p.as_mut_slice() else { unreachable!() };
+    let name = username(random_u64() % 1_000_000_000);
+    let mut a1 = register(http(), &name, None);
+    let (id, _) = a1.create_group("PAIR", &[b.user_id().to_owned()]).unwrap();
+    let mut a2 = second_device(http(), &name, &a1);
+    a1.maintenance().unwrap();
+    take(b);
+    b.leave_group(&id).unwrap();
+    for a in [&mut a1, &mut a2] {
+        take(a);
+        a.fetch_stored_group(&id).unwrap();
+        assert_eq!(view(a, &id).members, [a.user_id().to_owned()], "alone in it");
+    }
+    a2.add_to_group(&id, &[c.user_id().to_owned()]).unwrap();
+    assert_eq!(view(&a1, &id).members.len(), 1, "the first device does not know yet");
+    a1.leave_group(&id).unwrap();
+    assert!(view(&a1, &id).left);
+    take(c);
+    assert_eq!((view(c, &id).left, view(c, &id).members), (false, vec![c.user_id().to_owned()]), "theirs now");
+}
+
+/// A group left on one device goes from the account's other devices too: ended, or with members left in it.
+#[test]
+fn a_group_left_on_one_device_goes_from_the_others() {
+    let hub = several_devices();
+    let http = || Http::new(hub.url());
+    let mut p = people(&hub, 1);
+    let b = &mut p[0];
+    let name = username(random_u64() % 1_000_000_000);
+    let mut a1 = register(http(), &name, None);
+    let (ended, _) = a1.create_group("ALONE", &[]).unwrap();
+    let (kept, _) = a1.create_group("PAIR", &[b.user_id().to_owned()]).unwrap();
+    a1.maintenance().unwrap();
+    let mut a2 = second_device(http(), &name, &a1);
+    take(&mut a2);
+    a2.maintenance().unwrap();
+    take(&mut a1); // it hears of the new device
+    for id in [&ended, &kept] {
+        a2.fetch_stored_group(id).unwrap();
+        assert!(!view(&a2, id).left);
+        a1.leave_group(id).unwrap();
+    }
+    a1.maintenance().unwrap();
+    let mut told = Vec::new();
+    for _ in 0..3 {
+        take(&mut a1); // what the storage's write queued for the other device goes
+        a1.maintenance().unwrap();
+        told.extend(take(&mut a2));
+        told.extend(a2.maintenance().unwrap());
+    }
+    for id in [&ended, &kept] {
+        assert!(view(&a2, id).left, "left on the other device too");
+        assert!(told.iter().any(|e| matches!(e, Event::GroupChanged { group } if group == id)), "the app is told");
+    }
 }
 
 /// The same photo sent to a group again reaches each member once; a member added since gets it (spec 3.2).
