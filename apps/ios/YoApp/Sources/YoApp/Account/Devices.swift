@@ -152,8 +152,8 @@ extension AccountStore {
     let aside = account.flatMap { SyncedAccount.doorAside($0.userID) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
-      // A door another device renewed since opens nothing any more.
-      let own = active && (door.map { client.keychainDoorCurrent(secret: $0) } ?? true)
+      // A door another device renewed since opens nothing any more, nor does the account key alone once the vault holds.
+      let own = active && (door.map { client.keychainDoorCurrent(secret: $0) } ?? !client.vaultEnforced())
       return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own), own: own,
         ownDoor: [door, aside].contains { $0.map { client.keychainDoorCurrent(secret: $0) } ?? false })
     }

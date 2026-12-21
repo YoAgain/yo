@@ -55,13 +55,17 @@ private fun YoDevice.platform() = devicePlatform(app)
     }
 }
 
+/** Whether this phone's own cloud copy is a way back: once the vault alone opens the account ([enforced]) it holds only a
+ *  door, and one another device renewed since ([ownDoor] false) opens nothing. */
+internal fun ownCopyOpens(backedUp: Boolean, ownDoor: Boolean, enforced: Boolean): Boolean = backedUp && (ownDoor || !enforced)
+
 /** The ways back into the account (Oy spec 2.6) as the page shows them: each door's state and the nudge. */
 internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered(),
     backedUp: Boolean = false, ownDoor: Boolean = false, google: Boolean = !BuildConfig.FLOSS) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
     val passkeyCount = doors.count { it.kind.toInt() == 2 }
-    /** This phone's own copy, as Security shows it (`backedUp`); none on F-Droid. */
+    /** This phone's own copy, while it opens the account (`ownCopyOpens`); none on F-Droid. */
     val googleBackup = if (!google) null else if (backedUp) R.string.ways_on else R.string.ways_off
     /** Another device's cloud copy: the vault does not say whose (an iPhone's iCloud Keychain, another Android's Google
      *  backup), nor whether it ever got there, only whether it was used. None for this phone's own door (`ownDoor`),

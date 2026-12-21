@@ -27,4 +27,12 @@ class WaysBackTest {
         assertEquals(null to R.string.ways_used, ways(used = true, google = false))
         assertEquals(null to null, ways(used = false, own = true, google = false))
     }
+
+    /** Another device renewed the vault's door: the copy here opens nothing once the account key no longer does. */
+    @Test fun aCopyWithAnOldDoorIsNoWayBack() {
+        assertEquals(false, ownCopyOpens(backedUp = true, ownDoor = false, enforced = true))
+        assertEquals(true, ownCopyOpens(backedUp = true, ownDoor = true, enforced = true))
+        assertEquals("the account key still opens it", true, ownCopyOpens(backedUp = true, ownDoor = false, enforced = false))
+        assertEquals(false, ownCopyOpens(backedUp = false, ownDoor = true, enforced = true))
+    }
 }
