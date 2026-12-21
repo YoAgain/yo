@@ -298,9 +298,13 @@ Envelopes, padding, signed requests, endpoints and status codes are OyIP's.
   listed request safe twice (a fetch, an acknowledgement, a ticket's download, …); a Yo, a link's bundle or a photo
   upload whose answer was lost is never sent again by it (OyIP §4.1 Relay: nothing lost or taken twice). The hub the app
   talks to stays `hub.justyo.app`: its pins, trust roots, zkgroup parameters and the vault's scope are by that host, and
-  discovery, help and every direct request go only there. The CLI does not follow it.
-- **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP; support
-  messages go inside OHTTP.
+  discovery and every direct request go only there. The CLI does not follow it.
+- **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP: messages to
+  the team and its answers, reports of users, crash and error reports, by a random install id, never the account. All
+  of them go inside OHTTP, on the anonymous line, never direct instead: while OHTTP does not work (no hub reached, a pin
+  or certificate refused) a crash or error report, one about just that included, waits on the phone and goes later. One
+  answered inside with a `4xx` but `426` and `429` is dropped and counted. The hub takes them direct from apps from
+  before.
 - **Outside OHTTP.** OyIP's closed list (OyIP §4.1, "Outside OHTTP") holds for Yo, with what Yo adds below. A new
   path of Yo's outside OHTTP MUST be added here, with who sees what, before it ships.
   - Push: APNs for iOS, FCM for the Play build, UnifiedPush for the floss build when a distributor is installed
@@ -308,7 +312,8 @@ Envelopes, padding, signed requests, endpoints and status codes are OyIP's.
     the hub (the hub's IP, time, size, `Urgency`, the wake-up encrypted), and its own app on the phone keeps a
     connection to it. The floss build's kept connection without a distributor is not a path of its own: it waits on
     the inbox inside OHTTP.
-  - Media, discovery, attestation, keychain and passkeys, support and crash reports: as OyIP's list says.
+  - Media, discovery, attestation, keychain and passkeys: as OyIP's list says. Support and crash reports on it are
+    only those of apps from before.
   - Services (§3.5): the other side's calls and the browser's steps of connecting (`connect`, the connect page's
     question) go to `api.justyo.app`, which any node's hub answers, direct, through Cloudflare (Cloudflare and the hub
     see the IP, time and the call); the executor's calls to the other side leave from the node (the other side sees the
