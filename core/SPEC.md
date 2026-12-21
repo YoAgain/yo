@@ -223,6 +223,8 @@ are OyIP's (§3.4). In Yo:
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct
   chat.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.
+- Before leaving, an app tells the others with a picture ("LEO left FAMILY"). With nobody else in the group (asked after
+  a fresh read of the inbox) it leaves at once and the group ends; what waits for a group left or empty is dropped.
 
 ### 3.5 Services
 

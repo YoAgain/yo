@@ -586,6 +586,24 @@ pub struct CreatedGroup {
     pub events: Vec<YoEvent>,
 }
 
+/// How a group is left (`YoClient::leaving_group`).
+#[derive(uniffi::Enum)]
+pub enum GroupLeaving {
+    /// Someone else is in it: they are told first (the "left" picture), then `leave_group`.
+    Others,
+    /// Nobody else is in it: `leave_group` at once, and the group ends.
+    Alone,
+    /// This account is not in it any more (left on another device, removed): nothing to do.
+    Gone,
+}
+
+/// The answer of `YoClient::leaving_group`, and what the inbox brought on the way.
+#[derive(uniffi::Record)]
+pub struct LeavingGroup {
+    pub how: GroupLeaving,
+    pub events: Vec<YoEvent>,
+}
+
 /// Seals a photo or video (at most 10 MiB) under a key of its own, with a new id. No client: call it anywhere.
 #[uniffi::export]
 pub fn seal_media(plain: Vec<u8>, width: u16, height: u16) -> Result<SealedMedia, YoError> {
@@ -2235,6 +2253,29 @@ impl YoClient {
 
     pub fn remove_from_group(&self, group: String, users: Vec<String>) -> Result<Vec<YoEvent>, YoError> {
         events(self.with(|c| c.remove_from_group(&group, &users))?)
+    }
+
+    /// Whether someone else is in `group`, asked right before leaving it. One that looks empty here is read again
+    /// first (the inbox: whoever joined meanwhile said so to its members); no answer is an error, never "empty". The
+    /// hub decides in the end: it ends a group only as its last member knew it, one someone joined goes on without
+    /// this account.
+    pub fn leaving_group(&self, group: String) -> Result<LeavingGroup, YoError> {
+        let how = || -> Result<GroupLeaving, YoError> {
+            let me = self.user_id();
+            Ok(match self.groups()?.into_iter().find(|g| g.id == group) {
+                Some(g) if g.left => GroupLeaving::Gone,
+                Some(g) if g.members.iter().all(|m| *m == me) => GroupLeaving::Alone,
+                Some(_) => GroupLeaving::Others,
+                None => GroupLeaving::Gone,
+            })
+        };
+        match how()? {
+            GroupLeaving::Alone => {
+                let events = self.sync(0)?;
+                Ok(LeavingGroup { how: how()?, events })
+            }
+            how => Ok(LeavingGroup { how, events: Vec::new() }),
+        }
     }
 
     pub fn leave_group(&self, group: String) -> Result<Vec<YoEvent>, YoError> {

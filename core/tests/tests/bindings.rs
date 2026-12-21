@@ -1114,6 +1114,49 @@ fn the_app_layer_makes_a_group_and_yos_it() {
     assert!(c.groups().unwrap()[0].left);
 }
 
+/// Leaving a group: the "left" picture first while someone else is in it, at once when nobody is; what this phone does
+/// not know yet (someone added from the account's other device) is read first, and without a connection nothing is
+/// taken for empty.
+#[test]
+fn leaving_asks_who_else_is_in_the_group() {
+    use yo::GroupLeaving;
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let n = random_u64() % 1_000_000_000;
+    let (name, mia) = (username(n), username(n + 7));
+    let a = client(&hub, &name, "LEO", Disk::new());
+    let id = a.create_group("FAMILY".into(), Vec::new()).unwrap().id;
+    assert!(matches!(a.leaving_group(id.clone()).unwrap().how, GroupLeaving::Alone));
+
+    let secret = a.account_secret().try_into().unwrap();
+    let push = oyip::net::api::Push::none();
+    let mut other = yo_core::Client::register_username(Http::new(hub.url()), &name, Some(secret), None, push).unwrap();
+    a.write_storage().unwrap();
+    other.maintenance().unwrap();
+    other.fetch_stored_group(&id).unwrap();
+    let mut mia = yo_tests::register(Http::new(hub.url()), &mia, None);
+    other.add_to_group(&id, &[mia.user_id().to_owned()]).unwrap();
+    // Her app takes it in and says yes: the members hear of it.
+    mia.sync(0).unwrap();
+    mia.accept_group(&id).unwrap();
+    let members = || a.groups().unwrap().into_iter().find(|g| g.id == id).unwrap().members.len();
+    assert_eq!(members(), 1, "this phone does not know yet");
+    let leaving = a.leaving_group(id.clone()).unwrap();
+    assert!(matches!(leaving.how, GroupLeaving::Others), "she is told, the group is not empty");
+    assert!(leaving.events.iter().any(|e| matches!(e, YoEvent::GroupChanged { group } if *group == id)));
+    assert_eq!(members(), 2);
+
+    mia.leave_group(&id).unwrap();
+    drain(&a);
+    a.leave_group(id.clone()).unwrap();
+    assert!(matches!(a.leaving_group(id.clone()).unwrap().how, GroupLeaving::Gone), "left already: nothing to do");
+
+    let alone = a.create_group("OFFLINE".into(), Vec::new()).unwrap().id;
+    drop(hub);
+    assert!(matches!(a.leaving_group(alone), Err(yo::YoError::Network { .. })), "not known: not empty");
+}
+
 /// Background time refused: no write and no unlock, but reads go on (they need no turn), and the client can write
 /// again when time is available.
 #[test]
