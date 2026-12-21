@@ -17,11 +17,14 @@ import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.flow.collectLatest
 import uniffi.yo.productHoldZoom
 import kotlin.math.roundToInt
+import android.media.AudioManager
 import android.media.MediaPlayer
 import java.nio.ByteBuffer
 import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -94,6 +97,10 @@ sealed interface MediaTouch {
         val volume = if (muted) 0f else 1f
         audioPlayer?.setVolume(volume, volume)
     }
+    val audio = remember { ViewerAudio.of(context) }
+    var soundTrack by remember { mutableStateOf(false) }
+    // Left with the viewer open: the video's surface goes and it stops; back again it is prepared anew.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { audio.giveBack() }
     var held by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var ready by remember { mutableStateOf(false) }
@@ -104,12 +111,13 @@ sealed interface MediaTouch {
     val files=remember { mutableListOf<File>() }
     fun finish(discard: Boolean = false) {
         player?.stopPlayback()
+        audio.giveBack()
         repo.command { if(sessionId==session) media.forget(if(discard) queue else viewed.toList());files.forEach { it.delete() } }
         onClose()
     }
-    DisposableEffect(Unit) { onDispose { player?.stopPlayback();repo.command { if(sessionId==session) media.forget(viewed.toList());files.forEach { it.delete() } } } }
+    DisposableEffect(Unit) { onDispose { player?.stopPlayback();audio.giveBack();repo.command { if(sessionId==session) media.forget(viewed.toList());files.forEach { it.delete() } } } }
     LaunchedEffect(index) {
-        audioPlayer=null;progress=0f;ready=false;bitmap=null;video=null;videoRatio=0f;player?.stopPlayback()
+        audioPlayer=null;progress=0f;ready=false;bitmap=null;video=null;videoRatio=0f;soundTrack=false;player?.stopPlayback()
         if(index>=queue.size) { finish();return@LaunchedEffect }
         val item=queue[index]
         try {
@@ -125,6 +133,7 @@ sealed interface MediaTouch {
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     }
                 }
+                audio.shows(video = false, soundTrack = false, muted = muted)
                 ready=true
             }
             if(viewed.none { it.id==item.id }) viewed+=item
@@ -226,11 +235,16 @@ sealed interface MediaTouch {
                 AndroidView(factory = { ctx -> VideoView(ctx).apply {
                     setSecure(true)
                     player = this
+                    setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE) // `audio` asks, only for a video heard
                     setVideoURI(Uri.fromFile(file))
                     setOnPreparedListener {
                         val volume = if (muted) 0f else 1f
                         it.setVolume(volume, volume)
                         audioPlayer = it
+                        soundTrack = runCatching {
+                            it.trackInfo.any { track -> track.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO }
+                        }.getOrDefault(true)
+                        audio.shows(video = true, soundTrack = soundTrack, muted = muted)
                         if (it.videoWidth > 0 && it.videoHeight > 0) videoRatio = it.videoWidth.toFloat() / it.videoHeight
                         ready = true
                         if (!currentHeld) start()
@@ -274,6 +288,7 @@ sealed interface MediaTouch {
                     if (queue.getOrNull(index)?.video == true) IconButton(onClick = {
                         muted = !muted
                         settings.edit { putBoolean("muted", muted) }
+                        audio.shows(video = true, soundTrack = soundTrack, muted = muted)
                     }) {
                         Icon(if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             stringResource(if (muted) R.string.unmute_video else R.string.mute_video), tint = Color.White)
