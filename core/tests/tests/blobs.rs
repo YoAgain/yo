@@ -78,10 +78,16 @@ fn refused(hub: &TestHub, path: &str, headers: &[(String, String)], length: usiz
 }
 
 /// Refused at the direct transfer, which anyone on the way could have said (spec 4.1): for the client no answer of the
-/// hub's but a network error naming the status, so the app tries again later.
+/// hub's but a network error naming the status, so the app tries again later. A `429` is told as one: too many, not no
+/// network, and it settles nothing either.
 fn later<T: std::fmt::Debug>(result: Result<T, Error>, status: u16) {
     let error = result.unwrap_err();
-    assert!(matches!(&error, Error::Network(text) if text.contains(&format!("answered {status}"))), "{error:?}");
+    match status {
+        429 => assert_eq!(error, Error::Refused(429)),
+        _ => {
+            assert!(matches!(&error, Error::Network(text) if text.contains(&format!("answered {status}"))), "{error:?}")
+        }
+    }
     assert!(media::retry_later(&error), "the app tries again later");
 }
 

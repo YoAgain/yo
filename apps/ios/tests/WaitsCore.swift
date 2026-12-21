@@ -3,7 +3,7 @@
 public enum YoError: Error {
   case Network, State, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16)
 }
-public enum ProductText: Sendable { case confirmNewKey, confirmKey, needsUpdate }
+public enum ProductText: Sendable { case confirmNewKey, confirmKey, needsUpdate, waitingToSend }
 public enum ProductLanguage { case english }
 public func productText(text: ProductText, lang: ProductLanguage) -> String { "\(text)" }
 public struct ProductWait: Equatable, Sendable { public let text: ProductText, short: ProductText, queued: Bool }
@@ -15,4 +15,13 @@ public func productWaitOf(error: YoError) -> ProductWait? {
   default: nil
   }
 }
-public func retryLater(error: YoError) -> Bool { if case .Network = error { true } else { false } }
+public func productMediaWaitOf(error: YoError) -> ProductWait? {
+  if case .Refused(429) = error { return ProductWait(text: .waitingToSend, short: .waitingToSend, queued: false) }
+  return productWaitOf(error: error)
+}
+public func retryLater(error: YoError) -> Bool {
+  switch error {
+  case .Network, .Refused(429): true
+  default: false
+  }
+}

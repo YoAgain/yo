@@ -981,7 +981,7 @@ fn new_proc(w: &World, a: &Acct, seed: u64, saved: Vec<u8>) -> Arc<Proc> {
 fn register(w: &World, name: &str, secret: Option<[u8; 32]>, proc_: &Arc<Proc>) -> Result<Client, Error> {
     for attempt in 0.. {
         match Client::register_username(proc_.clone(), name, secret, None, Push::none()) {
-            Err(Error::Refused(429)) if attempt < 100 => {
+            Err(Error::Refused(429) | Error::Limited(_)) if attempt < 100 => {
                 w.stats.count("register: 429, waiting");
                 std::thread::sleep(Duration::from_secs(1));
             }
@@ -1144,6 +1144,7 @@ fn short(error: &Error) -> String {
 fn note_error(w: &World, a: &Acct, what: &str, error: &Error) {
     match error {
         Error::Network(_) => w.stats.count(format!("{what}: network")),
+        Error::Limited(_) => w.stats.count(format!("{what}: 429")),
         Error::Refused(s) if *s == 429 || *s == 507 || *s >= 500 => w.stats.count(format!("{what}: {s}")),
         Error::Refused(401) if a.wrong_clock > 0 => w.stats.count(format!("{what}: 401, clock wrong")),
         Error::Save(_) if a.disk_full > 0 => w.stats.count(format!("{what}: disk full")),
@@ -1398,7 +1399,9 @@ fn say_yes(w: &World, a: &mut Acct, (people, groups): (BTreeSet<String>, BTreeSe
 fn definite<T>(mut f: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
     for _ in 0..60 {
         match f() {
-            Err(Error::Network(_)) | Err(Error::Refused(429)) => std::thread::sleep(Duration::from_millis(300)),
+            Err(Error::Network(_)) | Err(Error::Refused(429) | Error::Limited(_)) => {
+                std::thread::sleep(Duration::from_millis(300))
+            }
             Err(Error::Refused(status)) if status >= 500 && status != 507 => {
                 std::thread::sleep(Duration::from_millis(300))
             }
@@ -1472,7 +1475,7 @@ fn after_send(
                 || a.client.as_ref().is_some_and(|c| c.contacts().iter().any(|k| k.user == to && k.blocked));
             let expected = matches!(error, Error::NoSuchAccount) && (!alive || !w.alive(to))
                 || matches!(error, Error::Blocked) && blocked
-                || matches!(error, Error::Network(_))
+                || matches!(error, Error::Network(_) | Error::Limited(_))
                 || a.proc_.crashed.load(Relaxed);
             if expected {
                 w.stats.count(format!("send: {}", short(&error)));

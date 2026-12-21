@@ -407,7 +407,7 @@ const RESERVED: &[&str] = &["YoGPT", "Support", "Admin", "Justyo"];
 fn register(w: &World, name: &str, secret: Option<[u8; 32]>, proc_: &Arc<Proc>) -> Result<Client, Error> {
     for attempt in 0.. {
         match Client::register_username(proc_.clone(), name, secret, None, Push::none()) {
-            Err(Error::Refused(429)) if attempt < 200 && !w.stop.load(Relaxed) => {
+            Err(Error::Refused(429) | Error::Limited(_)) if attempt < 200 && !w.stop.load(Relaxed) => {
                 w.stats.count("register: 429, waiting");
                 std::thread::sleep(Duration::from_secs(if w.args.urls.is_empty() { 1 } else { 60 }));
             }
@@ -444,7 +444,7 @@ fn new_acct(w: &World, idx: usize, rng: &mut Rng) -> Option<Acct> {
             let probe = Proc::new(&w.net, home, &w.stats, 0, rng.next_u64());
             match Client::register_username(probe, &other, None, None, Push::none()) {
                 Err(Error::Refused(409)) => w.stats.count("lookalike refused"),
-                Err(Error::Refused(429)) => {}
+                Err(Error::Refused(429) | Error::Limited(_)) => {}
                 Ok(_) => w.stats.violation(format!("{other} registered beside {name}")),
                 Err(error) => w.stats.count(format!("lookalike: {error}")),
             }
@@ -663,7 +663,7 @@ fn after_send(w: &World, a: &mut Acct, tag: &str, result: Result<Vec<Event>, Err
             });
             let expected = matches!(error, Error::NoSuchAccount) && (!alive || gone_now)
                 || matches!(error, Error::Blocked) && blocked
-                || matches!(error, Error::Network(_))
+                || matches!(error, Error::Network(_) | Error::Limited(_))
                 || a.proc_.crashed.load(Relaxed);
             if expected {
                 w.stats.count(format!("send: {}", short(&error)));
@@ -685,6 +685,7 @@ fn short(error: &Error) -> String {
 fn note_error(w: &World, a: &Acct, what: &str, error: &Error) {
     match error {
         Error::Network(_) => w.stats.count(format!("{what}: network")),
+        Error::Limited(_) => w.stats.count(format!("{what}: 429")),
         Error::Refused(status) if *status == 429 || *status >= 500 => w.stats.count(format!("{what}: {status}")),
         _ if a.proc_.crashed.load(Relaxed) => w.stats.count(format!("{what}: during a crash")),
         // A block the device took in from the storage during the call.
@@ -933,7 +934,7 @@ fn op_misc(w: &World, a: &mut Acct, rng: &mut Rng) {
             let text = format!("chaos feedback {} from {}", a.feedback, a.idx);
             match yo_core::help::send_message(a.proc_.as_ref(), &a.install, &text, "chaos") {
                 Ok(()) => w.stats.count("feedback"),
-                Err(Error::Refused(429)) => w.stats.count("feedback: 429"),
+                Err(Error::Refused(429) | Error::Limited(_)) => w.stats.count("feedback: 429"),
                 Err(error) => note_error(w, a, "feedback", &error),
             }
         }
@@ -965,7 +966,9 @@ fn op_misc(w: &World, a: &mut Acct, rng: &mut Rng) {
 fn definite<T>(mut f: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
     for _ in 0..30 {
         match f() {
-            Err(Error::Network(_)) | Err(Error::Refused(429)) => std::thread::sleep(Duration::from_millis(300)),
+            Err(Error::Network(_)) | Err(Error::Refused(429) | Error::Limited(_)) => {
+                std::thread::sleep(Duration::from_millis(300))
+            }
             Err(Error::Refused(status)) if status >= 500 => std::thread::sleep(Duration::from_millis(300)),
             other => return other,
         }
@@ -1009,7 +1012,7 @@ fn op_new_phone(w: &World, a: &mut Acct, rng: &mut Rng) {
     };
     let mut client = match tried {
         Ok(client) => client,
-        Err(Error::Refused(429)) => {
+        Err(Error::Refused(429) | Error::Limited(_)) => {
             w.stats.count("new phone: 429, not now");
             return;
         }

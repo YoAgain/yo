@@ -17,17 +17,25 @@ func productWaitOf(error: YoError) -> ProductWait? {
   default: nil
   }
 }
-func retryLater(error: YoError) -> Bool { if case .Network = error { true } else { false } }
+func productMediaWaitOf(error: YoError) -> ProductWait? { productWaitOf(error: error) }
+func retryLater(error: YoError) -> Bool {
+  switch error {
+  case .Network, .Refused(429): true
+  default: false
+  }
+}
 
 struct YoEvent: Sendable {}
 struct YoContact: Sendable { var user = "", handles: [String] = [] }
 final class YoClient: Sendable {
   let error: YoError?
-  init(_ error: YoError?) { self.error = error }
+  /// Taken by the core, the hub's limit on: it waits in the outbox.
+  let queued: Bool
+  init(_ error: YoError?, queued: Bool = false) { (self.error, self.queued) = (error, queued) }
   func send(target: SendTarget, kind: MessageKind) throws -> [YoEvent] { if let error { throw error }; return [] }
   func contact(user: String) throws -> YoContact { YoContact(user: user) }
-  func waiting() -> UInt32 { 0 }
-  func waitingUnheld() -> UInt32 { 0 }
+  func waiting() -> UInt32 { queued ? 1 : 0 }
+  func waitingUnheld() -> UInt32 { queued ? 1 : 0 }
   func requestHeld(user: String) -> Bool { false }
 }
 enum Hub { static func run<T: Sendable>(_ work: @Sendable () throws -> T) async throws -> T { try work() } }
@@ -43,7 +51,8 @@ enum Username { static func skeleton(_ name: String) -> String { name } }
 @MainActor enum Stats { static var sent = 0; static func sentYo(to name: String, at: Date) { sent += 1 } }
 @MainActor final class Problems {
   static let shared = Problems()
-  func report(_ problem: ProductProblem, retry: @escaping () -> Void) {}
+  var told: [ProductProblem] = []
+  func report(_ problem: ProductProblem, retry: @escaping () -> Void) { told.append(problem) }
   static func problem(of error: Error) -> ProductProblem { if case YoError.Network = error { .noConnection } else { .failed } }
 }
 struct Friend { let name: String, user: String?, group: String? }
@@ -96,6 +105,16 @@ struct Friend { let name: String, user: String?, group: String? }
       await check(to, .Network, .notSent, problem: .noConnection, kept: 1)
       await check(to, .Refused(status: 400), .notSent, problem: .failed)
       await check(to, .Replaced, .notSent)
+      // Past the hub's limit (429) the core has it: the banner says it waits and it goes on by itself, no second one.
+      let inbox = Inbox(), client = YoClient(nil, queued: true), accounts = AccountStore(client)
+      Problems.shared.told = []
+      let said = await inbox.sendNow(to: to, client: client, accounts: accounts, friends: Friends())
+      if said != nil || Problems.shared.told != [.waiting] || inbox.delivers != 1 || inbox.kept != 0 {
+        print("FAILED \(to.name) past the limit: \(said ?? "nil") \(Problems.shared.told) \(inbox.delivers) \(inbox.kept)")
+        failed = true
+      }
+      // Not queued (a name only): not called waiting.
+      await check(to, .Refused(status: 429), .notSent, problem: .failed, kept: 1)
     }
     await check(ann, .NotOnYo, .notOnYo, problem: .notOnYo)
     await check(ann, .Blocked, .blocked, problem: .blocked)

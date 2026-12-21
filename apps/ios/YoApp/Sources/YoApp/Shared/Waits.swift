@@ -6,6 +6,9 @@ extension ProductWait {
   /// Nil: it waits for nothing, it failed.
   static func of(_ error: Error) -> ProductWait? { (error as? YoError).flatMap { productWaitOf(error: $0) } }
 
+  /// The same for a photo or video in line here, which goes by itself: also past the hub's limit (`429`).
+  static func media(_ error: Error) -> ProductWait? { (error as? YoError).flatMap { productMediaWaitOf(error: $0) } }
+
   /// On a bar.
   var words: String { productText(text: text, lang: .english) }
 

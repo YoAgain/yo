@@ -354,15 +354,17 @@ final class StandaloneSession {
       await previous?.value
       guard client === c else { return }
       do {
-        let absorbed: Absorbed? = try await StandaloneCore.run {
+        // Past the hub's limit, or a request past its bucket: the core keeps it and `sync` sends it, also after a
+        // restart.
+        let (absorbed, waits): (Absorbed?, Bool) = try await StandaloneCore.run {
           let events = try c.send(target: sendTarget(to: user), kind: .yo)
-          guard !events.isEmpty else { return nil }
-          return try? Self.absorbOnWorker(c, events: events)
+          let waits = c.waitingUnheld() > 0 || c.requestHeld(user: user)
+          return (events.isEmpty ? nil : try? Self.absorbOnWorker(c, events: events), waits)
         }
         guard client === c else { return }
         if let absorbed { apply(absorbed) }
         WKInterfaceDevice.current().play(.success)
-        flashStatus(for: user, text: "Sent Yo!")
+        flashStatus(for: user, text: waits ? productText(text: .waitingToSend, lang: .english) : "Sent Yo!")
       } catch is CancellationError {
         return
       } catch YoError.Replaced {
@@ -611,7 +613,8 @@ final class StandaloneSession {
   private static func errorText(_ error: Error) -> String {
     switch error {
     case YoError.Network: "Can't reach Yo"
-    case YoError.Refused(let status) where status == 429 || status >= 500: "Can't reach Yo"
+    case YoError.Refused(429): productText(text: .tooManyTries, lang: .english)
+    case YoError.Refused(let status) where status >= 500: "Can't reach Yo"
     case YoError.Refused(let status): "Refused (\(status))"
     case YoError.Clock: "Check Watch Date & Time"
     case YoError.State: "Account unavailable"

@@ -229,6 +229,10 @@ are OyIP's (§3.4). In Yo:
   request; the hub keeps it as invited until the update. Its no fails too and the request stays (blocking works).
 - Friends who never answered are strangers to the hub: a new group reaches 20 of them at once, the others about one an
   hour (OyIP §4.1). The sheet says so before the group is made.
+- Past the hub's limit by address (`429`, many phones on one Wi-Fi) a Yo is kept in the core's saved outbox, also a
+  first one to someone, and goes once, by itself, also after a restart: the bar or the banner says "Waiting to Send",
+  never "Not Sent". From Siri, a widget or the share sheet too: the app sends it when it next runs. Taking the friend
+  off the list drops it; a block pauses it until the unblock. A photo or video waits in the app's line the same way.
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct
   chat.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.

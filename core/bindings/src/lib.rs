@@ -97,6 +97,8 @@ impl From<yo_core::Error> for YoError {
             E::Network(message) => YoError::Network { message },
             E::Clock => YoError::Clock,
             E::Refused(status) => YoError::Refused { status },
+            // The address's limit, by the hub or in front of it: "too many tries", never "no connection".
+            E::Limited(_) => YoError::Refused { status: 429 },
             E::NoSuchAccount => YoError::NotOnYo,
             E::Blocked => YoError::Blocked,
             E::GroupEmpty => YoError::GroupEmpty,
@@ -1860,7 +1862,8 @@ impl YoClient {
     }
 
     /// `send` for a Yo that another process may send too (`OneSend`): none when this one was not to. The sessions it
-    /// needs are opened before it is taken, so no request of the hub's lies between `take` and `queued`.
+    /// needs are opened before it is taken, so no request of the hub's lies between `take` and `queued`. Past the
+    /// hub's limit (`429`) it is taken without: the core's saved outbox has it and opens them later.
     pub fn send_once(
         &self,
         target: SendTarget,
@@ -1895,12 +1898,14 @@ impl YoClient {
         let mut received = Vec::new();
         let mut begun = self.with(begin)?;
         if let Once::NoSession = begun {
-            received = self
-                .with(|c| match &target {
-                    shared::Target::User(user) => c.open_chat(user),
-                    shared::Target::Group(id) => c.open_group(id),
-                })??
-                .1;
+            let opened = self.with(|c| match &target {
+                shared::Target::User(user) => c.open_chat(user),
+                shared::Target::Group(id) => c.open_group(id),
+            })?;
+            received = match opened {
+                Err(yo_core::Error::Limited(_) | yo_core::Error::Refused(429)) => Vec::new(),
+                opened => opened?.1,
+            };
             begun = self.with(begin)?;
         }
         let sent = match begun {

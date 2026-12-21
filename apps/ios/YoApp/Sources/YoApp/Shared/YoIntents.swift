@@ -560,6 +560,10 @@ enum YoSend {
     } catch YoError.GroupEmpty {
       count("groupEmpty", expected: true)
       return .not(.refused("the group is empty"))
+    } catch YoError.Refused(429) {
+      // The hub's limit, and only a name to send to (a user's or a group's Yo the core keeps and sends).
+      count("limited", expected: true)
+      return .not(late?.step == .due ? .later : .refused("too many Yos at once, try again in a minute"))
     } catch let error as YoError where retryLater(error: error) {
       // iOS took the turn back before the Yo was queued: no failure, it goes later.
       if late?.step == .due, SharedAccess.requestEnded || SharedAccess.isUnavailable(error) {

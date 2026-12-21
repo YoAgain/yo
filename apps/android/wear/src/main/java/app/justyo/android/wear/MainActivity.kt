@@ -373,7 +373,9 @@ internal class WatchSession(private val context: Context) {
                 try {
                     val events = c.send(sendTarget(friend.user), MessageKind.Yo)
                     if (events.isNotEmpty()) try { absorb(c, events) } catch (_: YoException.State) {}
-                    flashStatus(friend.user, "Sent Yo!")
+                    // The core keeps what the hub did not take (its limit, a request past its bucket): sync sends it.
+                    val waits = c.waitingUnheld() > 0u || c.requestHeld(friend.user)
+                    flashStatus(friend.user, if (waits) productText(ProductText.WAITING_TO_SEND, ProductLanguage.ENGLISH) else "Sent Yo!")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: YoException.Replaced) {

@@ -16,4 +16,10 @@ class BackoffTest {
         val waited = (1 until Backoff.UPLOAD_TRIES).sumOf { Backoff.waitMs(it) }
         assertTrue("an hour or two of tries", waited in 3_600_000L..3 * 3_600_000L)
     }
+    /** The hub's limit (429) is no failed try: nothing says "Not Sent" or waits for a tap for it. */
+    @Test fun aLimitWaitsLongerButNeverForATap() {
+        var tries = 0
+        repeat(50) { tries = Backoff.limitedTries(tries); assertFalse(Backoff.givesUp(tries)) }
+        assertEquals(1_800_000L, Backoff.waitMs(tries))
+    }
 }

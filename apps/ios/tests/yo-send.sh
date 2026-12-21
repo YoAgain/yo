@@ -133,6 +133,7 @@ enum ProductLanguage { case english }
 func productText(text: ProductText, lang: ProductLanguage) -> String { "\(text)" }
 struct ProductWait: Equatable { let text: ProductText, short: ProductText, queued: Bool }
 /// As the core's (core/bindings/src/product.rs).
+func productMediaWaitOf(error: YoError) -> ProductWait? { productWaitOf(error: error) }
 func productWaitOf(error: YoError) -> ProductWait? {
   switch error {
   case .Held: ProductWait(text: .confirmNewKey, short: .confirmKey, queued: true)

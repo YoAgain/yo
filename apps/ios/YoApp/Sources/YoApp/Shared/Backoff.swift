@@ -13,6 +13,9 @@ enum Backoff {
     return min(1800, 30 * pow(2, Double(min(max(tries - 1, 0), 6))))
   }
 
+  /// An upload's tries after the hub's limit (`429`): no failed try, so it waits longer each time but never for a tap.
+  static func limitedTries(_ tries: Int) -> Int { min(tries + 1, uploadTries - 1) }
+
   /// The inbox's wait after `limited` answers of `429` in a row: 5 s, doubling to a minute.
   static func limited(_ limited: Int) -> TimeInterval {
     min(60, 5 * pow(2, Double(min(max(limited - 1, 0), 4))))

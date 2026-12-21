@@ -124,10 +124,8 @@ extension FriendList {
       run(friend, BarSendText.sentYo, seconds: own.undoSeconds) { _ in
         Prepared(
           send: {
-            // A request past its bucket is no failure: it waits by itself and goes with their yes.
-            guard let problem = await inbox.send(to: friend, accounts: accounts, friends: friends),
-              problem != Inbox.requestWaiting
-            else { return .sent }
+            // One that waits (a request past its bucket: until its time or their yes) says so, never "Sent".
+            guard let problem = await inbox.send(to: friend, accounts: accounts, friends: friends) else { return .sent }
             if problem == Inbox.groupEmpty { emptyGroup.found(friend) }
             return problem == BarSendText.notSent ? .not : .says(problem)
           })

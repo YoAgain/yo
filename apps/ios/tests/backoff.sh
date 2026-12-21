@@ -13,6 +13,10 @@ check(Backoff.upload(tries: Backoff.uploadTries) == nil, "then a tap")
 let waited = (1..<Backoff.uploadTries).compactMap { Backoff.upload(tries: $0) }.reduce(0, +)
 check(waited > 3600 && waited < 3 * 3600, "an hour or two of tries, never 50 in a row")
 check(Backoff.limited(1) == 5 && Backoff.limited(2) == 10 && Backoff.limited(5) == 60 && Backoff.limited(50) == 60, "429s")
+var tries = 0
+for _ in 0..<50 { tries = Backoff.limitedTries(tries) }
+check(Backoff.upload(tries: tries) == 1800, "the hub's limit never makes an upload wait for a tap")
+check(Backoff.upload(tries: Backoff.limitedTries(0)) == 30, "30 s after the first 429")
 print("Backoff: uploads to half an hour and a tap after the last try, the inbox after 429s to a minute passed")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 "$here/../YoApp/Sources/YoApp/Shared/Backoff.swift" "$tmp/main.swift" -o "$tmp/check"

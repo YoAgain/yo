@@ -103,6 +103,22 @@ impl HttpTransport for Seen {
     fn opened(&self, _: String, _: String, _: u16) {}
 }
 
+/// The hub's limit by address, however it was told, is "too many tries" to the apps: never no connection, and tried
+/// again by itself.
+#[test]
+fn a_limit_is_no_network_failure() {
+    let limited = YoError::from(yo_core::Error::Limited(5_000));
+    assert!(matches!(limited, YoError::Refused { status: 429 }), "{limited:?}");
+    assert!(retry_later(&limited));
+    // Media in an app's line waits for the hub; a Yo with that error was not queued, so it never says it waits.
+    let wait = crate::product::product_media_wait_of(&limited).expect("it waits");
+    assert_eq!((wait.text, wait.queued), (yo_ui::Text::WaitingToSend, false));
+    assert!(crate::product::product_wait_of(&limited).is_none());
+    let held = crate::product::product_media_wait_of(&YoError::Held).expect("as a Yo");
+    assert!(held.queued);
+    assert!(crate::product::product_media_wait_of(&YoError::Refused { status: 503 }).is_none());
+}
+
 /// One test at a time that sets the global hub (`use_hub`): another test's answers must not go wrapped meanwhile.
 pub(crate) static HUB_TEST: Mutex<()> = Mutex::new(());
 

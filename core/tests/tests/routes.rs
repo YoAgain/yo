@@ -1144,7 +1144,8 @@ fn help_is_limited_by_address() {
     help::send_message(&*http, &b, "another install", "1").unwrap();
     assert_eq!(help::thread(&*http, &a).unwrap().messages.len(), 2);
     // A new id does not pass the address limit (4 a minute here).
-    assert_eq!(help::send_message(&*http, &c, "one too many", "1"), Err(Error::Refused(status::RATE_LIMITED)));
+    let limited = help::send_message(&*http, &c, "one too many", "1");
+    assert!(matches!(limited, Err(Error::Limited(_))), "{limited:?}");
     let through = encode(&api::SupportRead { through: u64::MAX });
     assert_eq!(raw(&hub, "POST", api::HELP_READ, &install(10), through).0, status::BAD_REQUEST);
 }

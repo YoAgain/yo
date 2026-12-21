@@ -96,9 +96,9 @@ fn a_full_hub_holds_the_upload_and_the_yo_until_there_is_room() {
     b.sync(0).unwrap();
     let first = send_media(&mut a, &pb, &[1; 40_000], None).unwrap();
     // Waiting for its fetch, the first takes A's room: the second is "later", and its Yo is not sent.
-    // (A transfer's refusal is a network error to the client, spec 4.1.)
+    // (A transfer's `429` is told as one, any other refusal of it is a network error, spec 4.1.)
     let later = |refused: Error| {
-        assert!(matches!(&refused, Error::Network(text) if text.contains("answered 429")), "{refused:?}");
+        assert_eq!(refused, Error::Refused(429));
         assert!(media::retry_later(&refused));
     };
     later(send_media(&mut a, &pb, &[2; 20_000], None).unwrap_err());

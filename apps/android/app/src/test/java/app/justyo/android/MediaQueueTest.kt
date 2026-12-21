@@ -102,6 +102,29 @@ class MediaQueueTest {
         assertEquals(listOf("CONFIRM_NEW_KEY", "CONFIRM_NEW_KEY", "sent"), said)
     }
 
+    /** Past the hub's limit (`429`): the photo waits for the hub, never "Not Sent", and goes by itself. */
+    @Test fun aPhotoPastTheHubsLimitWaitsAndGoes() = pastTheLimit { android.os.SystemClock.now += Backoff.waitMs(1) + 1 }
+
+    /** A tap on the banner ("Too Many Tries") sends it now, not after its wait. */
+    @Test fun aTapSendsWhatWaitsForTheHubNow() = pastTheLimit { queue.retry() }
+
+    private fun pastTheLimit(then: suspend () -> Unit) = runBlocking {
+        var limited = true
+        val uploads = CopyOnWriteArrayList<Int>()
+        sessions.begin(Core("A", upload = { uploads += it; if (limited) throw YoException.Refused(429.toUShort()) }) { })
+        line("A", 1, uploaded = false)
+        queue.wake()
+        until("told") { said.isNotEmpty() }
+        assertEquals("not sent yet", false, queue.went("1"))
+        queue.wake(); delay(1_500)
+        assertEquals("never asked again before its time", listOf(1), uploads)
+        limited = false
+        then()
+        until("went") { queue.went("1") == true }
+        assertEquals(listOf("WAITING_TO_SEND", "sent"), said)
+        assertEquals(listOf(1, 1), uploads)
+    }
+
     /** Confirmed on another device: found at a wake after a while. */
     @Test fun aKeyConfirmedElsewhereIsFound() = runBlocking {
         var confirmed = false

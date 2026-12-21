@@ -29,6 +29,18 @@ struct Phone {
     ends: Ends,
 }
 
+/// A phone past the hub's limit by address.
+struct Limited(AtomicUsize);
+
+impl HttpTransport for Limited {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, _: String, _: String, _: Vec<yo::Header>, _: Vec<u8>) -> HttpResult {
+        self.0.fetch_add(1, SeqCst);
+        HttpResult { status: 429, body: b"ip 30".to_vec(), error: None, headers: Vec::new() }
+    }
+}
+
 impl HttpTransport for Phone {
     fn opened(&self, _: String, _: String, _: u16) {}
 
@@ -210,6 +222,34 @@ fn time_over_while_the_first_session_opens_leaves_it_to_the_app() {
     assert!(app.send_once(to(&friend), MessageKind::Yo, tap.clone()).unwrap().is_some());
     assert!(app.send_once(to(&friend), MessageKind::Yo, tap).unwrap().is_none());
     assert_eq!(yos(&friend), 1);
+}
+
+/// The first Yo to someone, from Siri or a widget past the hub's limit: told as taken, so it must be: the app started
+/// next sends it once, by either way of sending.
+#[test]
+fn a_first_yo_past_the_hubs_limit_is_in_the_outbox() {
+    let hub = TestHub::start();
+    for once in [true, false] {
+        let disk = Disk::new();
+        let (app, friend) = (account(&hub, disk.clone()), account(&hub, Disk::new()));
+        drop(app);
+        let limited = Arc::new(Limited(AtomicUsize::new(0)));
+        let turn = Arc::new(Turn(Process::new(&disk), Arc::default(), disk.clone()));
+        let guest = YoClient::open_db(limited.clone(), disk.db(), KEY.to_vec(), true, Some(turn)).unwrap();
+        let tap = Arc::new(Tap::default());
+        if once {
+            assert!(guest.send_once(to(&friend), MessageKind::Yo, tap.clone()).unwrap().is_some());
+            assert_eq!(*tap.0.lock().unwrap(), (Kept::Queued, 1), "never sent a second time by the app");
+        } else {
+            guest.send(to(&friend), MessageKind::Yo).unwrap();
+        }
+        assert_eq!(limited.0.load(SeqCst), 1, "asked once");
+        drop(guest);
+        let app = widget(&hub, &disk, Ends::Never);
+        app.deliver().unwrap();
+        app.deliver().unwrap();
+        assert_eq!((app.waiting(), yos(&friend)), (0, 1), "once: {once}");
+    }
 }
 
 #[test]

@@ -563,7 +563,7 @@ fn fetch_stored_groups(context: &Context) {
         match fetched {
             Ok(events) => (context.emit)(events),
             // No hub now: the list as this device has it, not a wait per group.
-            Err(yo_core::Error::Network(_)) => return,
+            Err(yo_core::Error::Network(_) | yo_core::Error::Limited(_)) => return,
             Err(_) => {}
         }
     }

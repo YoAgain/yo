@@ -487,10 +487,16 @@ final class MediaOutbox {
     guard let at = items.firstIndex(where: { $0.id == item.id }) else { return true }
     let told = waitsFor[item.id] != nil
     // What it waits for is what this try said, nothing older; one uploaded only is told by its Yo.
-    if outcome != .uploaded { waitsFor[item.id] = if case .held(let words) = outcome { words } else { nil } }
+    if outcome != .uploaded {
+      waitsFor[item.id] = switch outcome {
+      case .held(let words): words
+      case .limited(let words): words
+      default: nil
+      }
+    }
     let end: SendEnd = switch outcome {
     case .sent: .sent
-    case .outbox(let words), .held(let words?): .says(words)
+    case .outbox(let words), .held(let words?), .limited(let words): .says(words)
     default: .not
     }
     // The camera's caller hears of the first try that ends: sent, or not (then it stays in line all the same).
@@ -503,6 +509,8 @@ final class MediaOutbox {
     switch outcome {
     case .later(let problem):
       Problems.shared.report(problem, retry: retry)
+    case .limited:
+      Problems.shared.report(.tooManyTries, retry: retry)
     case .refused(let problem):
       Problems.shared.report(problem == .failed ? .notSent : problem, retry: retry)
     case .sent:
@@ -533,6 +541,11 @@ final class MediaOutbox {
       }
     case .held:
       items[at].next = .now + Self.heldSeconds
+    case .limited:
+      // No failed try: it waits longer each time and goes by itself, never "Not Sent" nor for a tap.
+      items[at].missed = nil
+      items[at].tries = Backoff.limitedTries(items[at].tries)
+      items[at].next = .now + (Backoff.upload(tries: items[at].tries) ?? 1800)
     case .replaced:
       accounts.replaced(client)  // clears this outbox too
       return false
@@ -555,10 +568,12 @@ final class MediaOutbox {
 
   /// `held`: friend blocked, or it waits (`ProductWait`, its words) and the core did not queue it; goes after
   /// `retryNow`, as the core's outbox does. `outbox`: it waits in there, never sent from here again.
+  /// `limited`: past the hub's limit (`429`), it goes by itself.
   /// `dropped`: not this account's any more (signed out, another account), or its group is over; `refused`: kept until a tap.
   private enum Outcome: Equatable {
     case uploaded, sent, dropped, replaced, stopped
     case held(String?)
+    case limited(String)
     case outbox(String)
     case later(ProductProblem)
     case refused(ProductProblem)
@@ -662,6 +677,8 @@ final class MediaOutbox {
       return try await work()
     } catch YoError.Replaced {
       return .replaced
+    } catch YoError.Refused(429) {
+      return .limited(ProductWait.media(YoError.Refused(status: 429))?.words ?? "")
     } catch where ProductWait.of(error) != nil {
       let wait = ProductWait.of(error)
       return queues && wait?.queued == true ? .outbox(wait?.words ?? "") : .held(wait?.words)

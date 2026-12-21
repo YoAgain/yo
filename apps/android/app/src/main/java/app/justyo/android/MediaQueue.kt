@@ -33,10 +33,12 @@ private sealed interface Stands {
     /** Nothing failed: for their new key or their update ([waitOf]), told on the bar; looked at again from `next` on.
      *  Not saved: told again after a restart. */
     data class Waits(val next: Long) : Stands
+    /** The hub's limit (`429`), no failed try: told on the bar, goes by itself; again from `next` on, never for a tap. */
+    data class Limited(val tries: Int, val next: Long) : Stands
     /** The hub refused it for good, or its last try went (`Backoff`): kept until a tap. */
     data object Failed : Stands
 
-    fun due(time: Long) = when (this) { Going -> true; is Again -> next <= time; is Waits -> next <= time; Failed -> false }
+    fun due(time: Long) = when (this) { Going -> true; is Again -> next <= time; is Waits -> next <= time; is Limited -> next <= time; Failed -> false }
     val missed get() = this is Again || this is Failed
 }
 
@@ -56,6 +58,8 @@ internal object Backoff {
     /** The wait (ms) after the `tries`-th failed try. */
     fun waitMs(tries: Int): Long = (30_000L shl (tries - 1).coerceIn(0, 6)).coerceAtMost(1_800_000L)
     fun givesUp(tries: Int) = tries >= UPLOAD_TRIES
+    /** The hub's limit (`429`) is no failed try: it waits longer each time as well, but never for a tap. */
+    fun limitedTries(tries: Int) = (tries + 1).coerceAtMost(UPLOAD_TRIES - 1)
 }
 data class UndoStack(
     val count: Int, val until: Long, val duration: Long, val video: Boolean = false,
@@ -231,14 +235,14 @@ class MediaQueue(
     suspend fun went(id: String): Boolean? = gate.withLock {
         val item = outgoing.firstOrNull { it.id == id } ?: return@withLock id in gone
         val upTo = outgoing.filter { it.target == item.target && it.owner == item.owner }.takeWhile { it.id != id } + item
-        if (upTo.any { it.stands is Stands.Waits || it.stands == Stands.Failed }) false else null
+        if (upTo.any { it.stands is Stands.Waits || it.stands is Stands.Limited || it.stands == Stands.Failed }) false else null
     }
     /** Under [gate]: what waits for `target`'s key asks again now, and says so again: something new goes there. */
     private fun again(target: String) = outgoing.map { if (it.stands is Stands.Waits && it.target == target) it.copy(stands = Stands.Going) else it }
     /** Whether the queue has something to do by itself for `owner`: an upload, or a target's first in line. What waits
      *  for someone or for a tap keeps nothing awake, nor does what is behind it. */
     private fun busy(items: List<Outgoing>, owner: String, time: Long): Boolean {
-        fun goes(item: Outgoing) = item.stands is Stands.Going || item.stands is Stands.Again || item.stands.due(time)
+        fun goes(item: Outgoing) = item.stands is Stands.Going || item.stands is Stands.Again || item.stands is Stands.Limited || item.stands.due(time)
         val own = items.filter { it.owner == owner }
         return own.any { !it.uploaded && goes(it) } || own.distinctBy { it.target }.any(::goes)
     }
@@ -331,13 +335,19 @@ class MediaQueue(
             if (error is YoException.GroupEmpty && session() == began.id) groupEmpty?.invoke(item.target)
             return
         }
-        waitOf(error)?.let { wait ->
+        mediaWaitOf(error)?.let { wait ->
+            val limited = wait.text == ProductText.WAITING_TO_SEND
             val told = gate.withLock {
                 val latest = outgoing.firstOrNull { it.id == item.id }
                 if (version != generation || session() != began.id || latest == null) return
-                outgoing = outgoing.map { if (it.id != item.id) it else it.copy(stands = Stands.Waits(SystemClock.elapsedRealtime() + Backoff.CONFIRM_MS)) }
+                val now = SystemClock.elapsedRealtime()
+                val stands = if (!limited) Stands.Waits(now + Backoff.CONFIRM_MS)
+                    else Backoff.limitedTries((latest.stands as? Stands.Limited)?.tries ?: 0).let { Stands.Limited(it, now + Backoff.waitMs(it)) }
+                outgoing = outgoing.map { if (it.id != item.id) it else it.copy(stands = stands) }
                 saveOut(); publishUnsent()
-                latest.stands is Stands.Waits
+                // Here, as below.
+                if (limited) Problems.report(ProductProblem.TOO_MANY_TRIES) { scope.launch { retry() } }
+                latest.stands::class == stands::class
             }
             if (!told) waiting?.invoke(item.target, wait.text)
             return

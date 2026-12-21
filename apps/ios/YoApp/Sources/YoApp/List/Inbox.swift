@@ -426,7 +426,7 @@ final class Inbox {
       accounts.replaced(client)
       return productText(text: .notSent, lang: .english)
     } catch let error as YoError where retryLater(error: error) {
-      // Not now (no network, the hub's limits, a first Yo the core cannot keep yet): kept here and retried.
+      // Not now, and the core has it not (no network for a first Yo; past the hub's limit only a name): kept, retried.
       lastProblem = Problems.problem(of: error)
       keepAndRetry(friend, accounts: accounts, friends: friends)
       return productText(text: .notSent, lang: .english)
@@ -438,12 +438,15 @@ final class Inbox {
   }
 
   private func sendToGroup(_ group: String, _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async throws {
-    let (events, contacts) = try await Hub.run {
+    let (events, contacts, waiting, unheld) = try await Hub.run {
       let events = try client.send(target: .group(id: group), kind: .yo)
-      return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
+      return (
+        events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld()
+      )
     }
     let went = Date.now
     guard client === accounts.client else { return }
+    noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
   }
@@ -474,12 +477,7 @@ final class Inbox {
     }
     let went = Date.now
     guard client === accounts.client else { return nil }  // signed out meanwhile: nothing of it stays
-    if waiting > 0 {
-      // The core keeps it and sends it; until the hub took it the banner says so. Not a request past its bucket:
-      // that one waits quietly (its bar says so) and goes by itself, at once with their yes.
-      if unheld > 0 { Problems.shared.report(.waiting, retry: { self.resume(accounts: accounts, friends: friends) }) }
-      deliverLater(accounts: accounts, friends: friends)
-    }
+    noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
     let user = friend.user ?? targetContact?.user
     if friend.user == nil, let targetContact {
       _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
@@ -488,6 +486,14 @@ final class Inbox {
     Stats.sentYo(to: friend.name, at: went)
     if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
     return nil
+  }
+
+  /// The core keeps what the hub did not take yet and sends it; until then the banner says so. Not a request past its
+  /// bucket: that one waits quietly (its bar says so) and goes by itself, at once with their yes.
+  private func noteWaiting(_ waiting: UInt32, unheld: UInt32, accounts: AccountStore, friends: Friends) {
+    guard waiting > 0 else { return }
+    if unheld > 0 { Problems.shared.report(.waiting, retry: { self.resume(accounts: accounts, friends: friends) }) }
+    deliverLater(accounts: accounts, friends: friends)
   }
 
   /// Yos that met "not now" before the core could keep them, by friend.
@@ -511,7 +517,7 @@ final class Inbox {
         // One that meets "not now" again comes back by itself (`sendNow` keeps it).
         let round = unsent
         unsent = [:]
-        for kept in round.values {
+        for kept in round.values where friends.all.contains(where: { $0.key == kept.friend.key }) {  // not one removed
           for _ in 0..<kept.count {
             _ = await sendNow(to: kept.friend, client: client, accounts: accounts, friends: friends)
           }
@@ -564,7 +570,7 @@ final class Inbox {
     let round = unsent
     unsent = [:]
     Task {
-      for kept in round.values {
+      for kept in round.values where friends.all.contains(where: { $0.key == kept.friend.key }) {
         for _ in 0..<kept.count { _ = await send(to: kept.friend, accounts: accounts, friends: friends) }
       }
     }

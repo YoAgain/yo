@@ -182,6 +182,15 @@ pub fn product_wait_of(error: &crate::YoError) -> Option<ProductWait> {
     }
 }
 
+/// `product_wait_of` for a photo or video in an app's own line, which goes on with it by itself: also one the hub's limit
+/// (`429`) held. A Yo is never told that by its error: past the limit the core queued it, or it did not go.
+#[uniffi::export]
+pub fn product_media_wait_of(error: &crate::YoError) -> Option<ProductWait> {
+    let limited = matches!(error, crate::YoError::Refused { status: 429 });
+    let text = Text::WaitingToSend;
+    limited.then_some(ProductWait { text, short: text, queued: false }).or_else(|| product_wait_of(error))
+}
+
 /// The same for a transport's own failure (no `YoError`): no answer at all, or an HTTP status.
 #[uniffi::export]
 pub fn product_problem_of_status(status: Option<u16>) -> Option<Problem> {

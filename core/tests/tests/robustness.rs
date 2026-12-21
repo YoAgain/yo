@@ -275,6 +275,11 @@ fn a_first_yo_the_hub_cannot_look_up_now_goes_when_tried_again() {
     ha.fault(api::LOOKUP, Fault::Answer(429));
     let error = a.send_yo(&pb).unwrap_err();
     assert!(yo_core::retry_later(&error), "{error:?}: kept and tried again");
+    // Not into the limit: refused here for its time, the hub is not asked.
+    let asked = ha.recorded.lock().unwrap().iter().filter(|r| r.1 == api::LOOKUP).count();
+    assert!(matches!(a.send_yo(&pb), Err(yo_core::Error::Limited(_))));
+    assert_eq!(ha.recorded.lock().unwrap().iter().filter(|r| r.1 == api::LOOKUP).count(), asked);
+    a.pass_time_for_tests(60_000);
     a.send_yo(&pb).unwrap();
     let yos = b.sync(0).unwrap().iter().filter(|e| matches!(e, Event::Message { content: Content::Yo, .. })).count();
     assert_eq!(yos, 1);
@@ -315,7 +320,8 @@ fn a_send_the_hub_cannot_take_now_succeeds_and_waits() {
     a.send_yo(&pb).expect("queued behind the limit");
     a.sync(0).unwrap();
     assert_eq!((posts(&ha), a.waiting_unheld()), (before, 2), "never retried into the limit, the banner says so");
-    a.pass_time_for_tests(5_000);
+    // The 5 s and the most added by chance, so not all of one address come back at once.
+    a.pass_time_for_tests(6_250);
     // Two faults: the first Yo's next try (before the second goes) and the next round's.
     ha.fault(&path, Fault::Answer(503));
     ha.fault(&path, Fault::Answer(507));

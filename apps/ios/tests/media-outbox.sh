@@ -74,7 +74,7 @@ enum ManifestSeal {
   static func write(_ data: Data, to file: URL) -> Bool { (try? data.write(to: file)) != nil }
 }
 enum Diagnostics { static func recordUnreported(_: Error, place: String) {} }
-enum ProductProblem: Equatable { case failed, notSent, noConnection }
+enum ProductProblem: Equatable { case failed, notSent, noConnection, tooManyTries }
 @MainActor final class Problems {
   static let shared = Problems()
   var told: [ProductProblem] = []
@@ -165,6 +165,21 @@ check(await camera("d", outbox) == .not, "behind one that did not go")
 client.sends = { _ in }
 outbox.retryNow()
 await until("both went") { outbox.waiting == 0 }
+Problems.shared.told = []
+
+// Past the hub's limit (429): it waits for the hub, also one that failed before; never "Not Sent", told once it went.
+client.uploads = { _ in throw YoError.Network }
+check(await camera("l", outbox) == .not && outbox.unsentTo == ["a"], "no connection first")
+client.uploads = { _ in throw YoError.Refused(status: 429) }
+Problems.shared.told = []
+bar = []
+outbox.retryNow()
+await until("limited") { bar == ["waitingToSend"] }
+check(outbox.unsentTo.isEmpty && Problems.shared.told == [.tooManyTries], "waits: \(outbox.unsentTo) \(Problems.shared.told)")
+check(await camera("m", outbox) == .says("waitingToSend") && outbox.unsentTo.isEmpty, "from the camera")
+client.uploads = { _ in }
+outbox.retryNow()
+await until("went after the limit") { outbox.waiting == 0 && bar == ["waitingToSend", "sent", "sent"] }
 Problems.shared.told = []
 
 // Failures stay failures.
