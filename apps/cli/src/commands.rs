@@ -114,7 +114,7 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
                 crate::account::read_file(context.config, "recovery").map(|k| String::from_utf8_lossy(&k).into_owned());
             key.map(|k| json!({ "recovery_key": k })).ok_or_else(|| {
                 Failure::new(
-                    "no Recovery Key saved here (with the vault it is shown once, when made): \
+                    "no Recovery Key saved here (with a vault it is shown only once): \
                      yo recovery rotate makes a new one",
                 )
             })
@@ -316,9 +316,11 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
             let offer = yo_core::link::offer(text).map_err(|_| Failure::usage("not a Yo link"))?;
             context.client().link_approve(&offer).map_err(|e| match e {
                 yo_core::Error::Refused(404) => {
-                    Failure::new("the link is over (expired or taken): start again on the new device")
+                    Failure::new("this link expired or was used: start again on the new device")
                 }
-                yo_core::Error::Refused(409) => Failure::new("this link was answered already"),
+                yo_core::Error::Refused(409) => {
+                    Failure::new("this link was already used: start again on the new device")
+                }
                 other => other.into(),
             })?;
             Ok(json!({ "linked": true }))
@@ -332,7 +334,7 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
             let ms = context.client().round_trip_probe("PING", timeout_ms)?;
             Ok(json!({ "ms": ms }))
         }
-        _ => Err(Failure::usage(crate::HELP)),
+        _ => Err(Failure::usage(crate::wrong_usage(args.first().copied().unwrap_or("")))),
     }
 }
 

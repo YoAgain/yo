@@ -70,7 +70,7 @@ pub fn render(kind: &str, value: &Value) -> String {
                 }
                 out += &format!(
                     "\n\n  {}",
-                    paint(DIM, "Save it now, e.g. in a password manager. yo recovery show shows it again.")
+                    paint(DIM, "Save it now, e.g. in a password manager. It may not be shown again.")
                 );
             }
             if let Some(error) = value["recovery_error"].as_str() {
@@ -117,7 +117,7 @@ pub fn render(kind: &str, value: &Value) -> String {
         ),
         "requests" if value.get("requests").is_some() => {
             let mut out = format!(
-                "Requests from Strangers: {}",
+                "Allow Yo Requests: {}",
                 if value["requests_open"] == true {
                     paint(BOLD, "on")
                 } else {
@@ -139,13 +139,16 @@ pub fn render(kind: &str, value: &Value) -> String {
             out
         }
         "requests" if value.get("requests_open").is_some() => {
-            format!("Requests from Strangers: {}", if value["requests_open"] == true { "on" } else { "off" })
+            format!("Allow Yo Requests: {}", if value["requests_open"] == true { "on" } else { "off" })
         }
-        "groups" if list(value).iter().all(|g| g["left"] == true) => {
+        "groups" if value["group"].is_string() => format!("Group created  group:{}", s(&value["group"])),
+        "devices" if value["removed"].is_u64() => format!("Removed device {}", value["removed"]),
+        "safety" => format!("Safety number  {}", s(&value["safety_number"])),
+        "groups" if value.as_array().is_some_and(|all| all.iter().all(|g| g["left"] == true)) => {
             "No groups yet: yo groups create NAME MEMBER…".into()
         }
-        "connections" if list(value).is_empty() => "No services".into(),
-        "groups" => list(value)
+        "connections" if list(value).is_empty() => "No connected services".into(),
+        "groups" if value.is_array() => list(value)
             .iter()
             .filter(|g| g["left"] != true)
             .map(|g| {
@@ -176,11 +179,14 @@ pub fn render(kind: &str, value: &Value) -> String {
         "connections" => list(value)
             .iter()
             .map(|c| {
-                format!("  {:<20} {}", s(&c["name"]), if c["connected"] == true { "connected" } else { "waiting" })
+                format!("  {:<20} {}", s(&c["name"]), if c["connected"] == true { "connected" } else { "connecting" })
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        "recovery" => format!("Recovery Key  {}", group(s(&value["recovery_key"]))),
+        "recovery" => {
+            let once = if value["shown_once"] == true { "\nSave it now: it is not shown again." } else { "" };
+            format!("Recovery Key  {}{once}", group(s(&value["recovery_key"])))
+        }
         "whois" => format!(
             "{}  {}",
             yo_ui::line::bar_title(&s(&value["username"]).to_uppercase(), false, value["bot"] == true),
@@ -209,10 +215,10 @@ pub fn render(kind: &str, value: &Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         k if k.starts_with("send ") && value["sent"] == false => format!(
-            "Not sent yet → {}: {} (it waits and goes again by itself{})",
+            "Not sent yet → {}: {} (goes out by itself{})",
             k[5..].trim_start_matches('@').to_uppercase(),
             s(&value["waiting"]).replace('_', " "),
-            value["retry_at_ms"].as_u64().map(|at| format!(", tried again {}", until(at))).unwrap_or_default()
+            value["retry_at_ms"].as_u64().map(|at| format!(", next try {}", until(at))).unwrap_or_default()
         ),
         k if k.starts_with("send ") => format!("Sent Yo! → {}", k[5..].trim_start_matches('@').to_uppercase()),
         _ => match value {
@@ -284,5 +290,22 @@ pub fn completion(shell: &str, verbs: &[&str]) -> String {
         "zsh" => format!("#compdef yo\n_arguments '1:command:({words})'"),
         "fish" => format!("complete -c yo -f -n __fish_use_subcommand -a \"{words}\""),
         _ => "usage: yo completion bash|zsh|fish".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render;
+    use serde_json::json;
+
+    /// A command of a list's name that changes something says what it did, not that the list is empty.
+    #[test]
+    fn a_change_says_what_it_did() {
+        assert_eq!(render("groups", &json!({ "group": "ab12" })), "Group created  group:ab12");
+        assert_eq!(render("groups", &json!({ "ok": true })), "Done");
+        assert!(render("groups", &json!([])).starts_with("No groups yet"));
+        assert_eq!(render("devices", &json!({ "removed": 2 })), "Removed device 2");
+        assert_eq!(render("safety", &json!({ "user": "u", "safety_number": "1 2" })), "Safety number  1 2");
+        assert!(render("recovery", &json!({ "recovery_key": "ab", "shown_once": true })).contains("not shown again"));
     }
 }

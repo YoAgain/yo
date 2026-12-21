@@ -51,27 +51,27 @@ USAGE
   yo tui                  Open the app (also bare yo on a terminal)
 
 CORE COMMANDS
-  send       Send a Yo to a friend, user ID or group:ID (--photo JPEG, --media -)
+  send       Send a Yo to a friend, user ID or group:ID (--photo JPEG; --media - passes one on)
   friends    Friends and groups; friends add|remove NAME
-  groups     Groups: create NAME MEMBER…, rename, add, remove, leave, accept
-  requests   Requests from Strangers: list, accept|decline|block NAME, on|off
+  groups     Groups: create NAME MEMBER…, rename ID NAME, add|remove ID MEMBER…, leave|accept ID
+  requests   Yo requests: list, accept|decline|block NAME; on|off allows them or not
   block      Block someone; unblock NAME undoes it
   whois      Look up a name
-  listen     Receive: one JSON line per event until stopped (--manual-ack, --drain-media)
-  sync       Receive once (--wait S); inbox does the same, ack confirms
+  listen     Receive Yos until stopped, as JSON lines when piped (--manual-ack, --drain-media)
+  sync       Receive once (--wait S), also inbox; ack confirms what yo listen --manual-ack gave
 
 ACCOUNT
-  signup     New account with a NAME (as long as the hub asks); a bot unless --human
-  signin     Sign in: --recovery-key, or --link (QR code); --stateless for a bot answering many
-  signout    Sign out: deletes this device's account files (--yes)
-  link       Link a new device to this account (asks first)
+  signup     New account: signup NAME, a bot unless --human (the hub says how short a name may be)
+  signin     Sign in: --recovery-key, or --link (QR code); --stateless for a bot answering many people
+  signout    Sign out: removes this device and deletes its account files (--yes: without asking)
+  link       Add a device to this account: paste the link it shows (asks first)
   status     Account, device, hub and listener (also whoami)
   profiles   Accounts kept as profiles (--profile NAME)
   devices    Devices; devices remove N
-  recovery   Recovery Key: show, rotate
-  vault      The account's vault (when the hub keeps one): vault, vault migrate, vault sync
-  safety     Safety number with NAME
-  bot        bot on: mark the account as a bot, for good
+  recovery   Recovery Key: show, or rotate for a new one (the old one stops working)
+  vault      The account's encrypted vault, if the hub keeps one: vault, vault migrate, vault sync
+  safety     Safety number with NAME, to compare with theirs
+  bot        bot on: mark this account as a bot, for good
   stateless  stateless on: keep no friend list (a bot answering many people), for good
 
 BOTS
@@ -148,6 +148,14 @@ fn command_help(name: &str) -> Option<String> {
     Some(format!("{short}\n\nUSAGE\n  yo {name} …\n\nLEARN MORE\n  yo help             All commands\n  yo commands         One command per line"))
 }
 
+/// What a command given wrongly says: where its help is.
+pub fn wrong_usage(name: &str) -> String {
+    match command_help(name) {
+        Some(_) => format!("wrong usage: see yo help {name}"),
+        None => "wrong usage: see yo help".into(),
+    }
+}
+
 /// `yo commands`: every command with what it does, from the help.
 fn commands_list() -> Vec<(String, String, String)> {
     let mut group = String::new();
@@ -170,16 +178,23 @@ fn commands_list() -> Vec<(String, String, String)> {
 const HELP_OUTPUT: &str = "Output: text on a terminal. Piped, with --json or YO_JSON=1: one JSON value per command on
 stdout (errors as {\"error\",\"retryable\"} on stderr); yo listen prints one JSON line per event:
   {\"type\":\"ready\",\"user\",\"username\"}  {\"type\":\"message\",\"from\",\"group\",\"reply_to\",\"sent_at_ms\",\"content\":\"yo|photo|video\",\"media\"}
-  {\"type\":\"new_chat|profile|identity_changed|group_changed|device_added|connection_changed|sent|probe|connect\",...}
+  {\"type\":\"new_chat|profile|identity_changed|group_changed|device_added|connection_changed|sent|probe|connect|decline|disconnect\",...}
 friends: [{user,name,handles,blocked}]  send: {sent, waiting, retry_at_ms}  add: {user,username}  status: {user,username,device,bot,hub,listening,...}";
 
 const HELP_EXIT: &str =
     "Exit codes: 0 done · 1 failed (see retryable) · 2 wrong usage · 3 device removed for good: stop ·
 4 no account · 5 hub refused the signature: try again later · 130 stopped (Ctrl-C)";
 
-const HELP_ENV: &str = "Environment: YO_PROFILE, YO_STATE, YO_HUB, YO_TRUST_ROOTS, YO_ZK_PARAMS,
-YO_OHTTP_KEYS (lists comma separated), YO_JSON=1, NO_COLOR, YO_HTTP3=0 (HTTP/2 only), YO_SMALL_ENVELOPES=1,
-YO_RECOVERY_LOOKUPS (default 10; a bot raises it), YO_TIMING=1 (timing notes on stderr)";
+const HELP_ENV: &str = "Environment (a flag wins over its variable):
+  YO_PROFILE, YO_STATE  The account, as --profile and --state
+  YO_HUB                The hub, as --hub
+  YO_TRUST_ROOTS, YO_ZK_PARAMS, YO_OHTTP_KEYS  Keys to pin, several with commas (one YO_ZK_PARAMS)
+  YO_JSON=1             JSON output, as --json
+  NO_COLOR              No color, as --no-color
+  YO_HTTP3=0            HTTP/2 only
+  YO_SMALL_ENVELOPES=1  Smaller envelopes; the receiver's app must know them
+  YO_RECOVERY_LOOKUPS   Lookups a day for people with a new phone (default 10; more for a busy bot)
+  YO_TIMING=1           Timing notes on stderr";
 
 /// The words that are commands: anything else as the first word is a friend to send a Yo to.
 const VERBS: &[&str] = &[
@@ -302,6 +317,12 @@ pub fn unauthorized(error: &yo_core::Error) -> bool {
 pub fn reason(error: &yo_core::Error) -> String {
     match error {
         yo_core::Error::Session(_) => "session".into(),
+        yo_core::Error::Clock => "this computer's clock is off".into(),
+        yo_core::Error::Protocol("format") => {
+            "not a Yo name: letters, digits, _ and emoji, up to 16 characters, not starting with _".into()
+        }
+        yo_core::Error::Protocol("sending to oneself" | "oneself") => "that's you".into(),
+        yo_core::Error::Protocol(what @ ("no such group" | "not in this group" | "no vault")) => (*what).into(),
         other => other.to_string(),
     }
 }
@@ -481,7 +502,7 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["signout"] | ["signout", "--yes"] | ["signout", "--yes", "--local"] => {
             if args.len() == 1 {
                 if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-                    return print("", Err(Failure::usage("piped: use yo signout --yes")));
+                    return print("", Err(Failure::usage("not on a terminal: use yo signout --yes")));
                 }
                 eprintln!("{} [y/N]", account::SIGNOUT_PROMPT);
                 let mut answer = String::new();
@@ -499,7 +520,7 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["signin", "--recovery-key", key @ ..] => {
             let key = match key {
                 [key] => key.to_string(),
-                _ => match signin::read_secret("Recovery key: ") {
+                _ => match signin::read_secret("Recovery Key: ") {
                     Ok(key) => key,
                     Err(failure) => return print("", Err(failure)),
                 },
@@ -576,7 +597,7 @@ fn listen_or_print(config: &Config, command: &[String]) -> i32 {
             Ok(Open::Busy) if started.elapsed() > BUSY_WAIT => {
                 return print(
                     "",
-                    Err(Failure { retryable: true, ..Failure::new("busy: another yo command has this account") }),
+                    Err(Failure { retryable: true, ..Failure::new("busy: another yo command is using this account") }),
                 )
             }
             Ok(Open::Busy) => std::thread::sleep(Duration::from_millis(50)),
@@ -603,7 +624,7 @@ pub fn execute(config: &Config, command: &[String]) -> Result<Value, Failure> {
             }
         }
         if started.elapsed() > BUSY_WAIT {
-            return Err(Failure { retryable: true, ..Failure::new("busy: another yo command has this account") });
+            return Err(Failure { retryable: true, ..Failure::new("busy: another yo command is using this account") });
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -680,7 +701,10 @@ pub fn signup_run(config: &Config, username: &str, human: bool, force: bool, bac
                 return Ok(out);
             }
             Open::Busy if started.elapsed() > BUSY_WAIT => {
-                return Err(Failure { retryable: true, ..Failure::new("busy: another yo command has this account") })
+                return Err(Failure {
+                    retryable: true,
+                    ..Failure::new("busy: another yo command is using this account")
+                })
             }
             Open::Busy => std::thread::sleep(Duration::from_millis(50)),
         }
@@ -761,6 +785,14 @@ mod tests {
         let busy = Failure::from(yo_core::Error::Refused(503));
         assert_eq!((busy.code, busy.retryable), (FAILED, true));
         assert!(!Failure::from(yo_core::Error::Refused(404)).retryable);
+    }
+
+    #[test]
+    fn errors_are_words_for_a_person() {
+        assert!(reason(&yo_core::Error::Protocol("format")).starts_with("not a Yo name: "));
+        assert_eq!(reason(&yo_core::Error::Protocol("no such group")), "no such group");
+        assert_eq!(wrong_usage("send"), "wrong usage: see yo help send");
+        assert_eq!(wrong_usage("connect"), "wrong usage: see yo help");
     }
 
     #[test]

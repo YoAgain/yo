@@ -495,7 +495,7 @@ fn directory_lock(dir: &Path) -> Result<Option<std::fs::File>, Failure> {
 }
 
 pub const SIGNOUT_PROMPT: &str =
-    "Sign out on this device? Its account files are deleted; you need your Recovery Key to sign in again.";
+    "Sign out on this device? Its account files are deleted. To sign in again you need your Recovery Key or another device.";
 
 /// Signs out: this device leaves the account at the hub, then its files go. The hub out of reach: nothing is deleted
 /// (the device would stay in the account, each Yo copied for it) and the failure says so; `local`: the files alone.
@@ -673,7 +673,7 @@ pub fn put_account_secret(config: &Config, secret: &[u8; 32]) -> Result<(), Fail
     let dir = &config.state;
     let io = |e: std::io::Error| Failure::new(format!("{}: {e}", dir.display()));
     if has_account(config) {
-        return Err(Failure::new("an account is here already: use --profile NAME or --state DIR"));
+        return Err(Failure::new("there is an account here already: use --profile NAME or --state DIR"));
     }
     private_dir(dir).map_err(io)?;
     write_private(&dir.join("account"), secret).map_err(io)

@@ -735,7 +735,7 @@ impl App {
                             ("disconnect", _) => "Disconnected".into(),
                             ("groups", Some("add")) => format!("Added {}", people(n)),
                             ("groups", Some("remove")) => format!("Removed {}", people(n)),
-                            ("groups", Some("create")) => "Group made".into(),
+                            ("groups", Some("create")) => "Group created".into(),
                             ("groups", Some("rename")) => "Renamed".into(),
                             ("groups", Some("leave")) => "Left the group".into(),
                             ("block", _) => "Blocked".into(),
@@ -1204,7 +1204,7 @@ impl App {
                         "connect" | "decline" => {
                             let parts: Vec<_> = input.split_whitespace().collect();
                             if parts.len() != 2 {
-                                self.status = "Enter: SERVICE CODE".into();
+                                self.status = "Enter the service and its code: IFTTT CODE".into();
                                 self.dialog = Some(dialog);
                                 return;
                             }
@@ -1328,7 +1328,7 @@ impl App {
             }
             Some(row @ (SettingsRow::Connect | SettingsRow::Decline)) => {
                 let verb = if row == SettingsRow::Connect { "connect" } else { "decline" };
-                self.prompt("SERVICE CODE", words(&[verb]));
+                self.prompt("Service and Code", words(&[verb]));
                 return;
             }
             Some(SettingsRow::Device(d)) => {
@@ -1825,7 +1825,7 @@ impl App {
                     Line::from(""),
                     Line::from("Save it now, e.g. in a password manager."),
                     Line::from("You need it to sign in on a new device."),
-                    Line::from("yo recovery show shows it again.").style(self.dim()),
+                    Line::from("It may not be shown again.").style(self.dim()),
                 ]);
                 self.card(f, body, "Recovery Key", lines)
             }
@@ -1836,12 +1836,12 @@ impl App {
                     Line::from(""),
                     Line::from("Paste the link the new device shows (yo signin --link).").style(self.dim()),
                 ];
-                self.section(f, body, "Link a New Device", lines)
+                self.section(f, body, "Add Device", lines)
             }
             Screen::LinkConfirm => self.section(
                 f,
                 body,
-                "Link a New Device",
+                "Add Device",
                 vec![Line::from(vec![
                     Span::raw("Give the new device access to your account?  "),
                     Span::styled("y", self.fg(KEY).add_modifier(Modifier::BOLD)),
@@ -2081,7 +2081,7 @@ impl App {
         lines.push(Line::from(""));
         lines.push(if self.confirm_rotate {
             Line::from(vec![
-                Span::raw("A new key replaces the old one; the old key and any passkey stop working.  "),
+                Span::raw("Your old key stops working, and a passkey may too.  "),
                 Span::styled("y", self.fg(KEY).add_modifier(Modifier::BOLD)),
                 Span::styled(" continue", self.dim()),
             ])
@@ -2852,7 +2852,7 @@ mod tests {
             .position(|row| matches!(row, SettingsRow::Item(item) if item.id == "link_device"))
             .unwrap();
         let rows = screen(&app, 40, 12);
-        assert!(rows.iter().any(|r| r.contains("▶ Link a New Device")));
+        assert!(rows.iter().any(|r| r.contains("▶ Add Device")));
         assert!(app.hits.borrow().iter().any(|(_, h)| matches!(h, Hit::Setting(i) if *i == app.selected)));
         app.help = true;
         let rows = screen(&app, 40, 12);

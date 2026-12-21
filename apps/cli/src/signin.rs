@@ -49,7 +49,7 @@ pub fn recovery(config: &Config, typed: &str) -> Result<Value, Failure> {
     let compact: String = typed.to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect();
     let code = yo_core::backup::parse_recovery_key(typed)
         .or_else(|| yo_core::backup::parse_recovery_key(&compact))
-        .ok_or_else(|| Failure::usage("not a Recovery Key: 64 letters and digits"))?;
+        .ok_or_else(|| Failure::usage("not a Recovery Key: it has 64 letters and digits"))?;
     let transport = account::transport(config)?;
     // An account with a vault (Oy spec 2.6): through the recovery key's door; none (a hub without the vault, an account
     // from before it): the backup of before.
@@ -115,7 +115,7 @@ fn signed_in(config: &Config, username: &str, open: account::Open) -> Result<Val
             commands::whoami(&context, false)
         }
         account::Open::Busy => {
-            Err(Failure { retryable: true, ..Failure::new("busy: another yo command has this account") })
+            Err(Failure { retryable: true, ..Failure::new("busy: another yo command is using this account") })
         }
     }
 }
@@ -123,7 +123,7 @@ fn signed_in(config: &Config, username: &str, open: account::Open) -> Result<Val
 /// A link opened at the hub: its text to show, kept to wait on.
 pub fn link_start(config: &Config) -> Result<yo_core::link::Request, Failure> {
     if account::has_account(config) {
-        return Err(Failure::new("an account is here already: use --profile NAME or --state DIR"));
+        return Err(Failure::new("there is an account here already: use --profile NAME or --state DIR"));
     }
     Ok(yo_core::link::start(account::transport(config)?.as_ref())?)
 }
@@ -151,7 +151,9 @@ pub fn link_cli(config: &Config) -> Result<Value, Failure> {
         println!("{}", json!({ "link": request.text }));
     } else {
         eprintln!("{}", qr(&request.text));
-        eprintln!("On your other device open Yo › Settings › Devices › Add Device and scan this, or paste:");
+        eprintln!(
+            "Scan this in the app: Yodentity › Devices › Add Device. Or run yo link on another computer and paste:"
+        );
         eprintln!("  {}", request.text);
         eprintln!("Waiting, up to 10 minutes…");
     }
@@ -239,9 +241,7 @@ pub fn approve_link(config: &Config, text: &str) -> Result<Value, Failure> {
     }
     match found {
         Some(device) => Ok(json!({ "linked": true, "device": device })),
-        None => Err(Failure::new(
-            "not linked: the new device did not take the link (it stopped waiting); start again there",
-        )),
+        None => Err(Failure::new("not linked: the new device stopped waiting; start again there")),
     }
 }
 

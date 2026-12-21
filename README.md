@@ -54,8 +54,8 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 #### CLI
 
 - `yo`: a Yo account on the command line. Text on a terminal, JSON when piped or with `--json`; bots use `yo listen`.
-- `yo signup NAME` (a bot unless `--human`), `yo lina` sends a Yo, `yo tui` (or bare `yo`) opens the friend list as
-  Yo bars. `yo help` lists the rest.
+- `yo signup NAME` makes an account (a bot unless `--human`), `yo signin --link` signs in to yours from the app.
+  `yo lina` sends a Yo, `yo tui` (or bare `yo`) opens the friend list as Yo bars. `yo help` lists the rest.
 - **Bots:** the normal CLI is fine for bots with few contacts. For bots that answer many people, use `--stateless`
   (`yo signin --link --stateless`, or `yo stateless on`): no friend list and nothing kept per person, set once per
   account on a device. The services on an Oy mesh run so.

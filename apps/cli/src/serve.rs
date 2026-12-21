@@ -297,7 +297,10 @@ impl Table {
         let opened = match account::open(&config)? {
             Open::Opened(opened) => *opened,
             Open::Busy => {
-                return Err(Failure { retryable: true, ..Failure::new("busy: another yo command has this account") })
+                return Err(Failure {
+                    retryable: true,
+                    ..Failure::new("busy: another yo command is using this account")
+                })
             }
         };
         let account::Opened { mut client, _lock } = opened;

@@ -45,7 +45,7 @@ pub const SECTIONS: &[Section] = &[
         title: "Friends",
         items: &[
             Item { id: "add_friend", title: "Add Friend", platforms: MOBILE },
-            Item { id: "requests", title: "Requests from Strangers", platforms: ALL },
+            Item { id: "requests", title: "Allow Yo Requests", platforms: ALL },
             Item { id: "blocked", title: "Blocked", platforms: ALL },
         ],
     },
@@ -54,7 +54,7 @@ pub const SECTIONS: &[Section] = &[
         title: "Devices",
         items: &[
             Item { id: "devices", title: "Devices", platforms: ALL },
-            Item { id: "link_device", title: "Link a New Device", platforms: ALL },
+            Item { id: "link_device", title: "Add Device", platforms: ALL },
         ],
     },
     Section { id: "look", title: "Look", items: &[Item { id: "look", title: "Look", platforms: MOBILE }] },
