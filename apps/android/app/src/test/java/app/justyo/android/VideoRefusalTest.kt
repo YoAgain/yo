@@ -34,6 +34,8 @@ class VideoRefusalTest {
             METADATA_KEY_VIDEO_WIDTH to "x", METADATA_KEY_VIDEO_HEIGHT to "1080")))
         assertEquals(VideoRefusal.UNREADABLE, refusal(read = metadata(METADATA_KEY_DURATION to "8000",
             METADATA_KEY_VIDEO_WIDTH to "0", METADATA_KEY_VIDEO_HEIGHT to "1080")))
+        // Never "too long": cut to ten seconds it still would not open.
+        assertEquals(VideoRefusal.UNREADABLE, refusal(read = metadata(METADATA_KEY_DURATION to "60000")))
     }
 
     @Test fun onlyALongerVideoIsTooLong() {

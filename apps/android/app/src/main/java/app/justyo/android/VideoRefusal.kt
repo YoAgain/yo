@@ -23,14 +23,14 @@ internal class VideoRefused(val why: VideoRefusal, cause: Throwable? = null) : I
 internal data class VideoFacts(val width: Int, val height: Int, val lengthMs: Long, val rotation: Int?)
 
 /** A video's length and size before it is made into a Yo's: [open] gives the file to the retriever (which throws for
- *  one it cannot open), [read] its metadata. Not opened, or no picture in it: [VideoRefusal.UNREADABLE]; longer than
+ *  one it cannot open), [read] its metadata. Not opened, or no picture in it, however long: [VideoRefusal.UNREADABLE]; longer than
  *  [maxInputMs]: [VideoRefusal.TOO_LONG]. */
 internal fun videoFacts(maxInputMs: Long, open: () -> Unit, read: (Int) -> String?): VideoFacts {
     try { open() } catch (e: RuntimeException) { throw VideoRefused(VideoRefusal.UNREADABLE, e) }
     val lengthMs = read(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-    if (lengthMs > maxInputMs) throw VideoRefused(VideoRefusal.TOO_LONG)
     val width = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.takeIf { it > 0 }
     val height = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.takeIf { it > 0 }
     if (width == null || height == null) throw VideoRefused(VideoRefusal.UNREADABLE)
+    if (lengthMs > maxInputMs) throw VideoRefused(VideoRefusal.TOO_LONG)
     return VideoFacts(width, height, lengthMs, read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull())
 }
