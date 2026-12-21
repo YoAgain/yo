@@ -124,6 +124,19 @@ class HubTransport(
     }
 }
 
+/** The hub's `.well-known` files for a question the core asks (`hubGroupSize`), each answer within [seconds]: a sheet
+ *  waits for it, and no answer is no "Offline". */
+internal class PublicTransport(private val seconds: Long, private val get: (String, Long) -> Pair<Int, String>) : HttpTransport {
+    override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult = try {
+        require(method == "GET" && path.startsWith("/.well-known/"))
+        val (status, text) = get(path, seconds)
+        HttpResult(status.toUShort(), text.toByteArray(), null, emptyList())
+    } catch (e: Exception) {
+        HttpResult(0u, byteArrayOf(), e.javaClass.simpleName, emptyList())
+    }
+    override fun opened(method: String, path: String, status: UShort) {}
+}
+
 /** The request as it goes on the wire: the app's own hints (`yo-ohttp-line`, `yo-ohttp-inner`) never sent, and `Yo-App`
  *  ([app]) only where the hub reads it outside: a direct request (discovery, a development hub) names it; a
  *  wrapped one (`/v1/ohttp`) names it only inside (YoIP 4.1), and a ticket transfer carries the one sealed in its

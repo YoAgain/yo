@@ -37,10 +37,15 @@ fun GroupSheet(model: YoViewModel, state: AppState, onClose: () -> Unit) = YoSys
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var size by remember { mutableIntStateOf(GROUP_SIZE) }
-    LaunchedEffect(Unit) { size = withContext(Dispatchers.IO) { model.repository.groupSize() } }
+    LaunchedEffect(Unit) {
+        size = withContext(Dispatchers.IO) { model.repository.knownGroupSize() }
+        size = withContext(Dispatchers.IO) { model.repository.groupSize() }
+    }
+    // Chosen past the limit the hub named meanwhile.
+    val over = groupOver(members.size, size)
     var waits by remember { mutableStateOf(false) }
     LaunchedEffect(members) { waits = withContext(Dispatchers.IO) { model.repository.groupWaits(members.toList()) } }
-    val canCreate = name.isNotBlank() && members.isNotEmpty() && !busy
+    val canCreate = name.isNotBlank() && members.isNotEmpty() && over == 0 && !busy
     val friends = state.friends.filter { it.group == null && it.user != null && !it.blocked && !it.gone }
         .filter { it.name.contains(search, ignoreCase = true) }
     val focus = LocalFocusManager.current
@@ -82,7 +87,9 @@ fun GroupSheet(model: YoViewModel, state: AppState, onClose: () -> Unit) = YoSys
                 shape = CircleShape, colors = field,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
             if (failed) Text(stringResource(R.string.group_create_failure), Modifier.padding(start = 16.dp, bottom = 12.dp), color = MaterialTheme.colorScheme.error)
-            Section(stringResource(R.string.group_member_limit, members.size + 1, size), listOfNotNull(pluralStringResource(R.plurals.group_member_footer, size - 1, size - 1),
+            Section(stringResource(R.string.group_member_limit, members.size + 1, size), listOfNotNull(
+                listOfNotNull(pluralStringResource(R.plurals.group_member_footer, size - 1, size - 1),
+                    stringResource(R.string.group_too_many, over).takeIf { over > 0 }).joinToString(" "),
                 stringResource(R.string.group_waits).takeIf { waits }).joinToString("\n\n"),
                 Setting(state.username.orEmpty(), leading = { SettingsAvatar(state.username.orEmpty(), 40) }, checked = true, checkbox = true, enabled = false),
                 *friends.map { friend ->
@@ -99,6 +106,9 @@ fun GroupSheet(model: YoViewModel, state: AppState, onClose: () -> Unit) = YoSys
 
 /** The most members of a group until the hub answers, and where it names none (Oy spec 3.4). */
 const val GROUP_SIZE = 20
+
+/** How many of [chosen] others are too many for a group of [size] with this account in it. */
+internal fun groupOver(chosen: Int, size: Int) = (chosen + 1 - size).coerceAtLeast(0)
 
 private enum class FriendAction { BLOCK, RENAME, LEAVE }
 
@@ -229,7 +239,10 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
     var search by remember { mutableStateOf("") }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
     var size by remember { mutableIntStateOf(GROUP_SIZE) }
-    LaunchedEffect(Unit) { size = withContext(Dispatchers.IO) { repo.groupSize() } }
+    LaunchedEffect(Unit) {
+        size = withContext(Dispatchers.IO) { repo.knownGroupSize() }
+        size = withContext(Dispatchers.IO) { repo.groupSize() }
+    }
     LaunchedEffect(group.group) { members = withContext(Dispatchers.IO) { repo.groupMembers(group) } }
     val me = repo.widgetAccount()
     fun nameOf(user: String) = s.friends.firstOrNull { it.user == user && it.group == null }?.name

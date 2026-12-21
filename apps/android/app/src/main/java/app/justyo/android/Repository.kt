@@ -1939,9 +1939,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** The most members of a group: the hub's limit, asked now and given to the client; not answered: the one it has. */
     fun groupSize(): Int {
         val c = client ?: return GROUP_SIZE
-        runCatching { c.setGroupSize(hubGroupSize(transport)) }
-        return runCatching { c.groupSize().toInt() }.getOrDefault(GROUP_SIZE)
+        runCatching { c.setGroupSize(hubGroupSize(PublicTransport(8, transport::publicGet))) }
+        return knownGroupSize()
     }
+    /** The one the client has, from the hub's last answer: what a sheet begins with. */
+    fun knownGroupSize(): Int = client?.let { c -> runCatching { c.groupSize().toInt() }.getOrNull() } ?: GROUP_SIZE
     /** Whether a group of [members] reaches some of them only later (strangers past the hub's limit). */
     fun groupWaits(members: List<String>): Boolean =
         members.size > GROUP_SIZE && runCatching { client?.groupWaits(members) }.getOrNull() == true

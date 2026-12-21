@@ -161,6 +161,7 @@
     <string name="clear_selection">Clear Selection</string>
     <string name="share_selected_media">Tap a name to send selected media</string>
     <string name="group_create_failure">The group could not be made. Try again in a moment.</string>
+    <string name="group_too_many">Remove %1$d to create the group.</string>
     <string name="group_waits">More than 20 of them haven’t answered you yet. 20 get the group now, the others about one an hour.</string>
     <plurals name="group_member_footer">
         <item quantity="one">You can add up to %1$d friend, plus yourself.</item>
