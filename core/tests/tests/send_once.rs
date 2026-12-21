@@ -391,8 +391,8 @@ fn a_yo_that_waits_for_the_friends_update_goes_once() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// `Lying` as the apps' transport.
-struct Liar(Arc<Lying>);
+/// `Lying` as the apps' transport, counting the messages the hub took.
+struct Liar(Arc<Lying>, Arc<AtomicUsize>);
 
 impl HttpTransport for Liar {
     fn opened(&self, _: String, _: String, _: u16) {}
@@ -400,18 +400,27 @@ impl HttpTransport for Liar {
     fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
         let headers: Vec<(String, String)> = headers.into_iter().map(|h| (h.name, h.value)).collect();
         match yo_core::Transport::request(self.0.as_ref(), &method, &path, &headers, &body) {
-            Ok(r) => HttpResult { status: r.status, body: r.body, error: None, headers: Vec::new() },
+            Ok(r) => {
+                if oyip::net::api::anonymous(&method, &path)
+                    && path.starts_with(oyip::net::api::INBOX)
+                    && r.status == oyip::net::api::status::ACCEPTED
+                {
+                    self.1.fetch_add(1, SeqCst);
+                }
+                HttpResult { status: r.status, body: r.body, error: None, headers: Vec::new() }
+            }
             Err(e) => HttpResult { status: 0, body: Vec::new(), error: Some(e), headers: Vec::new() },
         }
     }
 }
 
-/// A verified friend whose key is another at the hub from now on.
-fn friend_with_a_new_key(hub: &TestHub) -> (Arc<YoClient>, impl Fn() -> SendTarget) {
+/// A verified friend whose key is another at the hub from now on; and the count of messages the hub took.
+fn friend_with_a_new_key(hub: &TestHub) -> (Arc<YoClient>, impl Fn() -> SendTarget, Arc<AtomicUsize>) {
     let n = random_u64() % 100_000_000;
     let (name, new_name) = (username(n), username(n + 1));
     let lying = Lying::new(hub.url());
-    let http = Arc::new(Liar(lying.clone()));
+    let taken = Arc::new(AtomicUsize::new(0));
+    let http = Arc::new(Liar(lying.clone(), taken.clone()));
     let app =
         register_on(http, Disk::new(), KEY.to_vec(), username(n + 2), None, None, None, 0, String::new()).unwrap();
     let mut friend = register(Http::new(hub.url()), &name, None);
@@ -425,7 +434,7 @@ fn friend_with_a_new_key(hub: &TestHub) -> (Arc<YoClient>, impl Fn() -> SendTarg
     let stand_in = register(Http::new(hub.url()), &new_name, None);
     let asker = register(Http::new(hub.url()), &username(n + 3), None);
     lying.lie(&friend, &name, &stand_in, &new_name, asker);
-    (app, to)
+    (app, to, taken)
 }
 
 /// The hub names the new key as the Yo is delivered: it waits in the outbox until the key is confirmed, and says so.
@@ -433,7 +442,7 @@ fn friend_with_a_new_key(hub: &TestHub) -> (Arc<YoClient>, impl Fn() -> SendTarg
 #[test]
 fn a_yo_held_for_a_new_key_is_told_from_one_never_queued() {
     let hub = TestHub::start();
-    let (app, to) = friend_with_a_new_key(&hub);
+    let (app, to, _) = friend_with_a_new_key(&hub);
     for (kept, held) in [((Kept::Queued, 1), true), ((Kept::Due, 0), false)] {
         let tap = Arc::new(Tap::default());
         let said = app.send_once(to(), MessageKind::Yo, tap.clone()).map(|sent| sent.is_some());
@@ -442,8 +451,30 @@ fn a_yo_held_for_a_new_key_is_told_from_one_never_queued() {
         assert_eq!(*tap.0.lock().unwrap(), kept);
         assert_eq!(app.waiting(), 1);
     }
-    let (app, to) = friend_with_a_new_key(&hub);
+    let (app, to, _) = friend_with_a_new_key(&hub);
     assert!(matches!(app.send(to(), MessageKind::Yo), Err(YoError::Held)));
     assert!(matches!(app.send(to(), MessageKind::Yo), Err(YoError::Unconfirmed)));
     assert_eq!(app.waiting(), 1);
+}
+
+/// Two photos to a new key, one queued and one not (`product_wait_of` says which): once the key is confirmed the outbox
+/// sends the first and the app the second, each once. (Counted at the hub: the stand-in cannot read what is for `user`.)
+#[test]
+fn two_photos_to_a_new_key_go_once_each() {
+    let hub = TestHub::start();
+    let (app, to, taken) = friend_with_a_new_key(&hub);
+    let photos = [b"one", b"two"].map(|photo| yo::seal_media(photo.repeat(100), 8, 8).unwrap().media);
+    let send = |at: usize| app.send(to(), MessageKind::Photo { media: photos[at].clone() }).map(|_| ());
+    let waits = [0, 1].map(|at| yo::product_wait_of(&send(at).unwrap_err()).unwrap());
+    assert_eq!(waits.map(|w| w.queued), [true, false]);
+    assert!(waits.iter().all(|w| w.text == yo_ui::Text::ConfirmNewKey));
+    let before = taken.load(SeqCst);
+    let went = || taken.load(SeqCst) - before;
+    let SendTarget::Contact { id } = to() else { unreachable!() };
+    app.confirm_identity(id).unwrap();
+    app.deliver().unwrap();
+    assert_eq!((went(), app.waiting()), (1, 0));
+    send(1).unwrap();
+    app.deliver().unwrap();
+    assert_eq!((went(), app.waiting()), (2, 0));
 }

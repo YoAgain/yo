@@ -59,6 +59,7 @@ pub enum Text {
     NotOnYo,
     GroupEmpty,
     ConfirmNewKey,
+    ConfirmKey,
     Blocked,
     NeedsUpdate,
     AlreadyAdded,
@@ -154,6 +155,30 @@ pub fn product_problem_of(error: &crate::YoError) -> Problem {
         // The database without room: "Full" (SQLITE_FULL), or its shared memory file could not grow (SQLITE_IOERR_SHMSIZE).
         E::Save { message } if matches!(message.as_str(), "Full" | "Io/4874") => Problem::StorageFull,
         _ => Problem::Failed,
+    }
+}
+
+/// What a message that did not go waits for: one state, said the same wherever it was sent from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProductWait {
+    pub text: Text,
+    /// On a watch.
+    pub short: Text,
+    /// It is in the outbox and goes by itself then: never sent again. Else nothing was queued: who sent it keeps it
+    /// until then, or drops it.
+    pub queued: bool,
+}
+
+/// The errors of a send that mean "it waits", for every way to send; none for any other: that one failed.
+#[uniffi::export]
+pub fn product_wait_of(error: &crate::YoError) -> Option<ProductWait> {
+    use crate::YoError as E;
+    let wait = |text, short, queued| Some(ProductWait { text, short, queued });
+    match error {
+        E::Held => wait(Text::ConfirmNewKey, Text::ConfirmKey, true),
+        E::Unconfirmed => wait(Text::ConfirmNewKey, Text::ConfirmKey, false),
+        E::Outdated => wait(Text::NeedsUpdate, Text::NeedsUpdate, true),
+        _ => None,
     }
 }
 

@@ -91,6 +91,7 @@ copy! {
     NotOnYo => ("Not on Yo", "Nicht auf Yo"),
     GroupEmpty => ("Group Is Empty", "Gruppe ist leer"),
     ConfirmNewKey => ("Confirm New Key", "Neuen Schlüssel bestätigen"),
+    ConfirmKey => ("Confirm Key", "Schlüssel bestätigen"),
     Blocked => ("Blocked", "Blockiert"),
     NeedsUpdate => ("Needs Update", "Update erforderlich"),
     AlreadyAdded => ("Already Added", "Bereits hinzugefügt"),
