@@ -140,14 +140,21 @@ final class ShareModel {
           }
         case .video:
           guard var url = await Self.copyFile(provider, type: .movie) else { continue }
+          let seconds = await MediaFile.length(of: url)
+          // Nothing the app could make a video of either: said now, not "Will Send When Yo Opens".
+          if let why = VideoRefusal.of(seconds: seconds, pictures: await MediaFile.pictures(in: url)) {
+            for url in Self.originals(of: made) + [url] { try? FileManager.default.removeItem(at: url) }
+            if !cancelled { refused = why }
+            return []
+          }
           // Trimmer closed: the share closes; it cannot cut: nothing of this share goes.
-          if let seconds = await MediaFile.length(of: url), !MediaFile.fits(seconds), !cancelled {
+          if let seconds, !MediaFile.fits(seconds), !cancelled {
             let result = await VideoTrim.run(url, show: showTrim)
             try? FileManager.default.removeItem(at: url)
             if case .cut(let cut) = result {
               url = cut
             } else {
-              for case .original(let other, _) in made { try? FileManager.default.removeItem(at: other) }
+              for other in Self.originals(of: made) { try? FileManager.default.removeItem(at: other) }
               if case .failed(let why) = result { refused = why } else { cancel() }
               return []
             }
@@ -168,13 +175,14 @@ final class ShareModel {
           }
         }
       }
-      originals = made.compactMap {
-        if case .original(let url, _) = $0 { return url }
-        return nil
-      }
+      originals = Self.originals(of: made)
       if cancelled { removeOriginals() }
       return made
     }
+  }
+
+  private static func originals(of made: [Shared]) -> [URL] {
+    made.compactMap { if case .original(let url, _) = $0 { url } else { nil } }
   }
 
   /// Peaks: about 50 MB for a photo, 80 MB for a 720p HEVC video. 0 from the system: not limited.

@@ -9,6 +9,13 @@ enum VideoRefusal: Sendable, Equatable {
   /// Longer than a Yo's, and its cut could not be saved.
   case tooLong
 
+  /// Why a video is left out before anything is made of it: no `seconds` (its length, nil where it does not open) or no
+  /// picture tracks in it. Its length alone is the trimmer's.
+  static func of(seconds: Double?, pictures: Int) -> VideoRefusal? {
+    guard let seconds, seconds.isFinite, seconds > 0, pictures > 0 else { return .unreadable }
+    return nil
+  }
+
   /// One line, as every banner: "Can’t Open Video", or "Video too long · max 10 s".
   var text: String {
     switch self {

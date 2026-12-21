@@ -84,6 +84,11 @@ struct MediaFile: Sendable {
     return duration.seconds
   }
 
+  /// How many picture tracks a video has; none where it does not open.
+  static func pictures(in video: URL) async -> Int {
+    (try? await AVURLAsset(url: video).loadTracks(withMediaType: .video))?.count ?? 0
+  }
+
   static func fits(_ seconds: Double) -> Bool { seconds <= longestVideo }
 
   /// HEVC MP4 with stereo AAC, no metadata; explicit settings because no export preset does 720p HEVC. The track's
