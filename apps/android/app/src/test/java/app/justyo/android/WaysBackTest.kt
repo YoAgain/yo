@@ -5,25 +5,26 @@ import org.junit.Test
 import uniffi.yo.YoBackupStatus
 import uniffi.yo.YoVaultDoor
 
-/** The ways back on the Devices page: the cloud copy of the account and this phone's own are not the same. */
+/** The ways back on the Devices page: another device's cloud copy is not this phone's. */
 class WaysBackTest {
-    private fun ways(door: Boolean, backedUp: Boolean, google: Boolean = true, used: Boolean = false) = WaysBack(
-        if (door) listOf(YoVaultDoor(3u, byteArrayOf(1), 0u, used, null, null)) else emptyList(),
-        YoBackupStatus.SAFE, passkeys = true, backedUp = backedUp, google = google).let { it.googleBackup to it.cloudBackup }
+    private fun ways(used: Boolean?, backedUp: Boolean = false, own: Boolean = false, google: Boolean = true) = WaysBack(
+        listOfNotNull(used?.let { YoVaultDoor(3u, byteArrayOf(1), 0u, it, null, null) }),
+        YoBackupStatus.SAFE, passkeys = true, backedUp = backedUp, ownDoor = own, google = google).let { it.googleBackup to it.cloudBackup }
 
     @Test fun anIPhonesKeychainIsNotThisPhonesGoogleBackup() {
-        assertEquals(R.string.ways_off to R.string.ways_on, ways(door = true, backedUp = false))
-        assertEquals(R.string.ways_off to R.string.ways_used, ways(door = true, backedUp = false, used = true))
+        assertEquals(R.string.ways_off to R.string.ways_not_confirmed, ways(used = false))
+        assertEquals(R.string.ways_off to R.string.ways_used, ways(used = true))
     }
 
-    @Test fun thisPhonesOwnShowsOnce() {
-        assertEquals(R.string.ways_on to null, ways(door = true, backedUp = true))
-        assertEquals(R.string.ways_on to null, ways(door = false, backedUp = true))
-        assertEquals(R.string.ways_off to null, ways(door = false, backedUp = false))
+    /** The vault's first phone makes the door; without a screen lock it is backed up nowhere. */
+    @Test fun thisPhonesOwnIsNeverAnothers() {
+        assertEquals(R.string.ways_off to null, ways(used = false, own = true))
+        assertEquals(R.string.ways_on to null, ways(used = false, own = true, backedUp = true))
+        assertEquals(R.string.ways_off to null, ways(used = null))
     }
 
     @Test fun fDroidHasNoGoogleBackup() {
-        assertEquals(null to R.string.ways_on, ways(door = true, backedUp = false, google = false))
-        assertEquals(null to null, ways(door = false, backedUp = false, google = false))
+        assertEquals(null to R.string.ways_used, ways(used = true, google = false))
+        assertEquals(null to null, ways(used = false, own = true, google = false))
     }
 }

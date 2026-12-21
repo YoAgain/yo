@@ -149,11 +149,13 @@ extension AccountStore {
     let cloud = FileManager.default.ubiquityIdentityToken != nil
     let active = keychainRecoveryActive
     let door = account.flatMap { SyncedAccount.load($0.userID) }.flatMap { syncedItemDoor(item: $0) }
+    let aside = account.flatMap { SyncedAccount.doorAside($0.userID) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
       // A door another device renewed since opens nothing any more.
       let own = active && (door.map { client.keychainDoorCurrent(secret: $0) } ?? true)
-      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own), own: own)
+      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own), own: own,
+        ownDoor: [door, aside].contains { $0.map { client.keychainDoorCurrent(secret: $0) } ?? false })
     }
   }
 
@@ -710,18 +712,18 @@ struct WaysBack: Sendable, Equatable {
   let passkey: String
   /// This iPhone's own iCloud Keychain, as Security shows it.
   let keychain: String
-  /// The account's cloud copy when it is not this iPhone's: the vault does not say whose (an Android's Google backup).
+  /// Another device's cloud copy: the vault does not say whose (an Android's Google backup), nor whether it ever got
+  /// there, only whether it was used.
   let cloud: String?
   let nudge: Nudge
 
-  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, own: Bool) {
+  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, own: Bool, ownDoor: Bool) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
     let passkeyCount = doors.filter { $0.kind == 2 }.count
     recoveryKey = door(1).map { $0.confirmed ? trKey("Saved") : trKey("Not confirmed") } ?? trKey("Off")
     passkey = passkeyCount == 0 ? trKey("Off") : "\(passkeyCount)"
-    let copy = door(3).map { $0.confirmed ? trKey("Used") : trKey("On") }
-    keychain = own ? copy ?? trKey("On") : trKey("Off")
-    cloud = own ? nil : copy
+    keychain = own ? trKey("On") : trKey("Off")
+    cloud = ownDoor ? nil : door(3).map { $0.confirmed ? trKey("Used") : trKey("Not confirmed") }
     nudge =
       switch status {
       case .keychainOnly: .secondWay

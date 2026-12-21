@@ -57,16 +57,16 @@ private fun YoDevice.platform() = devicePlatform(app)
 
 /** The ways back into the account (Oy spec 2.6) as the page shows them: each door's state and the nudge. */
 internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered(),
-    backedUp: Boolean = false, google: Boolean = !BuildConfig.FLOSS) {
+    backedUp: Boolean = false, ownDoor: Boolean = false, google: Boolean = !BuildConfig.FLOSS) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
     val passkeyCount = doors.count { it.kind.toInt() == 2 }
-    private val keychain = door(doors, 3)?.let { if (it.confirmed) R.string.ways_used else R.string.ways_on }
     /** This phone's own copy, as Security shows it (`backedUp`); none on F-Droid. */
-    val googleBackup = if (!google) null else if (backedUp) keychain ?: R.string.ways_on else R.string.ways_off
-    /** The account's cloud copy when it is not this phone's: the vault does not say whose (an iPhone's iCloud Keychain,
-     *  another Android's Google backup). */
-    val cloudBackup = keychain?.takeIf { !(google && backedUp) }
+    val googleBackup = if (!google) null else if (backedUp) R.string.ways_on else R.string.ways_off
+    /** Another device's cloud copy: the vault does not say whose (an iPhone's iCloud Keychain, another Android's Google
+     *  backup), nor whether it ever got there, only whether it was used. None for this phone's own door (`ownDoor`),
+     *  made with the vault whether or not it is backed up. */
+    val cloudBackup = door(doors, 3)?.takeIf { !ownDoor }?.let { if (it.confirmed) R.string.ways_used else R.string.ways_not_confirmed }
     val nudge = when (status) {
         // A phone that can make no passkey (F-Droid below Android 14) is told of the recovery key alone.
         YoBackupStatus.KEYCHAIN_ONLY -> if (passkeys) R.string.ways_second else R.string.ways_second_key
