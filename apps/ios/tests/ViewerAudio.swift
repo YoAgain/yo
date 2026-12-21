@@ -13,4 +13,14 @@ check(ViewerAudio.takes(video: true, soundTrack: true, muted: false), "video wit
 check(!ViewerAudio.takes(video: true, soundTrack: false, muted: false), "video without a sound track")
 check(!ViewerAudio.takes(video: true, soundTrack: true, muted: true), "muted video")
 check(!ViewerAudio.takes(video: true, soundTrack: false, muted: true), "muted video without a sound track")
+// Away from the background until in front again: its sound is given back, and taken again after. `inactive` alone
+// (Control Center, a call's banner) changes nothing, on the way out and back neither.
+var away = false
+for (active, background, want) in [
+  (false, false, false), (true, false, false),
+  (false, false, false), (false, true, true), (false, false, true), (true, false, false),
+] {
+  away = ViewerAudio.away(away, active: active, background: background)
+  check(away == want, "active \(active), background \(background)")
+}
 print("viewer audio: ok")

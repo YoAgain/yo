@@ -41,10 +41,14 @@ struct HeldMedia: View {
   @State private var screen = CGRect.zero
   @State private var zoom = ProductHoldZoom(scale: 1, x: 0, y: 0)
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
+  /// The app is in the background: a video waits, its sound given back to the other apps.
+  @State private var away = false
 
   private struct Run: Equatable {
     let round: Int
     let held: Bool
+    let away: Bool
     let ready: Bool
   }
 
@@ -163,7 +167,14 @@ struct HeldMedia: View {
     }
     .onChange(of: finger.point) { _, point in follow(point) }
     .task(id: round) { await load() }
-    .task(id: Run(round: round, held: held, ready: seconds != nil)) { await run() }
+    .task(id: Run(round: round, held: held, away: away, ready: seconds != nil)) { await run() }
+    .onChange(of: scenePhase) { _, phase in
+      away = ViewerAudio.away(away, active: phase == .active, background: phase == .background)
+      guard away else { return }
+      // Here, not in the task: iOS suspends the app soon after.
+      player?.pause()
+      ViewerSound.giveBack()
+    }
     .onDisappear {
       player?.pause()
       ViewerSound.giveBack()
@@ -257,13 +268,7 @@ struct HeldMedia: View {
     let sounds = (try? await asset.loadTracks(withMediaType: .audio))?.isEmpty == false
     guard !Task.isCancelled else { return }
     soundTrack = sounds
-    if ViewerAudio.takes(video: true, soundTrack: sounds, muted: muted) {
-      // Before it plays, so its first moment is heard with the ringer switch on silent.
-      await withCheckedContinuation { taken in ViewerSound.take { taken.resume() } }
-      guard !Task.isCancelled else { return }
-    } else {
-      ViewerSound.giveBack()
-    }
+    if !ViewerAudio.takes(video: true, soundTrack: sounds, muted: muted) { ViewerSound.giveBack() }
     shows(current)
     // A video is 10 s at most (spec 3.2): a longer one, from a sender that ignores it, is cut there. The bar runs over
     // its real length, not the sender's word.
@@ -286,11 +291,16 @@ struct HeldMedia: View {
 
   private func run() async {
     guard let seconds else { return }
-    if held {
+    if held || (away && player != nil) {
       player?.pause()
       if let since { ran += Date.now.timeIntervalSince(since) }
       since = nil
       return
+    }
+    if ViewerAudio.takes(video: player != nil, soundTrack: soundTrack, muted: muted) {
+      // Before it plays, so its first moment is heard with the ringer switch on silent; again after the background.
+      await withCheckedContinuation { taken in ViewerSound.take { taken.resume() } }
+      guard !Task.isCancelled else { return }
     }
     since = .now
     player?.play()
@@ -381,6 +391,7 @@ enum ViewerSound {
       guard switched else { return }
       switched = false
       let session = AVAudioSession.sharedInstance()
+      guard session.category == .playback else { return }  // the camera's meanwhile
       try? session.setActive(false, options: .notifyOthersOnDeactivation)  // music stopped for the video goes on
       try? session.setCategory(.ambient)
     }
