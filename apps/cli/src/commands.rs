@@ -569,12 +569,16 @@ fn fetch_stored_groups(context: &Context) {
     }
 }
 
-/// A group made or grown: past the limit known here the hub is asked for its own (Oy spec 3.4), then once more.
+/// A group made or grown: past the limit known here, or refused by the hub (its limit may be the lower one), the hub is
+/// asked for its own (Oy spec 3.4), then once more by it.
 fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result<T>) -> Result<T, Failure> {
     let first = change(&mut context.client());
-    let Err(yo_core::Error::GroupFull(known)) = first else { return Ok(first?) };
+    if !matches!(first, Err(yo_core::Error::GroupFull(_) | yo_core::Error::Refused(400))) {
+        return Ok(first?);
+    }
+    let known = context.client().group_size();
     match crate::account::group_size(context.config) {
-        Some(size) if size > known => {
+        Some(size) if size != known => {
             context.client().set_group_size(size);
             Ok(change(&mut context.client())?)
         }

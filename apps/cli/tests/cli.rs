@@ -158,6 +158,29 @@ fn commands_run_in_the_listener_while_it_listens() {
     let _ = std::fs::remove_dir_all(&yo.state);
 }
 
+/// A hub whose groups are smaller than the 20 a client begins with: too many is said with the hub's number, whether the
+/// client itself or the hub refused them.
+#[test]
+fn a_group_too_large_is_refused_with_the_hubs_number() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().group_size = 3;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Few{}", random_u64() % 1_000_000)]);
+    let people: Vec<Client> = (0..3).map(|_| someone(&hub)).collect();
+    let ids: Vec<&str> = people.iter().map(|c| c.user_id()).collect();
+    let strangers: Vec<String> = (1..=20u32).map(|i| format!("{i:032x}")).collect();
+    for members in [strangers.iter().map(String::as_str).collect(), ids.clone()] {
+        let (code, said) = yo.run(&[&["groups", "create", "Crowd"][..], &members].concat());
+        assert_ne!(code, 0);
+        assert!(said["error"].as_str().unwrap().contains("a group has 3 members at most"), "{said}");
+    }
+    let group = yo.ok(&["groups", "create", "Trio", ids[0], ids[1]]);
+    let (_, said) = yo.run(&["groups", "add", group["group"].as_str().unwrap(), ids[2]]);
+    assert!(said["error"].as_str().unwrap().contains("a group has 3 members at most"), "{said}");
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
+
 /// `register` never replaces the device of a directory whose state it cannot open (its `key` lost or wrong) unless
 /// `--force`.
 #[test]
