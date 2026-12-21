@@ -268,13 +268,14 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     LaunchedEffect(page, capable, revision, s.deviceAdded) {
         if (capable && page in setOf("Profile", "Devices")) {
             devicesError = null
+            val began = repo.sessions.now
             try {
                 val (number, list) = withContext(Dispatchers.IO) { repo.deviceNumber() to repo.ownDevices() }
                 ownNumber = number
                 devices = list
             }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { devicesError = friendlyError(context, e); if (e is YoException.Replaced) repo.command { throw e } }
+            catch (e: Exception) { devicesError = friendlyError(context, e); repo.ifReplaced(e, began) }
         }
     }
     val back = { if (trail.size > 1) trail = trail.dropLast(1) else onClose() }

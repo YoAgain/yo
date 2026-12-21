@@ -25,10 +25,12 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** `missed`: a try failed and it is tried again (`tries` so far, not before `next`, elapsed ms); `failed`: the hub
- *  refused it for good, or its last try went (`Backoff`), kept until a tap retries it. */
+ *  refused it for good, or its last try went (`Backoff`), kept until a tap retries it; `waits`: nothing failed, their new
+ *  key is to be confirmed first ([waitOf]), told on the bar (not saved: told again after a restart). */
 private data class Outgoing(val id: String, val owner: String, val target: String, val media: YoMedia,
     val video: Boolean, val duration: Int, val held: Boolean = true, val uploaded: Boolean = false,
-    val missed: Boolean = false, val failed: Boolean = false, val tries: Int = 0, val next: Long = 0)
+    val missed: Boolean = false, val failed: Boolean = false, val tries: Int = 0, val next: Long = 0,
+    val waits: Boolean = false)
 
 /**
  * The waits between tries the hub must never see hammered: one blob was put 50 times in a row (Cloudflare, 7.12.).
@@ -37,6 +39,8 @@ private data class Outgoing(val id: String, val owner: String, val target: Strin
  */
 internal object Backoff {
     const val UPLOAD_TRIES = 8
+    /** Between looks whether their new key was confirmed on another device; confirmed here, it goes at once. */
+    const val CONFIRM_MS = 60_000L
     /** The wait (ms) after the `tries`-th failed try. */
     fun waitMs(tries: Int): Long = (30_000L shl (tries - 1).coerceIn(0, 6)).coerceAtMost(1_800_000L)
     fun givesUp(tries: Int) = tries >= UPLOAD_TRIES
@@ -54,9 +58,11 @@ internal data class OutgoingPreview(val id: String, val video: Boolean)
 /** All manifests and media are encrypted in the Keystore-backed vault, excluded from Android backup. */
 class MediaQueue(
     private val context: Context,
-    private val vault: Vault, private val scope: CoroutineScope, private val client: () -> YoClient?, private val session: () -> Long,
+    private val vault: Secrets, private val scope: CoroutineScope, private val now: () -> Session<YoClient>?,
     private val absorb: suspend (YoClient, List<YoEvent>) -> Unit, private val changed: suspend () -> Unit,
 ) {
+    private fun client() = now()?.client
+    private fun session() = now()?.id
     private val undoMs=listTimings().undoMs.toLong()
     private val gate = Mutex()
     private val flushGate = Mutex()
@@ -87,8 +93,10 @@ class MediaQueue(
     var sendYo: (suspend (Friend) -> Unit)? = null
     /** A target with media that did not go (on) or nothing waiting for it any more (off): its bar says so. */
     var unsent: ((String, Boolean) -> Unit)? = null
-    /** A photo or video waits in the core's outbox ([inOutbox]): its bar says for what. */
-    var outboxed: ((String, Exception) -> Unit)? = null
+    /** A photo or video waits ([waitOf]), in the core's outbox or in line here: its bar says for what. */
+    var waiting: ((String, ProductText) -> Unit)? = null
+    /** The newest ones the hub has ([went]). Not saved. */
+    private val gone = ArrayDeque<String>()
     /** A photo or video was dropped, its group has nobody else in it. */
     var groupEmpty: ((String) -> Unit)? = null
     private var unsentTargets = emptySet<String>()
@@ -148,7 +156,7 @@ class MediaQueue(
             check(c === client() && version == generation)
             keep("out-${item.id}", sealed.ciphertext)
             val before = outgoing
-            outgoing = outgoing + item
+            outgoing = (if (held) outgoing else again(target)) + item
             if(thumbnail!=null) vault.write("thumb-${item.id}",thumbnail)
             try { saveOut();publishPreviews() } catch (e: Exception) { outgoing = before; vault.delete("out-${item.id}");vault.delete("thumb-${item.id}");throw e }
             if (held) {
@@ -171,7 +179,7 @@ class MediaQueue(
             gate.withLock {
                 if (mediaStacks[target] !== stack) return@launch
                 val before = outgoing
-                outgoing = outgoing.map { if (it.target == target) it.copy(held = false) else it }
+                outgoing = again(target).map { if (it.target == target) it.copy(held = false) else it }
                 try { saveOut() } catch (e: Exception) { outgoing = before; throw e }
                 releases.remove(target)
                 mediaStacks.remove(target)
@@ -205,6 +213,13 @@ class MediaQueue(
     /** Something for `target` is under its undo ring or on its way. */
     suspend fun waits(target: String) = gate.withLock { waitsFor(target, yoStacks + mediaStacks, outgoing.filter { !it.failed }.map { it.target }) }
     suspend fun isWaiting(id: String) = gate.withLock { outgoing.any { it.id == id } }
+    /** How a staged one ended: the hub has it, or not (it waits, or it was dropped); null: still on its way. */
+    suspend fun went(id: String): Boolean? = gate.withLock {
+        val item = outgoing.firstOrNull { it.id == id }
+        if (item == null) id in gone else if (item.waits) false else null
+    }
+    /** Under [gate]: what waits for `target`'s key asks again now, and says so again: something new goes there. */
+    private fun again(target: String) = outgoing.map { if (it.waits && it.target == target) it.copy(waits = false, next = 0) else it }
     suspend fun holdYo(friend: Friend) = gate.withLock {
         val target = friend.target
         val count = (yoStacks[target]?.count ?: 0) + 1
@@ -260,32 +275,47 @@ class MediaQueue(
         gone.forEach { vault.delete("out-${it.id}"); vault.delete("thumb-${it.id}") }
         publishPreviews(); publishUnsent()
     }
-    /** What did not go to `target` (all, without one) is tried again now, also what the hub refused before. */
+    /** What did not go to `target` (all, without one) is tried again now, also what the hub refused before or what waited
+     *  for their new key. */
     suspend fun retry(target: String? = null) {
         load()
         gate.withLock {
-            val waiting = { o: Outgoing -> (o.failed || o.missed) && (target == null || o.target == target) }
+            val waiting = { o: Outgoing -> (o.failed || o.missed || o.waits) && (target == null || o.target == target) }
             if (outgoing.none(waiting)) return@withLock
-            outgoing = outgoing.map { if (waiting(it)) it.copy(failed = false, tries = 0, next = 0) else it }
+            outgoing = outgoing.map { if (waiting(it)) it.copy(failed = false, waits = false, tries = 0, next = 0) else it }
             saveOut()
         }
         nudge.trySend(Unit); wake()
     }
     /** A try that failed: kept on disk in any case. One that may go later (no connection, the hub busy) is tried again
-     *  with backoff; one the hub refused waits for a tap. The bar says "Not Sent · Tap to Retry", the banner why. */
-    private suspend fun missed(item: Outgoing, error: Exception, version: Int, c: YoClient) {
+     *  with backoff; one the hub refused waits for a tap. The bar says "Not Sent · Tap to Retry", the banner why. One
+     *  whose key is to be confirmed first did not fail: it keeps its place. With the session it [began] in over, nothing. */
+    private suspend fun missed(item: Outgoing, error: Exception, version: Int, began: Session<YoClient>) {
+        val c = began.client
         // Its group is over (nobody else in it, or this account out of it): it can never go.
         if (groupMediaOver(error, item.target) {
                 runCatching { c.groups() }.getOrNull()?.firstOrNull { "group:${it.id}" == item.target }?.left == true
             }) {
             gate.withLock { if (version == generation) dropItems { it.id == item.id } }
-            if (error is YoException.GroupEmpty && c === client()) groupEmpty?.invoke(item.target)
+            if (error is YoException.GroupEmpty && session() == began.id) groupEmpty?.invoke(item.target)
+            return
+        }
+        waitOf(error)?.let { wait ->
+            val told = gate.withLock {
+                val latest = outgoing.firstOrNull { it.id == item.id }
+                if (version != generation || session() != began.id || latest == null) return
+                outgoing = outgoing.map { if (it.id != item.id) it else it.copy(waits = true, missed = false, tries = 0,
+                    next = SystemClock.elapsedRealtime() + Backoff.CONFIRM_MS) }
+                saveOut(); publishUnsent()
+                latest.waits
+            }
+            if (!told) waiting?.invoke(item.target, wait.text)
             return
         }
         val problem = Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
         val passing = productProblemPassing(problem)
         gate.withLock {
-            if (version != generation) return@withLock
+            if (version != generation || session() != began.id) return
             // One that may go later is tried again with a growing wait; after its last try it waits for a tap.
             outgoing = outgoing.map {
                 if (it.id != item.id) it
@@ -293,8 +323,9 @@ class MediaQueue(
                     next = SystemClock.elapsedRealtime() + Backoff.waitMs(tries)) }
             }
             saveOut(); publishUnsent()
+            // Here, not after: a sign-out's `clear` waits for the gate, and the banner's own clear follows it.
+            Problems.report(problem) { scope.launch { retry() } }
         }
-        Problems.report(problem) { scope.launch { retry() } }
     }
     fun wake() {
         if (!flushRequested.compareAndSet(false, true)) return
@@ -306,11 +337,14 @@ class MediaQueue(
                 val version = generation
                 var pause = 1000L
                 while (isActive && version == generation) {
-                    val c = client() ?: break
+                    val began = now() ?: break
+                    val c = began.client
                     // One refused for good waits for a tap; it holds back what came after it to the same target.
                     val items = gate.withLock { outgoing }
                     val pending = gate.withLock { incoming.filter { !it.ready && !it.consumed } }
-                    if (items.none { !it.failed && it.owner == c.userId() } && pending.isEmpty() && !acks.pending()) break
+                    // One that waits for their key keeps nothing awake: looked at again at the next wake after `next`.
+                    val time = SystemClock.elapsedRealtime()
+                    if (items.none { !it.failed && !(it.waits && it.next > time) && it.owner == c.userId() } && pending.isEmpty() && !acks.pending()) break
                     var progress = false
                     val now = SystemClock.elapsedRealtime()
                     // Upload independently, but emit messages below in manifest/target order.
@@ -327,7 +361,7 @@ class MediaQueue(
                                             outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, tries=0, next=0) else it }; saveOut()
                                         }
                                     }
-                                } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version, c) }
+                                } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version, began) }
                             } }
                         }.awaitAll()
                     }
@@ -342,17 +376,18 @@ class MediaQueue(
                                 try {
                                     c.send(sendTarget(item.target),
                                         if (item.video) MessageKind.Video(item.media, item.duration.toUInt()) else MessageKind.Photo(item.media)) to null
-                                } catch (e: YoException) { if (inOutbox(e)) emptyList<YoEvent>() to e else throw e }
-                            }, failed = { throw it }, went = { (events, waiting) ->
+                                } catch (e: YoException) { emptyList<YoEvent>() to (waitOf(e)?.takeIf { it.queued } ?: throw e) }
+                            }, failed = { throw it }, went = { (events, wait) ->
                                 progress = true
                                 val last = gate.withLock {
                                     if (generation != version) return@withLock null
                                     outgoing = outgoing.filterNot { it.id == item.id }
+                                    if (wait == null) { gone += item.id; if (gone.size > 100) gone.removeFirst() }
                                     publishPreviews(); publishUnsent()
                                     outgoing.none { it.target == item.target }
                                 }
                                 if (last != null && c === client()) {
-                                    if (waiting != null) outboxed?.invoke(item.target, waiting) else sent?.invoke(item.target, last, item.video)
+                                    if (wait != null) waiting?.invoke(item.target, wait.text) else sent?.invoke(item.target, last, item.video)
                                 }
                                 // Its files first: on a full phone the shorter list then has room.
                                 gate.withLock {
@@ -364,7 +399,7 @@ class MediaQueue(
                                 absorb(c, events)
                             }, after = { e -> if (!StorageFull.failed(e)) android.util.Log.w("YoMedia", "after a send", e) })
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { blockedTargets += item.target; missed(item, e, version, c) }
+                        catch (e: Exception) { blockedTargets += item.target; missed(item, e, version, began) }
                     }
                     for (item in pending) {
                         if (c !== client() || version != generation) break

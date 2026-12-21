@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.yo.*
 
-/** It waits in the core's outbox, until their new key is confirmed or their app updated, and goes then: never sent again. */
-internal fun inOutbox(error: Exception) = error is YoException.Held || error is YoException.Outdated
+/** What a send that ended with [error] waits for (the core's one mapping, as iOS and the watches); null: it failed. */
+internal fun waitOf(error: Throwable): ProductWait? = (error as? YoException)?.let(::productWaitOf)
 
 /**
  * Whether [error] is only the end of an account this phone is signed out of: an action began in the session [began]

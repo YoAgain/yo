@@ -167,6 +167,8 @@ dependencies {
     implementation("androidx.media3:media3-effect:1.11.1")
     testRuntimeOnly("net.java.dev.jna:jna:5.19.1@jar")
     testImplementation("junit:junit:4.13.2")
+    // Android has its own; the stubs the unit tests run against only throw.
+    testImplementation("org.json:json:20250517")
 }
 androidComponents {
     beforeVariants(selector().withFlavor("store" to "floss")) { if (deviceSoak) it.enable = false }

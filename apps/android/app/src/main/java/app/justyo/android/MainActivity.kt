@@ -143,8 +143,12 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
                 if (shared) {
                     shares.value = pendingShares.items()
                     val sent = kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                        for (id in queued) while (sessionId == session && media.isWaiting(id)) kotlinx.coroutines.delay(200)
-                        sessionId == session
+                        // One that waits (their new key, their update) did not go: its bar says for what.
+                        queued.all { id ->
+                            var went = media.went(id)
+                            while (sessionId == session && went == null) { kotlinx.coroutines.delay(200); went = media.went(id) }
+                            went == true
+                        } && sessionId == session
                     } == true
                     if (sent && queued.isNotEmpty()) {
                         reportShortcutUsed(context, friend)

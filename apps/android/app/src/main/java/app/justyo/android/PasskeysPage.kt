@@ -58,6 +58,7 @@ internal const val PASSKEY_LIMIT = 5
         busy = true
         adding = true
         scope.launch {
+            val began = repo.sessions.now
             try {
                 val account = withContext(Dispatchers.IO) { repo.passkeyAccount() } ?: return@launch
                 val fresh = withContext(Dispatchers.IO) { repo.syncedVaultDoors().filter { it.kind.toInt() == 2 } }
@@ -98,7 +99,7 @@ internal const val PASSKEY_LIMIT = 5
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is YoException.Replaced) repo.command { throw e }
+                repo.ifReplaced(e, began)
                 problem = friendlyError(context, e)
             } finally {
                 busy = false
@@ -199,6 +200,7 @@ internal const val PASSKEY_LIMIT = 5
                     val trimmed = newName.take(32)
                     busy = true
                     scope.launch {
+                        val began = repo.sessions.now
                         try {
                             withContext(Dispatchers.IO) { repo.renamePasskeyDoor(passkey.id, trimmed) }
                             renaming = null
@@ -206,7 +208,7 @@ internal const val PASSKEY_LIMIT = 5
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            if (e is YoException.Replaced) repo.command { throw e }
+                            repo.ifReplaced(e, began)
                             problem = friendlyError(context, e)
                             renaming = null
                         } finally {
@@ -228,6 +230,7 @@ internal const val PASSKEY_LIMIT = 5
         fun remove(newKey: Boolean) {
             busy = true
             scope.launch {
+                val began = repo.sessions.now
                 try {
                     withContext(Dispatchers.IO) { repo.removePasskeyDoor(passkey.id) }
                     removing = null
@@ -249,7 +252,7 @@ internal const val PASSKEY_LIMIT = 5
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (e is YoException.Replaced) repo.command { throw e }
+                    repo.ifReplaced(e, began)
                     problem = friendlyError(context, e)
                     removing = null
                 } finally {

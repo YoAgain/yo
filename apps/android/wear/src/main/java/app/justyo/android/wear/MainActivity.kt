@@ -87,6 +87,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.yo.MessageKind
+import uniffi.yo.ProductLanguage
 import uniffi.yo.StateDiagnostics
 import uniffi.yo.YoClient
 import uniffi.yo.YoContact
@@ -95,6 +96,8 @@ import uniffi.yo.YoException
 import uniffi.yo.YoLinked
 import uniffi.yo.linkStart
 import uniffi.yo.linkWait
+import uniffi.yo.productText
+import uniffi.yo.productWaitOf
 import uniffi.yo.sendTarget
 
 private const val TAG = "YoWear"
@@ -342,8 +345,10 @@ internal class WatchSession(private val context: Context) {
                     throw e
                 } catch (_: YoException.Replaced) {
                     handleReplaced(c)
-                } catch (_: Exception) {
-                    flashStatus(friend.user, "Not Sent")
+                } catch (e: Exception) {
+                    // It waits for their new key or their update: said so, as on the phone.
+                    val wait = (e as? YoException)?.let(::productWaitOf)
+                    flashStatus(friend.user, wait?.let { productText(it.short, ProductLanguage.ENGLISH) } ?: "Not Sent")
                 }
             }
         }
