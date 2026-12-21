@@ -2,7 +2,7 @@
 //! messages, a session out of step, and a month away.
 
 use std::sync::{Arc, Mutex};
-use yo_core::{Client, Content, Event, Push, Store};
+use yo_core::{Client, Content, Error, Event, Push, Response, SendYo, Store, Transport};
 use yo_tests::{deliver_raw_with, random_u64, Fault, Http, TestHub};
 
 fn by_name(http: Arc<Http>, name: &str) -> Client {
@@ -17,6 +17,10 @@ fn texts(events: &[Event]) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+fn yos(events: &[Event]) -> usize {
+    events.iter().filter(|e| matches!(e, Event::Message { content: Content::Yo, .. })).count()
 }
 
 fn text(t: &str) -> Content {
@@ -572,4 +576,65 @@ fn first_yos_crossing_at_once_all_arrive() {
         }
         assert_eq!(theirs.as_slice(), ["hi from Bea"], "stranger {i}");
     }
+}
+
+/// A hub that names a second device first: in each lookup, and once as a delivery's `409`.
+struct DuplicateNumber {
+    http: Arc<Http>,
+    account_key: Mutex<Option<[u8; 32]>>,
+    conflict: std::sync::atomic::AtomicBool,
+}
+
+impl Transport for DuplicateNumber {
+    fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
+        use oyip::net::api;
+        let Some(account_key) = *self.account_key.lock().unwrap() else {
+            return self.http.request(method, path, headers, body);
+        };
+        let other = api::Device { key: [9; 32], id: 1 };
+        let delivery = method != "GET" && path.starts_with(api::INBOX) && path != api::INBOX_ACK;
+        if delivery && !self.conflict.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            // The first delivery is not taken: a `409` naming two devices.
+            let devices = api::Devices { account_key, devices: vec![other, api::Device { key: [8; 32], id: 1 }] };
+            return Ok(Response { status: 409, body: oyip::encode(&devices) });
+        }
+        let mut response = self.http.request(method, path, headers, body)?;
+        if path == api::LOOKUP && response.status == 200 {
+            // The answer to a lookup with LOOKUP_IDENTITY (Oy spec 2.6): its account part changed.
+            let mut answer = api::LookupIdentity::read(&response.body).map_err(|e| e.to_string())?;
+            answer.bot.named.found.devices.insert(0, other);
+            response.body = oyip::encode(&answer);
+        }
+        Ok(response)
+    }
+}
+
+/// Spec 3.2: a roster naming two keys at the same number is refused
+/// before anything is pinned or changed: the session with the known device goes on.
+#[test]
+fn duplicate_device_numbers_change_nothing() {
+    let hub = TestHub::start();
+    let transport = Arc::new(DuplicateNumber {
+        http: Http::new(hub.url()),
+        account_key: Mutex::new(None),
+        conflict: Default::default(),
+    });
+    let name = format!("Two{}", random_u64() % 1_000_000);
+    let mut a = Client::register_username(transport.clone(), &name, None, None, Push::none()).unwrap();
+    let other = format!("One{}", random_u64() % 1_000_000);
+    let mut stranger = Client::register_username(transport.clone(), &other, None, None, Push::none()).unwrap();
+    let mut b = by_name(Http::new(hub.url()), &format!("Bea{}", random_u64() % 1_000_000));
+    a.send_yo(b.user_id()).unwrap();
+    assert_eq!(yos(&b.sync(0).unwrap()), 1);
+    let key = yo_core::state::unhex(&a.account_key_of(b.user_id()).unwrap()).unwrap();
+    *transport.account_key.lock().unwrap() = Some(key.try_into().unwrap());
+    // A lookup by name (a name no contact has, spec 3.1) is refused, nothing pinned.
+    assert!(matches!(stranger.send_yo(b.username().unwrap()), Err(Error::Protocol(_))));
+    assert!(stranger.contacts().is_empty(), "nothing taken in");
+    // A's pinned contact goes without a lookup; the `409` leaves the Yo waiting.
+    let _ = a.send_yo(b.username().unwrap());
+    assert_eq!(a.waiting(), 1);
+    a.maintenance().unwrap();
+    assert_eq!(a.waiting(), 0);
+    assert_eq!(yos(&b.sync(0).unwrap()), 1, "{:?}", a.drop_reasons());
 }
