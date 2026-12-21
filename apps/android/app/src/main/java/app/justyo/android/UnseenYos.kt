@@ -1,0 +1,59 @@
+package app.justyo.android
+
+import org.json.JSONObject
+import uniffi.yo.ListKind
+
+/** A Yo on `target`'s bar (`Friend.target`), sent by `user` at `at`; `name`: the sender's, for a member not on the list. */
+internal data class UnseenYo(val id: String, val target: String, val user: String, val at: Long, val kind: ListKind, val name: String?) {
+    fun json(): JSONObject = JSONObject().put("id", id).put("target", target).put("user", user).put("at", at)
+        .put("kind", kind.name).put("name", name)
+    companion object {
+        fun from(j: JSONObject) = UnseenYo(j.getString("id"), j.getString("target"), j.getString("user"), j.getLong("at"),
+            ListKind.entries.firstOrNull { it.name == j.optString("kind") } ?: ListKind.YO, j.stringOrNull("name"))
+    }
+}
+
+/**
+ * The Yos nobody saw yet (#54). The list's bars live in the process alone: Android ends it in the background, or it dies
+ * as it opens, and the core no longer has what it handed over. Kept with the list (`Repository.persist`, before the
+ * core forgets them) and put on the bars again at the next start, until their bar was on screen for a second at a
+ * stretch (the core's `YO_SEEN_MS`) or another device of the account showed them (#34).
+ */
+internal class UnseenYos {
+    /** `changed`: some were seen now (to be saved); `next`: when the ones on screen will be. */
+    data class Look(val changed: Boolean, val next: Long?)
+
+    private val yos = LinkedHashMap<String, UnseenYo>()
+    private val since = HashMap<String, Long>()
+
+    @Synchronized fun add(yo: UnseenYo) {
+        yos.putIfAbsent(yo.id, yo)
+        if (yos.size > MOST) forget { it.id == yos.keys.first() }
+    }
+    @Synchronized fun restore(kept: List<UnseenYo>) = kept.forEach(::add)
+    @Synchronized fun all(): List<UnseenYo> = yos.values.toList()
+    @Synchronized fun isEmpty() = yos.isEmpty()
+    @Synchronized fun clear() { yos.clear(); since.clear() }
+
+    /** `targets`: the bars on screen now, Yo in front. */
+    @Synchronized fun onScreen(now: Long, targets: Set<String>): Look {
+        since.keys.retainAll { yos[it]?.target in targets }
+        yos.values.forEach { if (it.target in targets) since.putIfAbsent(it.id, now) }
+        val changed = forget { yo -> since[yo.id]?.let { now - it >= SEEN_MS } == true }
+        return Look(changed, since.values.minOrNull()?.plus(SEEN_MS))
+    }
+
+    /** `target`'s Yos sent up to `through` were seen elsewhere: on another device, or answered from the notification. */
+    @Synchronized fun seen(target: String, through: Long = Long.MAX_VALUE) = forget { it.target == target && it.at <= through }
+
+    private fun forget(gone: (UnseenYo) -> Boolean): Boolean {
+        val ids = yos.values.filter(gone).map { it.id }.toSet()
+        since.keys.removeAll(ids)
+        return yos.keys.removeAll(ids)
+    }
+
+    companion object {
+        const val SEEN_MS = 1_000L
+        private const val MOST = 500
+    }
+}
