@@ -140,12 +140,58 @@ fn styled(text: &str) -> String {
         .join("\n")
 }
 
-/// The help of one command: its line of the help, with the usage.
+/// How each command is called, a line per form. None for what only Yo itself calls.
+fn usage(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "send" => {
+            "yo send NAME|USER|group:ID [--photo JPEG]\nyo send NAME|USER|group:ID --media -   (the reference on stdin)"
+        }
+        "friends" => "yo friends [list]\nyo friends add|remove NAME",
+        "groups" => {
+            "yo groups [list]\nyo groups create NAME MEMBER…\nyo groups rename ID NAME\n\
+             yo groups add|remove ID MEMBER…\nyo groups leave|accept ID"
+        }
+        "requests" => "yo requests [list]\nyo requests accept|decline|block NAME\nyo requests on|off",
+        "block" | "unblock" => "yo block NAME\nyo unblock NAME",
+        "whois" => "yo whois NAME",
+        "listen" => "yo listen [--manual-ack] [--drain-media]",
+        "sync" | "inbox" => "yo sync [--wait S] [--drain-media]\nyo inbox",
+        "ack" => "yo ack",
+        "signup" => "yo signup NAME [--human]",
+        "register" => "yo register NAME [--human] [--force]",
+        "signin" => "yo signin --recovery-key [--stateless]   (asks for the key)\nyo signin --link [--stateless]",
+        "signout" => "yo signout [--yes [--local]]",
+        "link" => "yo link [LINK]",
+        "status" => "yo status",
+        "whoami" => "yo whoami",
+        "profiles" => "yo profiles",
+        "devices" => "yo devices [list]\nyo devices remove N",
+        "recovery" => "yo recovery [show]\nyo recovery rotate",
+        "vault" => "yo vault\nyo vault migrate\nyo vault sync",
+        "safety" => "yo safety NAME",
+        "bot" => "yo bot on",
+        "stateless" => "yo stateless\nyo stateless on",
+        "services" => {
+            "yo services [list]\nyo services connect|decline SERVICE CODE\nyo services disconnect SERVICE\n\
+             yo services answer USER connected|refused|ended CODE"
+        }
+        "tui" => "yo tui",
+        "commands" => "yo commands",
+        "doctor" => "yo doctor",
+        "probe" => "yo probe [--timeout-ms N]",
+        "serve" => "yo serve SOCKET --root DIR",
+        "completion" => "yo completion bash|zsh|fish",
+        "version" => "yo version",
+        _ => return None,
+    })
+}
+
+/// The help of one command: its line of the help, if it has one, and how it is called.
 fn command_help(name: &str) -> Option<String> {
-    let line =
-        HELP.lines().find(|l| l.strip_prefix("  ").is_some_and(|l| l.split_whitespace().next() == Some(name)))?;
-    let short = line.trim_start().trim_start_matches(name).trim();
-    Some(format!("{short}\n\nUSAGE\n  yo {name} …\n\nLEARN MORE\n  yo help             All commands\n  yo commands         One command per line"))
+    let usage = usage(name)?.replace('\n', "\n  ");
+    let line = HELP.lines().find(|l| l.strip_prefix("  ").is_some_and(|l| l.split_whitespace().next() == Some(name)));
+    let short = line.map_or(String::new(), |l| format!("{}\n\n", l.trim_start().trim_start_matches(name).trim()));
+    Some(format!("{short}USAGE\n  {usage}\n\nLEARN MORE\n  yo help             All commands\n  yo commands         One command per line"))
 }
 
 /// What a command given wrongly says: where its help is.
@@ -547,6 +593,8 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         ["services", "answer", rest @ ..] => [vec!["service-answer".to_string()], words(rest)].concat(),
         ["services", rest @ ..] => words(rest),
         ["inbox"] => words(&["sync"]),
+        // The photo first: the name after it.
+        ["send", flag @ ("--photo" | "--media"), value, to] => words(&["send", to, flag, value]),
         [name, rest @ ..] if !VERBS.contains(name) && is_target(name) => {
             [vec!["send".to_string(), name.to_string()], words(rest)].concat()
         }
@@ -630,14 +678,23 @@ pub fn execute(config: &Config, command: &[String]) -> Result<Value, Failure> {
     }
 }
 
+/// The one name of a sign-up and its flags, on either side of it; none for anything else.
+fn name_and_flags<'a>(rest: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
+    let (flags, names): (Vec<&str>, Vec<&str>) = rest.iter().partition(|w| w.starts_with('-'));
+    let known = flags.iter().all(|f| matches!(*f, "--force" | "--bot" | "--human"));
+    match names[..] {
+        [name] if known => Some((name, flags)),
+        _ => None,
+    }
+}
+
 /// `signup NAME [--human] [--force]` (and `register`, the bots' verb, which makes no backup): the account, marked
 /// as a bot unless `--human`; `signup` then makes its backup under a new recovery key, shown once.
 fn signup(config: &Config, rest: &[&str], backup: bool) -> i32 {
-    let usage = if backup { "usage: yo signup NAME [--human]" } else { "usage: yo register NAME [--human] [--force]" };
-    let [username, flags @ ..] = rest else { return print("", Err(Failure::usage(usage))) };
-    if !flags.iter().all(|f| matches!(*f, "--force" | "--bot" | "--human")) {
-        return print("", Err(Failure::usage(usage)));
-    }
+    let Some((username, flags)) = name_and_flags(rest) else {
+        let usage = usage(if backup { "signup" } else { "register" }).unwrap_or_default();
+        return print("", Err(Failure::usage(format!("usage: {usage}"))));
+    };
     // `register` (the bots' verb) leaves it all to the hub's registration.
     if let Err(failure) = if backup { name_ok(config, username) } else { Ok(()) } {
         return print("", Err(failure));
@@ -793,6 +850,29 @@ mod tests {
         assert_eq!(reason(&yo_core::Error::Protocol("no such group")), "no such group");
         assert_eq!(wrong_usage("send"), "wrong usage: see yo help send");
         assert_eq!(wrong_usage("connect"), "wrong usage: see yo help");
+    }
+
+    #[test]
+    fn every_command_of_the_help_says_how_it_is_called() {
+        for (_, name, short) in commands_list() {
+            let help = command_help(&name).unwrap_or_else(|| panic!("no usage: {name}"));
+            assert!(help.contains(&short) && help.contains(&format!("\n  yo {name}")), "{help}");
+            assert!(!help.contains(&format!("yo {name} …")), "{help}");
+        }
+        assert!(command_help("signup").unwrap().contains("  yo signup NAME [--human]\n"));
+        assert!(command_help("svc").is_none());
+    }
+
+    #[test]
+    fn a_sign_up_takes_its_flags_on_either_side_of_the_name() {
+        for words in [["--human", "anna"], ["anna", "--human"]] {
+            assert_eq!(name_and_flags(&words), Some(("anna", vec!["--human"])));
+        }
+        assert_eq!(name_and_flags(&["--force", "anna", "--human"]), Some(("anna", vec!["--force", "--human"])));
+        assert_eq!(name_and_flags(&["anna"]), Some(("anna", vec![])));
+        for wrong in [&[][..], &["--human"], &["anna", "ben"], &["anna", "--humn"]] {
+            assert_eq!(name_and_flags(wrong), None, "{wrong:?}");
+        }
     }
 
     #[test]
