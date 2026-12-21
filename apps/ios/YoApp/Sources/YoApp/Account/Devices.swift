@@ -42,14 +42,6 @@ import YoCore
     return request
   }
 
-  /// The most members of a group as the hub names it now (Oy spec 3.4); nil: no answer, or it names none.
-  static func groupSize() async -> Int? {
-    guard let (data, _) = try? await HubTransport.publicData(for: request),
-      let features = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    else { return nil }
-    return features["group_size"] as? Int
-  }
-
   static func check() async -> Bool {
     if asked, let on { return on }
     if let (data, response) = try? await HubTransport.publicData(for: request),

@@ -91,7 +91,10 @@ struct GroupMembersSheet: View {
           change(remove: [who.user], line: [.user(GroupNotice.me(accounts)), " removed ", .user(who.name), " from ", .group(bar.name)])
         })
       .task { await load() }
-      .task { most = await GroupSize.load(accounts.client) }
+      .task {
+        most = await GroupSize.known(accounts.client)
+        most = await GroupSize.load(accounts.client)
+      }
     }
   }
 
