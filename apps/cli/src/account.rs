@@ -890,45 +890,62 @@ mod tests {
         assert_eq!((name, build.split('/').next(), version), (Some("yo"), Some("cli"), Some(crate::VERSION)));
     }
 
-    /// `Yo-App` only inside OHTTP: the outer request of a wrapped one and a ticket transfer name no app, so the TLS proxy
-    /// sees no app or version.
-    #[test]
-    fn the_outer_request_names_no_app() {
-        use std::io::{BufRead, BufReader};
+    fn at(hub: String) -> Config {
+        Config {
+            state: PathBuf::new(),
+            hub: Some(hub),
+            trust_roots: Vec::new(),
+            zk_params: None,
+            recovery_lookups: None,
+            ohttp_keys: vec![yo_tests::ohttp_config()],
+            small_envelopes: false,
+        }
+    }
+
+    /// Passes every connection on to `hub` and keeps what the client sent on it, as the TLS proxy sees it.
+    fn watched(hub: &str) -> (String, Arc<std::sync::Mutex<Vec<u8>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let heads = std::thread::spawn(move || {
-            let mut heads = Vec::new();
-            for _ in 0..2 {
-                let (stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut head = String::new();
-                let mut length = 0usize;
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" || line.is_empty() {
-                        break;
+        let seen = Arc::<std::sync::Mutex<Vec<u8>>>::default();
+        let (hub, kept) = (hub.trim_start_matches("http://").to_owned(), seen.clone());
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let (mut client, mut hub) = (client.unwrap(), std::net::TcpStream::connect(&hub).unwrap());
+                let (mut answers, mut back) = (hub.try_clone().unwrap(), client.try_clone().unwrap());
+                std::thread::spawn(move || std::io::copy(&mut answers, &mut back));
+                let kept = kept.clone();
+                std::thread::spawn(move || {
+                    let mut bytes = [0; 4096];
+                    while let Ok(n @ 1..) = client.read(&mut bytes) {
+                        kept.lock().unwrap().extend_from_slice(&bytes[..n]);
+                        if hub.write_all(&bytes[..n]).is_err() {
+                            break;
+                        }
                     }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap();
-                    }
-                    head.push_str(&line.to_ascii_lowercase());
-                }
-                let mut body = vec![0; length];
-                std::io::Read::read_exact(&mut reader, &mut body).unwrap();
-                (&stream).write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").unwrap();
-                heads.push(head);
+                });
             }
-            heads
         });
-        for (method, path) in [("POST", "/v1/ohttp"), ("PUT", "/v1/blobs/t/AAAA")] {
-            let line = Line::new(base.clone());
-            assert_eq!(line.send(method, path, &[], b"x").unwrap().status, 200);
+        (base, seen)
+    }
+
+    /// `Yo-App` only inside OHTTP: of all an account sends (signed, anonymous, a blob's transfers by ticket) no outer
+    /// request names the app, so the TLS proxy sees no app or version.
+    #[test]
+    fn the_outer_request_names_no_app() {
+        let hub = yo_tests::TestHub::start();
+        let (base, seen) = watched(&hub.url());
+        let line = transport(&at(base)).unwrap();
+        let name = yo_tests::username(yo_tests::random_u64() % 1_000_000_000);
+        let mut client = Client::register_username(line.clone(), &name, None, None, Push::none()).unwrap();
+        client.sync(0).unwrap();
+        let (media, sealed) = yo_core::media::seal(b"a photo", 1, 1).unwrap();
+        client.upload(&media, 1).unwrap().send(&sealed).unwrap();
+        assert!(yo_core::media::fetch(line.as_ref(), &media).unwrap().is_some());
+        let seen = String::from_utf8_lossy(&seen.lock().unwrap()).to_ascii_lowercase();
+        for outer in ["post /v1/ohttp ", "put /v1/blobs/t/", "get /v1/blobs/t/"] {
+            assert!(seen.contains(outer), "{outer}");
         }
-        let heads = heads.join().unwrap();
-        assert!(!heads[0].contains("yo-app:"), "wrapped: {}", heads[0]);
-        assert!(!heads[1].contains("yo-app:"), "ticket transfer: {}", heads[1]);
+        assert!(!seen.contains("yo-app"), "named outside");
     }
 
     #[test]
@@ -937,21 +954,25 @@ mod tests {
         assert_eq!(lookups("many").unwrap_err().code, 2);
     }
 
-    /// A transport error names neither the hub nor the path: a blob's id lets anyone fetch and acknowledge it.
+    /// A transport error names neither the hub nor the path: a blob's ticket lets anyone fetch it. Neither where nobody
+    /// answers nor where the connection breaks off, whose error has the URL in it.
     #[test]
     fn a_transport_error_carries_no_url() {
-        let config = Config {
-            state: PathBuf::new(),
-            hub: Some("http://127.0.0.1:1".into()),
-            trust_roots: Vec::new(),
-            zk_params: None,
-            recovery_lookups: None,
-            ohttp_keys: vec![yo_tests::ohttp_config()],
-            small_envelopes: false,
-        };
-        let Err(error) = transport(&config).unwrap().request("GET", "/v1/blobs/SECRETID", &[], &[]) else {
-            panic!("port 1 answered")
-        };
-        assert!(!error.contains("SECRETID") && !error.contains("127.0.0.1"), "{error}");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let breaks = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || listener.incoming().for_each(drop));
+        for hub in ["http://127.0.0.1:1".to_owned(), breaks] {
+            let line = Line::new(hub.clone());
+            let ticket = "/v1/blobs/t/SECRETID";
+            for answer in [
+                transport(&at(hub)).unwrap().request("GET", "/v1/blobs/SECRETID", &[], &[]).map(|r| r.status),
+                line.request("GET", ticket, &[], &[]).map(|r| r.status),
+                line.request("PUT", ticket, &[], b"sealed").map(|r| r.status),
+                line.get_into(ticket, &mut Vec::new()),
+            ] {
+                let error = answer.expect_err("nobody answers");
+                assert!(!error.contains("SECRETID") && !error.contains("127.0.0.1"), "{error}");
+            }
+        }
     }
 }
