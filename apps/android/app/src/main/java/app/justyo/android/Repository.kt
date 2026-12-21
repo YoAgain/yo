@@ -1966,11 +1966,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // kept aside below and asks again until it is (`PushOff`).
         val pushCleared = old == null ||
             withTimeoutOrNull(10_000) { scope.async(Dispatchers.IO) { old.pushOff() }.await() } == true
-        registeredPush = null; pushSession.value = null
+        registeredPush = null; pushSession.value = null; pushRefused.value = false
         old?.shutdown()
         changes.withLock {
             if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }
-            media.clear(); file.delete(vault.read("state-key")); vault.clear(); seen.clear(); unseen.clear(); removedUsers.clear(); clearTemporaryMedia()
+            media.clear(); file.delete(vault.read("state-key")); vault.clear(); seen.clear(); unseen.clear(); removedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
             synchronized(listLock) {
                 listJob?.cancel();unseenJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()
                 val removedNote = if (removedInactive) context.getString(R.string.device_removed_inactive) else null
