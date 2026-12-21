@@ -14,18 +14,20 @@ extension LateYo {
 
   /// Plans (or changes) it for when the Yo may no longer go; at once when that is over. `why`: refused, told now.
   func tell(_ why: String? = nil) async {
+    let step = step
     guard step != nil || why != nil else { return }
-    // In the outbox: the hub may have it already, only its answer was cut off. Said so that both are true.
-    let unsure = step == .queued && why == nil
+    // In the outbox, or nobody knows: the hub may have it already. Said so that both are true.
+    let unsure = step != .due && why == nil
     let name = ShareBridge.Friend.title(tap.name, to: tap.to)
     let content = UNMutableNotificationContent()
     content.title = unsure ? "Yo to \(name)?" : tap.back ? "No Yo back to \(name)" : "No Yo to \(name)"
-    content.body = why ?? (unsure ? "Open Yo to make sure it goes." : "It was not sent in time. Send it again.")
+    content.body = why ?? (step == .queued ? "Open Yo to make sure it goes."
+      : unsure ? "It may not have been sent." : "It was not sent in time. Send it again.")
     content.sound = .default
     let wait = until.timeIntervalSinceNow + Self.noticeAfter
     let trigger = why == nil && !over && wait > 0
       ? UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false) : nil
-    told = true
+    if step != nil { told = true }  // settled already: nothing of it is kept, this neither
     do {
       try await UNUserNotificationCenter.current().add(
         UNNotificationRequest(identifier: noticeID, content: content, trigger: trigger))
@@ -33,7 +35,7 @@ extension LateYo {
       told = false
     }
     // Sent meanwhile, in another process or on another thread: what that took back was not planned yet.
-    if step == nil, why == nil { untell() }
+    if self.step == nil, why == nil { untell() }
   }
 
   /// For an expiry block, whose return lets iOS suspend the process: waits at most a second.
@@ -57,6 +59,7 @@ extension LateYo {
   static func forgetAll() {
     guard let shared else { return }
     for late in all(in: shared) { late.settle() }
+    clear(shared)
   }
 
   /// It went, or its sender heard that it did not: no notification, and nothing kept.

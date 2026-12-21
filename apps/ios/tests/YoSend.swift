@@ -1,0 +1,132 @@
+import Foundation
+import UserNotifications
+import YoCore
+
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+  guard ok else { print("FAILED line \(line): \(what)"); exit(1) }
+}
+
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yo-send-\(UUID().uuidString)")
+ShareBridge.container = folder
+defer { try? FileManager.default.removeItem(at: folder) }
+
+func files() -> [String] {
+  ((try? FileManager.default.contentsOfDirectory(atPath: LateYo.shared!.path)) ?? []).map { String($0.split(separator: ".").last!) }
+}
+/// The notices planned or shown: their words, and whether they wait for their time.
+func notices() -> [(title: String, body: String, waits: Bool)] {
+  UNUserNotificationCenter.current().requests.map { ($0.content.title, $0.content.body, $0.trigger != nil) }
+}
+func clearNotices() {
+  let center = UNUserNotificationCenter.current()
+  center.removePendingNotificationRequests(withIdentifiers: center.requests.map(\.identifier))
+}
+/// A tap on a widget, the core doing `core` with it.
+@MainActor @discardableResult
+func tap(wait: Bool = false, island: Bool = true, _ core: @escaping (OneSend) throws -> [YoEvent]?) async -> YoIntentError? {
+  YoClient.once = core
+  YoSentActivity.allowed = island
+  YoSentActivity.shown = []
+  return await YoSend.dispatch(
+    to: "a", owner: owner, shown: (name: "lina", color: nil, back: false), timing: .init(), wait: wait)
+}
+@MainActor func kept(_ ago: TimeInterval = 0) -> LateYo {
+  LateYo.keep(.init(to: "a", owner: owner, name: "lina", back: false, at: .now - ago), in: LateYo.shared!)!
+}
+@MainActor func reset() {
+  LateYo.forgetAll()
+  check(files().isEmpty && notices().isEmpty, "signed out: nothing stays")
+}
+let sentWords = "Yo to lina?", notSentWords = "No Yo to lina"
+
+// The time ends just as the end is shown: it is that end, whichever call shows it last.
+YoSentActivity.settling = { ProcessInfo.expire() }
+await tap { _ in throw YoError.Blocked }
+check(YoSentActivity.shown == [.failed, .failed], "refused is never sent: \(YoSentActivity.shown)")
+check(files().isEmpty && notices().isEmpty, "the island said it")
+YoSentActivity.settling = { ProcessInfo.expire() }
+await tap { once in _ = once.take(); once.queued(); return [] }
+check(YoSentActivity.shown == [.sent, .sent], "sent stays sent: \(YoSentActivity.shown)")
+check(files().isEmpty && notices().isEmpty, "nothing to tell")
+
+// The time ends while it is queued: nobody knows whether the outbox has it, and that is what is told.
+await tap { once in
+  _ = once.take()
+  ProcessInfo.expire()
+  check(YoSentActivity.shown == [.sending], "not known yet: \(YoSentActivity.shown)")
+  let told = notices()
+  check(told.count == 1 && told[0].title == sentWords && told[0].waits, "unsure: \(told)")
+  check(!told[0].body.contains("Send it again"), "no second one asked for: \(told[0].body)")
+  throw YoError.State
+}
+check(YoSentActivity.shown.last == .sending && files().sorted() == ["going", "told"], "still unsure: \(files())")
+nonisolated(unsafe) var tries = 0
+YoClient.once = { _ in tries += 1; return [] }
+await YoSend.sendLate(settled: true)
+check(tries == 0 && notices().first?.title == sentWords, "never sent again; an empty outbox says no more")
+reset()
+
+// Before it was queued: it did not go, and goes later.
+await tap { once in ProcessInfo.expire(); return nil }
+check(notices().first?.title == notSentWords && files().sorted() == ["due", "told"], "due: \(notices()) \(files())")
+YoClient.once = { once in tries += 1; _ = once.take(); once.queued(); return [] }
+await YoSend.sendLate(settled: true)
+check(tries == 1 && files().isEmpty && notices().isEmpty, "sent later, once")
+
+// Failed where nobody knows: unsure too, for who waits for the answer as well.
+let answer = await tap(wait: true) { once in _ = once.take(); throw YoError.State }
+check(answer == .unsure && YoSentActivity.shown == [.sending], "unsure: \(String(describing: answer))")
+check(notices().first?.title == sentWords, "told as unsure")
+reset()
+// Not before: refused then, and nothing of it is kept.
+check(await tap(wait: true) { _ in throw YoError.State } == .refused("try again in Yo"), "refused")
+check(files().isEmpty, "over: \(files())")
+
+// The process killed while it was queued, nothing told: planned as the app runs, in time and once.
+check(kept().take(), "taken")
+await YoSend.sendLate(settled: true)
+check(notices().first?.title == sentWords && notices().first?.waits == true, "planned: \(notices())")
+reset()
+// Killed in a later try, "No Yo" planned before: that would ask for a second one.
+let second = kept()
+await second.tell()
+check(second.take() && notices().first?.title == notSentWords, "planned while due")
+await YoSend.sendLate(settled: true)
+check(notices().count == 1 && notices()[0].title == sentWords, "unsure now: \(notices())")
+reset()
+// After its time: told at once, and done with.
+check(LateYo.Step.allCases.count == 3, "each step below")
+let old = kept(LateYo.sendFor - 1)
+check(old.take(), "just in time")
+try await Task.sleep(for: .seconds(1.1))
+await YoSend.sendLate(settled: true)
+check(notices().first?.title == sentWords && notices().first?.waits == false && files().isEmpty, "told: \(notices())")
+clearNotices()
+
+// In the outbox: open Yo; once that is empty, it went.
+let queued = kept()
+_ = queued.take(); queued.queued()
+await queued.tell()
+check(notices().first?.title == sentWords && notices().first?.body == "Open Yo to make sure it goes.", "queued")
+await YoSend.sendLate(settled: false)
+check(notices().count == 1, "not empty yet")
+await YoSend.sendLate(settled: true)
+check(notices().isEmpty && files().isEmpty, "it went")
+
+// Their app is too old: it waits in the outbox, never told as one to send again.
+await tap { once in _ = once.take(); once.queued(); throw YoError.Outdated }
+check(YoSentActivity.shown == [.sent] && notices().isEmpty && files().isEmpty, "waits for their update")
+
+// No island: a refusal is told at once, and no file stays for it.
+for wait in [false, true] {
+  await tap(wait: wait, island: false) { _ in throw YoError.NotOnYo }
+  check(wait || notices().first.map { $0.title == notSentWords && $0.body == "Not on Yo." && !$0.waits } == true, "told")
+  check(files().isEmpty, "left behind: \(files())")
+}
+clearNotices()
+
+// What an older version left without its Yo goes at sign-out.
+_ = kept()
+try Data().write(to: LateYo.shared!.appendingPathComponent("x.told"))
+reset()
+print("yo send: ok")

@@ -3,7 +3,15 @@
 import Foundation
 import YoCore
 
-/// One tap. Where it stands is its file's extension, so every step is one rename, seen by every process.
+/// One tap. Where it stands is its file's extension, so every step is one rename, seen by every process. Cut off there:
+///
+///     step    outbox    island  notice planned                    the app, opened within ten minutes
+///     due     not in it "Yo?"   "No Yo to lina", send it again    sends it
+///     going   unknown   "Yo?"   "Yo to lina?", may not have gone  never sends it, leaves the notice
+///     queued  has it    sent    "Yo to lina?", open Yo            its outbox sends it, then takes the notice back
+///     none    (over)    as it ended                               nothing
+///
+/// `going` stays unsure for good: an outbox empty after a sync says as little (gone with it, or never in it).
 final class LateYo: OneSend, @unchecked Sendable {
   /// How long after the tap a Yo may still go: later it would say "now" about a moment long gone, so it is told
   /// instead ("No Yo to lina").
@@ -12,8 +20,9 @@ final class LateYo: OneSend, @unchecked Sendable {
   enum Step: String, CaseIterable {
     /// To be sent.
     case due
-    /// Being queued, the turn held: over in milliseconds. Found so later, its process ended in them; whether the
-    /// outbox has it nobody knows, so it is never sent again.
+    /// Being queued, the turn held: over in milliseconds, or, where it cannot go in steps (`sendOnce`), once the hub
+    /// answered. Found so later, its process ended in them or the core failed; whether the outbox has it nobody knows,
+    /// so it is never sent again.
     case going
     /// In the core's saved outbox: the app's next sync sends it, as any Yo without a network.
     case queued
@@ -90,6 +99,9 @@ final class LateYo: OneSend, @unchecked Sendable {
   func take() -> Bool { !over && move(.due, .going) }
   func putBack() { _ = move(.going, .due) }
   func queued() { _ = move(.going, .queued) }
+
+  /// Nothing of any stays, also what older versions left.
+  static func clear(_ folder: URL) { try? FileManager.default.removeItem(at: folder) }
 
   /// Sent, or told as not sent: nothing of it stays.
   func done() {
