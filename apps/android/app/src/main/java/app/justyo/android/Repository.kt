@@ -296,9 +296,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         done.forEach(notifications::clear)
         markSeen(c, done)
     }
-    /** `target` answered, or its photo opened (`through`: when it was sent), before its bar had its second. */
+    /** `target` answered, or its photo opened (`through`: when it was sent), before its bar had its second. Before there
+     *  is a client nothing happens: they stay unseen, not seen here alone. */
     private suspend fun doneBy(target: String, through: Long = Long.MAX_VALUE) {
-        if (unseen.seen(target, through)) client?.let { done(it, setOf(target)) }
+        val c = client ?: return
+        if (unseen.seen(target, through)) done(c, setOf(target))
     }
     /** The list saved for [c], none any more once it is signed out. A full phone says so and stops nothing. */
     private suspend fun saveList(c: YoClient) = changes.withLock {
