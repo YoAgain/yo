@@ -446,9 +446,10 @@ extension FriendList {
           return
         }
         // A request past the hub's bucket (spec 3.3) is not sent yet: it waits by itself, at once with their yes, and
-        // the bar says so, as for a Yo sent at once.
-        if !failed, let user = friend.user, let client = accounts.client,
-          (try? await Hub.run({ client.requestHeld(user: user) })) == true
+        // the bar says so, as for a Yo sent at once. A group's too, while strangers in it still wait for theirs.
+        let target = friend.user ?? friend.target
+        if !failed, let client = accounts.client,
+          (try? await Hub.run({ client.requestHeld(user: target) })) == true
         {
           showSent(to: friend, Inbox.requestWaiting)
           return

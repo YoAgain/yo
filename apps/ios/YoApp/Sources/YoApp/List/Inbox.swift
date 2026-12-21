@@ -400,8 +400,7 @@ final class Inbox {
   private func sendNow(to friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async -> String? {
     do {
       if let group = friend.group {
-        try await sendToGroup(group, friend, client: client, accounts: accounts, friends: friends)
-        return nil
+        return try await sendToGroup(group, friend, client: client, accounts: accounts, friends: friends)
       }
       return try await sendToFriend(friend, client: client, accounts: accounts, friends: friends)
     } catch YoError.NotOnYo where friend.group == nil {
@@ -437,18 +436,22 @@ final class Inbox {
     }
   }
 
-  private func sendToGroup(_ group: String, _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async throws {
-    let (events, contacts, waiting, unheld) = try await Hub.run {
+  /// What its bar says though it went.
+  private func sendToGroup(_ group: String, _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async throws -> String? {
+    let (events, contacts, waiting, unheld, held) = try await Hub.run {
       let events = try client.send(target: .group(id: group), kind: .yo)
       return (
-        events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld()
+        events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld(),
+        client.requestHeld(user: "group:" + group)
       )
     }
     let went = Date.now
-    guard client === accounts.client else { return }
+    guard client === accounts.client else { return nil }
     noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
+    // Strangers in it past the hub's bucket still wait for theirs: its bar says so, as a friend's.
+    return held ? Self.requestWaiting : nil
   }
 
   /// What its bar says though it went.

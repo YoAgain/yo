@@ -1989,9 +1989,10 @@ impl YoClient {
     }
 
     /// What waits for `user` (id) waits for them alone: a request past its bucket (spec 3.3: at the hub's time, or at
-    /// once with their yes), a full inbox, no session to be had. The bar says "Waiting to Send", no banner.
+    /// once with their yes), a full inbox, no session to be had. The bar says "Waiting to Send", no banner. A group
+    /// (`group:ID`): whether a Yo to it waits so for any member, its bar says the same.
     pub fn request_held(&self, user: String) -> bool {
-        self.look(|c| c.request_held(&user)).unwrap_or(false)
+        self.look(|c| c.request_held(user.strip_prefix("group:").unwrap_or(&user))).unwrap_or(false)
     }
 
     /// Yos received since the app last showed them, by the app or the notification service: the badge.

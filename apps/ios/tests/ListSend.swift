@@ -36,7 +36,9 @@ final class YoClient: Sendable {
   func contact(user: String) throws -> YoContact { YoContact(user: user) }
   func waiting() -> UInt32 { queued ? 1 : 0 }
   func waitingUnheld() -> UInt32 { queued ? 1 : 0 }
-  func requestHeld(user: String) -> Bool { false }
+  /// Whom the hub's bucket for requests holds.
+  nonisolated(unsafe) static var held: Set<String> = []
+  func requestHeld(user: String) -> Bool { Self.held.contains(user) }
 }
 enum Hub { static func run<T: Sendable>(_ work: @Sendable () throws -> T) async throws -> T { try work() } }
 enum Perf {
@@ -113,6 +115,11 @@ struct Friend { let name: String, user: String?, group: String? }
         print("FAILED \(to.name) past the limit: \(said ?? "nil") \(Problems.shared.told) \(inbox.delivers) \(inbox.kept)")
         failed = true
       }
+      // A stranger past the hub's bucket, or some in the group: the bar says so, also the group's.
+      YoClient.held = ["a1", "group:ab"]
+      let strange = await Inbox().sendNow(to: to, client: client, accounts: accounts, friends: Friends())
+      YoClient.held = []
+      if strange != Inbox.requestWaiting { print("FAILED \(to.name) held: \(strange ?? "nil")"); failed = true }
       // Not queued (a name only): not called waiting.
       await check(to, .Refused(status: 429), .notSent, problem: .failed, kept: 1)
     }

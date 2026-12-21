@@ -1484,6 +1484,34 @@ fn a_registration_tried_again_after_a_lost_answer_keeps_its_device() {
     assert_eq!(yos(&drain(&new), &b.user_id()), 1, "the Yo for the device the hub took arrives");
 }
 
+/// A Yo to a group with more strangers than the hub takes requests to at once: the group's bar (`group:ID`, as the apps
+/// ask) says it still waits for some, not the banner; no more once they answered.
+#[test]
+fn a_groups_bar_says_that_strangers_in_it_still_wait() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.limits.request_recipients_per_sender = 2;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let n = random_u64() % 1_000_000_000;
+    let a = client(&hub, &username(n), "ALICE", Disk::new());
+    let others: Vec<_> = (1..=4).map(|i| client(&hub, &username(n + i), "MEMBER", Disk::new())).collect();
+    for one in others.iter().chain([&a]) {
+        one.sync(0).unwrap();
+        one.maintenance().unwrap();
+    }
+    let group = a.create_group("Crowd".into(), others.iter().map(|c| c.user_id()).collect()).unwrap().id;
+    a.send(yo::SendTarget::Group { id: group.clone() }, yo::MessageKind::Yo).unwrap();
+    assert!(a.request_held(format!("group:{group}")), "two of four wait");
+    assert_eq!(a.waiting_unheld(), 0, "no banner");
+    for one in &others {
+        one.accept(a.user_id()).unwrap();
+    }
+    for _ in 0..2 {
+        a.sync(0).unwrap();
+        a.after_sync().unwrap();
+    }
+    assert!(!a.request_held(format!("group:{group}")), "everyone has it");
+}
+
 /// More Yos to a stranger than a request's bucket holds (spec 4.1, 10 at once a pair): each send is fine, the rest
 /// waits quietly. The stranger says yes: their key comes, and all that waited goes at once as a contact's, also when
 /// the notification service took the key in while the app slept.

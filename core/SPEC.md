@@ -228,7 +228,8 @@ are OyIP's (§3.4). In Yo:
   its yes joins on the device and its Yos arrive, as a contact's or, where a member's app has not answered yet, as a
   request; the hub keeps it as invited until the update. Its no fails too and the request stays (blocking works).
 - Friends who never answered are strangers to the hub: a new group reaches 20 of them at once, the others about one an
-  hour (OyIP §4.1). The sheet says so before the group is made.
+  hour (OyIP §4.1). The sheet says so before the group is made, and the group's bar says "Waiting to Send" after a Yo
+  or media to it as long as one waits for such a member.
 - Past the hub's limit by address (`429`, many phones on one Wi-Fi) a Yo is kept in the core's saved outbox, also a
   first one to someone, and goes once, by itself, also after a restart: the bar or the banner says "Waiting to Send",
   never "Not Sent". From Siri, a widget or the share sheet too: the app sends it when it next runs. Taking the friend

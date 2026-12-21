@@ -414,7 +414,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 // As a photo or video: sent while the camera is open, the bar keeps saying so until it closes (core).
                 // A request past the hub's bucket (spec 3.3) is not sent yet: it waits by itself, at once with
                 // their yes, and the bar says "Waiting to Send", as for a Yo.
-                if (last && it.user?.let { user -> client?.requestHeld(user) } == true) {
+                if (last && client?.requestHeld(it.user ?: it.target) == true) {
                     listFriends()
                     present { time -> notice(time, it.key, copy(ProductText.WAITING_TO_SEND), false) }
                 } else if (last) showSent(it, kind = if (video) ListKind.VIDEO else ListKind.PHOTO)
@@ -1506,8 +1506,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 Lat.mark("send.end")
                 // The hub has it: the bar says so now; what the send brought along and the bookkeeping follow. A
                 // request past the hub's bucket (spec 3.3) waits by itself, at once with their yes: the bar says
-                // "Waiting to Send", no banner.
-                if (friend.user?.let { c.requestHeld(it) } == true) {
+                // "Waiting to Send", no banner. A group's bar too, while strangers in it still wait for theirs.
+                if (c.requestHeld(friend.user ?: friend.target)) {
                     listFriends()
                     present { notice(it, friend.key, copy(ProductText.WAITING_TO_SEND), false) }
                 } else showSent(friend)
