@@ -826,6 +826,7 @@ private struct SignInCard: View {
         .font(.system(.title2, design: .monospaced, weight: .semibold))
         .lineLimit(1)
         .tint(.white)
+        .textContentType(.password)  // password managers fill it (#61); shown as typed, to be checked
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .keyboardType(.asciiCapable)
