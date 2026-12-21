@@ -48,6 +48,8 @@
     <string name="md_devices">Geräte</string>
     <string name="md_devices_count">%1$d von 16 Geräten</string>
     <string name="md_expired_other">Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.</string>
+    <string name="md_limit_remove_other">Dein Konto hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuche es dann noch einmal.</string>
+    <string name="md_limit_wait">Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuche es dann noch einmal.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Das ist kein aktueller Yo-Link-Code.</string>
     <string name="md_left_footer">„Linkshänder“ tauscht die Seiten der Leisten und legt die Einstellungen nach unten rechts.</string>

@@ -48,6 +48,8 @@
     <string name="md_devices">Συσκευές</string>
     <string name="md_devices_count">%1$d από 16 συσκευές</string>
     <string name="md_expired_other">Ο κωδικός έληξε ή έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.</string>
+    <string name="md_limit_remove_other">Ο λογαριασμός σου έχει 16 συσκευές. Αφαίρεσε μία από την άλλη συσκευή σου στο Yodentity › Συσκευές και δοκίμασε ξανά.</string>
+    <string name="md_limit_wait">Η θέση μιας συσκευής που αφαίρεσες ελευθερώνεται μετά από 10 λεπτά. Δοκίμασε ξανά τότε.</string>
     <string name="md_feedback">Σχόλια</string>
     <string name="md_invalid_code">Αυτός δεν είναι έγκυρος κωδικός σύνδεσης Yo.</string>
     <string name="md_left_footer">Το «Αριστερόχειρας» αλλάζει πλευρά στις μπάρες και μεταφέρει τις Ρυθμίσεις κάτω δεξιά.</string>

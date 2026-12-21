@@ -48,6 +48,8 @@
     <string name="md_devices">Устройства</string>
     <string name="md_devices_count">Устройств: %1$d из 16</string>
     <string name="md_expired_other">Срок кода истёк, или он уже использован. Создайте новый на новом устройстве.</string>
+    <string name="md_limit_remove_other">В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства и попробуйте снова.</string>
+    <string name="md_limit_wait">Место удалённого устройства освобождается через 10 минут. Тогда попробуйте снова.</string>
     <string name="md_feedback">Отзыв</string>
     <string name="md_invalid_code">Это не действующий код привязки Yo.</string>
     <string name="md_left_footer">«Для левши» меняет панели местами и переносит настройки вниз справа.</string>

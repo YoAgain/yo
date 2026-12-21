@@ -48,6 +48,8 @@
     <string name="md_devices">Dispositivos</string>
     <string name="md_devices_count">%1$d de 16 dispositivos</string>
     <string name="md_expired_other">Este código expirou ou já foi usado. Crie outro no dispositivo novo.</string>
+    <string name="md_limit_remove_other">Sua conta tem 16 dispositivos. Remova um no seu outro dispositivo em Yodentity › Dispositivos e tente de novo.</string>
+    <string name="md_limit_wait">O lugar de um dispositivo removido fica livre após 10 minutos. Tente de novo depois disso.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Isso não é um código de vínculo do Yo válido.</string>
     <string name="md_left_footer">Canhoto inverte os lados das barras e move as configurações para baixo à direita.</string>

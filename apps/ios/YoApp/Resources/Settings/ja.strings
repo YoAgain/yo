@@ -220,6 +220,8 @@
 "The passkey is removed, but no new recovery key was made: %@" = "パスキーは削除されましたが、新しい復旧キーは作成されませんでした：%@";
 "The recovery key or a passkey brings your account back on a new phone." = "復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。";
 "This code expired or was already used. Make a new one on the new device." = "このコードは期限切れか使用済みです。新しいデバイスで作り直してください。";
+"The place of a device you removed is free after 10 minutes. Try again then." = "削除したデバイスの枠は10分後に空きます。そのあとでもう一度お試しください。";
+"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除してから、もう一度お試しください。";
 "This Device" = "このデバイス";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "このデバイスがあなたのアカウント（名前、友達、Yo）にアクセスできるようになります。コードが目の前のデバイスに表示されている場合のみ続けてください。";
 "This password manager or key already has a passkey for your account." = "このパスワードマネージャーまたはキーには、すでにあなたのアカウントのパスキーがあります。";

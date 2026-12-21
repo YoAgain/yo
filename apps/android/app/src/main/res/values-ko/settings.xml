@@ -48,6 +48,8 @@
     <string name="md_devices">기기</string>
     <string name="md_devices_count">기기 %1$d/16</string>
     <string name="md_expired_other">코드가 만료됐거나 이미 사용됐어요. 새 기기에서 다시 만드세요.</string>
+    <string name="md_limit_remove_other">계정에 기기가 이미 16대 있어요. 다른 기기의 Yodentity › 기기에서 하나를 삭제한 뒤 다시 시도하세요.</string>
+    <string name="md_limit_wait">삭제한 기기의 자리는 10분 뒤에 비워져요. 그때 다시 시도하세요.</string>
     <string name="md_feedback">피드백</string>
     <string name="md_invalid_code">유효한 Yo 연결 코드가 아니에요.</string>
     <string name="md_left_footer">왼손잡이는 바의 좌우를 바꾸고 설정을 오른쪽 아래로 옮겨요.</string>

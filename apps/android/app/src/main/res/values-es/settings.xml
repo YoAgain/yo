@@ -48,6 +48,8 @@
     <string name="md_devices">Dispositivos</string>
     <string name="md_devices_count">%1$d de 16 dispositivos</string>
     <string name="md_expired_other">Este código caducó o ya se usó. Crea otro en el dispositivo nuevo.</string>
+    <string name="md_limit_remove_other">Tu cuenta tiene 16 dispositivos. Elimina uno en tu otro dispositivo, en Yodentity › Dispositivos, e inténtalo de nuevo.</string>
+    <string name="md_limit_wait">El lugar de un dispositivo eliminado queda libre a los 10 minutos. Inténtalo de nuevo entonces.</string>
     <string name="md_feedback">Comentarios</string>
     <string name="md_invalid_code">No es un código de vinculación de Yo vigente.</string>
     <string name="md_left_footer">Zurdo invierte los lados de las barras y mueve los ajustes abajo a la derecha.</string>

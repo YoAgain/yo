@@ -48,6 +48,8 @@
     <string name="md_devices">Appareils</string>
     <string name="md_devices_count">Appareils : %1$d/16</string>
     <string name="md_expired_other">Ce code a expiré ou a déjà servi. Crées-en un nouveau sur le nouvel appareil.</string>
+    <string name="md_limit_remove_other">Ton compte a 16 appareils. Supprimes-en un sur ton autre appareil dans Yodentity › Appareils, puis réessaie.</string>
+    <string name="md_limit_wait">La place d’un appareil supprimé se libère au bout de 10 minutes. Réessaie à ce moment-là.</string>
     <string name="md_feedback">Commentaires</string>
     <string name="md_invalid_code">Ce n’est pas un code d’association Yo valide.</string>
     <string name="md_left_footer">Le mode gaucher inverse les barres et place Paramètres en bas à droite.</string>

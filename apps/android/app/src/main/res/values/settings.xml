@@ -49,6 +49,8 @@
     <string name="md_devices">Devices</string>
     <string name="md_devices_count">%1$d of 16 Devices</string>
     <string name="md_expired_other">This code expired or was already used. Make a new one on the new device.</string>
+    <string name="md_limit_remove_other">Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.</string>
+    <string name="md_limit_wait">The place of a device you removed is free after 10 minutes. Try again then.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">That isn’t a current Yo link code.</string>
     <string name="md_left_footer">Left-Handed swaps the bars’ sides and moves Settings to the bottom right.</string>

@@ -672,6 +672,15 @@ struct LinkThisDevicePage: View {
     if !Task.isCancelled { phase = .failed("The code expired. Make a new one.") }
   }
 
+  // settings-l10n: on
+  /// Full with fewer than 16 devices: the hub gives the place of a removed one again only after ten minutes.
+  private func limitText(_ devices: Int) -> String {
+    devices < 16
+      ? tr("The place of a device you removed is free after 10 minutes. Try again then.")
+      : tr("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.")
+  }
+  // settings-l10n: off
+
   private func register(_ got: YoLinked, replace: UInt8?) async {
     do {
       try await accounts.link(got, replace: replace)
@@ -680,10 +689,7 @@ struct LinkThisDevicePage: View {
       if got.vault != nil {
         // Vault linking cannot pass a replacement slot; free one on the other device first.
         linked = nil
-        // The hub gives the place of a removed device again only after ten minutes: until then full with fewer.
-        phase = devices.count < 16
-          ? .failed("The place of a device you removed is free after 10 minutes. Try again then.")
-          : .failed("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.")
+        phase = .failed(limitText(devices.count))
       } else {
         pick = nil
         phase = .replace(devices.map(OwnDevice.init))
