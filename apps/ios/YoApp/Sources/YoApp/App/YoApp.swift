@@ -249,7 +249,10 @@ struct YoApp: App {
           Self.forget(friends, inbox, outbox)
         } else {
           // A new or re-signed-in account with nobody on the list gets YoGPT, who always answers.
-          if friends.all.isEmpty { friends.add("YoGPT") }
+          if friends.all.isEmpty {
+            friends.add("YoGPT")
+            Task { await inbox.identify(["YoGPT"], accounts: accounts, friends: friends) }
+          }
           // An invite link opened on the way in comes next (FriendList), unless it is one's own name.
           if let me = accounts.account?.username { Invite.shared.signedIn(as: me) }
         }

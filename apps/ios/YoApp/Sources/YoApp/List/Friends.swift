@@ -350,10 +350,11 @@ final class Friends {
   }
 
   /// The hub's answer for a typed name (`Inbox.identify`); a friend removed meanwhile stays removed.
-  func found(_ name: String, user: String, spelled: String?) {
+  func found(_ name: String, user: String, spelled: String?, bot: Bool) {
     let skeleton = Username.skeleton(name)
     guard all.contains(where: { Self.typed($0) && Username.skeleton($0.name) == skeleton }) else { return }
     _ = friend(user: user, handles: [spelled ?? name])
+    if let index = userIndexes[user], all[index].bot != bot { all[index].bot = bot }
   }
 
   /// Friends already on the list take the core's spelling (never added here).

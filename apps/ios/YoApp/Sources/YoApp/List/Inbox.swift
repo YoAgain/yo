@@ -321,8 +321,8 @@ final class Inbox {
   /// Friends added by a typed name while offline, asked now so each shows as its owner writes it.
   func identify(_ names: [String], accounts: AccountStore, friends: Friends) async {
     for name in names {
-      if case .found(let user, let spelled, _) = await lookUp(name, accounts: accounts) {
-        friends.found(name, user: user, spelled: spelled)
+      if case .found(let user, let spelled, let bot) = await lookUp(name, accounts: accounts) {
+        friends.found(name, user: user, spelled: spelled, bot: bot)
       }
     }
   }
