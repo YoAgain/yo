@@ -648,7 +648,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     private suspend fun failed(e: Exception) {
         // A client closed under the app (its state written by another client meanwhile): opened again, no problem then.
-        if (e is YoException.Closed && reopenClosed()) return
+        // Or the old account's, signed out or deleted while this ran: nothing of it is told to whoever signs in next.
+        if (e is YoException.Closed && (client == null || reopenClosed())) return
         if (e is YoException.Replaced) signOut(replaced = true)
         else if (client != null && (e is YoException || e is java.io.IOException)) Problems.report(e)
         else mutable.update { it.copy(error = friendlyError(context,e)) }
