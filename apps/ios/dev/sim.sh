@@ -25,6 +25,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 derived=${YO_SIM_DERIVED:-$here/sim/build}
 # YO_SIM_CONFIG=Release: the app optimized, as on the iPhone (for measuring); Debug by default.
 config=${YO_SIM_CONFIG:-Debug}
+# The build number, as ship.sh stamps it: a hub with a minimum build (426, "Update Yo") refuses the project's 1.
+build=${YO_BUILD:-$(date -u +%Y%m%d%H%M)}
 PATH="$HOME/.cargo/bin:$PATH"
 
 udid() { xcrun simctl list devices -j | python3 -c 'import json,sys; n=sys.argv[1]; print(next((d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"]==n), ""))' "$1"; }
@@ -35,7 +37,7 @@ case ${1:-} in
     "$here/licenses.sh"
     (cd "$here/sim" && "${XCODEGEN:-xcodegen}" generate --quiet)
     xcodebuild build-for-testing -quiet -project "$here/sim/YoSim.xcodeproj" -scheme YoSim -configuration "$config" \
-      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived"
+      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" CURRENT_PROJECT_VERSION="$build"
     ;;
   watch-build|watch-test|watch-standalone)
     action=build
@@ -57,7 +59,7 @@ case ${1:-} in
     project=$here/../YoWatch
     (cd "$project" && "${XCODEGEN:-xcodegen}" generate)
     xcodebuild -project "$project/YoWatch.xcodeproj" -scheme "$scheme" -configuration Debug -sdk watchsimulator \
-      -destination "$destination" -derivedDataPath "$derived-watch" \
+      -destination "$destination" -derivedDataPath "$derived-watch" CURRENT_PROJECT_VERSION="$build" \
       YO_COMPANION_BUNDLE=app.justyo.ios.dev YO_WATCH_BUNDLE=app.justyo.ios.dev.watchkitapp CODE_SIGN_IDENTITY=- ${archs[@]+"${archs[@]}"} "$action"
     ;;
   watch-device)
