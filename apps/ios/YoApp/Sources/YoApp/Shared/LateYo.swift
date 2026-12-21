@@ -63,7 +63,9 @@ final class LateYo: OneSend, @unchecked Sendable {
   private func has(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
 
   private func move(_ from: Step, _ to: Step) -> Bool {
-    rename(file(from).path, file(to).path) == 0
+    guard rename(file(from).path, file(to).path) == 0 else { return false }
+    told = false  // what was told is about the step before
+    return true
   }
 
   /// Nil when it cannot be kept (no room on the disk): the Yo is then sent as ever, without a second chance.
@@ -100,7 +102,7 @@ final class LateYo: OneSend, @unchecked Sendable {
   /// Also with the clock set back since the tap: then nobody knows how old it is.
   var over: Bool { now() >= until || now() < tap.at.addingTimeInterval(-Self.sendFor) }
 
-  /// Its notification is on its way (or was shown): not a second one.
+  /// The notification for this step is on its way (or was shown): not a second one.
   var told: Bool {
     get { has(toldFile) }
     set {

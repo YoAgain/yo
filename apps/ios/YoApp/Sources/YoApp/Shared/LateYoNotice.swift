@@ -37,6 +37,8 @@ extension LateYo {
     }
     // Sent meanwhile, in another process or on another thread: what that took back was not planned yet.
     if self.step == nil, why == nil { untell() }
+    // Or a step further: that one is still to be told.
+    if self.step != step { told = false }
   }
 
   /// For an expiry block, whose return lets iOS suspend the process: waits at most a second.

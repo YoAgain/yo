@@ -103,6 +103,23 @@ await YoSend.sendLate(settled: true)
 check(notices().first?.title == sentWords && notices().first?.waits == false && files().isEmpty, "told: \(notices())")
 clearNotices()
 
+// The same with "No Yo", send it again, shown before: that goes, the notice is about its last step.
+let shown = kept(LateYo.sendFor - 1)
+await shown.tell()
+check(shown.take() && notices().first?.title == notSentWords, "told while due")
+try await Task.sleep(for: .seconds(1.1))
+await YoSend.sendLate(settled: true)
+check(notices().count == 1 && notices()[0].title == sentWords && files().isEmpty, "the last step: \(notices())")
+clearNotices()
+// Told right before: not told, nor heard, again.
+let right = kept(LateYo.sendFor - 1)
+_ = right.take()
+await right.tell()
+clearNotices()
+try await Task.sleep(for: .seconds(1.1))
+await YoSend.sendLate(settled: true)
+check(notices().isEmpty && files().isEmpty, "once: \(notices())")
+
 // In the outbox: open Yo; once that is empty, it went.
 let queued = kept()
 _ = queued.take(); queued.queued()
