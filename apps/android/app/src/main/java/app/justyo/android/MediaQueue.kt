@@ -199,6 +199,8 @@ class MediaQueue(
         scheduleRelease(target, waiting)
     }
 
+    /** Something for `target` is under its undo ring or on its way. */
+    suspend fun waits(target: String) = gate.withLock { waitsFor(target, yoStacks + mediaStacks, outgoing.filter { !it.failed }.map { it.target }) }
     suspend fun isWaiting(id: String) = gate.withLock { outgoing.any { it.id == id } }
     suspend fun holdYo(friend: Friend) = gate.withLock {
         val target = friend.target

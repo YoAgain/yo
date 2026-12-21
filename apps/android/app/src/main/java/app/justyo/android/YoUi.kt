@@ -1017,7 +1017,9 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
                         when {
                             uri!=null -> model.stage(friend,listOf(uri),true,session).join()
                             // Held too briefly, or cut off before the first frame: no video, and nothing failed.
-                            end==VideoEnd.EMPTY -> videoCanceled(friend)
+                            // "Canceled" only with nothing else for them: the undo time of a photo taken before stands
+                            // still until `resume` below, so it cannot run out in between.
+                            end==VideoEnd.EMPTY -> if(!media.waits(friend.target)) videoCanceled(friend)
                             else -> error(uiResources.getString(R.string.ui_couldn_t_record_video))
                         }
                     } finally {

@@ -16,6 +16,14 @@ class VideoEndTest {
         assertEquals(VideoEnd.EMPTY, VideoEnd.of(true, Finalize.ERROR_NO_VALID_DATA))
     }
 
+    /** Held during the undo time of a photo taken before: the bar keeps that photo's ring, it still goes. */
+    @Test fun canceledOnlyWithNothingElseOnItsWay() {
+        val undo = mapOf("lina" to UndoStack(1, 2000, 2000))
+        assertEquals("a photo under its undo ring", true, waitsFor("lina", undo, emptyList()))
+        assertEquals("a photo going out", true, waitsFor("lina", emptyMap(), listOf("lina")))
+        assertEquals("only another friend's", false, waitsFor("mia", undo, listOf("lina")))
+    }
+
     @Test fun anythingElseFailed() {
         for (error in listOf(Finalize.ERROR_UNKNOWN, Finalize.ERROR_ENCODING_FAILED, Finalize.ERROR_INSUFFICIENT_STORAGE,
                 Finalize.ERROR_RECORDER_ERROR, Finalize.ERROR_INVALID_OUTPUT_OPTIONS))

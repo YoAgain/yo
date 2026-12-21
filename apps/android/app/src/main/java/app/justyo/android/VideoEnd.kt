@@ -20,3 +20,7 @@ enum class VideoEnd {
         }
     }
 }
+
+/** Whether anything else for [target] is under its undo ring ([undo]) or on its way ([outgoing], by target): then a hold
+ *  that gave no video says nothing, the bar goes on with what waits. */
+internal fun waitsFor(target: String, undo: Map<String, UndoStack>, outgoing: List<String>) = target in undo || target in outgoing
