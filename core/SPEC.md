@@ -269,6 +269,9 @@ Envelopes, padding, signed requests, endpoints and status codes are OyIP's.
 
 - **OHTTP.** Yo's apps pin, per hub, the ML-KEM-1024 key configs with key ids 3 (in use) and 4 (the spare), from
   oy-client's `ohttp::PINNED`; the development hub has one pin. No X25519 pin; no fallback to direct requests.
+- **Trust roots.** Yo's apps pin four for the live hub (in use, its offline spare, the service seed's, the spare
+  seed's) and three for the development hub (no spare seed), the same ones on every platform. A server certificate
+  counts by the root that signed it: clients check no key id.
 - **`Yo-App`.** Clients MUST name the app as OyIP §4.1 asks, `yo/PLATFORM/BUILD[ VERSION]`: `yo/ios/YYYYMMDDHHMM`,
   `yo/android/YYYYMMDDHHMM` (development builds `yo/android/0YYYYMMDDHHMM`: digits, never taken for a Play build),
   `yo/cli/YYYYMMDDHHMM` (the CLI: inside every wrapped request). The standalone

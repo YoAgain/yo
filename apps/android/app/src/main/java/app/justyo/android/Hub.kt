@@ -35,10 +35,16 @@ object Hub {
     /** The dev hub: a test network, where its operator may reset the vaults (the only builds that make them again). */
     private const val DEV_HOST = "dev.justyo.app"
 
-    /** Sender-certificate trust roots (spec 4.1): in use and an offline spare. */
+    /** Sender-certificate trust roots (spec 4.1): in use and an offline spare, then those of the service seed and (live) its spare. */
     private val trustRoots = mapOf(
-        "hub.justyo.app" to listOf("yj7lt_zG5IrePgCcIsK7gQoVqFDsmOBfUvO4NyK1GF0", "mJjpj2WXfUy95PRcuA4tl9b_gZxJzRZhyGFq9iVglHU"),
-        "dev.justyo.app" to listOf("kKVskVCuVwESdvLeYWAEVAQmT9mdwvkQ2uhOlnxXO3Q", "Fj-t9EAOsTDPSHPT1Y39FdbcIvl2I7aEEdqlcRAQc0c"),
+        "hub.justyo.app" to listOf(
+            "yj7lt_zG5IrePgCcIsK7gQoVqFDsmOBfUvO4NyK1GF0", "mJjpj2WXfUy95PRcuA4tl9b_gZxJzRZhyGFq9iVglHU",
+            "3HgYx_QG93vH7s0dffekiDtUJklV1p2OLc8fJJUtjU8", "PDd2kPaQ6tFNeL6SjMIrdOFrXIRr5a6aGnAD4pF8mgc",
+        ),
+        "dev.justyo.app" to listOf(
+            "kKVskVCuVwESdvLeYWAEVAQmT9mdwvkQ2uhOlnxXO3Q", "Fj-t9EAOsTDPSHPT1Y39FdbcIvl2I7aEEdqlcRAQc0c",
+            "9YVoNTbrmBmKdRfmALnZkjI9_JUuJ3qJjTnRpy6z5zE",
+        ),
     )
 
     /** zkgroup public params (spec 3.4). */

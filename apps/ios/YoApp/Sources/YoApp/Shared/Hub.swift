@@ -27,16 +27,20 @@ enum Hub {
   }
   static var transport: HubTransport { HubTransport(base: url) }
 
-  /// Sender-certificate trust roots (spec 4.1): in use and an offline spare. A hub with none fails closed: no sealed
+  /// Sender-certificate trust roots (spec 4.1): in use and an offline spare, then those of the service seed and its
+  /// spare, for the hub's change to a server certificate from the seed. A hub with none fails closed: no sealed
   /// Yo opens and every Yo goes identified.
   static let trustRoots: [String: [String]] = [
     "hub.justyo.app": [
       "yj7lt_zG5IrePgCcIsK7gQoVqFDsmOBfUvO4NyK1GF0",  // live: the root in use
       "mJjpj2WXfUy95PRcuA4tl9b_gZxJzRZhyGFq9iVglHU",  // live: the spare, kept offline
+      "3HgYx_QG93vH7s0dffekiDtUJklV1p2OLc8fJJUtjU8",  // live: from the service seed
+      "PDd2kPaQ6tFNeL6SjMIrdOFrXIRr5a6aGnAD4pF8mgc",  // live: from the spare seed
     ],
     "dev.justyo.app": [
       "kKVskVCuVwESdvLeYWAEVAQmT9mdwvkQ2uhOlnxXO3Q",  // dev: the root in use
       "Fj-t9EAOsTDPSHPT1Y39FdbcIvl2I7aEEdqlcRAQc0c",  // dev: the spare, kept offline
+      "9YVoNTbrmBmKdRfmALnZkjI9_JUuJ3qJjTnRpy6z5zE",  // dev: from the service seed (no spare seed)
     ],
   ]
 
