@@ -83,7 +83,7 @@ enum Noise {
   }
 
   static func fallback(_ code: String) -> Bool {
-    ["network", "hubStatus/426", "hubStatus/429", "hubStatus/502", "hubStatus/504", "hubStatus/520"].contains(code)
+    ["network", "clock", "hubStatus/426", "hubStatus/429", "hubStatus/502", "hubStatus/504", "hubStatus/520"].contains(code)
   }
 }
 

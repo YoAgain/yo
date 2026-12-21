@@ -85,6 +85,8 @@ precondition(Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, 
 precondition(!Noise.urlError(domain: "other", code: NSURLErrorTimedOut, badDates: true))
 precondition(Noise.fallback("network") && !Noise.fallback("decrypt") && !Noise.fallback("hubStatus/503"))
 precondition(Noise.fallback("hubStatus/520") && !Noise.fallback("hubStatus/500"))
+// The phone's own clock wrong: expected, as on Android; nothing else is.
+precondition(Noise.fallback("clock") && !Noise.fallback("other") && !Noise.fallback("timeout"))
 let defaults = UserDefaults.standard
 Diagnostics.clear()
 defaults.set(false, forKey: "crashReports.on")

@@ -17,13 +17,15 @@ enum NotifyFallback {
 
   enum Reason: Error, Equatable, Sendable {
     /// `busy`: the app held the state longer than the extension may wait (its own send, an Action button's Yo).
-    case lockedBeforeFirstUnlock, noAccount, network, busy, hubStatus(UInt16), decrypt, timeout, other
+    /// `clock`: the phone's own is wrong (the app says so).
+    case lockedBeforeFirstUnlock, noAccount, network, clock, busy, hubStatus(UInt16), decrypt, timeout, other
 
     var code: String {
       switch self {
       case .lockedBeforeFirstUnlock: "lockedBeforeFirstUnlock"
       case .noAccount: "noAccount"
       case .network: "network"
+      case .clock: "clock"
       case .busy: "busy"
       case .hubStatus(let status): "hubStatus/\(status)"
       case .decrypt: "decrypt"
@@ -33,7 +35,7 @@ enum NotifyFallback {
     }
   }
 
-  /// Skip network noise. Locked since a restart, iOS giving no time (busy) and a timeout are counted as expected.
+  /// Skip network noise and a wrong phone clock. Locked since a restart, iOS giving no time (busy) and a timeout are counted as expected.
   static func record(_ reason: Reason) {
     guard !Noise.fallback(reason.code) else { return }
     CountedErrors.record(domain: "NotificationFallback", place: "NotificationService", code: reason.code,

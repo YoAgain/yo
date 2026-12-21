@@ -182,6 +182,8 @@ final class NotificationService: UNNotificationServiceExtension {
     } catch YoError.Network(let message) {
       // A step's turn refused (SharedAccess.unavailable): the app held the state, not the network.
       return .failure(message == SharedAccess.unavailableMessage ? .busy : .network)
+    } catch YoError.Clock {
+      return .failure(.clock)
     } catch YoError.Refused(let status) {
       return .failure(.hubStatus(status))
     } catch YoError.Protocol, YoError.State, YoError.Closed {
