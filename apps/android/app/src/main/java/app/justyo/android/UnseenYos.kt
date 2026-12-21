@@ -36,6 +36,9 @@ internal class UnseenYos {
     @Synchronized fun all(): List<UnseenYo> = yos.values.toList()
     /** The bars with a Yo nobody saw. */
     @Synchronized fun targets(): Set<String> = yos.values.map { it.target }.toSet()
+    /** Those with no bar on [friends] any more (a group left or removed from, a contact gone) or a blocked one: nobody
+     *  waits to see their Yos. */
+    fun withoutBar(friends: List<Friend>): Set<String> = targets() - friends.filter { !it.blocked }.map { it.target }.toSet()
     @Synchronized fun isEmpty() = yos.isEmpty()
     @Synchronized fun clear() { yos.clear(); since.clear() }
 

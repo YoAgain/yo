@@ -318,8 +318,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
     }
     private fun listFriends() {
-        // Blocked, here or on another device: nobody waits to see their Yos.
-        state.value.friends.filter { it.blocked && it.target in unseen.targets() }.forEach { scope.launch(Dispatchers.IO) { doneBy(it.target) } }
+        // Blocked, removed or left, here or on another device: their notification goes too.
+        unseen.withoutBar(state.value.friends).forEach { target -> scope.launch(Dispatchers.IO) { doneBy(target) } }
         present { time ->
             friends(time, state.value.friends.map { ListFriend(it.key, it.name, it.request, it.group != null) })
             state.value.friends.forEach { f -> f.user?.let { senderNamed(time, it, f.name) } }

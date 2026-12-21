@@ -98,4 +98,13 @@ class UnseenYosTest {
         assertEquals(500, yos.all().size)
         assertEquals(600L, yos.all().last().at)
     }
+
+    /** A group left here, on another device, or this account taken out of it: its bar is gone, its Yos wait for nobody. */
+    @Test fun withoutABarNobodyWaitsForThem() {
+        val mia = Friend(name = "Mia", color = 0, user = "a"); val group = Friend(name = "Team", color = 1, group = "g")
+        val yos = of(yo("a", 1), yo("group:g", 2))
+        assertEquals(emptySet<String>(), yos.withoutBar(listOf(mia, group)))
+        assertEquals("left", setOf("group:g"), yos.withoutBar(listOf(mia)))
+        assertEquals("blocked", setOf("a"), yos.withoutBar(listOf(mia.copy(blocked = true), group)))
+    }
 }
