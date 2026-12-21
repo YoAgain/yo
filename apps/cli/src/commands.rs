@@ -156,16 +156,23 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         }
         ["groups", "create", name, members @ ..] if !members.is_empty() => {
             let members = users(context, members)?;
-            let (id, events) = context.client().create_group(name, &members)?;
+            let waits = context.client().strangers(&members) > yo_core::group_size::NEW_RECIPIENTS;
+            let (id, events) = growing(context, |c| c.create_group(name, &members))?;
             (context.emit)(events);
-            Ok(json!({ "group": id }))
+            let mut made = json!({ "group": id });
+            if waits {
+                made["note"] =
+                    json!("Some members never answered you: 20 get the group now, the others about one an hour.");
+            }
+            Ok(made)
         }
         ["groups", "leave", id] => done(context, |c| c.leave_group(id)),
         ["groups", "accept", id] => done(context, |c| c.accept_group(id)),
         ["groups", "rename", id, name] => done(context, |c| c.rename_group(id, name)),
         ["groups", "add", id, members @ ..] if !members.is_empty() => {
             let members = users(context, members)?;
-            done(context, |c| c.add_to_group(id, &members))
+            let events = growing(context, |c| c.add_to_group(id, &members))?;
+            done(context, |_| Ok(events))
         }
         ["groups", "remove", id, members @ ..] if !members.is_empty() => {
             let members = users(context, members)?;
@@ -559,6 +566,19 @@ fn fetch_stored_groups(context: &Context) {
             Err(yo_core::Error::Network(_)) => return,
             Err(_) => {}
         }
+    }
+}
+
+/// A group made or grown: past the limit known here the hub is asked for its own (Oy spec 3.4), then once more.
+fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result<T>) -> Result<T, Failure> {
+    let first = change(&mut context.client());
+    let Err(yo_core::Error::GroupFull(known)) = first else { return Ok(first?) };
+    match crate::account::group_size(context.config) {
+        Some(size) if size > known => {
+            context.client().set_group_size(size);
+            Ok(change(&mut context.client())?)
+        }
+        _ => Ok(first?),
     }
 }
 

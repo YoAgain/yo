@@ -377,6 +377,12 @@ pub(crate) fn vault_mode(config: &Config) -> Option<bool> {
     yo_core::Client::vault_mode(&Line::new(base)).ok().flatten()
 }
 
+/// The most members of a group as the hub names it (`/.well-known/yo-hub`): None not answered.
+pub(crate) fn group_size(config: &Config) -> Option<usize> {
+    let base = config.hub.clone()?;
+    yo_core::Client::hub_group_size(&Line::new(base)).ok()
+}
+
 pub(crate) fn transport(config: &Config) -> Result<Arc<dyn Transport>, Failure> {
     let base = config.hub.clone().ok_or_else(|| Failure::usage("no hub: use --hub URL or YO_HUB"))?;
     yo_core::timing::note("transport: building");
