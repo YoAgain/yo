@@ -1425,8 +1425,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (contact.user in removedUsers) return friends
         val old = friends.firstOrNull { it.user == contact.user }
             ?: friends.firstOrNull { it.group == null && it.user == null && contact.handles.any { h -> usernameSkeleton(h) == usernameSkeleton(it.name) } }
-        val row = (old ?: Friend(name = contact.handles.firstOrNull() ?: contact.name ?: yoUser, color = nextColor(friends), user = contact.user))
-            .copy(user = contact.user, blocked = contact.blocked, gone = contact.gone, request = !contact.accepted, bot = contact.bot)
+        val row = (old ?: Friend(name = yoUser, color = nextColor(friends), user = contact.user))
+            .copy(name = contactName(old?.name, contact.handles.firstOrNull(), contact.name, yoUser), user = contact.user, blocked = contact.blocked, gone = contact.gone, request = !contact.accepted, bot = contact.bot)
         return if (old == null) friends + row else friends.map { if (it.key == old.key) row else it }
     }
     private fun mergeGroups(friends: List<Friend>, groups: List<YoGroup>): List<Friend> {
@@ -1690,6 +1690,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         else if (block) c.setBlocked(friend.target, true) else c.decline(friend.target)
         if (!yes && !block) remove(friend)
         if (friend.group != null) refreshGroups() else refreshContact(friend, blocked = true.takeIf { !yes && block })
+        if (yes && friend.group == null) keepAccepted(c, friend)
+    }
+    /** A contact said yes to is kept with its name and color in the account's storage, as an added one is: a device linked
+     *  or signed in later shows it by name. Written to the hub with the core's next sync, as the yes itself. */
+    private suspend fun keepAccepted(c: YoClient, friend: Friend) = changes.withLock {
+        val row = state.value.friends.firstOrNull { it.user != null && it.user == friend.user } ?: return@withLock
+        if (c === client && row.name != yoUser) c.setFriend(row.user!!, row.name, row.color.toUByte())
     }
     suspend fun remove(friend: Friend) {
         if (synchronized(unsentYos) { unsentYos.remove(friend.target) } != null) saveUnsent()
@@ -1902,6 +1909,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
 class ContactDetails(val contact: YoContact?, val accountKey: String?, val safetyNumber: String?, val sessions: List<YoSession>,
     /** The safety number's QR code payload (Signal's scannable form). */
     val safetyCode: ByteArray?)
+/** The name on a contact's bar: the one it has, else its username, else its profile's; [placeholder] only until one of them
+ *  is known. */
+internal fun contactName(old: String?, handle: String?, profile: String?, placeholder: String): String =
+    old?.takeUnless { it == placeholder } ?: handle ?: profile ?: placeholder
 fun String.hexBytes() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 fun ByteArray.sha256Hex(): String = java.security.MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
