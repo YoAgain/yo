@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# The app's line of photos and videos (MediaOutbox in Media.swift) on Linux: two photos to a friend whose key changed are
+# told as that, not as sent or failed, and go once each when it is confirmed. The disk, the core and the app are stubbed.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+app="$here/../YoApp/Sources/YoApp"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+swiftc -module-cache-path "$tmp/modules" -swift-version 6 -emit-library -emit-module -module-name YoCore "$here/WaitsCore.swift" -o "$tmp/libYoCore.so"
+python3 -I - "$app/Media/Media.swift" "$tmp/outbox.swift" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+start, end = source.index('struct StoredMedia:'), source.index('/// Received media, kept until seen once.')
+Path(sys.argv[2]).write_text('import Foundation\nimport Observation\nimport YoCore\n' + source[start:end])
+PY
+cat > "$tmp/stubs.swift" <<'SWIFT'
+import Foundation
+import YoCore
+
+struct YoMedia: Sendable { let id, key, sha256: Data; let size: UInt32; let width, height: UInt16 }
+func sealMedia(plain: Data, width: UInt16, height: UInt16) throws -> (media: YoMedia, ciphertext: Data) {
+  (YoMedia(id: plain, key: Data(), sha256: Data(), size: 1, width: width, height: height), plain)
+}
+enum MessageKind { case photo(media: YoMedia), video(media: YoMedia, durationMs: UInt32) }
+struct YoEvent: Sendable {}
+struct YoContact: Sendable { let user: String; var handles: [String] = [] }
+func sendTarget(to: String) -> String { to }
+final class YoClient: @unchecked Sendable {
+  /// What the core does with a photo (its bytes): its upload, its Yo.
+  nonisolated(unsafe) var uploads: (String) throws -> Void = { _ in }
+  nonisolated(unsafe) var sends: (String) throws -> Void = { _ in }
+  nonisolated(unsafe) var asked: [String] = []
+  func userId() -> String { "me" }
+  func contact(user: String) throws -> YoContact? { YoContact(user: user) }
+  func groups() throws -> [(id: String, left: Bool)] { [] }
+  func uploadMediaTo(target: String, media: YoMedia, ciphertext: Data) throws -> [YoEvent] {
+    try uploads(String(decoding: media.id, as: UTF8.self))
+    return []
+  }
+  func send(target: String, kind: MessageKind) throws -> [YoEvent] {
+    guard case .photo(let media) = kind else { return [] }
+    let photo = String(decoding: media.id, as: UTF8.self)
+    asked.append(photo)
+    try sends(photo)
+    return []
+  }
+}
+@MainActor final class AccountStore {
+  var client: YoClient?
+  func replaced(_ client: YoClient) {}
+}
+enum Hub { static func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T { try await Task.detached(operation: work).value } }
+enum HubTransport { static let unsupported = false }
+struct MediaFile: Sendable {
+  enum Kind: String, Codable { case photo, video }
+  let kind: Kind, data: Data, width: Int, height: Int, durationMs: UInt32
+}
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent("media-outbox-\(UUID().uuidString)")
+enum MediaStorage {
+  enum Protection { case completeFileProtectionUntilFirstUserAuthentication }
+  static func directory(_ name: String) -> URL {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+  }
+  static func write(_ data: Data, to url: URL, _: Protection) async -> Bool { (try? data.write(to: url)) != nil }
+  static func quarantine(_: URL) -> Bool { false }
+}
+enum ManifestSeal {
+  enum Opened { case json(Data, legacy: Bool), notNow, unreadable }
+  static func key() throws {}
+  static func seal(_ json: Data) -> Data? { json }
+  static func open(_ data: Data, of: URL) -> Opened { .json(data, legacy: false) }
+  static func write(_ data: Data, to file: URL) -> Bool { (try? data.write(to: file)) != nil }
+}
+enum Diagnostics { static func recordUnreported(_: Error, place: String) {} }
+enum ProductProblem: Equatable { case failed, notSent, noConnection }
+@MainActor final class Problems {
+  static let shared = Problems()
+  var told: [ProductProblem] = []
+  func report(_ problem: ProductProblem, retry: (@MainActor () -> Void)? = nil) { told.append(problem) }
+  nonisolated static func problem(of error: Error) -> ProductProblem { if case YoError.Network = error { .noConnection } else { .failed } }
+}
+@MainActor enum LeaveGroup { static func mediaOver(_: YoError, to: String, left: () async -> Bool) async -> Bool { false } }
+enum Username { static func skeleton(_ name: String) -> String { name } }
+enum ContactPages {
+  static func contact(_: YoClient, where: (YoContact) -> Bool) throws -> YoContact? { nil }
+  static func forEvents(_: [YoEvent], excluding: [String], client: YoClient) throws -> [YoContact] { [] }
+}
+SWIFT
+cat > "$tmp/main.swift" <<'SWIFT'
+import Foundation
+import YoCore
+
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+  guard ok else { print("FAILED line \(line): \(what)"); exit(1) }
+}
+defer { try? FileManager.default.removeItem(at: folder) }
+
+let client = YoClient(), accounts = AccountStore()
+accounts.client = client
+var bar: [String] = []
+@MainActor func line() -> MediaOutbox {
+  let outbox = MediaOutbox()
+  outbox.waits = { _, words in bar.append(words) }
+  outbox.wentLater = { _, _ in bar.append("sent") }
+  return outbox
+}
+@MainActor func photo(_ name: String) -> MediaFile { MediaFile(kind: .photo, data: Data(name.utf8), width: 1, height: 1, durationMs: 0) }
+@MainActor func camera(_ name: String, _ outbox: MediaOutbox) async -> SendEnd {
+  await outbox.sendOnce(photo(name), to: "a", from: client, accounts: accounts, at: .now)
+}
+@MainActor func until(_ what: String, _ done: () -> Bool) async {
+  for _ in 0..<500 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+  check(done(), "\(what): \(bar) \(client.asked)")
+}
+
+// From the camera, their key changed: the first is in the core's outbox, the second waits here, the third behind it.
+nonisolated(unsafe) var confirmed = false
+client.sends = { if !confirmed { throw $0 == "1" ? YoError.Held : YoError.Unconfirmed } }
+var outbox = line()
+let ends = [await camera("1", outbox), await camera("2", outbox), await camera("3", outbox)]
+check(ends == Array(repeating: .says("confirmNewKey"), count: 3), "said as it is: \(ends)")
+check(outbox.waiting == 2 && outbox.unsentTo.isEmpty && Problems.shared.told.isEmpty, "nothing failed")
+check(client.asked == ["1", "2"], "the third does not pass it: \(client.asked)")
+// Confirmed (`Verification.resume`): both go, without a tap; the first is the core's, never sent again.
+confirmed = true
+outbox.retryNow()
+await until("both went") { outbox.waiting == 0 }
+check(client.asked == ["1", "2", "2", "3"] && bar == ["sent", "sent"], "once each: \(client.asked) \(bar)")
+
+// Shared (nobody waits for its end): its bar says it once, however often it is looked at.
+(bar, client.asked, confirmed) = ([], [], false)
+check(await outbox.send(photo("s"), to: "a", from: client, accounts: accounts), "in line")
+await until("told") { bar == ["confirmNewKey"] }
+outbox.retryNow()
+await until("looked at again") { client.asked.count == 2 }
+try? await Task.sleep(for: .milliseconds(50))
+check(bar == ["confirmNewKey"], "once: \(bar)")
+confirmed = true
+outbox.retryNow()
+await until("went") { bar == ["confirmNewKey", "sent"] }
+
+// Their app too old, said by the upload: nothing is in the core's outbox, so it stays here instead of being gone.
+nonisolated(unsafe) var updated = false
+(client.asked, client.sends) = ([], { _ in })
+client.uploads = { _ in if !updated { throw YoError.Outdated } }
+check(await camera("o", outbox) == .says("needsUpdate") && outbox.waiting == 1 && client.asked.isEmpty, "kept")
+updated = true
+outbox.retryNow()
+await until("went") { outbox.waiting == 0 && client.asked == ["o"] }
+// By its Yo: the core has it.
+client.sends = { _ in throw YoError.Outdated }
+check(await camera("q", outbox) == .says("needsUpdate") && outbox.waiting == 0, "the core's")
+
+// Failures stay failures.
+client.sends = { _ in throw YoError.Refused(status: 400) }
+check(await camera("f", outbox) == .not && Problems.shared.told == [.notSent] && outbox.unsentTo == ["a"], "not sent")
+print("media-outbox: ok")
+SWIFT
+swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
+  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
+LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"

@@ -13,6 +13,8 @@ import Synchronization
 enum WatchSendOutcome: Equatable, Sendable {
   /// The iPhone sent it.
   case sent
+  /// It waits, for their new key or their update: the iPhone's words.
+  case waits(String)
   /// The iPhone tried and could not.
   case notSent
   /// No iPhone answered (not near, not reachable, an error or no reply in time): nothing went.
@@ -21,6 +23,7 @@ enum WatchSendOutcome: Equatable, Sendable {
   var text: String {
     switch self {
     case .sent: "Sent Yo!"
+    case .waits(let words): words
     case .notSent: "Not Sent"
     case .noPhone: "Couldn't Yo"
     }
@@ -29,9 +32,9 @@ enum WatchSendOutcome: Equatable, Sendable {
 
 // A reply, an error or the deadline, whichever comes first.
 private final class Once: Sendable {
-  private let continuation: Mutex<CheckedContinuation<Bool?, Never>?>
-  init(_ continuation: CheckedContinuation<Bool?, Never>) { self.continuation = Mutex(continuation) }
-  func resume(_ value: Bool?) { continuation.withLock { $0.take() }?.resume(returning: value) }
+  private let continuation: Mutex<CheckedContinuation<WatchSendOutcome, Never>?>
+  init(_ continuation: CheckedContinuation<WatchSendOutcome, Never>) { self.continuation = Mutex(continuation) }
+  func resume(_ value: WatchSendOutcome) { continuation.withLock { $0.take() }?.resume(returning: value) }
 }
 
 @MainActor enum WatchDelivery {
@@ -47,17 +50,16 @@ private final class Once: Sendable {
     // never (#31).
     guard session.isActivated, session.isReachable else { return .noPhone }
     let message: [String: Any] = ["yo": to, "back": back, "id": UUID().uuidString, "at": Date().timeIntervalSince1970]
-    let ok: Bool? = await withCheckedContinuation { continuation in
+    return await withCheckedContinuation { continuation in
       let once = Once(continuation)
       session.sendMessage(message, replyHandler: { @Sendable reply in
-        once.resume(reply["ok"] as? Bool == true)
-      }, errorHandler: { @Sendable _ in once.resume(nil) })
+        once.resume(reply["ok"] as? Bool == true ? .sent : (reply["waits"] as? String).map { .waits($0) } ?? .notSent)
+      }, errorHandler: { @Sendable _ in once.resume(.noPhone) })
       // A reachable phone that never answers would hold a notification action open.
       Task {
         try? await Task.sleep(for: replyWait)
-        once.resume(nil)
+        once.resume(.noPhone)
       }
     }
-    return ok.map { $0 ? .sent : .notSent } ?? .noPhone
   }
 }

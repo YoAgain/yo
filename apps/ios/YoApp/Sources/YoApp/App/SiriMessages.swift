@@ -85,12 +85,19 @@ final class SiriMessages: NSObject, INSendMessageIntentHandling, INSearchForMess
       return .init(code: .failure, userActivity: nil)
     }
     var sent = Set<String>()
-    var success = true
+    var code = INSendMessageIntentResponseCode.success
     for target in targets where sent.insert(target).inserted {
-      do { try await YoSend.send(to: target, owner: list.owner) }
-      catch { success = false }
+      do { try await YoSend.send(to: target, owner: list.owner) } catch {
+        // It waits: for their update by itself, for their new key once it is confirmed in Yo. The notice says so.
+        if case .waits(let wait) = error as? YoIntentError {
+          await LateYo.tell(error, name: list.friends.first { $0.to == target }?.title ?? target, back: false)
+          if code == .success || wait.text == .confirmNewKey && code == .inProgress {
+            code = wait.text == .confirmNewKey ? .failureRequiringAppLaunch : .inProgress
+          }
+        } else { code = .failure }
+      }
     }
-    return .init(code: success ? .success : .failure, userActivity: nil)
+    return .init(code: code, userActivity: nil)
   }
 
   func handle(intent: INSearchForMessagesIntent) async -> INSearchForMessagesIntentResponse {

@@ -328,8 +328,10 @@ final class StandaloneSession {
       } catch YoError.Replaced {
         await handleReplaced(c)
       } catch {
-        WKInterfaceDevice.current().play(.failure)
-        flashStatus(for: user, text: "Not Sent")
+        // It waits for their new key or their update: said so, as on the iPhone.
+        let wait = (error as? YoError).flatMap { productWaitOf(error: $0) }
+        WKInterfaceDevice.current().play(wait == nil ? .failure : .notification)
+        flashStatus(for: user, text: wait.map { productText(text: $0.short, lang: .english) } ?? "Not Sent")
       }
     }
   }

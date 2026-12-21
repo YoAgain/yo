@@ -125,13 +125,11 @@ extension FriendList {
         Prepared(
           send: {
             // A request past its bucket is no failure: it waits by itself and goes with their yes.
-            if let problem = await inbox.send(to: friend, accounts: accounts, friends: friends),
-              problem != Inbox.requestWaiting {
-              if problem == Inbox.groupEmpty { emptyGroup.found(friend) }
-              showSent(to: friend, problem)
-              return false
-            }
-            return true
+            guard let problem = await inbox.send(to: friend, accounts: accounts, friends: friends),
+              problem != Inbox.requestWaiting
+            else { return .sent }
+            if problem == Inbox.groupEmpty { emptyGroup.found(friend) }
+            return problem == BarSendText.notSent ? .not : .says(problem)
           })
       }
       return
@@ -257,10 +255,10 @@ extension FriendList {
     let outbox = outbox
     return Prepared(
       send: {
-        guard client === accounts.client else { return false }
-        let sent = await outbox.sendOnce(file, to: friend.target, from: client, accounts: accounts, at: at)
-        if sent { Stats.sentYo(to: friend.name) }
-        return sent
+        guard client === accounts.client else { return .not }
+        let end = await outbox.sendOnce(file, to: friend.target, from: client, accounts: accounts, at: at)
+        if end == .sent { Stats.sentYo(to: friend.name) }
+        return end
       })
   }
 
@@ -421,6 +419,7 @@ extension FriendList {
       let releasing = Task {
         await before?.value
         var failed = false
+        var says: String?
         var went: [Outgoing] = []
         for one in stack {
           let prepared = await bars.preparing.removeValue(forKey: one.id)?.value
@@ -430,7 +429,11 @@ extension FriendList {
             continue
           }
           if prepared.nothing { continue }
-          if !(await prepared.send()) { failed = true } else { went.append(one) }
+          switch await prepared.send() {
+          case .sent: went.append(one)
+          case .says(let words): says = words
+          case .not: failed = true
+          }
         }
         if bars.left.contains(key) { return }  // no bar to tell it on
         // Starts already counted every item: finish the batch once, without replaying those counts.
@@ -439,7 +442,7 @@ extension FriendList {
           bar.sendingBatch = nil
         }
         // Only videos with no data: nothing went and nothing failed, as an undo.
-        if !failed, went.isEmpty {
+        if !failed, says == nil, went.isEmpty {
           bar.sentStack = []
           showSent(to: friend, BarSendText.canceled)
           return
@@ -454,6 +457,8 @@ extension FriendList {
         }
         // To a group nobody else is in: the bar says so, the list asks to delete it (`MediaOutbox.groupEmpty`).
         if failed, emptyGroup.asked?.key == friend.key { return showSent(to: friend, Inbox.groupEmpty) }
+        // It waits, for their new key or their update: the bar says for what, no banner (nothing failed).
+        if !failed, let says { return showSent(to: friend, says) }
         showSent(to: friend, failed ? BarSendText.notSent : (went.last?.text ?? BarSendText.notSent), thenOnTop: !failed)
       }
       bars.releasing[key] = releasing
@@ -514,11 +519,11 @@ extension FriendList {
 
   /// Prepared bytes, without an outbox entry or media key yet; `send` makes the attempt.
   struct Prepared {
-    let send: @MainActor () async -> Bool
+    let send: @MainActor () async -> SendEnd
     /// Nothing to send (a video with no data): neither sent nor failed.
     var nothing = false
 
-    static let nothing = Prepared(send: { true }, nothing: true)
+    static let nothing = Prepared(send: { .sent }, nothing: true)
   }
 
   func cancelSending(_ friend: Friend) {

@@ -5,6 +5,7 @@ import Foundation
   var isReachable = false
   var reachableAfter: Duration?
   var reply: Bool?
+  var waits: String?
   var replyAfter: Duration?
   var silent = false
   var sent: [[String: Any]] = []
@@ -16,10 +17,11 @@ import Foundation
     nonisolated(unsafe) let replyHandler = replyHandler
     nonisolated(unsafe) let errorHandler = errorHandler
     let reply = reply
+    let waits = waits
     let after = replyAfter ?? .zero
     Task {
       try? await Task.sleep(for: after)
-      if let reply { replyHandler?(["ok": reply]) } else { errorHandler?(URLError(.notConnectedToInternet)) }
+      if let reply { replyHandler?(waits.map { ["ok": reply, "waits": $0] } ?? ["ok": reply]) } else { errorHandler?(URLError(.notConnectedToInternet)) }
     }
   }
 
@@ -85,6 +87,12 @@ session.isReachable = true
 session.reply = false
 got = await deliver(session)
 precondition(got == .notSent, "the iPhone could not")
+// It waits for their new key or their update: the iPhone's words, neither sent nor failed.
+session = FakeSession()
+session.isReachable = true
+(session.reply, session.waits) = (false, "Confirm Key")
+got = await deliver(session)
+precondition(got == .waits("Confirm Key") && got.text == "Confirm Key", "it waits")
 
 // An error on the way: Couldn't Yo.
 session = FakeSession()

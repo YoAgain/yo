@@ -6,6 +6,7 @@ import Testing
   var isActivated = true
   var isReachable = false
   var reply: Bool?
+  var waits: String?
   var silent = false
   var sent: [[String: Any]] = []
 
@@ -15,7 +16,7 @@ import Testing
     if silent {
       return
     } else if let reply {
-      replyHandler?(["ok": reply])
+      replyHandler?(waits.map { ["ok": reply, "waits": $0] } ?? ["ok": reply])
     } else {
       errorHandler?(URLError(.notConnectedToInternet))
     }
@@ -61,6 +62,13 @@ import Testing
     #expect(message["back"] as? Bool == true)
     #expect(UUID(uuidString: message["id"] as? String ?? "") != nil)
     #expect(message["at"] is Double)
+  }
+
+  @Test func whatWaitsIsSaidAsTheIPhoneSaysIt() async {
+    let session = FakeSession()
+    session.isReachable = true
+    (session.reply, session.waits) = (false, "Confirm Key")
+    #expect(await deliver(session) == .waits("Confirm Key"))
   }
 
   @Test func inactiveSendsNothing() async {

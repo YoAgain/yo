@@ -503,7 +503,10 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
       do {
         try await YoSend.send(to: target, owner: owner)
         WidgetSent.note(to: target, back: true)
-      } catch {}
+      } catch {
+        let bar = ShareBridge.readList()?.friends.first { $0.to == target }
+        await LateYo.tell(error, name: bar?.title ?? sender ?? last?.name ?? target, back: true)
+      }
       return
     }
     guard let sender else { return }

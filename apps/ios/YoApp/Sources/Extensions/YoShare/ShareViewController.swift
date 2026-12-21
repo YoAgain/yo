@@ -72,6 +72,8 @@ final class ShareViewController: UIViewController {
 final class ShareModel {
   enum Feedback: Equatable {
     case sending, sent, queued, failed
+    /// It waits, and for what (`ProductWait`).
+    case waits(String)
   }
 
   /// `original`: no memory left here, the app makes it.
@@ -206,6 +208,7 @@ final class ShareModel {
     case .sending: return productSendWords(mark: mark, sending: true, lang: .english)
     case .sent: return productSendWords(mark: mark, sending: false, lang: .english)
     case .queued: return productText(text: .shareQueued, lang: .english)
+    case .waits(let words): return words
     case .failed: return productText(text: .notSent, lang: .english)
     case nil: return friend.name
     }
@@ -234,62 +237,42 @@ final class ShareModel {
       if outcome.failed > 0 || made.isEmpty {
         feedback[friend.to] = .failed
       } else {
-        feedback[friend.to] = outcome.queued > 0 ? .queued : .sent
+        feedback[friend.to] = outcome.waits.map { .waits($0) } ?? (outcome.queued > 0 ? .queued : .sent)
       }
     }
-  }
-
-  struct Outcome: Sendable {
-    var sent = 0
-    var queued = 0
-    var failed = 0
   }
 
   /// Sealed, uploaded, then its Yo, as the app's outbox. Without the state (locked, another account, no lock within
   /// 5 s) or once the hub cannot take one now, that one and the rest wait in the group's outbox for the app.
   nonisolated private static func send(
     _ made: [Shared], to friend: ShareBridge.Friend, owner: String, stop: Stop
-  ) -> Outcome {
-    var outcome = Outcome()
-    var later: [Shared] = []
-    var left = made[...]
-    let client = Guest.open(within: 5)
-    if let client, ownerOf(client) == owner {
-      // Their push's notification service will find them read, so their notification is written here.
-      var received: [YoEvent] = []
-      defer { notify(received, client: client) }
-      while let item = left.first, !stop.isSet {
-        left = left.dropFirst()
-        guard case .ready(let file) = item else { later.append(item); continue }
-        do {
-          let sealed = try sealMedia(
-            plain: file.data, width: UInt16(clamping: file.width), height: UInt16(clamping: file.height))
-          received += try client.uploadMediaTo(
-            target: sendTarget(to: friend.to), media: sealed.media, ciphertext: sealed.ciphertext)
-          // Offline the Yo waits in the core's outbox, sent by the app later.
-          switch file.kind {
-          case .photo: received += try client.send(target: sendTarget(to: friend.to), kind: .photo(media: sealed.media))
-          case .video: received += try client.send(target: sendTarget(to: friend.to), kind: .video(media: sealed.media, durationMs: file.durationMs))
-          }
-          // A request past the hub's bucket (spec 3.3) waits in the core's outbox, sent later: not "Sent".
-          if client.requestHeld(user: friend.to) { outcome.queued += 1 } else { outcome.sent += 1 }
-        } catch YoError.Outdated, YoError.Held {
-          outcome.queued += 1  // in the core's outbox, until they update or their new key is confirmed
-        } catch let error as YoError where retryLater(error: error) {
-          later.append(item)
-          break
-        } catch {
-          Diagnostics.record(error)
-          outcome.failed += 1
+  ) -> ShareOutcome {
+    let client = Guest.open(within: 5).flatMap { ownerOf($0) == owner ? $0 : nil }
+    // Their push's notification service will find them read, so their notification is written here.
+    var received: [YoEvent] = []
+    defer { if let client { notify(received, client: client) } }
+    let target = sendTarget(to: friend.to)
+    return ShareSend.run(
+      made, open: client != nil, stopped: { stop.isSet },
+      upload: { item -> (file: MediaFile, media: YoMedia)? in
+        guard let client, case .ready(let file) = item else { return nil }
+        let sealed = try sealMedia(
+          plain: file.data, width: UInt16(clamping: file.width), height: UInt16(clamping: file.height))
+        received += try client.uploadMediaTo(target: target, media: sealed.media, ciphertext: sealed.ciphertext)
+        return (file, sealed.media)
+      },
+      yo: { _, ready in
+        guard let client else { return false }
+        // Offline the Yo waits in the core's outbox, sent by the app later.
+        let kind: MessageKind = switch ready.file.kind {
+        case .photo: .photo(media: ready.media)
+        case .video: .video(media: ready.media, durationMs: ready.file.durationMs)
         }
-      }
-    }
-    guard !stop.isSet else { return outcome }
-    for item in later + left {
-      guard !stop.isSet else { break }
-      if hand(item, to: friend, of: owner) { outcome.queued += 1 } else { outcome.failed += 1 }
-    }
-    return outcome
+        received += try client.send(target: target, kind: kind)
+        // A request past the hub's bucket (spec 3.3) waits in the core's outbox, sent later: not "Sent".
+        return !client.requestHeld(user: friend.to)
+      },
+      later: { hand($0, to: friend, of: owner) }, failed: { Diagnostics.record($0) })
   }
 
   nonisolated private static func hand(_ item: Shared, to friend: ShareBridge.Friend, of owner: String) -> Bool {

@@ -47,6 +47,7 @@ struct SendYoIntent: AppIntent {
   func perform() async throws -> some IntentResult & ProvidesDialog {
     switch await WatchLink.shared.send(to: friend.id, back: false) {
     case .sent: return .result(dialog: "Sent Yo!")
+    case .waits(let words): return .result(dialog: "\(words)")
     case .notSent: throw SendError.notSent
     case .noPhone: throw SendError.noPhone
     }

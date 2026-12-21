@@ -102,8 +102,8 @@ enum YoIntentError: Error, Equatable, CustomLocalizedStringResourceConvertible {
   case later
   /// It failed where nobody knows whether the core's outbox has it (`LateYo.Step.going`).
   case unsure
-  /// In the core's outbox until their new key is confirmed: sent again, it would go twice.
-  case held
+  /// It did not fail: for their new key, or their update. `queued`: in the core's outbox; sent again, it would go twice.
+  case waits(ProductWait)
   case refused(String)
 
   var localizedStringResource: LocalizedStringResource {
@@ -113,9 +113,17 @@ enum YoIntentError: Error, Equatable, CustomLocalizedStringResourceConvertible {
     case .notNow: "Not sent. Yo could not reach the internet."
     case .later: "Not sent yet. Open Yo to send it."
     case .unsure: "It may not have been sent."
-    case .held: "It goes once you confirm their new key in Yo."
+    case .waits(let wait): LocalizedStringResource(String.LocalizationValue(wait.sentence))
     case .refused(let why): "Not sent: \(why)."
     }
+  }
+
+  /// It goes by itself, once what it waits for is done.
+  var queued: Bool { if case .waits(let wait) = self { wait.queued } else { false } }
+
+  /// On a bar.
+  static func words(for error: Error) -> String {
+    if case .waits(let wait) = error as? YoIntentError { wait.words } else { productText(text: .notSent, lang: .english) }
   }
 
   /// Not over with this try: what became of it is told later (LateYo).
@@ -129,7 +137,7 @@ enum YoIntentError: Error, Equatable, CustomLocalizedStringResourceConvertible {
     case .notNow: "Yo could not reach the internet."
     case .later: "Open Yo to send it."
     case .unsure: "It may not have been sent."
-    case .held: "It goes once you confirm their new key in Yo."
+    case .waits(let wait): wait.sentence
     case .refused(let why): why.prefix(1).uppercased() + why.dropFirst() + "."
     }
   }
@@ -160,7 +168,7 @@ enum IntentYo {
       to: friend.id, owner: list.owner, shown: (name: name, color: shown?.color, back: false), timing: timing,
       wait: wait)
     if outcome == .later { return .result(dialog: "Yo to \(name) is not sent yet. Open Yo to send it.") }
-    if let outcome, outcome == .unsure || outcome == .held { return .result(dialog: "Yo to \(name)? \(outcome.why)") }
+    if let outcome, outcome == .unsure || outcome.queued { return .result(dialog: "Yo to \(name)? \(outcome.why)") }
     if let outcome { return .result(dialog: "No Yo to \(name). \(outcome.why)") }
     return .result(dialog: "Yo to \(name)!")
   }
@@ -177,7 +185,7 @@ enum IntentYo {
     let outcome = await YoSend.dispatch(
       to: last.to, owner: last.owner, shown: (name: name, color: bar?.color, back: true), timing: timing, wait: wait)
     if outcome == .later { return .result(dialog: "Yo back to \(name) is not sent yet. Open Yo to send it.") }
-    if let outcome, outcome == .unsure || outcome == .held { return .result(dialog: "Yo back to \(name)? \(outcome.why)") }
+    if let outcome, outcome == .unsure || outcome.queued { return .result(dialog: "Yo back to \(name)? \(outcome.why)") }
     if let outcome { return .result(dialog: "No Yo back to \(name). \(outcome.why)") }
     return .result(dialog: "Yo back to \(name)!")
   }
@@ -317,8 +325,8 @@ enum YoSend {
     var outcome: YoSentAttributes.ContentState.Outcome {
       switch failed {
       case nil: .sent
-      case .later, .unsure, .held: .sending
-      default: .failed
+      case .later, .unsure: .sending
+      case .some(let failed): failed.queued ? .sending : .failed
       }
     }
   }
@@ -380,7 +388,7 @@ enum YoSend {
       }
     }
     /// Whether a notification is to say it: no island, or one that has no room for what to do.
-    @Sendable func unseen(_ failed: YoIntentError) -> Bool { !failed.open && (box.activity == nil || failed == .held) }
+    @Sendable func unseen(_ failed: YoIntentError) -> Bool { !failed.open && (box.activity == nil || failed.queued) }
     // The intent's own request keeps the process up while it runs; its end (or ours) revokes the turn.
     @Sendable func sendHere() async -> YoIntentError? {
       var sent = Sent.not(.later)
@@ -535,16 +543,14 @@ enum YoSend {
       }
       notify(events, client: client)
       return .went(cut: SharedAccess.requestEnded)
-    } catch YoError.Outdated {
-      // Their app is too old: the Yo waits in the core's outbox until they update. Told as failed, it would go twice.
-      count("outdated", expected: true)
-      return .went(cut: SharedAccess.requestEnded)
-    } catch YoError.Held {
-      count("held", expected: true)
-      return .not(.held)
-    } catch YoError.Unconfirmed {
-      count("unconfirmed", expected: true)
-      return .not(.refused("confirm their new key in Yo first"))
+    } catch let error as YoError where ProductWait.of(error) != nil {
+      let reason = switch error {
+      case .Outdated: "outdated"
+      case .Held: "held"
+      default: "unconfirmed"
+      }
+      count(reason, expected: true)
+      return .not(ProductWait.of(error).map { .waits($0) } ?? .notNow)
     } catch YoError.NotOnYo {
       count("notOnYo", expected: true)
       return .not(.refused("not on Yo"))

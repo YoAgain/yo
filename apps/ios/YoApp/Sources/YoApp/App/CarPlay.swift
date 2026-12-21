@@ -174,11 +174,12 @@ final class CarPlayList {
     // Noted before it goes: its note (IntentSent) may come before the send returns.
     let started = Date.now
     ownSends.append((friend.to, started))
-    if (try? await YoSend.send(to: friend.to, owner: owner)) != nil {
+    do {
+      try await YoSend.send(to: friend.to, owner: owner)
       take(model.sendFinished(now: now, id: friend.to, kind: .yo))
-    } else {
+    } catch {
       ownSends.removeAll { $0.to == friend.to && $0.at == started }
-      take(model.sendFailed(now: now, id: friend.to, text: BarSendText.notSent))
+      take(model.sendFailed(now: now, id: friend.to, text: YoIntentError.words(for: error)))
     }
   }
 }

@@ -90,7 +90,12 @@ struct FriendList: View {
     WKInterfaceDevice.current().play(.click)
     Task {
       let outcome = await link.send(to: to, back: back)
-      WKInterfaceDevice.current().play(outcome == .sent ? .success : .failure)
+      let haptic: WKHapticType = switch outcome {
+      case .sent: .success
+      case .waits: .notification
+      case .notSent, .noPhone: .failure
+      }
+      WKInterfaceDevice.current().play(haptic)
       let result = Feedback(text: outcome.text)
       feedback[to] = result
       if back { overlayTarget = to }

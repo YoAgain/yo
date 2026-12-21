@@ -443,12 +443,10 @@ final class Inbox {
     } catch YoError.Blocked {
       lastProblem = .blocked
       return productText(text: .blocked, lang: .english)
-    } catch YoError.Held, YoError.Unconfirmed {
-      return Self.confirmNewKey
-    } catch YoError.Outdated {
+    } catch where ProductWait.of(error) != nil {
       // Their app is too old: the Yo waits in the outbox until they update.
-      deliverLater(accounts: accounts, friends: friends)
-      return productText(text: .needsUpdate, lang: .english)
+      if case YoError.Outdated = error { deliverLater(accounts: accounts, friends: friends) }
+      return ProductWait.of(error)?.words
     } catch YoError.Replaced {
       accounts.replaced(client)
       return productText(text: .notSent, lang: .english)

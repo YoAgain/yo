@@ -17,7 +17,7 @@ import YoCore
 ///
 ///     error             outbox                                   told as
 ///     Held              has it, until their new key is confirmed "Yo to lina?", confirm the key
-///     Outdated          has it, until they update                sent
+///     Outdated          has it, until they update                "Yo to lina?", goes once they do
 ///     Refused, NotOnYo  dropped it: refused for good             not sent, why
 ///     Blocked           holds it as long as they are blocked     not sent, blocked (by this person, meanwhile)
 ///     Replaced          never goes, this phone is out            not sent

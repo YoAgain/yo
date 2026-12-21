@@ -18,13 +18,10 @@ extension LateYo {
     let (step, why) = (step, failed?.why)
     guard step != nil || why != nil else { return }
     // In the outbox, or nobody knows: the hub may have it already. Said so that both are true.
-    let unsure = failed.map { $0 == .held } ?? (step != .due)
-    let name = ShareBridge.Friend.title(tap.name, to: tap.to)
-    let content = UNMutableNotificationContent()
-    content.title = unsure ? "Yo to \(name)?" : tap.back ? "No Yo back to \(name)" : "No Yo to \(name)"
-    content.body = why ?? (step == .queued ? "Open Yo to make sure it goes."
-      : unsure ? "It may not have been sent." : "It was not sent in time. Send it again.")
-    content.sound = .default
+    let unsure = failed.map(\.queued) ?? (step != .due)
+    let content = Self.content(ShareBridge.Friend.title(tap.name, to: tap.to), back: tap.back, unsure: unsure,
+      why ?? (step == .queued ? "Open Yo to make sure it goes."
+        : unsure ? "It may not have been sent." : "It was not sent in time. Send it again."))
     let wait = until.timeIntervalSinceNow + Self.noticeAfter
     let trigger = why == nil && !over && wait > 0
       ? UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false) : nil
@@ -39,6 +36,21 @@ extension LateYo {
     if self.step == nil, why == nil { untell() }
     // Or a step further: that one is still to be told.
     if self.step != step { told = false }
+  }
+
+  private static func content(_ name: String, back: Bool, unsure: Bool, _ body: String) -> UNMutableNotificationContent {
+    let content = UNMutableNotificationContent()
+    content.title = unsure ? "Yo to \(name)?" : back ? "No Yo back to \(name)" : "No Yo to \(name)"
+    content.body = body
+    content.sound = .default
+    return content
+  }
+
+  /// For a Yo sent where nothing shows how it ended (a notification's Yo Back, Siri): what it waits for, told now.
+  static func tell(_ error: Error, name: String, back: Bool) async {
+    guard let failed = error as? YoIntentError, case .waits(let wait) = failed else { return }
+    try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: noticePrefix + UUID().uuidString,
+      content: content(name, back: back, unsure: wait.queued, wait.sentence), trigger: nil))
   }
 
   /// For an expiry block, whose return lets iOS suspend the process: waits at most a second.

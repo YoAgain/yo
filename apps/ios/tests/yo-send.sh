@@ -60,7 +60,8 @@ final class YoClient: @unchecked Sendable {
   nonisolated(unsafe) static var once: (OneSend) throws -> [YoEvent]? = { _ in [] }
   func userId() -> String { "me" }
   func sendOnce(target: String, kind: Kind, once: OneSend) throws -> [YoEvent]? { try Self.once(once) }
-  func send(target: String, kind: Kind) throws -> [YoEvent] { [] }
+  nonisolated(unsafe) static var plain: () throws -> Void = {}
+  func send(target: String, kind: Kind) throws -> [YoEvent] { try Self.plain(); return [] }
   func groups() throws -> [(id: String, name: String)] { [] }
 }
 enum Hub { static func bytes(_ id: String) -> Data? { Data(id.utf8) } }
@@ -127,11 +128,21 @@ struct LocalizedStringResource: ExpressibleByStringInterpolation {
 }
 extension String { struct LocalizationValue { init(_: String) {} } }
 protocol CustomLocalizedStringResourceConvertible { var localizedStringResource: LocalizedStringResource { get } }
-enum ProductText { case noAnswerYet }
+enum ProductText { case noAnswerYet, notSent, confirmNewKey, confirmKey, needsUpdate }
 enum ProductLanguage { case english }
-func productText(text: ProductText, lang: ProductLanguage) -> String { "" }
+func productText(text: ProductText, lang: ProductLanguage) -> String { "\(text)" }
+struct ProductWait: Equatable { let text: ProductText, short: ProductText, queued: Bool }
+/// As the core's (core/bindings/src/product.rs).
+func productWaitOf(error: YoError) -> ProductWait? {
+  switch error {
+  case .Held: ProductWait(text: .confirmNewKey, short: .confirmKey, queued: true)
+  case .Unconfirmed: ProductWait(text: .confirmNewKey, short: .confirmKey, queued: false)
+  case .Outdated: ProductWait(text: .needsUpdate, short: .needsUpdate, queued: true)
+  default: nil
+  }
+}
 SWIFT
 cp "$here/YoSend.swift" "$tmp/main.swift"
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore -lUserNotifications \
-  "$shared/LateYo.swift" "$shared/LateYoNotice.swift" "$tmp/send.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
+  "$shared/Waits.swift" "$shared/LateYo.swift" "$shared/LateYoNotice.swift" "$tmp/send.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
 LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"

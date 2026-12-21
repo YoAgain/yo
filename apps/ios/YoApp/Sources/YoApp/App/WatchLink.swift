@@ -1,13 +1,20 @@
 // The watch has no hub credentials. Its list and sends belong to the paired iPhone.
 import UIKit
 import WatchConnectivity
+import YoCore
 
 @MainActor
 final class WatchLink: NSObject, WCSessionDelegate {
   static let shared = WatchLink()
   private var list: ShareBridge.List?
   private var lastContext: NSDictionary?
-  private var sending: [String: Task<Bool, Never>] = [:]
+  /// What the watch hears of a Yo; `waits`: for what (`ProductWait`), as short as the watch's own words.
+  private struct End: Sendable {
+    var ok = false
+    var waits: String?
+    var reply: [String: Any] { waits.map { ["ok": ok, "waits": $0] } ?? ["ok": ok] }
+  }
+  private var sending: [String: Task<End, Never>] = [:]
 
   func start() {
     guard WCSession.isSupported() else { return }
@@ -94,37 +101,44 @@ final class WatchLink: NSObject, WCSessionDelegate {
       return
     }
     Task { @MainActor in
-      let ok = await send(to: target, back: back, id: id.uuidString)
-      reply?.call(["ok": ok])
+      let end = await send(to: target, back: back, id: id.uuidString)
+      reply?.call(end.reply)
     }
   }
 
-  private func send(to target: String, back: Bool, id: String) async -> Bool {
+  private func send(to target: String, back: Bool, id: String) async -> End {
     if let pending = sending[id] { return await pending.value }
     let defaults = UserDefaults.standard
     let key = "watch.handled"
     var handled = defaults.array(forKey: key) as? [[String: String]] ?? []
-    if let previous = handled.first(where: { $0["id"] == id }) { return previous["ok"] == "true" }
+    if let previous = handled.first(where: { $0["id"] == id }) {
+      return End(ok: previous["ok"] == "true", waits: previous["waits"])
+    }
 
     // Claim before the network call: a lost reply may arrive again as queued user info, even after relaunch.
     handled = Array(handled.suffix(99)) + [["id": id]]
     defaults.set(handled, forKey: key)
-    guard let owner = ShareBridge.readList()?.owner ?? ShareBridge.readLastYo()?.owner, !owner.isEmpty else { return false }
+    guard let owner = ShareBridge.readList()?.owner ?? ShareBridge.readLastYo()?.owner, !owner.isEmpty else { return End() }
     let task = Task {
       let application = UIApplication.shared
       let time = Ended(application)
       _ = time.start(application.beginBackgroundTask(withName: "yo.watch") { time.end() })
       defer { time.end() }
+      var end = End()
       do {
         try await YoSend.send(to: target, owner: owner)
         WidgetSent.note(to: target, back: back)
-        var recent = defaults.array(forKey: key) as? [[String: String]] ?? []
-        if let index = recent.firstIndex(where: { $0["id"] == id }) {
-          recent[index]["ok"] = "true"
-          defaults.set(recent, forKey: key)
-        }
-        return true
-      } catch { return false }
+        end.ok = true
+      } catch YoIntentError.waits(let wait) {
+        end.waits = productText(text: wait.short, lang: .english)
+      } catch { return end }
+      var recent = defaults.array(forKey: key) as? [[String: String]] ?? []
+      if let index = recent.firstIndex(where: { $0["id"] == id }) {
+        if end.ok { recent[index]["ok"] = "true" }
+        recent[index]["waits"] = end.waits
+        defaults.set(recent, forKey: key)
+      }
+      return end
     }
     sending[id] = task
     defer { sending[id] = nil }

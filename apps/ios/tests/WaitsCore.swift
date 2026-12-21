@@ -1,0 +1,18 @@
+// The core's part in what a send waits for, for share-send.sh and media-outbox.sh (`product_wait_of` in
+// core/bindings/src/product.rs has its own test).
+public enum YoError: Error {
+  case Network, State, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16)
+}
+public enum ProductText: Sendable { case confirmNewKey, confirmKey, needsUpdate }
+public enum ProductLanguage { case english }
+public func productText(text: ProductText, lang: ProductLanguage) -> String { "\(text)" }
+public struct ProductWait: Equatable, Sendable { public let text: ProductText, short: ProductText, queued: Bool }
+public func productWaitOf(error: YoError) -> ProductWait? {
+  switch error {
+  case .Held: ProductWait(text: .confirmNewKey, short: .confirmKey, queued: true)
+  case .Unconfirmed: ProductWait(text: .confirmNewKey, short: .confirmKey, queued: false)
+  case .Outdated: ProductWait(text: .needsUpdate, short: .needsUpdate, queued: true)
+  default: nil
+  }
+}
+public func retryLater(error: YoError) -> Bool { if case .Network = error { true } else { false } }

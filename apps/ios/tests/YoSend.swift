@@ -130,25 +130,45 @@ check(notices().count == 1, "not empty yet")
 await YoSend.sendLate(settled: true)
 check(notices().isEmpty && files().isEmpty, "it went")
 
-// Their app is too old: it waits in the outbox, never told as one to send again.
-await tap { once in _ = once.take(); once.queued(); throw YoError.Outdated }
-check(YoSentActivity.shown == [.sent] && notices().isEmpty && files().isEmpty, "waits for their update")
-
-// Held in the outbox for their new key: said, and that it goes once that is confirmed; never one to send again.
+// In the outbox for their new key, or for their update: said, and when it goes; never one to send again, never "sent".
 let queues = { (once: OneSend) in _ = once.take(); once.queued() }
-for island in [true, false] {
-  await tap(island: island) { once in queues(once); throw YoError.Held }
-  check(YoSentActivity.shown == [.sending] && files().isEmpty, "not failed: \(YoSentActivity.shown) \(files())")
-  let told = notices().first
-  check(told?.title == sentWords && told?.body == "It goes once you confirm their new key in Yo." && told?.waits == false,
-    "held: \(notices())")
-  clearNotices()
+let waits = [(YoError.Held, "It goes once you confirm their new key in Yo."), (.Outdated, "It goes once they update Yo.")]
+for (error, words) in waits {
+  for island in [true, false] {
+    await tap(island: island) { once in queues(once); throw error }
+    check(YoSentActivity.shown == [.sending] && files().isEmpty, "not failed: \(YoSentActivity.shown) \(files())")
+    let told = notices().first
+    check(told?.title == sentWords && told?.body == words && told?.waits == false, "waits: \(notices())")
+    clearNotices()
+  }
+  let held = await tap(wait: true) { once in queues(once); throw error }
+  check(held?.queued == true && notices().isEmpty, "said by who asked")
 }
-let held = await tap(wait: true) { once in queues(once); throw YoError.Held }
-check(held == .held && notices().isEmpty, "said by who asked")
+// From a notification's Yo Back, CarPlay, Siri or the watch: thrown with the bar's words, and told where nothing shows.
+for (error, title, words) in [
+  (YoError.Held, "Yo to lina?", "confirmNewKey"), (.Outdated, "Yo to lina?", "needsUpdate"),
+  (.Unconfirmed, "No Yo back to lina", "confirmNewKey"),
+] {
+  YoClient.plain = { throw error }
+  do {
+    try await YoSend.send(to: "a", owner: owner)
+    check(false, "not sent: \(error)")
+  } catch {
+    check(YoIntentError.words(for: error) == words, "words: \(YoIntentError.words(for: error))")
+    await LateYo.tell(error, name: "lina", back: true)
+    check(notices().count == 1 && notices()[0].title == title, "told: \(notices())")
+    clearNotices()
+  }
+}
+YoClient.plain = { throw YoError.Blocked }
+do { try await YoSend.send(to: "a", owner: owner) } catch {
+  check(YoIntentError.words(for: error) == "notSent", "failed: Not Sent")
+  await LateYo.tell(error, name: "lina", back: true)
+  check(notices().isEmpty, "as before")
+}
 // Never queued: refused, with what to do first.
 let unconfirmed = await tap(wait: true) { _ in throw YoError.Unconfirmed }
-check(unconfirmed == .refused("confirm their new key in Yo first") && files().isEmpty, "refused: \(String(describing: unconfirmed))")
+check(unconfirmed?.why == "Confirm their new key in Yo first." && unconfirmed?.queued == false && files().isEmpty, "refused: \(String(describing: unconfirmed))")
 
 // Any other error once it is queued: refused for good is told so, what the outbox still has is not.
 for error in [YoError.Refused(status: 400), .NotOnYo, .Blocked, .Replaced] {
