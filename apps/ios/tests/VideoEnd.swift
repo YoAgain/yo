@@ -34,4 +34,9 @@ check(Recorded.photoExpected(error("AVFoundationErrorDomain", -11803)), "session
 check(!Recorded.photoExpected(error("AVFoundationErrorDomain", -11800)), "unknown failure")
 check(!Recorded.photoExpected(error("AVFoundationErrorDomain", -11830)), "too many in flight")
 check(!Recorded.photoExpected(error("NSOSStatusErrorDomain", -11803)), "other domain")
+// A video with no data beside a photo in one stack: only the photo went, and only it shows as sent.
+struct Item: Identifiable, Equatable { let id: Int; var thumbnail = "" }
+let batch = [Item(id: 1, thumbnail: "photo, come late"), Item(id: 2, thumbnail: "empty video"), Item(id: 3)]
+check(Recorded.sent(batch, went: [Item(id: 1), Item(id: 3)]) == [batch[0], batch[2]], "only what went")
+check(Recorded.sent(batch, went: []).isEmpty, "nothing went")
 print("video end: ok")

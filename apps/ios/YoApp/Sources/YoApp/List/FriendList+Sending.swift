@@ -57,7 +57,7 @@ extension FriendList {
     @ObservationIgnored var awaitingThumbnail: Set<UUID> = []
   }
 
-  struct Outgoing: Equatable {
+  struct Outgoing: Equatable, Identifiable {
     let id = UUID()
     let started = Date.now
     /// What the bar says meanwhile ("Sent 📷!").
@@ -407,7 +407,7 @@ extension FriendList {
         }
         // Starts already counted every item: finish the batch once, without replaying those counts.
         if bar.sendingBatch?.id == batchID {
-          bar.sentStack = failed ? [] : bar.sendingBatch?.items ?? []
+          bar.sentStack = failed ? [] : Recorded.sent(bar.sendingBatch?.items ?? [], went: went)
           bar.sendingBatch = nil
         }
         // Only videos with no data: nothing went and nothing failed, as an undo.

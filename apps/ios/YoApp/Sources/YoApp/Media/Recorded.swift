@@ -22,6 +22,12 @@ enum Recorded: Sendable, Equatable {
 
   var reported: Bool { self == .failed }
 
+  /// Of a stack shown as going out, what the bar shows as sent: without the videos with no data.
+  static func sent<Item: Identifiable>(_ stack: [Item], went: [Item]) -> [Item] {
+    let ids = Set(went.map(\.id))
+    return stack.filter { ids.contains($0.id) }
+  }
+
   /// AVError.sessionNotRunning (AVFoundation is not on Linux).
   static let sessionNotRunning = (domain: "AVFoundationErrorDomain", code: -11803)
 
