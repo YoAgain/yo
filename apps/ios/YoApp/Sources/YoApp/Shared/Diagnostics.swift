@@ -56,9 +56,13 @@ enum Noise {
   /// too; one left after the core's retry is reported as the core's error (`Refused/401`). Never a report's own upload.
   static func reported(_ status: UInt16, method: String, path: String, anonymous: Bool) -> Bool {
     let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
-    guard status >= 400, route != "/v1/help/error", route != "/v1/help/crash" else { return false }
+    guard status >= 400, !ownUpload(route) else { return false }
     return !Self.status(status, method: method, route: route, signed: !anonymous)
   }
+
+  /// A report's own upload: whatever becomes of it is never reported, or that report would fail the same way and tell
+  /// of itself for ever.
+  static func ownUpload(_ route: String) -> Bool { route == "/v1/help/error" || route == "/v1/help/crash" }
 
   // A "bad URL" for the fixed hub address can come from a proxy or VPN. An answer that does not parse (-1017) is a
   // captive portal's or a cut connection's.

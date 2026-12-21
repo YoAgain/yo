@@ -1,5 +1,5 @@
 // Crash reports from MetricKit, sent anonymously by default (off under Status › Send Crashes) by the random install id,
-// without the account (POST /v1/help/crash): build, iOS, crash kind and sanitized frames (binary offsets), nothing of
+// without the account (POST /v1/help/crash, inside OHTTP): build, iOS, crash kind and sanitized frames (binary offsets), nothing of
 // Yos, names or photos.
 import Foundation
 import MetricKit

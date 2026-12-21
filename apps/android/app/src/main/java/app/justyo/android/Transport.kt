@@ -40,11 +40,11 @@ class HubTransport(
         val line = headers.firstOrNull { it.name == "yo-ohttp-line" }?.value
         val inner = headers.firstOrNull { it.name == "yo-ohttp-inner" }?.value
         val attestation = path == "/v1/attest" || path == "/v1/attest/challenge"
-        // Status's Privacy Relay: discovery, help, admin and ticket transfers go direct either way, so only the routes
-        // OHTTP serves count.
+        // Status's Privacy Relay: discovery, admin and ticket transfers go direct either way, so only the routes
+        // OHTTP serves count, help among them.
         if (inner != null) viaOhttp.value = true
         else if (path.startsWith("/v1/") && !path.startsWith("/v1/ohttp") && !path.startsWith("/v1/blobs/t/") &&
-            !path.startsWith("/v1/help/") && !path.startsWith("/v1/admin")) viaOhttp.value = false
+            !path.startsWith("/v1/admin")) viaOhttp.value = false
         if (stopped.get()) return HttpResult(426u, byteArrayOf(), null, emptyList())
         var traced: Int? = null
         return try {
@@ -125,7 +125,7 @@ class HubTransport(
 }
 
 /** The request as it goes on the wire: the app's own hints (`yo-ohttp-line`, `yo-ohttp-inner`) never sent, and `Yo-App`
- *  ([app]) only where the hub reads it outside: a direct request (discovery, help, a development hub) names it; a
+ *  ([app]) only where the hub reads it outside: a direct request (discovery, a development hub) names it; a
  *  wrapped one (`/v1/ohttp`) names it only inside (YoIP 4.1), and a ticket transfer carries the one sealed in its
  *  ticket (OyIP 4.1), so the TLS proxy sees neither's app and version. */
 internal fun hubRequest(base: String, method: String, path: String, headers: List<Header>, body: ByteArray, app: String): Request.Builder {

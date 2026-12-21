@@ -224,7 +224,9 @@ final class HubTransport: HttpTransport {
     if status == 426 {
       Self.tooOld.store(true, ordering: .relaxed)
       AppUpdate.tooOld()
-      Diagnostics.record(NSError(domain: "HTTP", code: 426), place: "HubTransport.opened \(method) \(route)")
+      if !Noise.ownUpload(route) {
+        Diagnostics.record(NSError(domain: "HTTP", code: 426), place: "HubTransport.opened \(method) \(route)")
+      }
     }
     if Noise.reported(status, method: method, path: path, anonymous: anonymousRequest(method: method, path: path)) {
       Diagnostics.record(NSError(domain: "HTTP", code: Int(status)),
@@ -321,16 +323,16 @@ final class HubTransport: HttpTransport {
     let relayHost = headers.first(where: { $0.name == "oy-relay-host" })?.value
     let hints: Set<String> = ["yo-ohttp-line", "yo-ohttp-inner", "oy-relay-host"]
     let headers = headers.filter { !hints.contains($0.name) }
-    // Discovery, help, admin and ticket transfers go direct either way: only the routes OHTTP serves count.
+    // Discovery, admin and ticket transfers go direct either way: only the routes OHTTP serves count, help among them.
     if inner != nil {
       Self.relay.store(1, ordering: .relaxed)
     } else if outerPath.hasPrefix("/v1/"), !outerPath.hasPrefix("/v1/ohttp"), !outerPath.hasPrefix("/v1/blobs/t/"),
-      !outerPath.hasPrefix("/v1/help/"), !outerPath.hasPrefix("/v1/admin")
+      !outerPath.hasPrefix("/v1/admin")
     {
       Self.relay.store(2, ordering: .relaxed)
     }
-    // After a 426 nothing more goes until `reconnect`, but the diagnostics that tell of it.
-    guard !Self.unsupported || outerPath.hasPrefix("/v1/help/") else {
+    // After a 426 nothing more goes until `reconnect`, reports neither (the hub answers them 426 too): they wait.
+    guard !Self.unsupported else {
       return HttpResult(status: 426, body: Data(), error: nil, headers: [])
     }
     guard let url = Self.url(outerPath, base: base, relay: relayHost) else {
@@ -369,7 +371,7 @@ final class HubTransport: HttpTransport {
       request.timeoutInterval = min(request.timeoutInterval, 15)
     }
     let task = Self.sessions.task(request, anonymous: anonymous)
-    let diagnosticUpload = path == "/v1/help/error" || path == "/v1/help/crash"
+    let diagnosticUpload = Noise.ownUpload(path)
     let attestation = route == "/v1/attest" || route == "/v1/attest/challenge"
     // Only static route components: never account, blob, group or username path values.
     let codePlace = "HubTransport.request \(method) " + path.split(separator: "/").prefix(2).joined(separator: "/")

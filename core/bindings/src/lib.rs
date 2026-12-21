@@ -19,6 +19,8 @@ uniffi::setup_scaffolding!();
 mod android;
 #[cfg(test)]
 mod attestation_tests;
+#[cfg(test)]
+mod help_tests;
 mod keychain;
 mod list;
 #[cfg(test)]
@@ -1293,6 +1295,15 @@ impl YoNameField {
     }
 }
 
+/// `wire` for help: inside OHTTP or not at all. Before the hub is named (`use_hub`) it would go direct; then it is no
+/// answer instead, and the app keeps what it was sending.
+fn help_wire(transport: Arc<dyn HttpTransport>) -> Result<Arc<dyn yo_core::Transport>, YoError> {
+    if HUB.lock().unwrap_or_else(PoisonError::into_inner).is_none() {
+        return Err(YoError::Network { message: "no hub named".into() });
+    }
+    Ok(wire(transport))
+}
+
 /// A message to the Yo team by the install id. `Refused` 429: the day's are used up, or the thread is full.
 #[uniffi::export]
 pub fn help_send(
@@ -1301,13 +1312,13 @@ pub fn help_send(
     text: String,
     app_version: String,
 ) -> Result<(), YoError> {
-    Ok(yo_core::help::send_message(&*wire(transport), &install, &text, &app_version)?)
+    Ok(yo_core::help::send_message(&*help_wire(transport)?, &install, &text, &app_version)?)
 }
 
 /// The install's thread with the Yo team (empty before its first message).
 #[uniffi::export]
 pub fn help_thread(transport: Arc<dyn HttpTransport>, install: String) -> Result<SupportThread, YoError> {
-    let thread = yo_core::help::thread(&*wire(transport), &install)?;
+    let thread = yo_core::help::thread(&*help_wire(transport)?, &install)?;
     let messages = thread.messages.into_iter().map(|m| SupportMessage {
         id: m.id,
         from_team: m.from_team == 1,
@@ -1321,11 +1332,12 @@ pub fn help_thread(transport: Arc<dyn HttpTransport>, install: String) -> Result
 /// The team's answers read, through the id shown last.
 #[uniffi::export]
 pub fn help_read(transport: Arc<dyn HttpTransport>, install: String, through: u64) -> Result<(), YoError> {
-    Ok(yo_core::help::read(&*wire(transport), &install, through)?)
+    Ok(yo_core::help::read(&*help_wire(transport)?, &install, through)?)
 }
 
 /// A crash (`crash` true) or error report, the JSON the app made, by the install id: the hub's status (204 taken,
-/// 4xx never taken, 429 and 5xx later again). Err: no answer.
+/// 4xx never taken, 426, 429 and 5xx later again). Err: no answer, also while OHTTP does not work (a report about just
+/// that waits with the others): kept and sent later, never direct.
 #[uniffi::export]
 pub fn help_diagnostic(
     transport: Arc<dyn HttpTransport>,
@@ -1334,7 +1346,7 @@ pub fn help_diagnostic(
     report: String,
 ) -> Result<u16, YoError> {
     let kind = if crash { yo_core::help::Diagnostic::Crash } else { yo_core::help::Diagnostic::Error };
-    Ok(yo_core::help::send_diagnostic(&*wire(transport), &install, kind, report.as_bytes())?)
+    Ok(yo_core::help::send_diagnostic(&*help_wire(transport)?, &install, kind, report.as_bytes())?)
 }
 
 /// What may be typed as a username (spec 2.2), so the app's field can never disagree with the hub.
