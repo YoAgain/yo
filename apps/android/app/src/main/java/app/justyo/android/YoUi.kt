@@ -76,8 +76,6 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.platform.LocalDensity
@@ -391,7 +389,7 @@ private fun SignInOptionIcon(icon: androidx.compose.ui.graphics.vector.ImageVect
     }
 }
 
-private fun parsedRecoveryKey(text: String): String? =
+internal fun parsedRecoveryKey(text: String): String? =
     uniffi.oy.recoveryKeyParse(text)
         ?: text.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.takeIf { it.length >= 64 }
             ?.let { uniffi.oy.recoveryKeyParse(it.takeLast(64)) }
@@ -570,14 +568,13 @@ private fun SignInCard(model: YoViewModel, s: AppState, code: String, onCode: (S
                         else if (key != null && key != tried) submit(key)
                         else if (key == null && typed.count { it.isLetterOrDigit() } >= 64) keyProblem = mismatch
                     },
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
+                    modifier = Modifier.fillMaxWidth().semantics { recoveryKeyField(placeholder) },
                     enabled = !busy,
                     singleLine = true,
                     textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 22.sp,
                         fontWeight = FontWeight.SemiBold, color = Color.White),
                     cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None,
-                        keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
+                    keyboardOptions = RecoveryKeyKeyboard,
                     keyboardActions = KeyboardActions(onGo = { submitTyped(code) }),
                     decorationBox = { field ->
                         Row(Modifier.heightIn(min = 56.dp).background(Color.White.copy(alpha = 0.16f), CircleShape)
