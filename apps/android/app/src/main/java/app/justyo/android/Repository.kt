@@ -1807,9 +1807,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     suspend fun remove(friend: Friend) {
         if (synchronized(unsentYos) { unsentYos.remove(friend.target) } != null) saveUnsent()
-        friend.user?.let { client?.removeFriend(it) }
-        doneBy(friend.target)
-        changes.withLock { friend.user?.let { removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
+        // Out of the core under the list's lock: a refresh running with the storage read before would put them back
+        // (`keepNames`). Their Yos nobody saw go with the bar (`listFriends`).
+        changes.withLock { friend.user?.let { client?.removeFriend(it); removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
         client?.let(::store)
     }
     suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); refreshContact(friend, blocked = blocked); client?.let(::store); media.wake() }
