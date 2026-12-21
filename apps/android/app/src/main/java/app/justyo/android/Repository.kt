@@ -379,7 +379,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // A photo for a group nobody else is in did not go and never will: the list asks to delete it, as after a Yo.
         queue.groupEmpty = { target ->
             state.value.friends.firstOrNull { it.target == target }?.let { friend ->
-                showSent(friend, copy(ProductText.GROUP_EMPTY)); mutable.update { it.copy(emptyGroup = friend) }
+                showSent(friend, copy(ProductText.GROUP_EMPTY)); mutable.update { it.foundEmpty(friend, leaving) }
             }
         }
         queue.sent = { target, last, video ->
@@ -1398,7 +1398,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 }
                 showSent(friend, copy(reason ?: ProductText.NOT_SENT))
                 if (e is YoException.Replaced) throw e
-                if (e is YoException.GroupEmpty) mutable.update { it.copy(emptyGroup = friend) }
+                if (e is YoException.GroupEmpty) mutable.update { it.foundEmpty(friend, leaving) }
                 else {
                     // A reason of its own is the bar's clear end; any other Yo is kept for the bar's tap ("Not Sent ·
                     // Tap to Retry"), never dropped. The banner says why.
@@ -1536,6 +1536,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private fun forgetLeft(groups: List<YoGroup>) {
         val left = groups.filter { it.left }.map { "group:${it.id}" }.toSet()
         if (left.isEmpty()) return
+        mutable.update { it.withoutLeft(left) }
         if (synchronized(unsentYos) { unsentYos.keys.removeAll(left) }) saveUnsent()
         command { media.drop(left) }
     }
@@ -1834,7 +1835,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val listed=shown+if(shown.size<names.size) listOf(context.resources.getQuantityString(R.plurals.more_members,names.size-shown.size,names.size-shown.size)) else emptyList()
         val line=context.getString(R.string.ui_made,state.value.username.orEmpty(),name.trim())
         val sentence=if(listed.isEmpty()) line else context.getString(R.string.with_members,line,android.icu.text.ListFormatter.getInstance().format(listed))
-        groupNotice(made.id,sentence,names,listOf(name.trim()))
+        groupNotice(c,made.id,sentence,names,listOf(name.trim()))
     }
     suspend fun groupMembers(friend: Friend) = client?.groups()?.firstOrNull { it.id == friend.group }?.members.orEmpty()
     suspend fun groupChange(friend: Friend, rename: String? = null, add: List<String> = emptyList(), remove: List<String> = emptyList()) {
@@ -1846,30 +1847,36 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             else -> c.removeFromGroup(group, remove)
         }
         absorb(events, c); if (c !== client) return; refreshGroups()
-        if(rename!=null) groupNotice(group,context.getString(R.string.ui_renamed_the_group_to,state.value.username.orEmpty(),rename),emptyList(),listOf(rename))
+        if(rename!=null) groupNotice(c,group,context.getString(R.string.ui_renamed_the_group_to,state.value.username.orEmpty(),rename),emptyList(),listOf(rename))
         else (add+remove).forEach { id ->
             val name=state.value.friends.firstOrNull { it.user==id }?.name ?: context.getString(R.string.group_unknown_member)
-            groupNotice(group,context.getString(if(id in add) R.string.member_added else R.string.member_removed,state.value.username.orEmpty(),name,friend.name),listOf(name),listOf(friend.name))
+            groupNotice(c,group,context.getString(if(id in add) R.string.member_added else R.string.member_removed,state.value.username.orEmpty(),name,friend.name),listOf(name),listOf(friend.name))
         }
     }
+    /** The groups (as targets) being left right now. */
+    private val leaving: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /** Out of a group: whoever else is in it is told first (at most half a minute; a member who left sends nothing), with
      *  nobody else it ends at once. A failure is thrown, the group stays. */
     suspend fun leaveGroup(friend: Friend) {
         val c = client ?: return
         val group = friend.group ?: return
-        leaveInOrder(
-            ask = { c.leavingGroup(group).also { absorb(it.events, c) }.how },
-            tell = {
-                val id = groupNotice(group, context.getString(R.string.ui_left,state.value.username.orEmpty(),friend.name),emptyList(),listOf(friend.name))
-                if (id != null) for (i in 0 until 60) { if (!media.isWaiting(id)) break; delay(500) }
-            },
-            leave = { absorb(c.leaveGroup(group), c) },
-        )
-        if (c === client) refreshGroups()
+        leaving += friend.target
+        try {
+            mutable.update { it.withoutLeft(setOf(friend.target)) }
+            leaveInOrder(
+                ask = { c.leavingGroup(group).also { absorb(it.events, c) }.how },
+                tell = {
+                    val id = groupNotice(c, group, context.getString(R.string.ui_left,state.value.username.orEmpty(),friend.name),emptyList(),listOf(friend.name))
+                    if (id != null) for (i in 0 until 60) { if (!media.isWaiting(id)) break; delay(500) }
+                },
+                leave = { absorb(c.leaveGroup(group), c) },
+            )
+            if (c === client) refreshGroups()
+        } finally { leaving -= friend.target }
     }
-    /** Null with nobody else in it: nobody to tell. */
-    private suspend fun groupNotice(group: String,text: String,users: List<String>,groups: List<String>): String? =
-        if ((client?.groups()?.firstOrNull { it.id == group }?.members?.size ?: 2) <= 1) null
+    /** Null with nobody else in it: nobody to tell; or once [c], the account it happened in, is signed out. */
+    private suspend fun groupNotice(c: YoClient, group: String,text: String,users: List<String>,groups: List<String>): String? =
+        if (c !== client || (c.groups().firstOrNull { it.id == group }?.members?.size ?: 2) <= 1) null
         else media.stageCard(context,"group:$group",text,users+state.value.username.orEmpty(),groups)
     // Help goes by the install id alone, signed in or not.
     fun feedback(text: String) = if (TestLab.isRunning(context)) Unit else helpSend(transport, InstallId.current(context), utf8Limit(text.trim(), 2000), BuildConfig.VERSION_NAME)

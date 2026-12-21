@@ -55,6 +55,31 @@ extension FriendList {
     /// Per friend, the last stack going out: the next waits for it, so they go in the order taken.
     @ObservationIgnored var releasing: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var awaitingThumbnail: Set<UUID> = []
+    /// The bars whose group was left: a stack of theirs going out stops (a bar's key never comes again).
+    @ObservationIgnored private(set) var left: Set<UUID> = []
+
+    /// What is under a bar's undo ring stays here. Only capture and export to cancel: no outbox entry or media key
+    /// exists during undo.
+    func undo(_ friend: Friend) {
+      let bar = of(friend)
+      for one in bar.outgoing { cancel(one) }
+      stackRounds[friend.key] = nil
+      bar.sendingBatch = nil
+      bar.outgoing = []
+      bar.countdownStarted = nil
+    }
+
+    /// Its group was left: nothing more goes to it, neither from under the ring nor what the ring let go already.
+    func leave(_ friend: Friend) {
+      left.insert(friend.key)
+      for one in of(friend).sendingBatch?.items ?? [] { cancel(one) }
+      undo(friend)
+    }
+
+    private func cancel(_ one: Outgoing) {
+      awaitingThumbnail.remove(one.id)
+      preparing.removeValue(forKey: one.id)?.cancel()
+    }
   }
 
   struct Outgoing: Equatable, Identifiable {
@@ -102,7 +127,7 @@ extension FriendList {
             // A request past its bucket is no failure: it waits by itself and goes with their yes.
             if let problem = await inbox.send(to: friend, accounts: accounts, friends: friends),
               problem != Inbox.requestWaiting {
-              if problem == Inbox.groupEmpty { emptyGroup = friend }
+              if problem == Inbox.groupEmpty { emptyGroup.found(friend) }
               showSent(to: friend, problem)
               return false
             }
@@ -115,7 +140,7 @@ extension FriendList {
       showSent(to: friend, BarSendText.sentYo, thenOnTop: true)
       Task {
         if let problem = await inbox.send(to: friend, accounts: accounts, friends: friends) {
-          if problem == Inbox.groupEmpty { emptyGroup = friend }
+          if problem == Inbox.groupEmpty { emptyGroup.found(friend) }
           showSent(to: friend, problem)
         } else {
           await sentYo()
@@ -188,7 +213,7 @@ extension FriendList {
     syncListFriends()  // the list model has the bar before its Yo is told
     showSent(to: bar, BarSendText.sentYo, thenOnTop: true)
     if let problem = await inbox.send(to: bar, accounts: accounts, friends: friends) {
-      if problem == Inbox.groupEmpty { emptyGroup = bar }
+      if problem == Inbox.groupEmpty { emptyGroup.found(bar) }
       showSent(to: bar, problem)
     } else {
       await sentYo()
@@ -398,13 +423,16 @@ extension FriendList {
         var failed = false
         var went: [Outgoing] = []
         for one in stack {
-          guard let prepared = await bars.preparing.removeValue(forKey: one.id)?.value else {
+          let prepared = await bars.preparing.removeValue(forKey: one.id)?.value
+          if bars.left.contains(key) { return }
+          guard let prepared else {
             failed = true
             continue
           }
           if prepared.nothing { continue }
           if !(await prepared.send()) { failed = true } else { went.append(one) }
         }
+        if bars.left.contains(key) { return }  // no bar to tell it on
         // Starts already counted every item: finish the batch once, without replaying those counts.
         if bar.sendingBatch?.id == batchID {
           bar.sentStack = failed ? [] : Recorded.sent(bar.sendingBatch?.items ?? [], went: went)
@@ -425,7 +453,7 @@ extension FriendList {
           return
         }
         // To a group nobody else is in: the bar says so, the list asks to delete it (`MediaOutbox.groupEmpty`).
-        if failed, emptyGroup?.key == friend.key { return showSent(to: friend, Inbox.groupEmpty) }
+        if failed, emptyGroup.asked?.key == friend.key { return showSent(to: friend, Inbox.groupEmpty) }
         showSent(to: friend, failed ? BarSendText.notSent : (went.last?.text ?? BarSendText.notSent), thenOnTop: !failed)
       }
       bars.releasing[key] = releasing
@@ -494,16 +522,7 @@ extension FriendList {
   }
 
   func cancelSending(_ friend: Friend) {
-    let bar = bars.of(friend)
-    for one in bar.outgoing {
-      // Only capture and export to cancel: no outbox entry or media key exists during undo.
-      bars.awaitingThumbnail.remove(one.id)
-      bars.preparing.removeValue(forKey: one.id)?.cancel()
-    }
-    bars.stackRounds[friend.key] = nil
-    bar.sendingBatch = nil
-    bar.outgoing = []
-    bar.countdownStarted = nil
+    bars.undo(friend)
     showSent(to: friend, BarSendText.canceled)
   }
 

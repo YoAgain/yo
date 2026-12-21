@@ -5,11 +5,13 @@ import YoCore
 
 @MainActor
 enum GroupNotice {
-  /// Renders `sentence` and puts it in the outbox to the group `bar`; its id, nil if it could not be made or nobody
-  /// else is in the group.
+  /// Renders `sentence` and puts it in the outbox to the group `bar`; its id, nil if it could not be made, nobody
+  /// else is in the group, or `client`, the account it happened in, is signed out.
   @discardableResult
-  static func send(_ sentence: [YoCard.Piece], to bar: Friend, accounts: AccountStore, outbox: MediaOutbox) async -> UUID? {
-    guard let group = bar.group, let client = accounts.client else { return nil }
+  static func send(
+    _ sentence: [YoCard.Piece], to bar: Friend, from client: YoClient, accounts: AccountStore, outbox: MediaOutbox
+  ) async -> UUID? {
+    guard let group = bar.group, client === accounts.client else { return nil }
     // Nobody else in it: nobody to tell.
     let groups = try? await Hub.run { try client.groups() }
     guard groups?.first(where: { $0.id == group }).map({ $0.members.count > 1 }) ?? true else { return nil }
@@ -122,6 +124,7 @@ struct GroupMembersSheet: View {
       let groups = try? await Hub.run({ try client.groups() })
     else { return }
     ownUser = try? await Hub.run { client.userId() }
+    guard client === accounts.client else { return }
     members = (groups.first { $0.id == id }?.members ?? []).sorted { name(of: $0) < name(of: $1) }
     friends.takeGroups(groups)
   }
@@ -136,9 +139,10 @@ struct GroupMembersSheet: View {
         let events = try await Hub.run {
           add.isEmpty ? try client.removeFromGroup(group: id, users: remove) : try client.addToGroup(group: id, users: add)
         }
-        await inbox.absorb(events, client: client, friends: friends)
+        await inbox.absorb(events, client: client, accounts: accounts, friends: friends)
         await load()
-        await GroupNotice.send(line, to: friends.all.first { $0.group == id } ?? bar, accounts: accounts, outbox: outbox)
+        await GroupNotice.send(
+          line, to: friends.all.first { $0.group == id } ?? bar, from: client, accounts: accounts, outbox: outbox)
       } catch {
         failed = true
       }

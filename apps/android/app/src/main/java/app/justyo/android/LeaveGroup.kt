@@ -18,6 +18,17 @@ internal suspend fun leaveInOrder(ask: suspend () -> GroupLeaving, tell: suspend
 }
 
 /**
+ * "Group Is Empty" for [group], a Yo, photo or video to it having found nobody else in it. Never for one of [leaving]:
+ * its "LEO left" finds the same, and the answer was given already.
+ */
+internal fun AppState.foundEmpty(group: Friend, leaving: Set<String>) =
+    if (group.target in leaving) this else copy(emptyGroup = group)
+
+/** This account is out of [targets], here or by another device: nothing to ask about them. */
+internal fun AppState.withoutLeft(targets: Set<String>) =
+    if (emptyGroup?.target in targets) copy(emptyGroup = null) else this
+
+/**
  * Whether a photo or video to [target] can never go again: nobody else is in the group, or this account is out of it
  * ([left], asked only for a group's refused one). It leaves the queue then, not kept for a tap that cannot send it.
  */

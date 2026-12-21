@@ -64,11 +64,16 @@ extension FriendList {
         // a Yo.
         outbox.groupEmpty = { to in
           guard let friend = friends.all.first(where: { $0.target == to }) else { return }
-          emptyGroup = friend
+          emptyGroup.found(friend)
           showSent(to: friend, Inbox.groupEmpty)
         }
-        let queue = outbox
-        friends.leftGroups = { queue.drop(to: $0) }
+        let (queue, inbox, bars) = (outbox, inbox, bars)
+        friends.leftGroups = { left, gone in
+          emptyGroup.left(left)
+          for bar in gone { bars.leave(bar) }
+          inbox.dropUnsent(to: left)
+          queue.drop(to: left)
+        }
       }
       .onChange(of: scenePhase, initial: true) { publish(listModel.foreground(now: listNow, active: scenePhase == .active)) }
       // A Yo sent from outside the list (Action button, Control Center, Siri, a notification's Yo Back): on top.

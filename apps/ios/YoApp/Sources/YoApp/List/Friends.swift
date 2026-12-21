@@ -164,8 +164,8 @@ final class Friends {
   private static func typed(_ friend: Friend) -> Bool { friend.user == nil && friend.group == nil }
 
   /// The groups (as targets) this account is out of, left here or on another device, or removed: nothing goes to them
-  /// any more.
-  @ObservationIgnored var leftGroups: (@MainActor (Set<String>) -> Void)?
+  /// any more. With the bars that went from the list just now.
+  @ObservationIgnored var leftGroups: (@MainActor (Set<String>, [Friend]) -> Void)?
 
   /// One bar per group this account is in (spec 3.4), new ones at the bottom until a Yo (the one sent as it is made)
   /// lifts them (`yo_ui::list`); a group left goes.
@@ -195,10 +195,11 @@ final class Friends {
       }
       let known = Set(groups.filter { !$0.left }.map(\.id))
       list.removeAll { $0.group.map { !known.contains($0) } ?? false }
+      let gone = all.filter { $0.group != nil && !list.contains($0) }
       // `==` is by key alone: a new name, a request answered or the last other member gone is a change too.
       if list != all || zip(list, all).contains(where: { !$0.contentMatches($1) }) { all = list }
       let left = Set(groups.filter(\.left).map { "group:" + $0.id })
-      if !left.isEmpty { leftGroups?(left) }
+      if !left.isEmpty || !gone.isEmpty { leftGroups?(left, gone) }
     }
   }
 

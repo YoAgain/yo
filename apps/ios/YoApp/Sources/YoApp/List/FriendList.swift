@@ -86,7 +86,7 @@ struct FriendList: View {
 
   @State var blocking: (friend: Friend, reported: Bool)?
   @State var leaving: Friend?
-  @State var emptyGroup: Friend?
+  @State var emptyGroup = EmptyGroup()
   @State var hintShown = false
   /// Contacts whose new key waits for a confirmation (verified before): only they get "Confirm New Key".
   @State var unconfirmed: Set<String> = []
@@ -254,7 +254,7 @@ struct FriendList: View {
     }
     .alert(
       productText(text: .groupEmpty, lang: .english),
-      isPresented: $emptyGroup.isPresent, presenting: emptyGroup
+      isPresented: $emptyGroup.asked.isPresent, presenting: emptyGroup.asked
     ) { bar in
       Button("Delete Group", role: .destructive) { leave(bar) }
       Button("Cancel", role: .cancel) {}
@@ -299,7 +299,7 @@ struct FriendList: View {
             "accept \(bar.group == nil ? "contact" : "group", privacy: .public): \(String(describing: error), privacy: .public)")
         }
         guard let events else { showSent(to: bar, "Not Accepted"); return }
-        await inbox.absorb(events, client: client, friends: friends)
+        await inbox.absorb(events, client: client, accounts: accounts, friends: friends)
         let acceptedUser = bar.user
         if let (requests, contact) = try? await Hub.run({
           (Set(try client.requestUsers()), try acceptedUser.flatMap { try client.contact(user: $0) })
@@ -307,14 +307,14 @@ struct FriendList: View {
           if let contact { inbox.noteContact(contact, client: client) }
           friends.markRequests(requests)
         }
-        if let groups = try? await Hub.run({ try client.groups() }) { friends.takeGroups(groups) }
+        await inbox.readGroups(client: client, accounts: accounts, friends: friends)
         guard client === accounts.client else { return }
         await yoNow(bar)  // accepting sends a Yo
       } else if let group = bar.group {
         do {
           try await leaveGroup(group, client: client)
         } catch {
-          Problems.shared.report(error)
+          if client === accounts.client { Problems.shared.report(error) }
         }
         await readGroups(client)
       } else {
@@ -892,11 +892,12 @@ struct FriendList: View {
         Problems.shared.report(error)
         return
       }
-      await inbox.absorb(events, client: client, friends: friends)
-      if let groups = try? await Hub.run({ try client.groups() }) { friends.takeGroups(groups) }
+      await inbox.absorb(events, client: client, accounts: accounts, friends: friends)
+      await inbox.readGroups(client: client, accounts: accounts, friends: friends)
       let renamed = friends.all.first { $0.group == id } ?? bar
       await GroupNotice.send(
-        [.user(GroupNotice.me(accounts)), " renamed the group to ", .group(renamed.name)], to: renamed, accounts: accounts, outbox: outbox)
+        [.user(GroupNotice.me(accounts)), " renamed the group to ", .group(renamed.name)], to: renamed, from: client,
+        accounts: accounts, outbox: outbox)
     }
   }
 
@@ -907,25 +908,30 @@ struct FriendList: View {
     return cut
   }
 
+  /// Signed out meanwhile: it still goes to the hub as far as that account's client is open (asked for and confirmed),
+  /// and nothing of it comes to the account in now.
   func leave(_ bar: Friend) {
     guard let id = bar.group, let client = accounts.client else { return }
+    emptyGroup.leave(bar.target)
     Task {
+      defer { emptyGroup.ended(bar.target) }
       do {
         try await LeaveGroup.run {
           let asked = try await Hub.run { try client.leavingGroup(group: id) }
-          await inbox.absorb(asked.events, client: client, friends: friends)
+          await inbox.absorb(asked.events, client: client, accounts: accounts, friends: friends)
           return asked.how
         } tell: {
           // "LEO left" first, and out only once it went (at most half a minute): a member who left sends nothing.
           if let notice = await GroupNotice.send(
-            [.user(GroupNotice.me(accounts)), " left ", .group(bar.name)], to: bar, accounts: accounts, outbox: outbox) {
+            [.user(GroupNotice.me(accounts)), " left ", .group(bar.name)], to: bar, from: client, accounts: accounts,
+            outbox: outbox) {
             for _ in 0..<60 where outbox.isWaiting(notice) { try? await Task.sleep(for: .milliseconds(500)) }
           }
         } leave: {
           try await leaveGroup(id, client: client)
         }
       } catch {
-        Problems.shared.report(error)  // the group stays
+        if client === accounts.client { Problems.shared.report(error) }  // the group stays
       }
       await readGroups(client)
     }
@@ -938,12 +944,12 @@ struct FriendList: View {
   /// Out of a group at the hub.
   func leaveGroup(_ id: String, client: YoClient) async throws {
     let events = try await Hub.run { try client.leaveGroup(group: id) }
-    await inbox.absorb(events, client: client, friends: friends)
+    await inbox.absorb(events, client: client, accounts: accounts, friends: friends)
   }
 
-  /// The list's groups as the core has them.
+  /// The list's groups as the core has them, a bar gone from it animated.
   func readGroups(_ client: YoClient) async {
-    if let groups = try? await Hub.run({ try client.groups() }) { withAnimation(.snappy) { friends.takeGroups(groups) } }
+    await inbox.readGroups(client: client, accounts: accounts, friends: friends) { take in withAnimation(.snappy, take) }
   }
 
   func remove(_ friend: Friend) {

@@ -47,3 +47,27 @@ enum LeaveGroup {
     return await left()
   }
 }
+
+/// The group "Group Is Empty" asks to delete. Never one being left: its "LEO left" finds nobody in it as a Yo does, and
+/// the answer was given already.
+struct EmptyGroup {
+  var asked: Friend?
+  private var leaving: Set<String> = []
+
+  /// A Yo, photo or video to `group` found nobody else in it.
+  mutating func found(_ group: Friend) {
+    if !leaving.contains(group.target) { asked = group }
+  }
+
+  /// Leaving `target` begins, and ends (left, or it stays).
+  mutating func leave(_ target: String) {
+    leaving.insert(target)
+    left([target])
+  }
+  mutating func ended(_ target: String) { leaving.remove(target) }
+
+  /// This account is out of these, here or by another device: nothing to ask.
+  mutating func left(_ targets: Set<String>) {
+    if let group = asked, targets.contains(group.target) { asked = nil }
+  }
+}

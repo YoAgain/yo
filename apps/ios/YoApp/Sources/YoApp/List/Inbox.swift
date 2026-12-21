@@ -346,13 +346,13 @@ final class Inbox {
       friends.markGone(paged)
       _ = friends.reconcile(paged, users: [], changedKeys: [])
     }
-    if let groups = try? await Hub.run({ try client.groups() }), client === accounts.client { friends.takeGroups(groups) }
+    await readGroups(client: client, accounts: accounts, friends: friends)
     if let (events, fetchedContacts) = try? await Hub.run(reportErrors: false, { () throws -> ([YoEvent], [YoContact]) in
       guard !client.storedGroups().isEmpty else { return ([], []) }
       let events = try client.fetchStoredGroups(limit: 20)
       return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
     }), !events.isEmpty, client === accounts.client {
-      await take(events, contacts: fetchedContacts, client: client, friends: friends)
+      await take(events, contacts: fetchedContacts, client: client, accounts: accounts, friends: friends)
     }
     let typed = friends.all.filter { $0.user == nil && $0.group == nil && !$0.blocked }.prefix(20).map(\.name)
     await identify(Array(typed), accounts: accounts, friends: friends)
@@ -372,7 +372,7 @@ final class Inbox {
         }
         let went = Date.now
         guard client === accounts.client else { return nil }
-        await take(events, contacts: contacts, client: client, friends: friends)
+        await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
         Stats.sentYo(to: friend.name, at: went)
         return nil
       } catch YoError.Replaced {
@@ -424,7 +424,7 @@ final class Inbox {
       if friend.user == nil, let targetContact {
         _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
       }
-      await take(events, contacts: contacts, client: client, friends: friends)
+      await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
       Stats.sentYo(to: friend.name, at: went)
       if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
       return nil
@@ -490,6 +490,12 @@ final class Inbox {
     }
   }
 
+  /// Yos kept for groups this account is out of go.
+  func dropUnsent(to gone: Set<String>) {
+    guard unsent.values.contains(where: { gone.contains($0.friend.target) }) else { return }
+    unsent = unsent.filter { !gone.contains($0.value.friend.target) }
+  }
+
   /// Yos the hub did not take yet (its per-sender rate, spec 4.1, or no network): sent again from the core's outbox
   /// after a second, then less and less often (up to 30 s), until none waits.
   private func deliverLater(accounts: AccountStore, friends: Friends) {
@@ -512,7 +518,7 @@ final class Inbox {
           pause = 1
           continue
         }
-        await take(events, contacts: contacts, client: client, friends: friends)
+        await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
         if unheld == 0 { Problems.shared.resolve(.waiting) }  // a request past its bucket waits quietly
         if waiting == 0 && !deliverAgain { break }  // none waits, and no send asked meanwhile
         pause = waiting < before ? 1 : min(pause * 2, 30)  // going out: at the hub's pace; else waiting longer
@@ -590,7 +596,7 @@ final class Inbox {
             return (saved, (try? ContactPages.forEvents(saved, client: client)) ?? [])
           }
         }), !saved.isEmpty, client === accounts.client {
-          await take(saved, contacts: known, client: client, friends: friends)
+          await take(saved, contacts: known, client: client, accounts: accounts, friends: friends)
           fetchMedia(client: client)
         }
         let wait: UInt64 = failed || Availability.shared.remote ? 0 : 25
@@ -608,7 +614,7 @@ final class Inbox {
         Perf.mark("listen.events \(events.count)")
         if !events.isEmpty { MediaStorage.hasRoom() }
         guard client === accounts.client else { continue }  // signed out meanwhile: not for this account
-        await take(events, contacts: contacts, client: client, friends: friends)
+        await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
         await clearSeen(client: client)
         if !storageTaken {  // read by the core before its first receive, if registering could not
           storageTaken = true
@@ -705,7 +711,7 @@ final class Inbox {
     }), client === accounts.client
     else { return }
     if !saved.isEmpty {
-      await take(saved, contacts: known, client: client, friends: friends)
+      await take(saved, contacts: known, client: client, accounts: accounts, friends: friends)
       fetchMedia(client: client)
     }
     if let requests { applyRequests(requests, client: client, friends: friends) }
@@ -727,7 +733,7 @@ final class Inbox {
       }
       AccountStore.ownDevice.markFetched(userID: client.userId(), deviceKey: client.deviceKey())
       guard client === accounts.client else { return nil }
-      await take(events, contacts: contacts, client: client, friends: friends)
+      await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
       await clearSeen(client: client)
       if !events.isEmpty { fetchMedia(client: client) }
       return !events.isEmpty
@@ -744,7 +750,7 @@ final class Inbox {
     _ events: [YoEvent], contacts: [YoContact], client: YoClient, accounts: AccountStore, friends: Friends
   ) async {
     guard client === accounts.client else { return }
-    await take(events, contacts: contacts, client: client, friends: friends)
+    await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
   }
 
   /// When the core opens and on each foreground (spec 3.2): due key updates and the storage's write.
@@ -757,7 +763,7 @@ final class Inbox {
         return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
       }
       guard client === accounts.client else { return false }  // signed out meanwhile: not for this account
-      await take(events, contacts: contacts, client: client, friends: friends)
+      await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
       if let requests = try? await Hub.run({ Set(try client.requestUsers()) }), client === accounts.client {
         applyRequests(requests, client: client, friends: friends)
       }
@@ -773,17 +779,28 @@ final class Inbox {
     Task { await ReceivedMedia.shared.consumed(arrival.id) }
   }
 
-  /// What a call besides the sync brought from the inbox (a group made, renamed or left): taken as a sync's.
-  func absorb(_ events: [YoEvent], client: YoClient, friends: Friends) async {
+  /// What a call besides the sync brought from the inbox (a group made, renamed or left): taken as a sync's, if
+  /// `client` is still the account's.
+  func absorb(_ events: [YoEvent], client: YoClient, accounts: AccountStore, friends: Friends) async {
     guard !events.isEmpty,
       let contacts = try? await Hub.run({ (try? ContactPages.forEvents(events, client: client)) ?? [] })
     else { return }
-    await take(events, contacts: contacts, client: client, friends: friends)
+    await handle(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
+  }
+
+  /// The list's groups as the core has them, if `client` is still the account's: never another account's.
+  func readGroups(
+    client: YoClient, accounts: AccountStore, friends: Friends, taking: (() -> Void) -> Void = { $0() }
+  ) async {
+    guard let groups = try? await Hub.run({ try client.groups() }), client === accounts.client else { return }
+    taking { friends.takeGroups(groups) }
   }
 
   /// What the core handed over, onto the bars; then the core may forget what was kept (the rest comes again after a
   /// restart). `contacts`: the touched users' contacts, read with the events and merged into `contactsByUser`.
-  private func take(_ events: [YoEvent], contacts: [YoContact], client: YoClient, friends: Friends) async {
+  private func take(
+    _ events: [YoEvent], contacts: [YoContact], client: YoClient, accounts: AccountStore, friends: Friends
+  ) async {
     let start = Perf.on ? CACurrentMediaTime() : 0
     defer { if Perf.on { Perf.mark("take \(events.count) " + String(format: "%.1f ms", (CACurrentMediaTime() - start) * 1000)) } }
     updateContacts(contacts, client: client)
@@ -830,6 +847,7 @@ final class Inbox {
       switch event { case .groupMessage, .groupChanged: true; default: false }
     }
     let groupsRead = needsGroups ? try? await Hub.run({ try client.groups() }) : nil
+    guard client === accounts.client else { return }  // signed out meanwhile: not for this account
     if let groupsRead {
       Perf.timed("inbox.take.groups") { friends.takeGroups(groupsRead) }
     }
@@ -900,6 +918,7 @@ final class Inbox {
     // Durably note media off main before acknowledging its event. Plain bursts have one main-actor turn.
     if !mediaNotes.isEmpty {
       let written = await ReceivedMedia.shared.expectBatch(mediaNotes.map { ($0.1, $0.2, $0.3, $0.4) })
+      guard client === accounts.client else { return }
       kept += mediaNotes.filter { written.contains($0.2) }.map { $0.0 }
       // Not noted: off the bar again until its Yo comes again (after a restart); a download already there stays.
       for note in mediaNotes where !written.contains(note.2) && unseen(id: note.2)?.pending != nil { drop(note.2) }
