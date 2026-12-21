@@ -364,6 +364,32 @@ fn friends_who_added_each_other_send_no_requests_and_a_held_send_says_so() {
     assert_eq!(from_a(&b.ok(&["sync", "--wait", "1"]), &user_s), sent, "what waits at the hub's limit does not arrive");
 }
 
+/// Queued, but held (here: a friend whose app has no prekeys yet; a new key to confirm goes the same way): it waits and
+/// says so. As an error, the send would be made again and arrive twice.
+#[test]
+fn a_send_held_in_the_outbox_is_no_error() {
+    let dir = std::env::temp_dir().join(format!("yo-cli-held-{}", random_u64()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = oy_hub::config::Config::for_tests();
+    config.db_path = dir.join("hub.sqlite").to_string_lossy().into_owned();
+    let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Clig{}", random_u64() % 1_000_000)]);
+    let friend = someone(&hub);
+    let db = rusqlite::Connection::open(&config.db_path).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute(
+        "DELETE FROM account_prekey WHERE device_id IN (SELECT id FROM account_device WHERE user_id = ?1)",
+        [yo_tests::user_id(friend.user_id()).to_vec()],
+    )
+    .unwrap();
+    let held = yo.ok(&["send", friend.user_id()]);
+    assert_eq!(held, serde_json::json!({ "sent": false, "waiting": "outdated" }));
+    assert_eq!(yo.ok(&["status"])["waiting"], 1);
+    drop(hub);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A recipient whose inbox is full (`507`, spec 4.1: no device of theirs has room): `send` says it did not go and
 /// why, `inbox_full`, never `sent: true`; it waits in the outbox and goes once they have room.
 #[test]

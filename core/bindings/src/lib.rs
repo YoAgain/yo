@@ -56,9 +56,12 @@ pub enum YoError {
     /// The contact's app is too old: the Yo waits in the outbox until it is updated.
     #[error("the contact must update Yo")]
     Outdated,
-    /// A verified contact's key changed: `confirm_identity` first.
+    /// A verified contact's key changed: `confirm_identity` first. Nothing was queued.
     #[error("identity not confirmed")]
     Unconfirmed,
+    /// The same, found as this message was delivered: it waits in the outbox and goes once the key is confirmed.
+    #[error("held until the identity is confirmed")]
+    Held,
     #[error("this device was replaced")]
     Replaced,
     /// The account has the most devices (multi-device): register again with `replace` naming one of these.
@@ -212,12 +215,15 @@ pub trait OneSend: Send + Sync {
 /// A send's steps, noting whether a step after its Yo was queued found no turn (`Locked::forget`).
 struct Sending<'a> {
     client: &'a YoClient,
+    target: &'a shared::Target,
     left: AtomicBool,
+    /// A step queued something for the target.
+    queued: AtomicBool,
 }
 
 impl<'a> Sending<'a> {
-    fn new(client: &'a YoClient) -> Self {
-        Sending { client, left: AtomicBool::new(false) }
+    fn new(client: &'a YoClient, target: &'a shared::Target, queued: bool) -> Self {
+        Sending { client, target, left: AtomicBool::new(false), queued: AtomicBool::new(queued) }
     }
 
     /// What a send answers: with its Yo in the saved outbox it succeeded (spec 3.2), though the turn was taken back
@@ -225,6 +231,7 @@ impl<'a> Sending<'a> {
     fn answer(&self, sent: Result<Vec<Event>, YoError>) -> Result<Vec<YoEvent>, YoError> {
         match sent {
             Err(_) if self.left.load(Ordering::Relaxed) => Ok(Vec::new()),
+            Err(YoError::Unconfirmed) if self.queued.load(Ordering::Relaxed) => Err(YoError::Held),
             sent => events(Ok(sent?)),
         }
     }
@@ -235,13 +242,32 @@ impl shared::Locked for Sending<'_> {
     type Error = YoError;
 
     fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
-        self.client.with(step)
+        self.client.with(|c| {
+            let before = waits_for(c, self.target);
+            let done = step(c);
+            self.queued.fetch_or(waits_for(c, self.target) > before, Ordering::Relaxed);
+            done
+        })
     }
 
     fn forget(&self, deliveries: &yo_core::Deliveries) {
         self.left.store(true, Ordering::Relaxed);
         self.client.forget(deliveries);
     }
+}
+
+/// How much waits in the outbox for `target`: more after a send that failed, and its message is there.
+fn waits_for(c: &Client, target: &shared::Target) -> usize {
+    let (user, group) = match target {
+        shared::Target::User(to) if Client::is_user_id(to) => (Some(to.to_lowercase()), None),
+        shared::Target::User(name) => (c.pinned_contact(name), None),
+        shared::Target::Group(id) => (None, Some(id)),
+    };
+    let ours = |e: &yo_core::OutboxEntry| match group {
+        Some(id) => e.group.as_ref() == Some(id),
+        None => e.group.is_none() && user.as_ref() == Some(&e.user),
+    };
+    c.outbox_view().iter().filter(|e| ours(e)).map(|e| e.count).sum()
 }
 
 /// A step of `send_once`.
@@ -1689,8 +1715,9 @@ impl YoClient {
     /// A Yo, with a photo or video or not. Its way to the hub does not hold the client where a session is in place.
     pub fn send(&self, target: SendTarget, kind: MessageKind) -> Result<Vec<YoEvent>, YoError> {
         let content = Content::try_from(kind)?;
-        let sending = Sending::new(self);
-        sending.answer(shared::send(&sending, &target.into(), content))
+        let target = target.into();
+        let sending = Sending::new(self, &target, false);
+        sending.answer(shared::send(&sending, &target, content))
     }
 
     /// `send` for a Yo that another process may send too (`OneSend`): none when this one was not to. The sessions it
@@ -1739,7 +1766,7 @@ impl YoClient {
         let sent = match begun {
             Once::NotOurs => return Ok(None),
             Once::Queued(deliveries) => {
-                let sending = Sending::new(self);
+                let sending = Sending::new(self, &target, true);
                 let sent = shared::deliver(&sending, deliveries);
                 sending.answer(sent)
             }
@@ -1748,26 +1775,32 @@ impl YoClient {
             // - `Ok`: saved, whatever came after. `Outdated`: comes only after the save, it waits for their update.
             // - What may go later (`retry_later`): once it is saved the core keeps this to itself (`Ok`, sent again from the
             //   outbox), so it came before. `GroupEmpty`: found before anything is made.
+            // - `Unconfirmed` comes before the save or after it: the outbox says which.
             // - Any other comes before the save and after it alike (`NotOnYo`: no such account, or the hub refusing the
             //   delivery): left taken, told, never sent again.
             Once::NoSession => {
                 let sent = self.with(|c| {
                     once.take().then(|| {
+                        let before = waits_for(c, &target);
                         let sent = match &target {
                             shared::Target::User(user) => c.send(user, content.clone()),
                             shared::Target::Group(id) => c.send_group(id, content.clone()),
                         };
                         match &sent {
                             Ok(_) | Err(yo_core::Error::Outdated) => once.queued(),
-                            Err(yo_core::Error::GroupEmpty) => once.put_back(),
+                            Err(yo_core::Error::Unconfirmed) if waits_for(c, &target) > before => {
+                                once.queued();
+                                return Err(YoError::Held);
+                            }
+                            Err(yo_core::Error::GroupEmpty | yo_core::Error::Unconfirmed) => once.put_back(),
                             Err(e) if yo_core::retry_later(e) => once.put_back(),
                             Err(_) => {}
                         }
-                        sent
+                        Ok(sent?)
                     })
                 })?;
                 match sent {
-                    Some(sent) => events(sent),
+                    Some(sent) => events(Ok(sent?)),
                     None => return Ok(None),
                 }
             }

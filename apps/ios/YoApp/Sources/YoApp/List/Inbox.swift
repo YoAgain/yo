@@ -285,7 +285,7 @@ final class Inbox {
     // in: the list asks to delete it, a "Not Sent · Tap to Retry" beside that would only fail again (as Android).
     // A request past the hub's bucket waits by itself: the bar says so, no banner (nothing went wrong, spec 3.3).
     if problem != nil, problem != productText(text: .needsUpdate, lang: .english), problem != Self.groupEmpty,
-      problem != Self.requestWaiting {
+      problem != Self.requestWaiting, problem != Self.confirmNewKey {
       let retry: (@MainActor () -> Void)?
       if unsent[friend.key] != nil || delivering != nil {
         retry = { self.resume(accounts: accounts, friends: friends) }
@@ -362,6 +362,9 @@ final class Inbox {
   /// The bar's words for Yos a stranger's request bucket holds (spec 3.3): they go at the hub's time, or at once
   /// with their yes.
   static let requestWaiting = productText(text: .waitingToSend, lang: .english)
+
+  /// It waits in the outbox until their new key is confirmed (`Held`), or was not queued beside one that does.
+  static let confirmNewKey = productText(text: .confirmNewKey, lang: .english)
 
   private func sendNow(to friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async -> String? {
     if let group = friend.group {
@@ -440,6 +443,8 @@ final class Inbox {
     } catch YoError.Blocked {
       lastProblem = .blocked
       return productText(text: .blocked, lang: .english)
+    } catch YoError.Held, YoError.Unconfirmed {
+      return Self.confirmNewKey
     } catch YoError.Outdated {
       // Their app is too old: the Yo waits in the outbox until they update.
       deliverLater(accounts: accounts, friends: friends)

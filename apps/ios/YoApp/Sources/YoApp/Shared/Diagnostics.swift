@@ -297,6 +297,7 @@ enum Diagnostics {
     case .GroupEmpty: "GroupEmpty"
     case .Outdated: "Outdated"
     case .Unconfirmed: "Unconfirmed"
+    case .Held: "Held"
     case .Replaced: "Replaced"
     case .DeviceLimit: "DeviceLimit"
     case .Protocol(let message):

@@ -102,6 +102,8 @@ enum YoIntentError: Error, Equatable, CustomLocalizedStringResourceConvertible {
   case later
   /// It failed where nobody knows whether the core's outbox has it (`LateYo.Step.going`).
   case unsure
+  /// In the core's outbox until their new key is confirmed: sent again, it would go twice.
+  case held
   case refused(String)
 
   var localizedStringResource: LocalizedStringResource {
@@ -111,6 +113,7 @@ enum YoIntentError: Error, Equatable, CustomLocalizedStringResourceConvertible {
     case .notNow: "Not sent. Yo could not reach the internet."
     case .later: "Not sent yet. Open Yo to send it."
     case .unsure: "It may not have been sent."
+    case .held: "It goes once you confirm their new key in Yo."
     case .refused(let why): "Not sent: \(why)."
     }
   }
@@ -126,6 +129,7 @@ enum YoIntentError: Error, Equatable, CustomLocalizedStringResourceConvertible {
     case .notNow: "Yo could not reach the internet."
     case .later: "Open Yo to send it."
     case .unsure: "It may not have been sent."
+    case .held: "It goes once you confirm their new key in Yo."
     case .refused(let why): why.prefix(1).uppercased() + why.dropFirst() + "."
     }
   }
@@ -156,7 +160,7 @@ enum IntentYo {
       to: friend.id, owner: list.owner, shown: (name: name, color: shown?.color, back: false), timing: timing,
       wait: wait)
     if outcome == .later { return .result(dialog: "Yo to \(name) is not sent yet. Open Yo to send it.") }
-    if outcome == .unsure { return .result(dialog: "Yo to \(name)? \(YoIntentError.unsure.why)") }
+    if let outcome, outcome == .unsure || outcome == .held { return .result(dialog: "Yo to \(name)? \(outcome.why)") }
     if let outcome { return .result(dialog: "No Yo to \(name). \(outcome.why)") }
     return .result(dialog: "Yo to \(name)!")
   }
@@ -173,7 +177,7 @@ enum IntentYo {
     let outcome = await YoSend.dispatch(
       to: last.to, owner: last.owner, shown: (name: name, color: bar?.color, back: true), timing: timing, wait: wait)
     if outcome == .later { return .result(dialog: "Yo back to \(name) is not sent yet. Open Yo to send it.") }
-    if outcome == .unsure { return .result(dialog: "Yo back to \(name)? \(YoIntentError.unsure.why)") }
+    if let outcome, outcome == .unsure || outcome == .held { return .result(dialog: "Yo back to \(name)? \(outcome.why)") }
     if let outcome { return .result(dialog: "No Yo back to \(name). \(outcome.why)") }
     return .result(dialog: "Yo back to \(name)!")
   }
@@ -313,7 +317,7 @@ enum YoSend {
     var outcome: YoSentAttributes.ContentState.Outcome {
       switch failed {
       case nil: .sent
-      case .later, .unsure: .sending
+      case .later, .unsure, .held: .sending
       default: .failed
       }
     }
@@ -375,6 +379,8 @@ enum YoSend {
         return false
       }
     }
+    /// Whether a notification is to say it: no island, or one that has no room for what to do.
+    @Sendable func unseen(_ failed: YoIntentError) -> Bool { !failed.open && (box.activity == nil || failed == .held) }
     // The intent's own request keeps the process up while it runs; its end (or ours) revokes the turn.
     @Sendable func sendHere() async -> YoIntentError? {
       var sent = Sent.not(.later)
@@ -385,7 +391,7 @@ enum YoSend {
         lifetime.stop()
       }
       if ended(sent) { await late?.tell() }
-      if !wait, box.activity == nil, let failed = sent.failed, !failed.open { await late?.tell(failed.why) }
+      if !wait, let failed = sent.failed, unseen(failed) { await late?.tell(failed) }
       await YoSentActivity.finish(box.activity, as: sent.outcome)
       Trying.end(late)
       return sent.failed
@@ -420,7 +426,7 @@ enum YoSend {
         lifetime.stop()
         begun.outcome = sent.outcome
         if ended(sent) { late?.tellWaiting() }
-        if box.activity == nil, let failed = sent.failed, !failed.open { late?.tellWaiting(failed.why) }
+        if let failed = sent.failed, unseen(failed) { late?.tellWaiting(failed) }
         Trying.end(late)
         YoSentActivity.finishWaiting(box.activity, as: sent.outcome)
       }
@@ -460,7 +466,7 @@ enum YoSend {
         case .not(.signedOut): late.settle()
         case .not(let failed):
           late.untell()
-          await late.tell(failed.why)
+          await late.tell(failed)
           late.done()
         }
       // Its process ended in it: told in time, over what was planned while it was still to go.
@@ -533,6 +539,12 @@ enum YoSend {
       // Their app is too old: the Yo waits in the core's outbox until they update. Told as failed, it would go twice.
       count("outdated", expected: true)
       return .went(cut: SharedAccess.requestEnded)
+    } catch YoError.Held {
+      count("held", expected: true)
+      return .not(.held)
+    } catch YoError.Unconfirmed {
+      count("unconfirmed", expected: true)
+      return .not(.refused("confirm their new key in Yo first"))
     } catch YoError.NotOnYo {
       count("notOnYo", expected: true)
       return .not(.refused("not on Yo"))
@@ -549,13 +561,28 @@ enum YoSend {
         return .not(.later)
       }
       count("later " + described(error))
-      return .not(.notNow)
+      return late?.step == .queued ? .went(cut: true) : .not(.notNow)
     } catch {
       count("error " + described(error))
       Diagnostics.record(error)
-      return .not(late?.step == .going ? .unsure : .refused("try again in Yo"))
+      if refusedForGood(error) { return .not(.refused("try again in Yo")) }
+      return switch late?.step {
+      case .going: .not(.unsure)
+      // The error is about something after it (LateYo's table).
+      case .queued: .went(cut: true)
+      case .due, nil: .not(.refused("try again in Yo"))
+      }
     }
   }
+
+  /// It did not go and never will, queued before or not: the hub took it for no delivery, or this phone is out.
+  private static func refusedForGood(_ error: Error) -> Bool {
+    switch error as? YoError {
+    case .Refused, .Replaced: true
+    default: false
+    }
+  }
+
   static func count(_ reason: String, expected: Bool = false) {
     let process = Bundle.main.bundleURL.pathExtension == "appex" ? "extension" : "app"
     CountedErrors.record(domain: "IntentSend", place: "YoSend." + process, code: reason, expected: expected)

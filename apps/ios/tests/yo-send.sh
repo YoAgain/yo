@@ -50,7 +50,7 @@ cat > "$tmp/stubs.swift" <<'SWIFT'
 import Foundation
 import YoCore
 
-enum YoError: Error { case Network(message: String), State, NotOnYo, Blocked, GroupEmpty, Outdated }
+enum YoError: Error { case Network(message: String), State, NotOnYo, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: Int) }
 func retryLater(error: YoError) -> Bool { if case .Network = error { true } else { false } }
 struct YoEvent: Sendable {}
 enum Kind { case yo }

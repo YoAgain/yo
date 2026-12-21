@@ -117,6 +117,34 @@ check(notices().isEmpty && files().isEmpty, "it went")
 await tap { once in _ = once.take(); once.queued(); throw YoError.Outdated }
 check(YoSentActivity.shown == [.sent] && notices().isEmpty && files().isEmpty, "waits for their update")
 
+// Held in the outbox for their new key: said, and that it goes once that is confirmed; never one to send again.
+let queues = { (once: OneSend) in _ = once.take(); once.queued() }
+for island in [true, false] {
+  await tap(island: island) { once in queues(once); throw YoError.Held }
+  check(YoSentActivity.shown == [.sending] && files().isEmpty, "not failed: \(YoSentActivity.shown) \(files())")
+  let told = notices().first
+  check(told?.title == sentWords && told?.body == "It goes once you confirm their new key in Yo." && told?.waits == false,
+    "held: \(notices())")
+  clearNotices()
+}
+let held = await tap(wait: true) { once in queues(once); throw YoError.Held }
+check(held == .held && notices().isEmpty, "said by who asked")
+// Never queued: refused, with what to do first.
+let unconfirmed = await tap(wait: true) { _ in throw YoError.Unconfirmed }
+check(unconfirmed == .refused("confirm their new key in Yo first") && files().isEmpty, "refused: \(String(describing: unconfirmed))")
+
+// Any other error once it is queued: refused for good is told so, what the outbox still has is not.
+for error in [YoError.Refused(status: 400), .NotOnYo, .Blocked, .Replaced] {
+  await tap { once in queues(once); throw error }
+  check(YoSentActivity.shown == [.failed] && files().isEmpty, "refused: \(error)")
+}
+for error in [YoError.State, .Network(message: "")] {
+  await tap { once in queues(once); throw error }
+  check(YoSentActivity.shown == [.sent] && notices().first?.body == "Open Yo to make sure it goes.", "waits: \(error)")
+  await YoSend.sendLate(settled: true)
+  check(files().isEmpty && notices().isEmpty, "and went: \(error)")
+}
+
 // No island: a refusal is told at once, and no file stays for it.
 for wait in [false, true] {
   await tap(wait: wait, island: false) { _ in throw YoError.NotOnYo }

@@ -12,6 +12,18 @@ import YoCore
 ///     none    (over)    as it ended                               nothing
 ///
 /// `going` stays unsure for good: an outbox empty after a sync says as little (gone with it, or never in it).
+///
+/// Not cut off, but failed once `queued` (`YoSend.sendNow`):
+///
+///     error             outbox                                   told as
+///     Held              has it, until their new key is confirmed "Yo to lina?", confirm the key
+///     Outdated          has it, until they update                sent
+///     Refused, NotOnYo  dropped it: refused for good             not sent, why
+///     Blocked           holds it as long as they are blocked     not sent, blocked (by this person, meanwhile)
+///     Replaced          never goes, this phone is out            not sent
+///     any other (later, State, Protocol)  has it, or it went     sent, and as `queued` above
+///
+/// `Closed` never comes then, nor does the turn's end: the core answers that it is queued.
 final class LateYo: OneSend, @unchecked Sendable {
   /// How long after the tap a Yo may still go: later it would say "now" about a moment long gone, so it is told
   /// instead ("No Yo to lina").

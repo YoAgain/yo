@@ -5,7 +5,9 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Barrier, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, OneSend, SendTarget, YoClient, YoError, YoEvent};
-use yo_tests::{random_u64, register_on, user_id, username, AppClient, Disk, Fault, Http, Process, TestHub};
+use yo_tests::{
+    random_u64, register, register_on, user_id, username, AppClient, Disk, Fault, Http, Lying, Process, TestHub,
+};
 
 /// When the widget's background time ends.
 #[derive(Clone, Copy, PartialEq)]
@@ -387,4 +389,61 @@ fn a_yo_that_waits_for_the_friends_update_goes_once() {
     assert_eq!(yos(&friend), 1);
     drop(hub);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `Lying` as the apps' transport.
+struct Liar(Arc<Lying>);
+
+impl HttpTransport for Liar {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let headers: Vec<(String, String)> = headers.into_iter().map(|h| (h.name, h.value)).collect();
+        match yo_core::Transport::request(self.0.as_ref(), &method, &path, &headers, &body) {
+            Ok(r) => HttpResult { status: r.status, body: r.body, error: None, headers: Vec::new() },
+            Err(e) => HttpResult { status: 0, body: Vec::new(), error: Some(e), headers: Vec::new() },
+        }
+    }
+}
+
+/// A verified friend whose key is another at the hub from now on.
+fn friend_with_a_new_key(hub: &TestHub) -> (Arc<YoClient>, impl Fn() -> SendTarget) {
+    let n = random_u64() % 100_000_000;
+    let (name, new_name) = (username(n), username(n + 1));
+    let lying = Lying::new(hub.url());
+    let http = Arc::new(Liar(lying.clone()));
+    let app =
+        register_on(http, Disk::new(), KEY.to_vec(), username(n + 2), None, None, None, 0, String::new()).unwrap();
+    let mut friend = register(Http::new(hub.url()), &name, None);
+    let id = friend.user_id().to_owned();
+    let to = move || SendTarget::Contact { id: id.clone() };
+    app.send(to(), MessageKind::Yo).unwrap();
+    friend.sync(0).unwrap();
+    friend.accept(&app.user_id()).unwrap();
+    yos(&app);
+    app.set_verified(friend.user_id().to_owned(), true).unwrap();
+    let stand_in = register(Http::new(hub.url()), &new_name, None);
+    let asker = register(Http::new(hub.url()), &username(n + 3), None);
+    lying.lie(&friend, &name, &stand_in, &new_name, asker);
+    (app, to)
+}
+
+/// The hub names the new key as the Yo is delivered: it waits in the outbox until the key is confirmed, and says so.
+/// The next ones are never queued, and say that. Told alike, one of the two is sent twice or never.
+#[test]
+fn a_yo_held_for_a_new_key_is_told_from_one_never_queued() {
+    let hub = TestHub::start();
+    let (app, to) = friend_with_a_new_key(&hub);
+    for (kept, held) in [((Kept::Queued, 1), true), ((Kept::Due, 0), false)] {
+        let tap = Arc::new(Tap::default());
+        let said = app.send_once(to(), MessageKind::Yo, tap.clone()).map(|sent| sent.is_some());
+        assert_eq!(matches!(said, Err(YoError::Held)), held, "{said:?}");
+        assert_eq!(matches!(said, Err(YoError::Unconfirmed)), !held, "{said:?}");
+        assert_eq!(*tap.0.lock().unwrap(), kept);
+        assert_eq!(app.waiting(), 1);
+    }
+    let (app, to) = friend_with_a_new_key(&hub);
+    assert!(matches!(app.send(to(), MessageKind::Yo), Err(YoError::Held)));
+    assert!(matches!(app.send(to(), MessageKind::Yo), Err(YoError::Unconfirmed)));
+    assert_eq!(app.waiting(), 1);
 }

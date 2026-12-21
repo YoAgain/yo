@@ -12,12 +12,13 @@ extension LateYo {
   private var noticeID: String { Self.noticePrefix + tap.id }
   static func isNotice(_ identifier: String) -> Bool { identifier.hasPrefix(noticePrefix) }
 
-  /// Plans (or changes) it for when the Yo may no longer go; at once when that is over. `why`: refused, told now.
-  func tell(_ why: String? = nil) async {
-    let step = step
+  /// Plans (or changes) it for when the Yo may no longer go; at once when that is over. `failed`: over with that,
+  /// told now.
+  func tell(_ failed: YoIntentError? = nil) async {
+    let (step, why) = (step, failed?.why)
     guard step != nil || why != nil else { return }
     // In the outbox, or nobody knows: the hub may have it already. Said so that both are true.
-    let unsure = step != .due && why == nil
+    let unsure = failed.map { $0 == .held } ?? (step != .due)
     let name = ShareBridge.Friend.title(tap.name, to: tap.to)
     let content = UNMutableNotificationContent()
     content.title = unsure ? "Yo to \(name)?" : tap.back ? "No Yo back to \(name)" : "No Yo to \(name)"
@@ -39,10 +40,10 @@ extension LateYo {
   }
 
   /// For an expiry block, whose return lets iOS suspend the process: waits at most a second.
-  func tellWaiting(_ why: String? = nil) {
+  func tellWaiting(_ failed: YoIntentError? = nil) {
     let done = DispatchSemaphore(value: 0)
     Task.detached {
-      await self.tell(why)
+      await self.tell(failed)
       done.signal()
     }
     _ = done.wait(timeout: .now() + 1)

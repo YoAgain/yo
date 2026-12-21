@@ -630,8 +630,8 @@ final class MediaOutbox {
       return try await work()
     } catch YoError.Replaced {
       return .replaced
-    } catch YoError.Outdated {
-      return .sent  // the friend's app too old: the Yo waits in the core's outbox until they update
+    } catch YoError.Outdated, YoError.Held {
+      return .sent  // the Yo waits in the core's outbox, until they update or their new key is confirmed
     } catch YoError.Refused(let status) where status == 426 {
       return .stopped  // this build too old: kept, for the build after it
     } catch YoError.Blocked, YoError.Unconfirmed {

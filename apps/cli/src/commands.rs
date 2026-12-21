@@ -771,8 +771,15 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -]")),
     };
     let target = Target::parse(to);
-    let events = shared::send(context, &target, content)?;
-    (context.emit)(events);
+    let count = || waits(&context.client(), to, &target).map_or(0, |e| e.count);
+    let before = count();
+    match shared::send(context, &target, content) {
+        Ok(events) => (context.emit)(events),
+        // Queued, then held for their new key or their update: it waits, `sent` says for what. As an error it would be
+        // sent again.
+        Err(_) if held(&context.client(), to, &target) && count() > before => {}
+        Err(error) => return Err(error),
+    }
     sent(context, to, &target)
 }
 
@@ -782,25 +789,14 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
 /// request held while its target may have added this account reads the inbox once first: their key waits there (sent
 /// when they added or answered, spec 3.3), and with it what waits goes at once, as a friend's.
 fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
-    let waits = |client: &Client| {
-        let view = client.outbox_view();
-        match target {
-            Target::Group(id) => view.into_iter().find(|e| e.group.as_deref() == Some(id.as_str())),
-            Target::User(_) => {
-                let user = if Client::is_user_id(to) { Some(to.to_owned()) } else { client.pinned_contact(to) };
-                view.into_iter()
-                    .find(|e| e.group.is_none() && user.as_ref().is_some_and(|u| e.user.eq_ignore_ascii_case(u)))
-            }
-        }
-    };
-    let mut waiting = waits(&context.client());
+    let mut waiting = waits(&context.client(), to, target);
     let held = |e: &OutboxEntry| e.reason == OutboxReason::RateLimited && e.request;
     if !context.listening && waiting.as_ref().is_some_and(held) {
         let events = context.client().maintenance();
         if let Ok(events) = events {
             (context.emit)(events);
         }
-        waiting = waits(&context.client());
+        waiting = waits(&context.client(), to, target);
     }
     let Some(entry) = waiting else { return Ok(json!({ "sent": true })) };
     let mut out = json!({ "sent": false, "waiting": waiting_reason(entry.reason) });
@@ -808,6 +804,24 @@ fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
         out["retry_at_ms"] = json!(at);
     }
     Ok(out)
+}
+
+/// What waits in the outbox for a send's target.
+fn waits(client: &Client, to: &str, target: &Target) -> Option<OutboxEntry> {
+    let view = client.outbox_view();
+    match target {
+        Target::Group(id) => view.into_iter().find(|e| e.group.as_deref() == Some(id.as_str())),
+        Target::User(_) => {
+            let user = if Client::is_user_id(to) { Some(to.to_owned()) } else { client.pinned_contact(to) };
+            view.into_iter()
+                .find(|e| e.group.is_none() && user.as_ref().is_some_and(|u| e.user.eq_ignore_ascii_case(u)))
+        }
+    }
+}
+
+/// Whether it waits for their new key to be confirmed or their app's update.
+fn held(client: &Client, to: &str, target: &Target) -> bool {
+    waits(client, to, target).is_some_and(|e| matches!(e.reason, OutboxReason::Unconfirmed | OutboxReason::Outdated))
 }
 
 /// Why something waits in the outbox, as `send` says it.

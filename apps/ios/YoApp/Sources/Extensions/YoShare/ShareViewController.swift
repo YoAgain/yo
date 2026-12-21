@@ -273,6 +273,8 @@ final class ShareModel {
           }
           // A request past the hub's bucket (spec 3.3) waits in the core's outbox, sent later: not "Sent".
           if client.requestHeld(user: friend.to) { outcome.queued += 1 } else { outcome.sent += 1 }
+        } catch YoError.Outdated, YoError.Held {
+          outcome.queued += 1  // in the core's outbox, until they update or their new key is confirmed
         } catch let error as YoError where retryLater(error: error) {
           later.append(item)
           break
