@@ -17,11 +17,13 @@ internal data class UnseenYo(val id: String, val target: String, val user: Strin
  * The Yos nobody saw yet (#54). The list's bars live in the process alone: Android ends it in the background, or it dies
  * as it opens, and the core no longer has what it handed over. Kept with the list (`Repository.persist`, before the
  * core forgets them) and put on the bars again at the next start, until their bar was on screen for a second at a
- * stretch (the core's `YO_SEEN_MS`) or another device of the account showed them (#34).
+ * stretch (the core's `YO_SEEN_MS`), they were answered, or another device of the account showed them (#34). The one
+ * measure of "seen": the notification goes, and the account's other devices are told, with it (`Repository.done`).
  */
 internal class UnseenYos {
-    /** `changed`: some were seen now (to be saved); `next`: when the ones on screen will be. */
-    data class Look(val changed: Boolean, val next: Long?)
+    /** `changed`: some were seen now (to be saved); `done`: the bars whose last ones they were; `next`: when the ones on
+     *  screen will be. */
+    data class Look(val changed: Boolean, val done: Set<String>, val next: Long?)
 
     private val yos = LinkedHashMap<String, UnseenYo>()
     private val since = HashMap<String, Long>()
@@ -32,6 +34,8 @@ internal class UnseenYos {
     }
     @Synchronized fun restore(kept: List<UnseenYo>) = kept.forEach(::add)
     @Synchronized fun all(): List<UnseenYo> = yos.values.toList()
+    /** The bars with a Yo nobody saw. */
+    @Synchronized fun targets(): Set<String> = yos.values.map { it.target }.toSet()
     @Synchronized fun isEmpty() = yos.isEmpty()
     @Synchronized fun clear() { yos.clear(); since.clear() }
 
@@ -39,11 +43,12 @@ internal class UnseenYos {
     @Synchronized fun onScreen(now: Long, targets: Set<String>): Look {
         since.keys.retainAll { yos[it]?.target in targets }
         yos.values.forEach { if (it.target in targets) since.putIfAbsent(it.id, now) }
+        val before = targets()
         val changed = forget { yo -> since[yo.id]?.let { now - it >= SEEN_MS } == true }
-        return Look(changed, since.values.minOrNull()?.plus(SEEN_MS))
+        return Look(changed, before - targets(), since.values.minOrNull()?.plus(SEEN_MS))
     }
 
-    /** `target`'s Yos sent up to `through` were seen elsewhere: on another device, or answered from the notification. */
+    /** `target`'s Yos sent up to `through` were seen otherwise: on another device, or answered, or their photo opened. */
     @Synchronized fun seen(target: String, through: Long = Long.MAX_VALUE) = forget { it.target == target && it.at <= through }
 
     private fun forget(gone: (UnseenYo) -> Boolean): Boolean {

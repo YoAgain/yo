@@ -82,6 +82,8 @@ class MediaQueue(
     private fun publishPreviews() { previews.value=outgoing.groupBy { it.target }.mapValues { (_,items) -> items.map { OutgoingPreview(it.id, it.video) } } }
     suspend fun thumbnail(id: String,incoming: Boolean=false): ByteArray? = gate.withLock { vault.read(if(incoming) "in-thumb-$id" else "thumb-$id") }
     var sent: ((String, Boolean, Boolean)->Unit)? = null
+    /** A received photo or video is opened: told before it counts as viewed, so its Yo never comes back without it. */
+    internal var opened: (suspend (Received) -> Unit)? = null
     var sendYo: (suspend (Friend) -> Unit)? = null
     /** A target with media that did not go (on) or nothing waiting for it any more (off): its bar says so. */
     var unsent: ((String, Boolean) -> Unit)? = null
@@ -399,6 +401,7 @@ class MediaQueue(
         downloadChanges.first {
             gate.withLock { incoming.firstOrNull { it.id == item.id }?.ready != false }
         }
+        opened?.invoke(item)
         return gate.withLock {
             val data = vault.read(receivedFile(item.id)) ?: error(context.getString(R.string.photo_unavailable))
             val before = incoming

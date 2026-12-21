@@ -48,6 +48,34 @@ class UnseenYosTest {
         assertEquals(listOf(2L), yos.all().map { it.at })
     }
 
+    /** Its notification, here and on the other devices, goes with the last of a bar's Yos, never before. */
+    @Test fun aBarIsDoneWithTheLastOfItsYos() {
+        val yos = of(yo("a", 1), yo("b", 1))
+        yos.onScreen(0, setOf("a", "b"))
+        yos.add(yo("a", 2))
+        assertEquals("b done, a still has one", setOf("b"), yos.onScreen(1_000, setOf("a", "b")).done)
+        assertEquals(setOf("a"), yos.targets())
+        assertEquals(setOf("a"), yos.onScreen(2_000, setOf("a", "b")).done)
+        assertEquals(emptySet<String>(), yos.targets())
+    }
+
+    /** Covered (Settings, the camera, the viewer) or below the fold: nothing of a bar is seen, however long. */
+    @Test fun aCoveredBarIsNeverDone() {
+        val yos = of(yo("a", 1), yo("b", 1))
+        yos.onScreen(0, emptySet())
+        assertEquals(emptySet<String>(), yos.onScreen(60_000, setOf("b")).done)
+        assertEquals(setOf("b"), yos.onScreen(61_000, setOf("b")).done)
+        assertEquals(setOf("a"), yos.killed().targets())
+    }
+
+    /** Opening a photo tells of the Yos up to it; one that came while the viewer covered the list still waits. */
+    @Test fun anOpenedPhotoLeavesALaterYo() {
+        val yos = of(yo("a", 1), yo("a", 2), yo("a", 3))
+        assertTrue(yos.seen("a", 2))
+        assertEquals(setOf("a"), yos.targets())
+        assertEquals(listOf(3L), yos.killed().all().map { it.at })
+    }
+
     @Test fun theSameYoCountsOnce() {
         val yos = of(yo("a", 1), yo("a", 1)).killed()
         yos.add(yo("a", 1))

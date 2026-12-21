@@ -256,7 +256,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             val session=sessionId
             orderSave=scope.launch(Dispatchers.IO) {
                 delay(150)
-                changes.withLock { if(session==sessionId && !state.value.loading) persist() }
+                changes.withLock { if(session==sessionId && client!=null && !state.value.loading) persist() }
             }
         }
         snapshot.committedDeletes.forEach { id ->
@@ -271,27 +271,42 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     /** The bars on screen now: a second there, and their Yos were seen (`UnseenYos`). Under `listLock`. */
     private fun watchUnseen(rows: Collection<ListRow>) {
+        val c = client ?: return
         if (unseen.isEmpty()) return
-        // A bar's clock may run on in the background; there nobody sees it.
-        val running = if (inFront) rows.filter { it.clockRunning }.map { it.id }.toSet() else emptySet()
+        // A bar's clock may run on in the background or under the camera; there nobody sees it. A request's bar has none.
+        val onScreen = if (inFront && !cameraOn) viewed else emptySet()
+        val running = rows.filter { it.id in onScreen && (it.clockRunning || it.request) }.map { it.id }.toSet()
         val look = unseen.onScreen(now().toLong(), state.value.friends.filter { it.key in running }.map { it.target }.toSet())
-        if (look.changed) saveUnseen()
+        if (look.changed) scope.launch(Dispatchers.IO) { done(c, look.done) }
         unseenJob?.cancel()
         unseenJob = look.next?.let { at -> scope.launch(Dispatchers.IO) {
             delay((at - now().toLong()).coerceAtLeast(16))
             present { tick(it) }
         } }
     }
-    private fun saveUnseen() {
-        val session = sessionId
-        scope.launch(Dispatchers.IO) { changes.withLock { if (session == sessionId && !state.value.loading) persist() } }
+    /** Seen, all at once: nothing of these bars waits for the next start any more, their notifications go, and so they do
+     *  on this account's other devices (Sync Read, spec 3.2). Saved first: ended in between, the notification still there
+     *  has the next opening do the rest (`resumed`). A bar with a Yo that came meanwhile is not done. */
+    private suspend fun done(c: YoClient, targets: Set<String>) {
+        saveList(c)
+        if (c !== client) return
+        val done = targets - unseen.targets()
+        done.forEach(notifications::clear)
+        markSeen(c, done)
+    }
+    /** `target` answered, or its photo opened (`through`: when it was sent), before its bar had its second. */
+    private suspend fun doneBy(target: String, through: Long = Long.MAX_VALUE) {
+        if (unseen.seen(target, through)) client?.let { done(it, setOf(target)) }
+    }
+    /** The list saved for [c], none any more once it is signed out. A full phone says so and stops nothing. */
+    private suspend fun saveList(c: YoClient) = changes.withLock {
+        if (c === client) try { persist() } catch (e: java.io.IOException) { StorageFull.failed(e) }
     }
     /** What a process that ended had not shown yet: on the bars again, without a sound or a notification (`UnseenYos`). */
-    private fun showUnseen(kept: List<UnseenYo>) {
+    private fun showUnseen() {
         val friends = state.value.friends.filter { !it.blocked }.associateBy { it.target }
-        val yos = kept.filter { it.target in friends }
+        val yos = unseen.all().filter { it.target in friends }
         if (yos.isEmpty()) return
-        unseen.restore(yos)
         listFriends()
         val users = state.value.friends.mapNotNull { it.user }.toSet()
         for (yo in yos) {
@@ -301,10 +316,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             present { received(it, friend.key, yo.kind, yo.id, if (friend.group != null) yo.user else null) }
         }
     }
-    private fun listFriends() = present { time ->
-        friends(time, state.value.friends.map { ListFriend(it.key, it.name, it.request, it.group != null) })
-        state.value.friends.forEach { f -> f.user?.let { senderNamed(time, it, f.name) } }
-        tick(time)
+    private fun listFriends() {
+        // Blocked, here or on another device: nobody waits to see their Yos.
+        state.value.friends.filter { it.blocked && it.target in unseen.targets() }.forEach { scope.launch(Dispatchers.IO) { doneBy(it.target) } }
+        present { time ->
+            friends(time, state.value.friends.map { ListFriend(it.key, it.name, it.request, it.group != null) })
+            state.value.friends.forEach { f -> f.user?.let { senderNamed(time, it, f.name) } }
+            tick(time)
+        }
     }
     fun presentationUndo(friend: Friend, undo: UndoStack?) = present { time ->
         if(undo == null) tick(time) else sendStarted(time, friend.key, undo.kind,
@@ -315,8 +334,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun cancelMedia(friend: Friend) { media.cancel(friend.target);present { sendUndone(it,friend.key) } }
     fun requestRemove(friend: Friend) = present { delete(it,friend.key) }
     fun undoRemove() = present { undoDelete(it) }
-    fun viewport(keys: List<String>) = present { rowsVisible(it, keys) }
-    fun camera(on: Boolean) = present { camera(it, on) }
+    /** The bars on screen: none under Settings, a menu or the viewer. */
+    @Volatile private var viewed = emptySet<String>()
+    @Volatile private var cameraOn = false
+    fun viewport(keys: List<String>) { viewed = keys.toSet(); present { rowsVisible(it, keys) } }
+    fun camera(on: Boolean) { cameraOn = on; present { camera(it, on) } }
     fun recording(key: String?) = present { recording(it, key) }
     fun press(key: String, down: Boolean) = present { press(it, key, down) }
     private val seen = LinkedHashSet<String>()
@@ -329,20 +351,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun resumed(on: Boolean) {
         inFront = on
         present { tick(it) }
-        opened?.cancel()
-        // The notifications go, here and on this account's other devices, once their Yos are seen on the bars, also one
-        // posted while Yo stood paused (a system dialog over it, a split screen). Not at once: a process that dies as
-        // it opens showed nothing.
-        opened = if (!on) null else scope.launch(Dispatchers.IO) {
+        // A notification goes with its bar's Yos (`done`); here only those with none waiting: seen as the process ended.
+        if (on) scope.launch(Dispatchers.IO) {
             state.first { !it.loading }
-            delay(UnseenYos.SEEN_MS)
-            if (!inFront) return@launch
-            val shown = notifications.threads()
-            notifications.clear()
-            client?.let { markSeen(it, shown) }
+            val c = client ?: return@launch
+            if (state.value.broken) return@launch
+            notifications.clear(FALLBACK)
+            (notifications.threads() - unseen.targets() - FALLBACK).toSet().takeIf { it.isNotEmpty() }?.let { done(c, it) }
         }
     }
-    private var opened: Job? = null
     /** One inbox pass at a time, per session: a sign-out leaves the old client's long poll running until it ends
      *  (up to 25 s, `shutdown` does not cut it), and the next account's listener and pushes waited behind it. */
     @Volatile private var syncing = Mutex()
@@ -353,6 +370,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private var resuming: Job? = null
     val media = MediaQueue(context,vault, scope, { client }, { sessionId }, { source, events -> absorb(events, source) }, { refreshMedia() }).also { queue ->
         queue.sendYo = { friend -> client?.let { sendNow(friend, it) } }
+        queue.opened = { doneBy(it.target, it.at) }
         queue.unsent = { target, on -> synchronized(unsentYos) { if (on) mediaUnsent += target else mediaUnsent -= target }; markUnsent(target) }
         // A photo for a group nobody else is in did not go and never will: the list asks to delete it, as after a Yo.
         queue.groupEmpty = { target ->
@@ -440,6 +458,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 pendingInvite = cached.stringOrNull("invite"), appIcon = cached.stringOrNull("appIcon"),
                 googleBackup = cached.optBoolean("googleBackup", true) && backupWanted(),
             ) }
+            unseen.restore(cached?.optJSONArray("unseen")?.objects()?.map(UnseenYo::from).orEmpty())
             // An opt-out of before only in `ui`: kept where it outlives a sign-out.
             if (cached?.optBoolean("googleBackup", true) == false) vault.write("google-backup", byteArrayOf(0))
             if (cached == null) mutable.update { it.copy(googleBackup = backupWanted()) }
@@ -456,6 +475,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (restored != null) {
                 vault.delete("migration"); vault.delete("migration-storage")
                 pin(restored)
+                // Before the client is there to sync (Yo opened meanwhile, `active`): one thread at a time shows Yos.
+                loadUnsent()
+                media.load()
+                showUnseen()
                 client = restored; sessionId++
                 val restoredHasVault = restored.hasVault()
                 val restoredPasskey = if (restoredHasVault) restored.vaultDoors().any { it.kind.toInt() == 2 } else null
@@ -468,9 +491,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         recoveryPasskey = restoredPasskey ?: it.recoveryPasskey,
                     )
                 }
-                loadUnsent()
-                media.load()
-                showUnseen(cached?.optJSONArray("unseen")?.objects()?.map(UnseenYo::from).orEmpty())
                 absorb(restored.savedEvents(), restored)
                 refresh()
                 refreshMedia()
@@ -1232,7 +1252,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun markSeenFromNotification(thread: String, account: String?) = withContext(Dispatchers.IO) {
         val c = client ?: return@withContext
         if (c.userId() != account) return@withContext
-        if (unseen.seen(thread)) saveUnseen()
+        // Saved before the work ends, and the process with it. Always: a try before may have been cut off.
+        unseen.seen(thread); saveList(c)
         c.markSeen(listOf(thread.removePrefix("group:")))
     }
 
@@ -1335,6 +1356,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = client ?: return
         if (friend.gone) { showSent(friend, copy(ProductText.NOT_ON_YO)); return }
         click()
+        scope.launch(Dispatchers.IO) { doneBy(friend.target) }
         if (friend.undo) { media.holdYo(friend); return }
         sendNow(friend, c)
     }
@@ -1663,14 +1685,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         scope.launch(Dispatchers.IO) { runCatching { c.markSeen(threads) } }
     }
 
-    /** What another device of this account showed: its notifications here go too, and its Yos no longer wait for a look. */
-    private fun clearSeen(c: YoClient) {
-        val seen = runCatching { c.takeSeen() }.getOrNull() ?: return
-        for (mark in seen) {
-            val thread = if (mark.thread.length == 64) "group:${mark.thread}" else mark.thread
-            notifications.clearSeen(thread, mark.throughMs.toLong())
-            if (unseen.seen(thread, mark.throughMs.toLong())) saveUnseen()
-        }
+    /** What another device of this account showed: its Yos no longer wait for a look here, saved at once (the core gives
+     *  a mark once), and its notifications go too. */
+    private suspend fun clearSeen(c: YoClient) {
+        val seen = runCatching { c.takeSeen() }.getOrNull().orEmpty()
+            .map { (if (it.thread.length == 64) "group:${it.thread}" else it.thread) to it.throughMs.toLong() }
+        if (seen.count { (thread, through) -> unseen.seen(thread, through) } > 0) saveList(c)
+        seen.forEach { (thread, through) -> notifications.clearSeen(thread, through) }
     }
 
     private fun firstPresentation(id: String): Boolean {
@@ -1705,8 +1726,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (name == null) {
             crashes.countNotificationFallback(if (group == null) "unknownSender" else "unknownGroupSender")
         }
-        // Shown in front: this account's other devices let theirs go (Sync Read, spec 3.2).
-        if (inFront) client?.let { markSeen(it, listOf(friend.target)) }
         try {
             if (!inFront) notifications.show(friend.target, id, kind, friend, name, user, sender?.color,
                 client?.userId(), friends.asSequence().filter { it.shortcutEligible }.indexOf(friend))
@@ -1750,6 +1769,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun remove(friend: Friend) {
         if (synchronized(unsentYos) { unsentYos.remove(friend.target) } != null) saveUnsent()
         friend.user?.let { client?.removeFriend(it) }
+        doneBy(friend.target)
         changes.withLock { friend.user?.let { removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
         client?.let(::store)
     }
