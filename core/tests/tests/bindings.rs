@@ -1031,7 +1031,11 @@ fn a_photo_whose_state_did_not_save_is_tried_again_later() {
 fn a_full_database_is_a_full_phone() {
     let problem = |kind: &str| yo::product_problem_of(&yo::YoError::Save { message: kind.into() });
     assert_eq!(problem("Full"), yo_ui::Problem::StorageFull);
-    assert_eq!(problem("Io/4874"), yo_ui::Problem::StorageFull, "no room for its shared memory file (SQLITE_IOERR_SHMSIZE)");
+    assert_eq!(
+        problem("Io/4874"),
+        yo_ui::Problem::StorageFull,
+        "no room for its shared memory file (SQLITE_IOERR_SHMSIZE)"
+    );
     for other in ["Busy", "Io/5386", "InvalidDatabase"] {
         assert_eq!(problem(other), yo_ui::Problem::Failed, "{other}");
     }
