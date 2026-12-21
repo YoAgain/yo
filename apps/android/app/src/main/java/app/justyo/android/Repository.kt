@@ -175,10 +175,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun nameThisDevice(name: String) = checkNotNull(client).setDeviceName(name)
     /** The ways back into the account (Oy spec 2.6); none without a vault. The cloud counts once its copy is written. */
     internal fun waysBack(): WaysBack? = client?.takeIf { it.hasVault() }?.let { c ->
-        val ownDoor = vault.read("keychain-door")?.let { c.keychainDoorCurrent(it) } == true
-        val own = ownCopyOpens(state.value.backedUp, ownDoor, c.vaultEnforced())
-        WaysBack(c.vaultDoors(), c.backupStatus(own), backedUp = own, ownDoor = ownDoor)
+        val own = ownCopyOpens()
+        WaysBack(c.vaultDoors(), c.backupStatus(own), backedUp = own, ownDoor = ownDoor(c))
     }
+    private fun ownDoor(c: YoClient) = vault.read("keychain-door")?.let { c.keychainDoorCurrent(it) } == true
+    /** This phone's own cloud copy is there and opens the account: "On" in Security and in Ways Back alike. */
+    internal fun ownCopyOpens(): Boolean = client?.let { ownCopyOpens(state.value.backedUp, ownDoor(it), it.vaultEnforced()) } == true
     internal fun hasVault(): Boolean = client?.hasVault() == true
     internal fun vaultDoors(): List<YoVaultDoor> = client?.takeIf { it.hasVault() }?.vaultDoors().orEmpty()
     /** The doors after the hub's vault is read (another device may have added or removed a passkey); offline: the

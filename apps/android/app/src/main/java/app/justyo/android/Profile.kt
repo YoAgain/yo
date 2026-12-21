@@ -342,6 +342,10 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             vaultDoors = withContext(Dispatchers.IO) { runCatching { repo.syncedVaultDoors() }.getOrDefault(emptyList()) }
         }
     }
+    // As Ways Back says it; asked again once the vault as the hub has it is here (another device may have renewed the door).
+    val copyOpens by produceState(s.backedUp, s.backedUp, vaultDoors, page) {
+        value = withContext(Dispatchers.IO) { runCatching { repo.ownCopyOpens() }.getOrDefault(false) }
+    }
     val legacyPasskey by produceState(false, s.hasVault, s.secured, passkeyPage, passkeyRevision, page) {
         if (!s.hasVault && !passkeyPage && s.secured && page in setOf("Security", "Delete Account")) {
             value = withContext(Dispatchers.IO) { runCatching { repo.hasRecoveryPasskey() }.getOrDefault(false) }
@@ -515,7 +519,9 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 })
                             },
                             // Spec "Key material only in an end-to-end encrypted cloud": on only with a screen lock and Google's backup on.
-                            if (BuildConfig.FLOSS) null else Setting(stringResource(R.string.google_backup_row), Icons.Default.Cloud, checked = s.backedUp, badge = s.backupMissing,
+                            if (BuildConfig.FLOSS) null else Setting(stringResource(R.string.google_backup_row), Icons.Default.Cloud, checked = copyOpens, badge = s.backupMissing,
+                                // There, but opening nothing any more: no switch here changes that.
+                                enabled = copyOpens || !s.backedUp,
                                 supporting = when {
                                     s.backedUp || !s.googleBackup -> null
                                     s.backupMissingReason == CloudMissing.DEVICE_BACKUP -> stringResource(R.string.google_backup_turn_on_device_backup)
@@ -641,7 +647,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         title = { Text(stringResource(R.string.turn_off_recovery_key)) },
         text = { Text(stringResource(when {
             passkeyBlocksKeyOff -> R.string.turn_off_passkey_first
-            BuildConfig.FLOSS || passkeyConfigured || !s.backedUp -> R.string.turn_off_recovery_key_message
+            BuildConfig.FLOSS || passkeyConfigured || !copyOpens -> R.string.turn_off_recovery_key_message
             else -> R.string.turn_off_recovery_key_google
         })) },
         // A passkey door is made anew with the new key's new K: the passkey is asked once more (spec 2.4). A phone that

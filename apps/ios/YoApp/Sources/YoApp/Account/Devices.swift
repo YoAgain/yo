@@ -147,16 +147,27 @@ extension AccountStore {
   func waysBack() async -> WaysBack? {
     guard let client else { return nil }
     let cloud = FileManager.default.ubiquityIdentityToken != nil
-    let active = keychainRecoveryActive
-    let door = account.flatMap { SyncedAccount.load($0.userID) }.flatMap { syncedItemDoor(item: $0) }
+    let own = await keychainOpens()
+    let door = ownDoor
     let aside = account.flatMap { SyncedAccount.doorAside($0.userID) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
-      // A door another device renewed since opens nothing any more, nor does the account key alone once the vault holds.
-      let own = active && (door.map { client.keychainDoorCurrent(secret: $0) } ?? !client.vaultEnforced())
       return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own), own: own,
         ownDoor: [door, aside].contains { $0.map { client.keychainDoorCurrent(secret: $0) } ?? false })
     }
+  }
+
+  /// The keychain door's secret in this iPhone's iCloud Keychain item.
+  private var ownDoor: Data? {
+    account.flatMap { SyncedAccount.load($0.userID) }.flatMap { syncedItemDoor(item: $0) }
+  }
+
+  /// This iPhone's own iCloud Keychain has the account and opens it: "On" in Security and in Ways Back alike. A door
+  /// another device renewed since opens nothing any more, nor does the account key alone once the vault holds.
+  func keychainOpens() async -> Bool {
+    guard let client, keychainRecoveryActive else { return false }
+    let door = ownDoor
+    return (try? await Hub.run { door.map { client.keychainDoorCurrent(secret: $0) } ?? !client.vaultEnforced() }) ?? false
   }
 
   func approveLink(_ offer: YoLinkOffer) async throws {

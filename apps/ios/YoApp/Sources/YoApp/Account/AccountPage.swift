@@ -244,6 +244,8 @@ struct AccountSecurityPage: View {
   let hasRecoveryKey: Bool
   @Environment(AccountStore.self) private var accounts
   @State private var syncFailed = false
+  /// `keychainOpens`; not known yet: as the item says.
+  @State private var keychainOpens = true
   @State private var showingRecoveryKey = false
   @State private var showingPasskey = false
   @State private var showingRecoveryHelp = false
@@ -315,7 +317,7 @@ struct AccountSecurityPage: View {
           .accessibilityIdentifier("security.passkey")
         }
         // Follows the iCloud Keychain in iOS Settings; Yo has no switch of its own for it.
-        Toggle(isOn: .constant(accounts.keychainRecoveryActive)) {
+        Toggle(isOn: .constant(accounts.keychainRecoveryActive && keychainOpens)) {
           Label(tr("iCloud Keychain"), systemImage: "icloud.fill").labelStyle(Tile(.amethyst))
         }
         .disabled(true)
@@ -340,7 +342,11 @@ struct AccountSecurityPage: View {
     .scrollBounceBehavior(.basedOnSize)
     .accessibilityIdentifier("security.page")
     .navigationTitle(tr("Security"))
-    .task { await accounts.refreshVault(sync: true) }
+    .task {
+      keychainOpens = await accounts.keychainOpens()
+      await accounts.refreshVault(sync: true)  // another device may have renewed the door
+      keychainOpens = await accounts.keychainOpens()
+    }
     .sheet(isPresented: $showingRecoveryHelp) { RecoveryHelpSheet().systemAppearance().appObjects() }
     .sheet(isPresented: $showingRecoveryKey) { RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects() }
     .sheet(isPresented: $showingPasskey) { PasskeySheet(close: { showingPasskey = false }).systemAppearance().appObjects() }
