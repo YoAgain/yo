@@ -95,7 +95,7 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
 
 /**
  * A long press on a bar, as iOS's menu: what waits to be sent and the last Yo (greyed), then a friend's Block, Report
- * (Spam, Abuse, Something Else) and Remove; a group's Members, Rename and Leave. A report asks to block too.
+ * (Spam, Abuse, Something Else) and Remove; a group's Members, Rename and Leave (Delete Group with nobody else in it). A report asks to block too.
  * [leaving]: a group's swipe, straight to the menu's own Leave question without the sheet.
  */
 @Composable fun FriendMenu(model: YoViewModel, friend: Friend, leaving: Boolean = false, onClose: () -> Unit) = YoSystemTheme {
@@ -151,7 +151,8 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
                 Section(null, null,
                     Setting(stringResource(R.string.ui_members), Icons.Default.Groups, onClick = { members = true }),
                     Setting(stringResource(R.string.ui_rename), Icons.Default.Edit, onClick = { rename = friend.name; action = FriendAction.RENAME }),
-                    Setting(res.getString(R.string.leave_group, friend.name), Icons.AutoMirrored.Filled.ExitToApp, danger = true, onClick = { action = FriendAction.LEAVE }),
+                    Setting(if (friend.alone) stringResource(R.string.delete_group) else res.getString(R.string.leave_group, friend.name),
+                        if (friend.alone) Icons.Default.Delete else Icons.AutoMirrored.Filled.ExitToApp, danger = true, onClick = { action = FriendAction.LEAVE }),
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -165,12 +166,12 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
         val title = when (pending) {
             FriendAction.BLOCK -> if (reported) stringResource(R.string.thanks_for_reporting) else res.getString(R.string.block_name, friend.name)
             FriendAction.RENAME -> res.getString(R.string.rename_name, friend.name)
-            FriendAction.LEAVE -> res.getString(R.string.leave_name, friend.name)
+            FriendAction.LEAVE -> res.getString(if (friend.alone) R.string.delete_name else R.string.leave_name, friend.name)
         }
         val confirm = when (pending) {
             FriendAction.BLOCK -> res.getString(R.string.block_action_name, friend.name)
             FriendAction.RENAME -> stringResource(R.string.ui_rename)
-            FriendAction.LEAVE -> stringResource(R.string.leave_action)
+            FriendAction.LEAVE -> stringResource(if (friend.alone) R.string.delete_action else R.string.leave_action)
         }
         val dismissAll = { action = null; if (reported || leaving) onClose() }
         AlertDialog(
@@ -180,7 +181,8 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
                 if (pending == FriendAction.RENAME) OutlinedTextField(rename, { rename = utf8Limit(it, 32) }, singleLine = true,
                     label = { Text(stringResource(R.string.ui_group_name)) })
                 else Text(when (pending) {
-                    FriendAction.LEAVE -> stringResource(R.string.ui_you_won_t_get_its_yos_any_more_a_member_can_add_you_again)
+                    FriendAction.LEAVE -> stringResource(
+                        if (friend.alone) R.string.group_alone_delete else R.string.ui_you_won_t_get_its_yos_any_more_a_member_can_add_you_again)
                     else -> if (reported) res.getString(R.string.block_too, friend.name) else stringResource(R.string.ui_you_won_t_get_their_yos_unblock_them_in_your_profile)
                 })
             },
@@ -192,7 +194,7 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
                             when (pending) {
                                 FriendAction.BLOCK -> block(friend, true)
                                 FriendAction.RENAME -> groupChange(friend, rename = rename)
-                                FriendAction.LEAVE -> groupChange(friend, leave = true)
+                                FriendAction.LEAVE -> leaveGroup(friend)
                             }
                             action = null; onClose()
                         } finally { busy = false }

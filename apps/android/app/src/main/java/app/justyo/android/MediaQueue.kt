@@ -85,6 +85,8 @@ class MediaQueue(
     var sendYo: (suspend (Friend) -> Unit)? = null
     /** A target with media that did not go (on) or nothing waiting for it any more (off): its bar says so. */
     var unsent: ((String, Boolean) -> Unit)? = null
+    /** A photo or video was dropped, its group has nobody else in it. */
+    var groupEmpty: ((String) -> Unit)? = null
     private var unsentTargets = emptySet<String>()
     /** A tap on the bar or the banner: the wait between tries ends now. */
     private val nudge = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
@@ -231,6 +233,26 @@ class MediaQueue(
         yoStacks.remove(target)
         publishStacks()
     }
+    /** What waits for these targets goes, also under the undo ring: groups this account is out of. */
+    suspend fun drop(targets: Set<String>) {
+        if (targets.isEmpty()) return
+        load()
+        gate.withLock {
+            dropItems { it.target in targets }
+            targets.forEach { releases.remove(it)?.cancel(); yoReleases.remove(it)?.cancel(); mediaStacks.remove(it); yoStacks.remove(it) }
+            publishStacks()
+        }
+    }
+    /** Under [gate]. */
+    private fun dropItems(over: (Outgoing) -> Boolean) {
+        val gone = outgoing.filter(over)
+        if (gone.isEmpty()) return
+        val before = outgoing
+        outgoing = outgoing.filterNot(over)
+        try { saveOut() } catch (e: Exception) { outgoing = before; throw e }
+        gone.forEach { vault.delete("out-${it.id}"); vault.delete("thumb-${it.id}") }
+        publishPreviews(); publishUnsent()
+    }
     /** What did not go to `target` (all, without one) is tried again now, also what the hub refused before. */
     suspend fun retry(target: String? = null) {
         load()
@@ -244,7 +266,15 @@ class MediaQueue(
     }
     /** A try that failed: kept on disk in any case. One that may go later (no connection, the hub busy) is tried again
      *  with backoff; one the hub refused waits for a tap. The bar says "Not Sent · Tap to Retry", the banner why. */
-    private suspend fun missed(item: Outgoing, error: Exception, version: Int) {
+    private suspend fun missed(item: Outgoing, error: Exception, version: Int, c: YoClient) {
+        // Its group is over (nobody else in it, or this account out of it): it can never go.
+        if (groupMediaOver(error, item.target) {
+                runCatching { c.groups() }.getOrNull()?.firstOrNull { "group:${it.id}" == item.target }?.left == true
+            }) {
+            gate.withLock { if (version == generation) dropItems { it.id == item.id } }
+            if (error is YoException.GroupEmpty && c === client()) groupEmpty?.invoke(item.target)
+            return
+        }
         val problem = Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
         val passing = productProblemPassing(problem)
         gate.withLock {
@@ -290,7 +320,7 @@ class MediaQueue(
                                             outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, tries=0, next=0) else it }; saveOut()
                                         }
                                     }
-                                } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version) }
+                                } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version, c) }
                             } }
                         }.awaitAll()
                     }
@@ -316,7 +346,7 @@ class MediaQueue(
                             if (last != null && c === client()) sent?.invoke(item.target, last, item.video)
                             progress = true
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { blockedTargets += item.target; missed(item, e, version) }
+                        catch (e: Exception) { blockedTargets += item.target; missed(item, e, version, c) }
                     }
                     for (item in pending) {
                         if (c !== client() || version != generation) break

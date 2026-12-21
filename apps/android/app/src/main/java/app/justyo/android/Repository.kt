@@ -311,6 +311,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     val media = MediaQueue(context,vault, scope, { client }, { sessionId }, { source, events -> absorb(events, source) }, { refreshMedia() }).also { queue ->
         queue.sendYo = { friend -> client?.let { sendNow(friend, it) } }
         queue.unsent = { target, on -> synchronized(unsentYos) { if (on) mediaUnsent += target else mediaUnsent -= target }; markUnsent(target) }
+        // A photo for a group nobody else is in did not go and never will: the list asks to delete it, as after a Yo.
+        queue.groupEmpty = { target ->
+            state.value.friends.firstOrNull { it.target == target }?.let { friend ->
+                showSent(friend, copy(ProductText.GROUP_EMPTY)); mutable.update { it.copy(emptyGroup = friend) }
+            }
+        }
         queue.sent = { target, last, video ->
             state.value.friends.firstOrNull { it.target == target }?.let {
                 // As a photo or video: sent while the camera is open, the bar keeps saying so until it closes (core).
@@ -1428,10 +1434,17 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         for (group in groups.filter { !it.left }) {
             val old = result.firstOrNull { it.group == group.id }
             val row = (old ?: Friend(name = group.name, color = nextColor(result), group = group.id))
-                .copy(name = group.name.ifEmpty { copy(ProductText.GROUP) }, request = !group.accepted)
+                .copy(name = group.name.ifEmpty { copy(ProductText.GROUP) }, request = !group.accepted, alone = group.members.size <= 1)
             result = if (old == null) result + row else result.map { if (it.key == old.key) row else it }
         }
         return result
+    }
+    /** Nothing goes any more to a group this account is out of (left here or on another device, removed). */
+    private fun forgetLeft(groups: List<YoGroup>) {
+        val left = groups.filter { it.left }.map { "group:${it.id}" }.toSet()
+        if (left.isEmpty()) return
+        if (synchronized(unsentYos) { unsentYos.keys.removeAll(left) }) saveUnsent()
+        command { media.drop(left) }
     }
     private var storedGroupsJob: Job? = null
     /** Fetches groups the account's storage holds that this device has not fetched yet (after a link); ignores errors. */
@@ -1465,7 +1478,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             friends = if (old == null) friends + row else friends.map { if (it.key == row.key) row else it }
         }
         for (contact in contacts) friends = mergeContact(friends, contact)
-        friends = mergeGroups(friends, groups)
+        friends = mergeGroups(friends, groups); forgetLeft(groups)
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
     /** Updates one friend from `contact` without scanning the whole contact list. */
@@ -1483,7 +1496,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = client ?: return@withLock
         forgetRecoveryOnceVaulted(c)
         val groups = try { c.groups() } catch (_: YoException.State) { return@withLock }
-        val friends = mergeGroups(state.value.friends, groups)
+        val friends = mergeGroups(state.value.friends, groups); forgetLeft(groups)
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
     private fun eventUsers(events: List<YoEvent>): List<String> = events.mapNotNull {
@@ -1700,28 +1713,40 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         groupNotice(made.id,sentence,names,listOf(name.trim()))
     }
     suspend fun groupMembers(friend: Friend) = client?.groups()?.firstOrNull { it.id == friend.group }?.members.orEmpty()
-    suspend fun groupChange(friend: Friend, rename: String? = null, add: List<String> = emptyList(), remove: List<String> = emptyList(), leave: Boolean = false) {
+    suspend fun groupChange(friend: Friend, rename: String? = null, add: List<String> = emptyList(), remove: List<String> = emptyList()) {
         val c = client ?: return
         val group = friend.group ?: return
-        if (leave) {
-            val id = groupNotice(group, context.getString(R.string.ui_left,state.value.username.orEmpty(),friend.name),emptyList(),listOf(friend.name))
-            repeat(60) { if (media.isWaiting(id)) delay(500) }
-        }
         val events = when {
-            leave -> c.leaveGroup(group)
             rename != null -> c.renameGroup(group, utf8Limit(rename.trim(), 32))
             add.isNotEmpty() -> c.addToGroup(group, add)
             else -> c.removeFromGroup(group, remove)
         }
         absorb(events, c); if (c !== client) return; refreshGroups()
         if(rename!=null) groupNotice(group,context.getString(R.string.ui_renamed_the_group_to,state.value.username.orEmpty(),rename),emptyList(),listOf(rename))
-        else if(!leave) (add+remove).forEach { id ->
+        else (add+remove).forEach { id ->
             val name=state.value.friends.firstOrNull { it.user==id }?.name ?: context.getString(R.string.group_unknown_member)
             groupNotice(group,context.getString(if(id in add) R.string.member_added else R.string.member_removed,state.value.username.orEmpty(),name,friend.name),listOf(name),listOf(friend.name))
         }
     }
-    private suspend fun groupNotice(group: String,text: String,users: List<String>,groups: List<String>): String =
-        media.stageCard(context,"group:$group",text,users+state.value.username.orEmpty(),groups)
+    /** Out of a group: whoever else is in it is told first (at most half a minute; a member who left sends nothing), with
+     *  nobody else it ends at once. A failure is thrown, the group stays. */
+    suspend fun leaveGroup(friend: Friend) {
+        val c = client ?: return
+        val group = friend.group ?: return
+        leaveInOrder(
+            ask = { c.leavingGroup(group).also { absorb(it.events, c) }.how },
+            tell = {
+                val id = groupNotice(group, context.getString(R.string.ui_left,state.value.username.orEmpty(),friend.name),emptyList(),listOf(friend.name))
+                if (id != null) for (i in 0 until 60) { if (!media.isWaiting(id)) break; delay(500) }
+            },
+            leave = { absorb(c.leaveGroup(group), c) },
+        )
+        if (c === client) refreshGroups()
+    }
+    /** Null with nobody else in it: nobody to tell. */
+    private suspend fun groupNotice(group: String,text: String,users: List<String>,groups: List<String>): String? =
+        if ((client?.groups()?.firstOrNull { it.id == group }?.members?.size ?: 2) <= 1) null
+        else media.stageCard(context,"group:$group",text,users+state.value.username.orEmpty(),groups)
     // Help goes by the install id alone, signed in or not.
     fun feedback(text: String) = if (TestLab.isRunning(context)) Unit else helpSend(transport, InstallId.current(context), utf8Limit(text.trim(), 2000), BuildConfig.VERSION_NAME)
     /** Null until this install has an id: no thread to read yet. */
@@ -1852,13 +1877,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         error=it.error.takeUnless { text -> text==message },notice=it.notice.takeUnless { text -> text==message }) } }
     fun clearError() { mutable.update { it.copy(error = null, notice = null, firstYo = false) } }
     fun emptyGroupSeen() { mutable.update { it.copy(emptyGroup = null) } }
-    /** An empty group deleted: left without a notice (nobody would see it), its bar gone. */
-    suspend fun deleteEmptyGroup(friend: Friend) {
-        emptyGroupSeen()
-        val c = client ?: return
-        friend.group?.let { absorb(c.leaveGroup(it), c) }
-        refreshGroups()
-    }
     fun keyChangeSeen() { mutable.update { it.copy(keyChanged = null) } }
     companion object {
         /** The thread of "You may have received a Yo", shown when a push's inbox sync failed. */

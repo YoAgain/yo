@@ -174,7 +174,7 @@ import uniffi.yo.usernameValid
         group != null -> { YoSystemTheme { AlertDialog(onDismissRequest=repo::emptyGroupSeen,
             title={Text(copy(ProductText.GROUP_EMPTY))},
             text={Text(uiResources.getString(R.string.group_empty_delete, group.name))},
-            confirmButton={TextButton(onClick={ repo.command { deleteEmptyGroup(group) } }){Text(stringResource(R.string.delete_group))}},
+            confirmButton={TextButton(onClick={ repo.command { emptyGroupSeen(); leaveGroup(group) } }){Text(stringResource(R.string.delete_group))}},
             dismissButton={TextButton(onClick=repo::emptyGroupSeen){Text(stringResource(R.string.ui_cancel))}}) } }
         change != null -> { YoSystemTheme { AlertDialog(onDismissRequest=repo::keyChangeSeen,
             title={Text(uiResources.getString(R.string.has_a_new_key, change.friend.name))},
@@ -1485,7 +1485,7 @@ internal class RowActions {
         if(value==SwipeToDismissBoxValue.EndToStart) { actions.remove(current);false } else true
     })
     val res = androidx.compose.ui.platform.LocalResources.current
-    val removeLabel = if (friend.group != null) R.string.leave_action else R.string.ui_remove
+    val removeLabel = when { friend.group == null -> R.string.ui_remove; friend.alone -> R.string.delete_action; else -> R.string.leave_action }
     // As iOS's bar actions: filming without holding, and the menu's and swipe's actions for screen readers.
     val a11y = Modifier.semantics {
         customActions = buildList {

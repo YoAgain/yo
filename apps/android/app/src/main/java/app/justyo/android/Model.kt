@@ -106,6 +106,8 @@ data class Friend(
     val user: String? = null, val group: String? = null, val blocked: Boolean = false,
     val gone: Boolean = false, val request: Boolean = false, val keyChanged: Boolean = false,
     val undo: Boolean = false, val undoSeconds: Int = 2, val bot: Boolean = false,
+    /** A group with nobody else in it: it is deleted, not left. As the core has it, not stored. */
+    val alone: Boolean = false,
 ) {
     /** The name as shown: a group's with its "#", a bot's with its "/" (the core's rule). */
     val title get() = uniffi.yo.listBarTitle(name, group != null, bot)
