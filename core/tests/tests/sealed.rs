@@ -182,6 +182,43 @@ fn a_certificate_of_another_trust_root_is_refused() {
     assert!(a.sender_certificate_for_tests().is_none());
 }
 
+/// A hub whose server certificate comes from the service seed (`oy service-keys`): taken by every device that pins the
+/// seed's trust root, beside others and in any place, whatever the certificate's key id; one of a root not pinned is
+/// not. Yos sealed under the certificate of before still open.
+#[test]
+fn a_server_certificate_of_any_pinned_root_counts_whatever_its_key_id() {
+    use oy_hub::certificate::Signer;
+    use oy_hub::service_keys::{Choice, Seed};
+    let hub = TestHub::start();
+    let (mut a, mut b, ha, _) = pair(&hub, "Seed");
+    let (seed, spare, stranger) = (Seed::new().unwrap(), Seed::new().unwrap(), Seed::new().unwrap());
+    let root = |seed: &Seed| seed.public(&Choice::default()).trust_root;
+    let roots = vec![yo_tests::trust_root(), oy_hub::certificate::new_root().1, root(&seed), root(&spare)];
+    a.set_trust_roots(roots.clone());
+    b.set_trust_roots(roots);
+    let issued = |seed: &Seed, server_key_id: u32| {
+        let choice = Choice { server_key_id, ..Choice::default() };
+        let signer = Signer::from_bytes(&seed.server_certificate(&choice).unwrap()).unwrap();
+        assert_eq!(signer.key_id(), server_key_id);
+        signer.issue(&yo_tests::user_id(a.user_id()), 1, &account_key(&a), wall()).unwrap()
+    };
+    // 2 and 3 are Signal's own server certificates' ids: a certificate that brings its own is not taken for theirs.
+    let mut certificates = vec![a.sender_certificate_for_tests().unwrap()];
+    for seed in [&seed, &spare] {
+        certificates.extend([0, 1, 2, 3, 7, 1000, u32::MAX].map(|id| issued(seed, id)));
+    }
+    let foreign = issued(&stranger, 1);
+    let dropped = b.dropped();
+    for (i, certificate) in certificates.into_iter().enumerate() {
+        a.set_sender_certificate_for_tests(Some(certificate));
+        a.send(b.user_id(), yo_tests::tagged(format!("{i}"))).unwrap();
+        assert_eq!(delivered(&ha, b.user_id()).last().unwrap()[0], oyip::seal::envelope::SEALED);
+        assert_eq!(texts(&mut b), [i.to_string()]);
+    }
+    assert_eq!(b.dropped(), dropped, "{:?}", b.drop_reasons());
+    refused_with(&mut a, &mut b, foreign);
+}
+
 /// A certificate naming A's user and device with another identity than the one that sealed: refused.
 #[test]
 fn a_certificate_for_another_identity_is_refused() {
