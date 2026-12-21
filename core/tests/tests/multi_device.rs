@@ -14,11 +14,7 @@ fn config() -> Config {
 }
 
 fn exercise(http: Arc<dyn Transport>) {
-    let register = |name, secret| {
-        let mut c = Client::register_username(http.clone(), name, secret, None, Push::none()).unwrap();
-        c.set_hub_keys(vec![yo_tests::hub_key()]);
-        c
-    };
+    let register = |name, secret| Client::register_username(http.clone(), name, secret, None, Push::none()).unwrap();
     let mut a2 = register("First", None);
     let mut b = register("Second", None);
     let yos =
@@ -185,11 +181,7 @@ fn siblings_at_the_hub_router() {
 fn transcripts_reach_every_own_device() {
     let hub = TestHub::start_with(config(), "127.0.0.1:0");
     let http = Http::new(hub.url());
-    let register = |name, secret| {
-        let mut c = Client::register_username(http.clone(), name, secret, None, Push::none()).unwrap();
-        c.set_hub_keys(vec![yo_tests::hub_key()]);
-        c
-    };
+    let register = |name, secret| Client::register_username(http.clone(), name, secret, None, Push::none()).unwrap();
     let sent_to = |events: &[Event], to: &str| {
         events.iter().filter(|e| matches!(e, Event::Sent { user, content: Content::Yo, .. } if user == to)).count()
     };

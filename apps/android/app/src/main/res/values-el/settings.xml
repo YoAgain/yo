@@ -203,7 +203,6 @@
     <string name="ui_friends">Φίλοι</string>
     <string name="ui_hub">Hub</string>
     <string name="ui_hub_connected">Σύνδεση με το Hub</string>
-    <string name="ui_hub_signed">Υπογραφή Hub</string>
     <string name="ui_identity">Ταυτότητα</string>
     <string name="ui_identity_key">Κλειδί ταυτότητας</string>
     <string name="ui_keys_at_hub">Κλειδιά στο Hub</string>

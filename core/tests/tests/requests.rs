@@ -259,7 +259,6 @@ fn a_request_past_its_bucket_waits_its_retry_after_and_holds_no_one_else() {
     assert_eq!(s.waiting(), 2);
     let refused = hs.recorded.lock().unwrap().len();
     s = Client::restore(hs.clone(), &store.last().unwrap()).unwrap();
-    s.set_hub_keys(vec![yo_tests::hub_key()]);
     assert!(s.request_held(b.user_id()));
     // Another recipient is not held; nor is B tried again before its time.
     s.send_yo(&pc).unwrap();

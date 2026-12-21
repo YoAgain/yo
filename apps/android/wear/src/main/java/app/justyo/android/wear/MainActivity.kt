@@ -515,15 +515,12 @@ internal class WatchSession(private val context: Context) {
 
     private fun pin(c: YoClient) {
         // A debug build against a local test hub (-PyoWearHub) takes that hub's pins from adb settings.
-        if (readDebugSetting("yo_hub_keys") != null) {
-            val hubKeys = readDebugList("yo_hub_keys").map(::decodeUrl)
+        if (readDebugSetting("yo_trust_roots") != null) {
             val trustRoots = readDebugList("yo_trust_roots").map(::decodeUrl)
             val zkParams = readDebugSetting("yo_zk_params")?.let(::decodeUrl)
-            if (hubKeys.isNotEmpty()) c.setHubKeys(hubKeys)
             if (trustRoots.isNotEmpty()) c.setTrustRoots(trustRoots)
             if (zkParams != null) c.setZkParams(zkParams)
         } else {
-            c.setHubKeys(Hub.hubKeys.map(::decodeUrl))
             c.setTrustRoots(Hub.roots.map(::decodeUrl))
             c.setZkParams(decodeUrl(Hub.groupParams))
         }

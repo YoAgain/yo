@@ -127,7 +127,6 @@
 "Name" = "名前";
 "Name This Device" = "このデバイスに名前を付ける";
 "Needs Update" = "要アップデート";
-"No" = "いいえ";
 "No answer" = "応答なし";
 "No Blocked Contacts" = "ブロック中の連絡先なし";
 "No Camera" = "カメラなし";
@@ -201,7 +200,6 @@
 "Sign in with Face ID on a new phone." = "新しいデバイスにFace IDでサインイン。";
 "Sign Out" = "サインアウト";
 "Sign Out?" = "サインアウトしますか？";
-"Signed by Yo" = "Yo署名済み";
 "Signed Key" = "署名済みキー";
 "Slow" = "低速";
 "Something Went Wrong" = "問題が発生しました";

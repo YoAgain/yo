@@ -204,7 +204,6 @@
     <string name="ui_friends">Friends</string>
     <string name="ui_hub">Hub</string>
     <string name="ui_hub_connected">Hub Connected</string>
-    <string name="ui_hub_signed">Hub Signed</string>
     <string name="ui_identity">Identity</string>
     <string name="ui_identity_key">Identity Key</string>
     <string name="ui_keys_at_hub">Keys at Hub</string>

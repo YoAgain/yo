@@ -449,7 +449,6 @@ pub enum Check {
 
 fn keys(status: Option<SecurityStatus>) -> Option<Keys> {
     status.map(|s| Keys {
-        hub_signed: s.hub_signed,
         prekeys_at_hub: s.prekeys_at_hub,
         refill_pending: s.refill_pending,
         signed_prekey_days: s.signed_prekey_days,
@@ -458,7 +457,7 @@ fn keys(status: Option<SecurityStatus>) -> Option<Keys> {
     })
 }
 
-/// Signed by Yo, one-time keys, signed key, quantum-safe sessions.
+/// One-time keys, signed key, quantum-safe sessions.
 #[uniffi::export]
 pub fn product_key_checks(status: Option<SecurityStatus>) -> Vec<Check> {
     status::key_checks(keys(status)).to_vec()

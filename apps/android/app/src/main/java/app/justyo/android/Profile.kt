@@ -1377,7 +1377,6 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     status?.let { st ->
         Section(null, null,
             Setting(stringResource(R.string.ui_hub_connected), Icons.Default.Cloud, stringResource(if (connected) R.string.ui_connected else R.string.ui_waiting), good = connected),
-            Setting(stringResource(R.string.ui_hub_signed), Icons.Default.Verified, stringResource(if (st.hubSigned) R.string.ui_yes else R.string.ui_not_checked), good = st.hubSigned),
             Setting(stringResource(R.string.ui_post_quantum), Icons.Default.Shield, res.getString(R.string.part_of_total, st.pqSessions.toInt(), st.devices.toInt())),
             Setting(stringResource(R.string.ui_keys_at_hub), Icons.Default.Key, st.prekeysAtHub.toString()),
             Setting(stringResource(R.string.key_age), Icons.Default.Schedule, st.signedPrekeyDays.toString()),

@@ -916,16 +916,12 @@ pub enum YoPasskeyDoor {
 }
 
 /// Fetches and opens the backup record a door opens, by user id when given, else by the recovery key's locator.
-/// `hub_keys`: the hub's pinned keys (as `YoClient::set_hub_keys`); with any, only an answer the hub signed for this
-/// request is taken (spec 4.1), none: as before.
 #[uniffi::export]
 pub fn open_backup(
     transport: Arc<dyn HttpTransport>,
     user_id: Option<Vec<u8>>,
     door: YoDoor,
-    hub_keys: Vec<Vec<u8>>,
 ) -> Result<Option<YoOpenedBackup>, YoError> {
-    let hub_keys = keys_of(hub_keys)?;
     let code;
     let door = match &door {
         YoDoor::Passkey { prf } => Door::Passkey(prf),
@@ -934,7 +930,7 @@ pub fn open_backup(
             Door::Code(&code)
         }
     };
-    let opened = Client::open_backup(&*wire(transport), user_id.as_deref(), &door, &hub_keys)?;
+    let opened = Client::open_backup(&*wire(transport), user_id.as_deref(), &door, &[])?;
     Ok(opened.map(|o| YoOpenedBackup { k: o.k.to_vec(), sealed: o.plain, record: o.record.into() }))
 }
 
@@ -2020,12 +2016,6 @@ impl YoClient {
     pub fn status_probe(&self) -> Result<u16, YoError> {
         let probe = self.with(|c| c.status_probe_begin())??;
         Ok(probe.status()?)
-    }
-
-    /// Pins the hub's public keys (spec 4.1): answers handing out keys count only signed by one of them.
-    pub fn set_hub_keys(&self, keys: Vec<Vec<u8>>) -> Result<(), YoError> {
-        let keys = keys_of(keys)?;
-        self.configure(|c| c.set_hub_keys(keys))
     }
 
     /// Pins the sender-certificate trust roots (spec 4.1); without one every delivery goes identified.

@@ -203,7 +203,6 @@
     <string name="ui_friends">Друзья</string>
     <string name="ui_hub">Хаб</string>
     <string name="ui_hub_connected">Хаб подключён</string>
-    <string name="ui_hub_signed">Хаб подписан</string>
     <string name="ui_identity">Подлинность</string>
     <string name="ui_identity_key">Ключ подлинности</string>
     <string name="ui_keys_at_hub">Ключи на хабе</string>

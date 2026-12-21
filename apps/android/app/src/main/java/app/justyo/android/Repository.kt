@@ -535,7 +535,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     private fun pin(c: YoClient) {
-        c.setHubKeys(Hub.hubKeys.map(::decodeUrl))
         c.setTrustRoots(Hub.roots.map(::decodeUrl))
         c.setZkParams(decodeUrl(Hub.groupParams))
         scope.launch(Dispatchers.IO) { Attestation.check(context, c) }
@@ -616,7 +615,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             val code = recoveryKeyParse(codeText) ?: recoveryKeyParse(codeText.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.takeLast(64))
                 ?: error(context.getString(R.string.ui_that_doesn_t_match_a_recovery_key_check_it_and_try_again))
             if (restoreThroughDoor(YoDoorSecret.RecoveryKey(code))) return@withLock
-            val opened = openBackup(transport, null, YoDoor.RecoveryKey(code), hubKeys()) ?: error(context.getString(R.string.ui_we_couldn_t_find_your_account_check_your_recovery_key))
+            val opened = openBackup(transport, null, YoDoor.RecoveryKey(code)) ?: error(context.getString(R.string.ui_we_couldn_t_find_your_account_check_your_recovery_key))
             restoreBackup(opened, code)
         } finally { mutable.update { it.copy(busy = false) } }
     }
@@ -626,7 +625,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.copy(busy = true) }
         try {
             if (restoreThroughDoor(YoDoorSecret.Passkey(answer.prf))) return@withLock
-            val opened = openBackup(transport, answer.user, YoDoor.Passkey(answer.prf), hubKeys())
+            val opened = openBackup(transport, answer.user, YoDoor.Passkey(answer.prf))
                 ?: error(context.getString(R.string.no_passkey))
             restoreBackup(opened, null)
         } finally { mutable.update { it.copy(busy = false) } }
@@ -640,9 +639,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         signIn(item)
         vault.delete("left")
     }
-
-    /** The hub's keys this build pins (spec 4.1): a backup's fetch takes only the hub's signed answer. */
-    private fun hubKeys(): List<ByteArray> = Hub.hubKeys.map(::decodeUrl)
 
     private class ReplacementCancelled : CancellationException()
     internal class Replacement(val devices: List<YoDevice>, internal val choice: CompletableDeferred<UByte?>)
@@ -919,7 +915,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             return@withLock
         }
         val (backup, _) = listOfNotNull(vault.read("recovery"), vault.read("recovery-pending")).map { it.decodeToString() }
-            .firstNotNullOfOrNull { key -> openBackup(transport, null, YoDoor.RecoveryKey(key), hubKeys())?.let { it to key } }
+            .firstNotNullOfOrNull { key -> openBackup(transport, null, YoDoor.RecoveryKey(key))?.let { it to key } }
             ?: error(context.getString(R.string.ui_recovery_key_missing))
         check(c === client)
         val door = if (backup.record.byPasskey.isEmpty()) YoPasskeyDoor.None else {
@@ -965,7 +961,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = client
         if (c?.hasVault() == true) return@withLock c.vaultDoors().any { it.kind.toInt() == 2 }
         val code = vault.read("recovery")?.decodeToString() ?: return@withLock false
-        val record = openBackup(transport, null, YoDoor.RecoveryKey(code), hubKeys())?.record ?: return@withLock false
+        val record = openBackup(transport, null, YoDoor.RecoveryKey(code))?.record ?: return@withLock false
         record.byPasskey.isNotEmpty() && record.authPasskey.isNotEmpty()
     }
 
@@ -995,7 +991,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val old = vault.read("recovery")?.decodeToString()
         val code = if (removePasskey) checkNotNull(old) else state.value.recovery ?: if (answer != null) newRecoveryKey()
             else error(context.getString(R.string.ui_recovery_key_missing))
-        val backup = old?.let { openBackup(transport, null, YoDoor.RecoveryKey(it), hubKeys()) }
+        val backup = old?.let { openBackup(transport, null, YoDoor.RecoveryKey(it)) }
         if (removePasskey) checkNotNull(backup)
         // The passkey's door kept only under the same recovery key (the same K); any other door change a new K (the core's).
         val passkey = if (removePasskey) YoPasskeyDoor.None else answer?.let { YoPasskeyDoor.New(it.prf) }

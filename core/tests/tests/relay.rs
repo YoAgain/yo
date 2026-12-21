@@ -97,7 +97,6 @@ fn phone(hub: &TestHub, name: &str) -> Phone {
     let line = |edge: &Arc<Edge>| -> Arc<dyn Transport> { Arc::new(Relayed::new(edge.clone(), relay.clone())) };
     let transport = Arc::new(Ohttp::new(line(&signed), line(&anonymous), vec![ohttp_config()]));
     let mut client = Client::register_username(transport, name, None, None, Push::none()).unwrap();
-    client.set_hub_keys(vec![yo_tests::hub_key()]);
     client.set_trust_roots(vec![yo_tests::trust_root()]);
     Phone { client, signed, anonymous }
 }

@@ -203,7 +203,6 @@
     <string name="ui_friends">친구</string>
     <string name="ui_hub">허브</string>
     <string name="ui_hub_connected">허브 연결됨</string>
-    <string name="ui_hub_signed">허브 서명됨</string>
     <string name="ui_identity">신원</string>
     <string name="ui_identity_key">신원 키</string>
     <string name="ui_keys_at_hub">허브의 키</string>

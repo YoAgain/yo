@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use yo_core::statedb::{DbStore, StateDb};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Push, Response, Transport};
-use yo_tests::{affinity, hub_key, random_u64, set_affinity, username, Http, TestHub};
+use yo_tests::{affinity, random_u64, set_affinity, username, Http, TestHub};
 
 /// The state files' key: a measurement's own, thrown away with them.
 const STATE_KEY: [u8; 32] = [7; 32];
@@ -223,7 +223,6 @@ fn main() {
                             Arc::new(LoadHttp { http: Http::unrecorded(url.clone()), errors: errors.clone() });
                         let user = username(base + i as u64);
                         let mut client = Client::register_username(transport, &user, None, None, Push::none()).unwrap();
-                        client.set_hub_keys(vec![hub_key()]);
                         if let Some(states) = &states {
                             let path = states.join(format!("{i}.sqlite"));
                             let db = Arc::new(StateDb::open_fresh(path, STATE_KEY, Arc::new(|_| {})).unwrap());

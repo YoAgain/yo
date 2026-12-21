@@ -5,7 +5,7 @@
 use yo_core::backup::Door;
 use yo_core::{Client, Content, Error, Event, Push};
 use yo_tests::backup::{self, Account};
-use yo_tests::{hub_key, random_u64, Http, Rng, TestHub};
+use yo_tests::{random_u64, Http, Rng, TestHub};
 
 fn register(hub: &TestHub, name: &str, secret: Option<[u8; 32]>) -> Result<Client, Error> {
     Client::register_username(Http::new(hub.url()), name, secret, None, Push::none())
@@ -112,8 +112,7 @@ fn accounts_restored_forty_times_by_every_way_lose_nothing() {
                 let (old_code, old_prf) = (p.code.clone(), p.prf);
                 let http = Http::new(hub.url());
                 let old_id = yo_core::state::unhex(&p.user).unwrap();
-                let before =
-                    Client::fetch_backup(&*http, &old_id, &Door::Passkey(&old_prf), &[hub_key()]).unwrap().unwrap();
+                let before = Client::fetch_backup(&*http, &old_id, &Door::Passkey(&old_prf), &[]).unwrap().unwrap();
                 p.code = backup::recovery_key(random(&mut rng));
                 p.prf = random(&mut rng);
                 p.k = random(&mut rng);
@@ -150,9 +149,8 @@ fn accounts_restored_forty_times_by_every_way_lose_nothing() {
                 0 => {
                     let id = yo_core::state::unhex(&p.user).unwrap();
                     let door = Door::Passkey(&p.prf);
-                    let opened = Client::open_backup(&*Http::new(hub.url()), Some(&id), &door, &[hub_key()])
-                        .unwrap()
-                        .expect(&ctx);
+                    let opened =
+                        Client::open_backup(&*Http::new(hub.url()), Some(&id), &door, &[]).unwrap().expect(&ctx);
                     let (account, code) = backup::parse_sealed(&opened.plain).expect(&ctx);
                     assert_eq!((account.username.as_str(), &code), (p.name.as_str(), &p.code), "{ctx}");
                     account.account_key
@@ -160,8 +158,7 @@ fn accounts_restored_forty_times_by_every_way_lose_nothing() {
                 // (b), (d) The 12 words: the record by their locator, K by them.
                 1 | 3 => {
                     let door = Door::Code(&yo_tests::backup::pool(&p.code));
-                    let opened =
-                        Client::open_backup(&*Http::new(hub.url()), None, &door, &[hub_key()]).unwrap().expect(&ctx);
+                    let opened = Client::open_backup(&*Http::new(hub.url()), None, &door, &[]).unwrap().expect(&ctx);
                     backup::parse_sealed(&opened.plain).expect(&ctx).0.account_key
                 }
                 // (c), (e) The iCloud Keychain: the name and the secret on a fresh machine, nothing else.

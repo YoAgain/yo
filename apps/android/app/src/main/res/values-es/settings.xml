@@ -203,7 +203,6 @@
     <string name="ui_friends">Amigos</string>
     <string name="ui_hub">Hub</string>
     <string name="ui_hub_connected">Hub conectado</string>
-    <string name="ui_hub_signed">Hub firmado</string>
     <string name="ui_identity">Identidad</string>
     <string name="ui_identity_key">Clave de identidad</string>
     <string name="ui_keys_at_hub">Claves en el hub</string>

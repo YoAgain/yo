@@ -14,7 +14,6 @@ pub enum Check {
 /// This device's keys at the hub (the core's security status).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keys {
-    pub hub_signed: bool,
     pub prekeys_at_hub: u32,
     pub refill_pending: bool,
     pub signed_prekey_days: u64,
@@ -26,9 +25,9 @@ const ENOUGH_PREKEYS: u32 = 16;
 const FRESH_SIGNED_DAYS: u64 = 8;
 const SLOW_MS: u32 = 2000;
 
-/// Signed by Yo, one-time keys, signed key, quantum-safe sessions.
-pub fn key_checks(keys: Option<Keys>) -> [Check; 4] {
-    let Some(k) = keys else { return [Check::Waiting; 4] };
+/// One-time keys, signed key, quantum-safe sessions.
+pub fn key_checks(keys: Option<Keys>) -> [Check; 3] {
+    let Some(k) = keys else { return [Check::Waiting; 3] };
     let ok = |good: bool| if good { Check::Ok } else { Check::Waiting };
     let prekeys = if k.prekeys_at_hub >= ENOUGH_PREKEYS {
         Check::Ok
@@ -37,7 +36,7 @@ pub fn key_checks(keys: Option<Keys>) -> [Check; 4] {
     } else {
         Check::Waiting
     };
-    [ok(k.hub_signed), prekeys, ok(k.signed_prekey_days <= FRESH_SIGNED_DAYS), ok(k.pq_sessions == k.devices)]
+    [prekeys, ok(k.signed_prekey_days <= FRESH_SIGNED_DAYS), ok(k.pq_sessions == k.devices)]
 }
 
 /// The keys as one mark (not known yet: open).
@@ -245,14 +244,7 @@ mod tests {
     use super::*;
 
     fn keys() -> Keys {
-        Keys {
-            hub_signed: true,
-            prekeys_at_hub: 20,
-            refill_pending: false,
-            signed_prekey_days: 1,
-            pq_sessions: 2,
-            devices: 2,
-        }
+        Keys { prekeys_at_hub: 20, refill_pending: false, signed_prekey_days: 1, pq_sessions: 2, devices: 2 }
     }
 
     fn healthy() -> Health {
@@ -274,14 +266,14 @@ mod tests {
 
     #[test]
     fn key_rules() {
-        assert_eq!(key_checks(Some(keys())), [Check::Ok; 4]);
+        assert_eq!(key_checks(Some(keys())), [Check::Ok; 3]);
         let empty = Keys { prekeys_at_hub: 0, ..keys() };
-        assert_eq!(key_checks(Some(empty))[1], Check::Problem);
+        assert_eq!(key_checks(Some(empty))[0], Check::Problem);
         assert_eq!(keys_check(Some(empty)), Check::Problem);
-        assert_eq!(key_checks(Some(Keys { refill_pending: true, ..empty }))[1], Check::Waiting);
-        assert_eq!(key_checks(Some(Keys { signed_prekey_days: 9, ..keys() }))[2], Check::Waiting);
+        assert_eq!(key_checks(Some(Keys { refill_pending: true, ..empty }))[0], Check::Waiting);
+        assert_eq!(key_checks(Some(Keys { signed_prekey_days: 9, ..keys() }))[1], Check::Waiting);
         assert_eq!(keys_check(None), Check::Open);
-        assert_eq!(key_checks(None), [Check::Waiting; 4]);
+        assert_eq!(key_checks(None), [Check::Waiting; 3]);
         assert_eq!(identity_check(Some(keys()), Some(2), 2), Check::Ok);
         assert_eq!(identity_check(Some(keys()), None, 2), Check::Waiting);
         assert_eq!(identity_check(Some(empty), Some(2), 2), Check::Problem);

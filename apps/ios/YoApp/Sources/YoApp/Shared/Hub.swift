@@ -27,13 +27,6 @@ enum Hub {
   }
   static var transport: HubTransport { HubTransport(base: url) }
 
-  /// Keys each hub signs key-handing answers with (spec 4.1, `oy hub-key public`): the one in use and an offline
-  /// spare, so a replaced hub key needs no app update. A hub with none here is not checked.
-  static let keys: [String: [String]] = [
-    "hub.justyo.app": ["X7-jqvmZLam-Oh_4VKIB2ozPLUACspOZ2K09v5R5yyY", "NJRBNxJ12bZa1JK8fCLCGFTgM1oJ658mrwKYCdgbmHY"],
-    "dev.justyo.app": ["LPiW1TOvv_ricbn7bXmS_fNdVbgtEw_3o7OdelvEdVo", "nFQuDMd-2Ueoec6oYG-Ty7lHQELq1OHs4TVODmPmryg"],
-  ]
-
   /// Sender-certificate trust roots (spec 4.1): in use and an offline spare. A hub with none fails closed: no sealed
   /// Yo opens and every Yo goes identified.
   static let trustRoots: [String: [String]] = [
@@ -70,16 +63,6 @@ enum Hub {
     } else {
       print("Yo: no group params pinned for \(host): no groups (Hub.zkParams)")
     }
-    let pinned = hubKeys
-    guard !pinned.isEmpty else { return }
-    Diagnostics.attempt({ try client.setHubKeys(keys: pinned) })
-  }
-
-  /// This hub's keys the app pins (spec 4.1): its signed answers (lookups, rosters, the backup's fetch) are taken
-  /// only when one of them signed; none for a hub not listed.
-  static var hubKeys: [Data] {
-    guard let host = url.host(), let texts = keys[host] else { return [] }
-    return texts.compactMap { Data(base64URL: $0) }.filter { $0.count == 32 }
   }
 
   /// A blocking core call on a core thread (CoreThreads): blocked on Swift's few shared threads, a burst of calls would

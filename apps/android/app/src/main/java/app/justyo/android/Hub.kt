@@ -35,12 +35,6 @@ object Hub {
     /** The dev hub: a test network, where its operator may reset the vaults (the only builds that make them again). */
     private const val DEV_HOST = "dev.justyo.app"
 
-    /** Keys the hub signs key-handing answers with (spec 4.1): the one in use and an offline spare. */
-    private val keys = mapOf(
-        "hub.justyo.app" to listOf("X7-jqvmZLam-Oh_4VKIB2ozPLUACspOZ2K09v5R5yyY", "NJRBNxJ12bZa1JK8fCLCGFTgM1oJ658mrwKYCdgbmHY"),
-        "dev.justyo.app" to listOf("LPiW1TOvv_ricbn7bXmS_fNdVbgtEw_3o7OdelvEdVo", "nFQuDMd-2Ueoec6oYG-Ty7lHQELq1OHs4TVODmPmryg"),
-    )
-
     /** Sender-certificate trust roots (spec 4.1): in use and an offline spare. */
     private val trustRoots = mapOf(
         "hub.justyo.app" to listOf("yj7lt_zG5IrePgCcIsK7gQoVqFDsmOBfUvO4NyK1GF0", "mJjpj2WXfUy95PRcuA4tl9b_gZxJzRZhyGFq9iVglHU"),
@@ -53,7 +47,6 @@ object Hub {
         "dev.justyo.app" to "AABte-FyyNG7G0rm_Swi9dLOf6khh32C0-TmfHELCW5J4k4m_beuhn-LDZ6GFT19xzzza_-DQfEKUPdsKy99Knl4FgkgVTu8j8yZP5JoagLdul10PyCTaUcx649Z-JJuUWidD_T_ZYOgvSS61z9QixJQB6LAB_k0AYFY563qzWItEncY_vD68l2OUM1aTDNuXO6QeT0MgeRwrlsqLhF10C2SMQJotdkaEOGAMdr4E261qG0CNuVEua6ojEXs7BXCOpTIPvZhkxQf6N2-WWXVXyrm65kQSDkE32SYFSTxhP9dNNdVop_SDJE24rMYPJy1SH5DD1gs7Y67w0RNQIooUHmaUn3WlOjHXFMgwHpDDMGlDuMqgEMkz1D-ArhgAoYsXG6LduuWJgSRWi3KED6jZRm2QCUpd_LIkZKR2vmQp_Y68IvRf_myayJE33VuqTbfT0jp9KBeiJuIOdqubZBWb2vG_jI0ihgyFRJPTrFtpW0iv1tpngyN0m7_V3I-jUlzIGQSJRJDvDvlEvKPMDeA9Sc2Nh5tRY3JiMTqcFwCVMsbCujL_mhC4VBfXUFy-urGdLiqdTBZF53mInuT_yR8VFoSPLeTi7mHnRSlACAnh_GFnE80FlbXVEbW8EdMXzwycwLy3GajU4z0wOLmeI58jYlwZw8A-dNcB2CHG4zBwpkTiD2ZHZcdAL4kSljBUqE2Tml9cfKtGzqcvH7zrxOhjCL6Sn9IyV36TVf6lKf-oRjDHsPHP9pSp3apVZfG1dEdRQr2UEvHRHla3C8jQrte8e02zrqQwG0KxsUTueOVgiVsWtaUV3YohIHtxbSUOljwoaA-iRmPQsvUHgcpL2UoOghIMYvKSbwRIde_-NYhyQVSCBpcgz5bhRbHcc-uS_j7Qg",
     )
 
-    val hubKeys: List<String> get() = keys.getValue(host)
     val roots: List<String> get() = trustRoots.getValue(host)
     val groupParams: String get() = zkParams.getValue(host)
 }

@@ -1,6 +1,5 @@
 //! Oblivious HTTP end to end (spec 4.1): the main flows with every request wrapped, media by tickets, each line its
-//! own connection; what the proxy sees is a bucket. The key-handing answers are taken unsigned (the wrapping is the
-//! hub's word), and a delivery of one Yo fills the smallest bucket with small envelopes.
+//! own connection; what the proxy sees is a bucket, and a delivery of one Yo fills the smallest bucket with small envelopes.
 
 use oyip::net::{api, limits};
 use std::sync::{Arc, Mutex};
@@ -32,7 +31,6 @@ fn phone(hub: &TestHub, name: &str) -> Phone {
     let (signed, anonymous) = (line(), line());
     let transport = Arc::new(Ohttp::new(signed.clone(), anonymous.clone(), vec![ohttp_config()]));
     let mut client = Client::register_username(transport, name, None, None, Push::none()).unwrap();
-    client.set_hub_keys(vec![yo_tests::hub_key()]);
     client.set_trust_roots(vec![yo_tests::trust_root()]);
     client.set_small_envelopes(true);
     Phone { client, signed, anonymous }
@@ -123,16 +121,4 @@ fn a_yo_while_the_clocks_are_minutes_apart_arrives() {
         let events = b.client.sync(0).unwrap();
         assert!(events.iter().any(|e| matches!(e, Event::Message { content: Content::Yo, .. })), "{shift}: {events:?}");
     }
-}
-
-#[test]
-fn a_lookup_over_ohttp_needs_no_hub_signature() {
-    let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
-    let (na, nb) = (username(n), username(n + 1));
-    let mut a = phone(&hub, &na);
-    let _b = phone(&hub, &nb);
-    // A pinned hub key that never signed anything: over OHTTP the answer is taken all the same.
-    a.client.set_hub_keys(vec![[9; 32]]);
-    assert!(a.client.whois_begin(&nb).unwrap().send().is_ok());
 }

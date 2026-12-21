@@ -203,7 +203,6 @@
     <string name="ui_friends">友達</string>
     <string name="ui_hub">Hub</string>
     <string name="ui_hub_connected">Hub接続済み</string>
-    <string name="ui_hub_signed">Hub署名済み</string>
     <string name="ui_identity">アイデンティティ</string>
     <string name="ui_identity_key">アイデンティティキー</string>
     <string name="ui_keys_at_hub">Hub上のキー</string>

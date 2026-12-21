@@ -24,7 +24,7 @@ impl HttpTransport for App {
     }
 }
 
-/// The quoted values after `"hub.justyo.app":` in each of Hub.swift's tables (keys, trustRoots, zkParams).
+/// The quoted values after `"hub.justyo.app":` in each of Hub.swift's tables (trustRoots, zkParams).
 fn swift_values() -> Vec<Vec<String>> {
     let text = std::fs::read_to_string(SWIFT).unwrap();
     let mut tables = Vec::new();
@@ -47,10 +47,9 @@ fn swift_values() -> Vec<Vec<String>> {
 
 fn pin(client: &YoClient) {
     let t = swift_values();
-    assert_eq!(t.len(), 3, "keys, trust roots, zk params");
-    client.set_hub_keys(t[0].iter().map(|k| oyip::unb64(k).unwrap()).collect()).unwrap();
-    client.set_trust_roots(t[1].iter().map(|k| oyip::unb64(k).unwrap()).collect()).unwrap();
-    client.set_zk_params(oyip::unb64(&t[2][0]).unwrap()).unwrap();
+    assert_eq!(t.len(), 2, "trust roots, zk params");
+    client.set_trust_roots(t[0].iter().map(|k| oyip::unb64(k).unwrap()).collect()).unwrap();
+    client.set_zk_params(oyip::unb64(&t[1][0]).unwrap()).unwrap();
 }
 
 fn app() -> Arc<App> {

@@ -27,7 +27,6 @@ enum StandaloneCore {
 /// Hub URL and pins for the standalone watch spike.
 struct StandaloneHub: Sendable {
   let url: URL
-  let hubKeys: [Data]
   let trustRoots: [Data]
   let zkParams: Data?
 
@@ -42,14 +41,12 @@ struct StandaloneHub: Sendable {
       let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
       url.host() != nil
     else { return nil }
-    let hubKeys = readList("yo_hub_keys", from: defaults).compactMap(decodeBase64URL)
     let trustRoots = readList("yo_trust_roots", from: defaults).compactMap(decodeBase64URL)
     let zkParams = readString("yo_zk_params", from: defaults).flatMap(decodeBase64URL)
-    return StandaloneHub(url: url, hubKeys: hubKeys, trustRoots: trustRoots, zkParams: zkParams)
+    return StandaloneHub(url: url, trustRoots: trustRoots, zkParams: zkParams)
   }
 
   func pin(_ client: YoClient) throws {
-    if !hubKeys.isEmpty { try client.setHubKeys(keys: hubKeys) }
     if !trustRoots.isEmpty { try client.setTrustRoots(keys: trustRoots) }
     if let zkParams, !zkParams.isEmpty { try client.setZkParams(params: zkParams) }
   }
@@ -94,7 +91,9 @@ final class StandaloneTransport: HttpTransport {
     self.timeout = timeout
     self.onUnsupported = onUnsupported
     self.session = Mutex(Self.makeSession(timeout: timeout))
-    useHub(url: base.absoluteString, direct: true)
+    // Oblivious HTTP, as the iPhone (Hub.swift): the hub refuses a direct request. The app names itself inside only.
+    useApp(wire: Self.appHeader)
+    useHub(url: base.absoluteString, direct: false)
     // The network (the hub's host, as the pins) and the app an account identity is bound to (Oy spec 2.6), before
     // any client is made: without it the keychain door and a link into an account with a vault fail (YoError.State).
     // As Hub.swift; a vault the hub no longer has is made again only away from the live hub (a test network).
@@ -121,15 +120,21 @@ final class StandaloneTransport: HttpTransport {
 
     var request = URLRequest(url: url, timeoutInterval: timeout)
     request.httpMethod = method
-    for header in headers where header.name != "yo-ohttp-line" && header.name != "yo-ohttp-inner" {
+    // The core's hints on a wrapped request, for the app only and never sent (the nearest node's host is not used here).
+    let hints: Set<String> = ["yo-ohttp-line", "yo-ohttp-inner", "oy-relay-host"]
+    for header in headers where !hints.contains(header.name) {
       request.setValue(header.value, forHTTPHeaderField: header.name)
     }
-    request.setValue(Self.appHeader, forHTTPHeaderField: "Yo-App")
+    if path != "/v1/ohttp", !path.hasPrefix("/v1/blobs/t/") {
+      request.setValue(Self.appHeader, forHTTPHeaderField: "Yo-App")
+    }
     if !body.isEmpty || (method != "GET" && method != "HEAD") {
       request.httpBody = body
     }
 
-    let longPoll = method == "GET" && path.hasPrefix("/v1/inbox?wait=") && !path.hasPrefix("/v1/inbox?wait=0")
+    // The long wait goes wrapped: told by the request inside (`GET /v1/inbox?wait=…`).
+    let inner = headers.first(where: { $0.name == "yo-ohttp-inner" })?.value ?? "\(method) \(path)"
+    let longPoll = inner.hasPrefix("GET /v1/inbox?wait=") && !inner.hasPrefix("GET /v1/inbox?wait=0")
     let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
     let attestation = route == "/v1/attest" || route == "/v1/attest/challenge"
 

@@ -280,11 +280,6 @@ pub fn account_key(secret: &[u8; 32]) -> [u8; 32] {
     yo_core::identity::account_key(&yo_core::identity::account_pair(secret).unwrap())
 }
 
-/// The public key of the test hubs' signing key (`Config::for_tests`), as an app ships its hub's (spec 4.1).
-pub fn hub_key() -> [u8; 32] {
-    oy_hub::config::hub_public_key(&oy_hub::config::TEST_HUB_KEY)
-}
-
 /// The public key of the test hubs' trust root (`oyip::seal::envelope::TEST_TRUST_ROOT`), as an app pins its hub's.
 pub fn trust_root() -> [u8; 32] {
     oy_hub::certificate::Signer::from_bytes(&TEST_SIGNER).unwrap().root()
@@ -308,21 +303,16 @@ pub fn sender_certificate(user: &[u8; 16], device: u8, account_key: &[u8; 32], n
     signer.issue(user, device, account_key, now_ms).unwrap()
 }
 
-/// Registers a new account with a free username; answers handing out keys checked against the test hub's key.
+/// Registers a new account with a free username.
 pub fn register(transport: Arc<Http>, username: &str, name: Option<&str>) -> Client {
-    let mut client =
-        Client::register_username(transport, username, None, name.map(str::to_owned), Push::none()).unwrap();
-    client.set_hub_keys(vec![hub_key()]);
+    let client = Client::register_username(transport, username, None, name.map(str::to_owned), Push::none()).unwrap();
     USERS.lock().unwrap_or_else(PoisonError::into_inner).insert(username.to_owned(), client.user_id().to_owned());
     client
 }
 
 /// A new phone of an account: the username registered again with the account key from the backup.
 pub fn new_phone(transport: Arc<Http>, username: &str, account: &Client) -> Client {
-    let mut client =
-        Client::register_username(transport, username, Some(account.account_secret()), None, Push::none()).unwrap();
-    client.set_hub_keys(vec![hub_key()]);
-    client
+    Client::register_username(transport, username, Some(account.account_secret()), None, Push::none()).unwrap()
 }
 
 static USERS: Mutex<std::collections::BTreeMap<String, String>> = Mutex::new(std::collections::BTreeMap::new());
