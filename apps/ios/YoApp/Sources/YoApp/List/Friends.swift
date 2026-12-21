@@ -22,6 +22,8 @@ struct Friend: Codable, Hashable, Identifiable {
   var request = false
   /// They declare themselves a bot (spec 2.1, the core's `ContactInfo.bot`): "/" before their name.
   var bot = false
+  /// A group with nobody else in it: it is deleted, not left.
+  var alone = false
   /// "Undo Before Sending" (Per Contact): a Yo to them waits `undoSeconds` under the undo ring, as a photo does.
   var undoFirst = false
   var undoSeconds: Double = Double(listTimings().undoMs) / 1000
@@ -41,7 +43,7 @@ struct Friend: Codable, Hashable, Identifiable {
     key == other.key && name == other.name && color == other.color
       && user == other.user && group == other.group && blocked == other.blocked
       && gone == other.gone && keyChanged == other.keyChanged && request == other.request
-      && bot == other.bot && undoFirst == other.undoFirst && undoSeconds == other.undoSeconds
+      && bot == other.bot && alone == other.alone && undoFirst == other.undoFirst && undoSeconds == other.undoSeconds
   }
 
   init(name: String, color: Int, user: String? = nil) {
@@ -61,6 +63,7 @@ struct Friend: Codable, Hashable, Identifiable {
     keyChanged = try c.decodeIfPresent(Bool.self, forKey: .keyChanged) ?? false
     request = try c.decodeIfPresent(Bool.self, forKey: .request) ?? false
     bot = try c.decodeIfPresent(Bool.self, forKey: .bot) ?? false
+    alone = try c.decodeIfPresent(Bool.self, forKey: .alone) ?? false
     undoFirst = try c.decodeIfPresent(Bool.self, forKey: .undoFirst) ?? false
     undoSeconds = try c.decodeIfPresent(Double.self, forKey: .undoSeconds) ?? Double(listTimings().undoMs) / 1000
     group = try c.decodeIfPresent(String.self, forKey: .group)
@@ -160,6 +163,10 @@ final class Friends {
 
   private static func typed(_ friend: Friend) -> Bool { friend.user == nil && friend.group == nil }
 
+  /// The groups (as targets) this account is out of, left here or on another device, or removed: nothing goes to them
+  /// any more.
+  @ObservationIgnored var leftGroups: (@MainActor (Set<String>) -> Void)?
+
   /// One bar per group this account is in (spec 3.4), new ones at the bottom until a Yo (the one sent as it is made)
   /// lifts them (`yo_ui::list`); a group left goes.
   func takeGroups(_ groups: [YoGroup]) {
@@ -183,11 +190,15 @@ final class Friends {
         if let index = list.firstIndex(where: { $0.group == group.id }), list[index].request != !group.accepted {
           list[index].request = !group.accepted
         }
+        // This account is among a group's members.
+        if let index = list.firstIndex(where: { $0.group == group.id }) { list[index].alone = group.members.count <= 1 }
       }
       let known = Set(groups.filter { !$0.left }.map(\.id))
       list.removeAll { $0.group.map { !known.contains($0) } ?? false }
-      // `==` is by key alone: a new name or a request answered is a change too.
-      if list != all || zip(list, all).contains(where: { $0.name != $1.name || $0.request != $1.request }) { all = list }
+      // `==` is by key alone: a new name, a request answered or the last other member gone is a change too.
+      if list != all || zip(list, all).contains(where: { !$0.contentMatches($1) }) { all = list }
+      let left = Set(groups.filter(\.left).map { "group:" + $0.id })
+      if !left.isEmpty { leftGroups?(left) }
     }
   }
 

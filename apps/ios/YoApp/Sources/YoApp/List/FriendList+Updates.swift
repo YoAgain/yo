@@ -60,6 +60,15 @@ extension FriendList {
           Stats.sent(to: friend.name, at: .now)  // its time; counts stay as they were
           showSent(to: friend, kind == .video ? BarSendText.sentVideo : BarSendText.sentPhoto, thenOnTop: true)
         }
+        // A photo for a group nobody else is in did not go and never will: the list asks to delete the group, as after
+        // a Yo.
+        outbox.groupEmpty = { to in
+          guard let friend = friends.all.first(where: { $0.target == to }) else { return }
+          emptyGroup = friend
+          showSent(to: friend, Inbox.groupEmpty)
+        }
+        let queue = outbox
+        friends.leftGroups = { queue.drop(to: $0) }
       }
       .onChange(of: scenePhase, initial: true) { publish(listModel.foreground(now: listNow, active: scenePhase == .active)) }
       // A Yo sent from outside the list (Action button, Control Center, Siri, a notification's Yo Back): on top.

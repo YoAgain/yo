@@ -5,10 +5,14 @@ import YoCore
 
 @MainActor
 enum GroupNotice {
-  /// Renders `sentence` and puts it in the outbox to the group `bar`; its id, nil if it could not be made.
+  /// Renders `sentence` and puts it in the outbox to the group `bar`; its id, nil if it could not be made or nobody
+  /// else is in the group.
   @discardableResult
   static func send(_ sentence: [YoCard.Piece], to bar: Friend, accounts: AccountStore, outbox: MediaOutbox) async -> UUID? {
-    guard bar.group != nil, let client = accounts.client else { return nil }
+    guard let group = bar.group, let client = accounts.client else { return nil }
+    // Nobody else in it: nobody to tell.
+    let groups = try? await Hub.run { try client.groups() }
+    guard groups?.first(where: { $0.id == group }).map({ $0.members.count > 1 }) ?? true else { return nil }
     guard let data = YoCard(sentence: sentence).jpeg(),
       let file = await Task.detached(operation: { MediaFile.photo(data) }).value
     else { return nil }

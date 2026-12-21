@@ -221,13 +221,13 @@ struct FriendList: View {
   var asking: some View {
     navigation
       .alert(
-      "Leave \(leaving.map { listBarTitle(name: $0.name, group: true, bot: false) } ?? "")?",
+      leaving.map { leaveWords($0).title } ?? "",
       isPresented: $leaving.isPresent, presenting: leaving
     ) { bar in
-      Button("Leave", role: .destructive) { leave(bar) }
+      Button(leaveWords(bar).action, role: .destructive) { leave(bar) }
       Button("Cancel", role: .cancel) {}
-    } message: { _ in
-      Text("You won’t get its Yos any more. A member can add you again.")
+    } message: { bar in
+      Text(leaveWords(bar).message)
     }
     .alert(
       inviting?.name ?? "", isPresented: $inviting.isPresent, presenting: inviting
@@ -256,7 +256,7 @@ struct FriendList: View {
       productText(text: .groupEmpty, lang: .english),
       isPresented: $emptyGroup.isPresent, presenting: emptyGroup
     ) { bar in
-      Button("Delete Group", role: .destructive) { deleteEmpty(bar) }
+      Button("Delete Group", role: .destructive) { leave(bar) }
       Button("Cancel", role: .cancel) {}
     } message: { bar in
       Text("Nobody else is in \(bar.name) any more. Delete it?")
@@ -310,7 +310,12 @@ struct FriendList: View {
         guard client === accounts.client else { return }
         await yoNow(bar)  // accepting sends a Yo
       } else if let group = bar.group {
-        await leaveGroup(group, client: client)
+        do {
+          try await leaveGroup(group, client: client)
+        } catch {
+          Problems.shared.report(error)
+        }
+        await readGroups(client)
       } else {
         do {
           try await Hub.run { try client.decline(who: bar.target) }
@@ -762,9 +767,10 @@ struct FriendList: View {
       mirrored: leftHanded,
       activity: lastActivity(for: friend),
       began: { if swiped != friend.key { withAnimation(.snappy) { swiped = nil } } },
-      // A group swipes open to Leave alone, the menu's own Leave with its confirmation; Yo has no group blocking.
+      // A group swipes open to Leave alone (Delete with nobody else in it), the menu's own with its confirmation; Yo
+      // has no group blocking.
       block: friend.group == nil ? { blocking = (friend, false) } : nil,
-      removeTitle: friend.group == nil ? "Trash" : "Leave",
+      removeTitle: friend.group == nil ? "Trash" : leaveWords(friend).action,
       remove: { if friend.group == nil { remove(friend) } else { withAnimation(.snappy) { swiped = nil }; leaving = friend } }
     ) {
       VStack(spacing: 0) {
@@ -846,7 +852,9 @@ struct FriendList: View {
         newGroupName = friend.name
         renaming = friend
       }
-      Button("Leave \(listBarTitle(name: friend.name, group: true, bot: false))", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+      Button(
+        leaveWords(friend).menu, systemImage: friend.alone ? "trash" : "rectangle.portrait.and.arrow.right", role: .destructive
+      ) {
         leaving = friend
       }
     } else {
@@ -901,29 +909,40 @@ struct FriendList: View {
   func leave(_ bar: Friend) {
     guard let id = bar.group, let client = accounts.client else { return }
     Task {
-      // "LEO left" first, and out only once it went (at most half a minute): a member who left sends nothing.
-      if let notice = await GroupNotice.send([.user(GroupNotice.me(accounts)), " left ", .group(bar.name)], to: bar, accounts: accounts, outbox: outbox) {
-        for _ in 0..<60 where outbox.isWaiting(notice) { try? await Task.sleep(for: .milliseconds(500)) }
+      do {
+        try await LeaveGroup.run {
+          let asked = try await Hub.run { try client.leavingGroup(group: id) }
+          await inbox.absorb(asked.events, client: client, friends: friends)
+          return asked.how
+        } tell: {
+          // "LEO left" first, and out only once it went (at most half a minute): a member who left sends nothing.
+          if let notice = await GroupNotice.send(
+            [.user(GroupNotice.me(accounts)), " left ", .group(bar.name)], to: bar, accounts: accounts, outbox: outbox) {
+            for _ in 0..<60 where outbox.isWaiting(notice) { try? await Task.sleep(for: .milliseconds(500)) }
+          }
+        } leave: {
+          try await leaveGroup(id, client: client)
+        }
+      } catch {
+        Problems.shared.report(error)  // the group stays
       }
-      await leaveGroup(id, client: client)
+      await readGroups(client)
     }
   }
 
-  /// Out of a group at the hub, then the list as the core has it; a failure is said, the group stays.
-  func leaveGroup(_ id: String, client: YoClient) async {
-    do {
-      let events = try await Hub.run { try client.leaveGroup(group: id) }
-      await inbox.absorb(events, client: client, friends: friends)
-    } catch {
-      Problems.shared.report(error)
-    }
+  func leaveWords(_ bar: Friend) -> LeaveGroup.Words {
+    LeaveGroup.Words(bar: listBarTitle(name: bar.name, group: true, bot: false), alone: bar.alone)
+  }
+
+  /// Out of a group at the hub.
+  func leaveGroup(_ id: String, client: YoClient) async throws {
+    let events = try await Hub.run { try client.leaveGroup(group: id) }
+    await inbox.absorb(events, client: client, friends: friends)
+  }
+
+  /// The list's groups as the core has them.
+  func readGroups(_ client: YoClient) async {
     if let groups = try? await Hub.run({ try client.groups() }) { withAnimation(.snappy) { friends.takeGroups(groups) } }
-  }
-
-  /// A group of this account alone, deleted: left without a picture (nobody would see it), its bar gone.
-  func deleteEmpty(_ bar: Friend) {
-    guard let id = bar.group, let client = accounts.client else { return }
-    Task { await leaveGroup(id, client: client) }
   }
 
   func remove(_ friend: Friend) {

@@ -207,6 +207,8 @@ final class MediaOutbox {
   private(set) var unsentTo: Set<String> = []
   /// A photo or video that did not go at first went now (`to`, its kind): its bar tells it.
   @ObservationIgnored var wentLater: (@MainActor (String, MediaFile.Kind) -> Void)?
+  /// A photo or video was dropped, its group (`to`) has nobody else in it.
+  @ObservationIgnored var groupEmpty: (@MainActor (String) -> Void)?
   /// Events the core returned while sending go to the inbox; awaited before the next core call.
   @ObservationIgnored var received: (@MainActor ([YoEvent], [YoContact], YoClient) async -> Void)?
   /// Counts sign-outs.
@@ -392,6 +394,17 @@ final class MediaOutbox {
     wake?.cancel()
   }
 
+  /// What waits for these recipients goes: groups this account is out of.
+  func drop(to gone: Set<String>) {
+    guard load() else { return }
+    let over = items.filter { gone.contains($0.to) }.map(\.id)
+    guard !over.isEmpty else { return }
+    items.removeAll { over.contains($0.id) }
+    unlinked.formUnion(over)
+    for id in over { oneShot.removeValue(forKey: id)?.resume(returning: false) }
+    save()
+  }
+
   /// Up to `together` uploads side by side, then the Yos each friend's queue lets go (`releasable`). "Not now" waits
   /// 30 s, doubling to half an hour. After a 426 nothing more is sent.
   func flush(accounts: AccountStore) {
@@ -508,7 +521,7 @@ final class MediaOutbox {
   }
 
   /// `held`: friend blocked or new key unconfirmed (spec 3.3, 2.3); goes after `retryNow`, as the core's outbox does.
-  /// `dropped`: not this account's any more (signed out, another account); `refused`: kept until a tap.
+  /// `dropped`: not this account's any more (signed out, another account), or its group is over; `refused`: kept until a tap.
   private enum Outcome: Equatable {
     case uploaded, sent, held, dropped, replaced, stopped
     case later(ProductProblem)
@@ -561,7 +574,7 @@ final class MediaOutbox {
   private func upload(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
     let media = item.media.media
     let blob = Self.blob(item.id)
-    return await outcome {
+    return await outcome(to: item.to, client: client) {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       guard let ciphertext = try await Self.ciphertext(blob) else { return .dropped }
       let (events, contacts) = try await Hub.run {
@@ -591,7 +604,7 @@ final class MediaOutbox {
   private func send(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
     guard generation == self.generation else { return .dropped }
     let media = item.media.media
-    return await outcome {
+    return await outcome(to: item.to, client: client) {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       let (events, after) = try await Hub.run {
         let events: [YoEvent] = switch item.kind {
@@ -605,7 +618,7 @@ final class MediaOutbox {
     }
   }
 
-  private func outcome(_ work: () async throws -> Outcome) async -> Outcome {
+  private func outcome(to: String, client: YoClient, _ work: () async throws -> Outcome) async -> Outcome {
     do {
       return try await work()
     } catch YoError.Replaced {
@@ -618,6 +631,16 @@ final class MediaOutbox {
       return .held  // kept until they are unblocked or their key confirmed, never dropped
     } catch let error as YoError where retryLater(error: error) {
       return .later(Problems.problem(of: error))
+    } catch let error as YoError {
+      let left = {
+        let groups = try? await Hub.run { try client.groups() }
+        return groups?.first { "group:" + $0.id == to }?.left ?? false
+      }
+      if await LeaveGroup.mediaOver(error, to: to, left: left) {
+        if case .GroupEmpty = error { groupEmpty?(to) }
+        return .dropped
+      }
+      return .refused(Problems.problem(of: error))  // not on Yo, or refused for good: kept for a tap
     } catch {
       return .refused(Problems.problem(of: error))  // not on Yo, or refused for good: kept for a tap
     }

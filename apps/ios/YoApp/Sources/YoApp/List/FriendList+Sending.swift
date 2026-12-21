@@ -424,6 +424,8 @@ extension FriendList {
           showSent(to: friend, Inbox.requestWaiting)
           return
         }
+        // To a group nobody else is in: the bar says so, the list asks to delete it (`MediaOutbox.groupEmpty`).
+        if failed, emptyGroup?.key == friend.key { return showSent(to: friend, Inbox.groupEmpty) }
         showSent(to: friend, failed ? BarSendText.notSent : (went.last?.text ?? BarSendText.notSent), thenOnTop: !failed)
       }
       bars.releasing[key] = releasing
