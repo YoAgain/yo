@@ -23,6 +23,7 @@ struct LiveBar: View, @MainActor Equatable {
       && lhs.friend.user == rhs.friend.user && lhs.friend.group == rhs.friend.group
       && lhs.friend.blocked == rhs.friend.blocked && lhs.friend.gone == rhs.friend.gone
       && lhs.friend.keyChanged == rhs.friend.keyChanged && lhs.friend.request == rhs.friend.request
+      && lhs.friend.bot == rhs.friend.bot
       && lhs.friend.undoFirst == rhs.friend.undoFirst && lhs.friend.undoSeconds == rhs.friend.undoSeconds
       && lhs.bar === rhs.bar
       && lhs.landing === rhs.landing && lhs.color == rhs.color && lhs.recording == rhs.recording
