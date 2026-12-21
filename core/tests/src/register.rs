@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Instant;
 use yo_core::{Backup, Client, Error, Push};
-use yo_tests::{random_u64, user_id, Http, TestHub};
+use yo_tests::{random_u64, user_id, Http, Inside, TestHub};
 
 struct Args {
     accounts: usize,
@@ -32,7 +32,7 @@ fn door() -> String {
 }
 
 fn fetch_backup(http: &Http, id: &[u8]) -> Result<Option<Backup>, Error> {
-    Client::fetch_backup(http, id, &yo_core::backup::Door::Code(&yo_tests::backup::pool(&door())), &[])
+    Client::fetch_backup(http, id, &yo_core::backup::Door::Code(&yo_tests::backup::pool(&door())))
 }
 
 fn args() -> Args {
@@ -272,7 +272,7 @@ fn main() {
     let garbage: [Vec<u8>; 4] = [Vec::new(), vec![0], vec![0xFF; 40], vec![7; 5000]];
     let mut statuses = Vec::new();
     for body in &garbage {
-        let status = raw.post(format!("{url}{}", api::REGISTER)).body(body.clone()).send().unwrap().status().as_u16();
+        let status = raw.post(format!("{url}{}", api::REGISTER)).body(body.clone()).inside().unwrap().status().as_u16();
         statuses.push(status);
         check(status == status::BAD_REQUEST, &format!("garbage registration answers {status}"));
     }
@@ -285,7 +285,7 @@ fn main() {
             check(status == status::BAD_REQUEST, &format!("garbage backup answers {status}"));
         }
     }
-    let too_large = raw.put(format!("{url}{}", api::BACKUP)).body(vec![0; 70_000]).send().unwrap().status().as_u16();
+    let too_large = raw.put(format!("{url}{}", api::BACKUP)).body(vec![0; 70_000]).inside().unwrap().status().as_u16();
     check(too_large == status::TOO_LARGE, &format!("an oversized backup answers {too_large}"));
     println!("malformed: {} bodies, statuses {statuses:?}, oversized {too_large}", statuses.len());
 

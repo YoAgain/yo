@@ -9,7 +9,7 @@ use oyip::net::limits::SEALED_SIZES;
 use oyip::net::request::{to_be_signed, HEADER_SIGNATURE, HEADER_TIME};
 use yo_core::backup::{self, AccountEntropyPool, Door, PasskeyDoor};
 use yo_core::{Backup, Client, Push};
-use yo_tests::{random_u64, Http, TestHub};
+use yo_tests::{random_u64, Http, Inside, TestHub};
 
 fn register(hub: &TestHub) -> Client {
     let name = format!("Safe{}", random_u64() % 1_000_000);
@@ -29,7 +29,7 @@ fn get_as(hub: &TestHub, id: &[u8], signed: Option<(Vec<u8>, u64)>) -> (u16, Vec
     if let Some((signature, time)) = signed {
         request = request.header(HEADER_TIME, time.to_string()).header(HEADER_SIGNATURE, oyip::b64(&signature));
     }
-    let response = request.send().unwrap();
+    let response = request.inside().unwrap();
     (response.status().as_u16(), response.bytes().unwrap().to_vec())
 }
 
@@ -78,16 +78,16 @@ fn only_a_door_fetches_a_record() {
         .get(format!("{}{}", hub.url(), api::backup_path(&user)))
         .header(HEADER_TIME, (now + 3).to_string())
         .header(HEADER_SIGNATURE, oyip::b64(&signature))
-        .send()
+        .inside()
         .unwrap();
     assert_eq!(wrong_path.status().as_u16(), 404, "signed for the locator, sent for the user id");
     // The core signs: by the recovery key, by the passkey; a door the record lacks finds nothing.
     let http = Http::new(hub.url());
-    assert_eq!(Client::fetch_backup(&*http, &user, &Door::Passkey(&prf), &[]), Ok(Some(record.clone())));
+    assert_eq!(Client::fetch_backup(&*http, &user, &Door::Passkey(&prf)), Ok(Some(record.clone())));
     let without = backup::make(&k, b"{}", &code, PasskeyDoor::None).unwrap();
     t.put_backup(&without).unwrap();
-    assert_eq!(Client::fetch_backup(&*http, &user, &Door::Passkey(&prf), &[]), Ok(None));
-    assert_eq!(*Client::open_backup(&*http, None, &Door::Code(&code), &[]).unwrap().unwrap().k, k);
+    assert_eq!(Client::fetch_backup(&*http, &user, &Door::Passkey(&prf)), Ok(None));
+    assert_eq!(*Client::open_backup(&*http, None, &Door::Code(&code)).unwrap().unwrap().k, k);
     // A record whose auth key is no canonical Curve25519 key is refused.
     let bad = Backup { auth_code: vec![0xff; 32].into(), ..without };
     assert_eq!(t.signed_for_tests("PUT", api::BACKUP, &oyip::encode(&bad)).unwrap().status, 400);
@@ -118,23 +118,23 @@ fn a_record_without_auth_keys_is_never_served_and_the_app_makes_a_new_one() {
     // To no one: unsigned, or signed by either door.
     let http = Http::new(hub.url());
     assert_eq!(get(&hub, &user, None).0, 404);
-    assert_eq!(Client::open_backup(&*http, None, &Door::Code(&code), &[]), Ok(None));
-    assert_eq!(Client::open_backup(&*http, Some(&user), &Door::Passkey(&prf), &[]), Ok(None));
+    assert_eq!(Client::open_backup(&*http, None, &Door::Code(&code)), Ok(None));
+    assert_eq!(Client::open_backup(&*http, Some(&user), &Door::Passkey(&prf)), Ok(None));
     // The app makes a new one from the recovery key on the phone: a new K, the recovery key's door only.
     t.put_backup(&backup::make(&k, b"{\"new\":1}", &code, PasskeyDoor::None).unwrap()).unwrap();
-    let opened = Client::open_backup(&*http, None, &Door::Code(&code), &[]).unwrap().unwrap();
+    let opened = Client::open_backup(&*http, None, &Door::Code(&code)).unwrap().unwrap();
     assert_eq!((*opened.k, opened.plain.as_slice()), (k, &b"{\"new\":1}"[..]));
-    assert_eq!(Client::open_backup(&*http, Some(&user), &Door::Passkey(&prf), &[]), Ok(None), "no passkey yet");
+    assert_eq!(Client::open_backup(&*http, Some(&user), &Door::Passkey(&prf)), Ok(None), "no passkey yet");
     // Confirmed: the passkey asked once, its door added to the record as it is (the same K).
     let record = backup::make(&opened.k, &opened.plain, &code, PasskeyDoor::New(&prf)).unwrap();
     t.put_backup(&record).unwrap();
     // A new phone, by the passkey: the record, K, and the account registered again with its key.
-    let by_passkey = Client::open_backup(&*http, Some(&user), &Door::Passkey(&prf), &[]).unwrap().unwrap();
+    let by_passkey = Client::open_backup(&*http, Some(&user), &Door::Passkey(&prf)).unwrap().unwrap();
     assert_eq!(*by_passkey.k, k);
     let name = t.username().unwrap().to_owned();
     let new = Client::register_username(Http::new(hub.url()), &name, Some(secret), None, Push::none()).unwrap();
     assert_eq!(new.user_id(), t.user_id());
-    assert!(Client::open_backup(&*http, None, &Door::Code(&code), &[]).unwrap().is_some(), "and by the recovery key");
+    assert!(Client::open_backup(&*http, None, &Door::Code(&code)).unwrap().is_some(), "and by the recovery key");
 }
 
 #[test]

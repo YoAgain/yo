@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use yo_core::{media, Backup, Client, Content, Error, Event, Push, Response, Store, Transport};
-use yo_tests::{Rng, TestHub};
+use yo_tests::{Inside, Rng, TestHub};
 
 // ---- arguments ----
 
@@ -144,7 +144,7 @@ impl Net {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        let response = request.send().map_err(|e| e.to_string())?;
+        let response = request.inside()?;
         let status = response.status().as_u16();
         Ok(Response { status, body: response.bytes().map_err(|e| e.to_string())?.to_vec() })
     }

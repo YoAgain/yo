@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use yo_core::{media, Backup, Client, Content, Error, Event, OutboxReason, Push, Response, Store, Transport};
-use yo_tests::{Rng, TestHub};
+use yo_tests::{Inside, Rng, TestHub};
 
 const MIB: u64 = 1024 * 1024;
 const STATE_KEY: [u8; 32] = [7; 32];
@@ -309,7 +309,7 @@ impl Net {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        let response = request.send().map_err(|e| e.to_string())?;
+        let response = request.inside()?;
         let status = response.status().as_u16();
         Ok(Response { status, body: response.bytes().map_err(|e| e.to_string())?.to_vec() })
     }
@@ -326,16 +326,14 @@ impl Net {
         cut: (usize, Duration),
     ) {
         let (keep, hold) = cut;
+        let outside = [("cf-connecting-ip".to_owned(), ip.to_owned())];
+        let Ok(path) = yo_tests::ticket(&self.base, method, path, headers, body.len(), &outside) else { return };
         let Ok(mut s) = std::net::TcpStream::connect(&self.addr) else { return };
-        let mut head = format!(
-            "{method} {path} HTTP/1.1\r\nhost: {}\r\ncontent-length: {}\r\ncf-connecting-ip: {ip}\r\n",
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nhost: {}\r\ncontent-length: {}\r\ncf-connecting-ip: {ip}\r\n\r\n",
             self.addr,
             body.len()
         );
-        for (name, value) in headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        head.push_str("\r\n");
         let _ = s.write_all(head.as_bytes());
         let _ = s.write_all(&body[..keep.min(body.len())]);
         let _ = s.flush();
@@ -352,6 +350,8 @@ impl Net {
     fn cut_fetch(&self, path: &str, ip: &str) {
         let Ok(mut s) = std::net::TcpStream::connect(&self.addr) else { return };
         let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+        let outside = [("cf-connecting-ip".to_owned(), ip.to_owned())];
+        let Ok(path) = yo_tests::ticket(&self.base, "GET", path, &[], 0, &outside) else { return };
         let head = format!("GET {path} HTTP/1.1\r\nhost: {}\r\ncf-connecting-ip: {ip}\r\n\r\n", self.addr);
         let _ = s.write_all(head.as_bytes());
         let mut buf = vec![0u8; 16 * 1024];
@@ -2322,7 +2322,7 @@ fn audit(w: &World) -> serde_json::Value {
         let status = reqwest::blocking::Client::new()
             .get(format!("http://{addr}{}", media::blob_path(&id)))
             .header("cf-connecting-ip", "10.200.0.1")
-            .send()
+            .inside()
             .map(|r| r.status().as_u16());
         if status.as_ref().ok() != Some(&404) {
             failed.push(format!("a blob past its time answers {status:?}"));

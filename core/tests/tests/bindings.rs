@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, YoClient, YoEvent};
 use yo_core::SendYo;
-use yo_tests::{random_u64, register_on, reopen, username, AppClient, Disk, Http, Process, TestHub};
+use yo_tests::{random_u64, register_on, reopen, username, AppClient, Disk, Http, Inside, Process, TestHub};
 
 struct App(Arc<Http>);
 
@@ -1488,7 +1488,7 @@ impl HttpTransport for Headed {
         for h in headers {
             request = request.header(h.name, h.value);
         }
-        let response = request.send().unwrap();
+        let response = request.inside().unwrap();
         let headers = response
             .headers()
             .iter()

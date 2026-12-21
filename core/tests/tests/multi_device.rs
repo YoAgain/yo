@@ -135,7 +135,7 @@ fn siblings_over_http() {
     exercise(Http::new(hub.url()));
 }
 
-/// The same HTTP requests against the hub's service directly, including its real database writer.
+/// The same requests, inside OHTTP too, against the hub's service directly, including its real database writer.
 #[test]
 fn siblings_at_the_hub_router() {
     use axum::{
@@ -172,7 +172,8 @@ fn siblings_at_the_hub_router() {
     }
     let hub = Hub::new(config(), Arc::new(oy_hub::push::Recorder::default())).unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    exercise(Arc::new(Local(hub.router(), runtime)));
+    let local = Arc::new(Local(hub.router(), runtime));
+    exercise(Arc::new(yo_core::ohttp::Ohttp::new(local.clone(), local, vec![yo_tests::ohttp_config()])));
 }
 
 /// Sent transcripts reach every own device the roster lists, also one linked after the sender and one that has not

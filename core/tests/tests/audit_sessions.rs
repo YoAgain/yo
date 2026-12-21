@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use yo_core::{Client, Content, Event, Push};
-use yo_tests::{random_u64, Http, TestHub};
+use yo_tests::{random_u64, Http, Inside, TestHub};
 
 fn by_name(http: Arc<Http>, name: &str) -> Client {
     Client::register_username(http, name, None, None, Push::none()).unwrap()
@@ -32,24 +32,24 @@ fn now_ms() -> u64 {
 /// any registered account can) to `to`, as a request: its payload claims whatever the poster likes.
 fn post_identified(url: &str, from: &Client, to: &Client, payload: &oyip::seal::envelope::Payload) -> u16 {
     let envelope = oyip::seal::envelope::pad(&oyip::encode(payload), &oyip::seal::envelope::BUCKETS).unwrap();
+    let body = yo_tests::copies(&[to.saved().state.device_number], &envelope);
     let path = oyip::net::api::deliver_path(&yo_tests::user_id(to.user_id()));
     // The device check from public keys (a stranger learns them from a lookup or a 409).
     let to_state = to.saved().state;
     let hash = oyip::net::devices::hash(&yo_tests::account_key(&to.account_secret()), &[to_state.device_key]);
     let state = from.saved().state;
     let time = now_ms();
-    let signature = yo_core::identity::sign_with(
-        &state.auth_secret,
-        &oyip::net::request::to_be_signed("POST", &path, time, &envelope),
-    );
+    let signature =
+        yo_core::identity::sign_with(&state.auth_secret, &oyip::net::request::to_be_signed("POST", &path, time, &body));
     reqwest::blocking::Client::new()
         .post(format!("{url}{path}"))
+        .header(oyip::net::api::HEADER_COPIES, "1")
         .header(oyip::net::api::HEADER_DEVICES, oyip::b64(&hash))
         .header(oyip::net::request::HEADER_DEVICE, oyip::b64(&state.device_id))
         .header(oyip::net::request::HEADER_TIME, time.to_string())
         .header(oyip::net::request::HEADER_SIGNATURE, oyip::b64(&signature))
-        .body(envelope)
-        .send()
+        .body(body)
+        .inside()
         .unwrap()
         .status()
         .as_u16()

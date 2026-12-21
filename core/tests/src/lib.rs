@@ -1,11 +1,14 @@
 //! The harness: a hub in-process on a real socket, clients over real HTTP.
 
 pub mod backup;
+mod inside;
 
 use oy_hub::config::Config;
 use oy_hub::{push, Hub};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use yo_core::{Client, Push, Response, Transport};
+
+pub use inside::{ticket, wrapped, Inside, TIMED_OUT};
 
 /// Pins the calling thread to these CPUs (Linux; elsewhere it stays as it is).
 #[cfg(not(target_os = "linux"))]
@@ -109,7 +112,8 @@ impl TestHub {
             node.insert("data_dir".into(), dir.join("data").to_str().unwrap().into());
             let path = dir.join("murmur.toml");
             std::fs::write(&path, toml::to_string(&cfg).unwrap()).unwrap();
-            config.murmur = Some(oy_hub::config::MurmurConfig { config: path, join: None, new_mesh: true });
+            config.murmur =
+                Some(oy_hub::config::MurmurConfig { config: path, join: None, new_mesh: true, number: None });
         }
         // Inside the runtime: a hub on Murmur starts its node there.
         let hub = runtime.block_on(async { tokio::task::block_in_place(|| Hub::new(config, push.clone())) }).unwrap();
@@ -178,10 +182,12 @@ pub enum Fault {
 /// A signed request as it was sent: method, path, headers, body.
 pub type Recorded = (String, String, Vec<(String, String)>, Vec<u8>);
 
-/// The platform's HTTP, in Rust. The base URL can be moved, to follow a restarted hub.
+/// The platform's HTTP, in Rust: a hub's routes inside OHTTP, as the apps ask them (`wrapped`), the rest as it is. What
+/// is recorded and faulted is the request inside. The base URL can be moved, to follow a restarted hub.
 pub struct Http {
-    client: reqwest::blocking::Client,
-    pub base: RwLock<String>,
+    line: Arc<inside::Direct>,
+    ohttp: yo_core::ohttp::Ohttp,
+    pub base: Arc<RwLock<String>>,
     record: bool,
     /// Every signed request, for replay tests.
     pub recorded: Mutex<Vec<Recorded>>,
@@ -201,13 +207,22 @@ impl Http {
     }
 
     fn with_recording(base: String, record: bool) -> Arc<Self> {
-        Arc::new(Http {
+        let base = Arc::new(RwLock::new(base));
+        let line = Arc::new(inside::Direct {
             client: reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(90))
                 .pool_max_idle_per_host(4)
                 .build()
                 .unwrap(),
-            base: RwLock::new(base),
+            base: base.clone(),
+            outside: Vec::new(),
+            timeout: None,
+            status: Mutex::default(),
+        });
+        Arc::new(Http {
+            ohttp: inside::ohttp(&line),
+            line,
+            base,
             record,
             recorded: Mutex::default(),
             faults: Mutex::default(),
@@ -222,6 +237,11 @@ impl Http {
 }
 
 impl Transport for Http {
+    /// As the apps' transport: what is unwrapped is the hub's.
+    fn authenticated(&self) -> bool {
+        true
+    }
+
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
         if self.record && !headers.is_empty() {
             self.recorded.lock().unwrap_or_else(PoisonError::into_inner).push((
@@ -232,8 +252,8 @@ impl Transport for Http {
             ));
         }
         if self.record {
-            // A delivery of one copy per device is kept as its envelopes, each as a body of its own (the
-            // single-envelope body the hub still takes), so tests look at and post again what one device got.
+            // A delivery of one copy per device is kept as its envelopes, each as a body of its own, so tests look at
+            // and post again (`deliver_raw`) what one device got.
             let copies = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(oyip::net::api::HEADER_COPIES));
             let bodies = match copies.then(|| oyip::decode::<oyip::net::api::Copies>(body).ok()).flatten() {
                 Some(c) => c.copies.into_iter().map(|c| c.envelope.as_slice().to_vec()).collect(),
@@ -251,15 +271,12 @@ impl Transport for Http {
             Some(Fault::Body(status, body)) => return Ok(Response { status, body: body.to_vec() }),
             _ => {}
         }
-        let url = format!("{}{}", self.base.read().unwrap(), path);
-        let mut request = self.client.request(method.parse().map_err(|_| "method")?, url).body(body.to_vec());
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        let response = request.send().map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
+        let answer = match wrapped(path) {
+            true => self.ohttp.request(method, path, headers, body),
+            false => self.line.request(method, path, headers, body),
+        };
+        let Response { status, body } = answer?;
         let limited = status == 429;
-        let body = response.bytes().map_err(|e| e.to_string())?.to_vec();
         if limited && std::env::var_os("YO_SEND_LIMITS").is_some() {
             eprintln!("429 {method} {path}: {}", String::from_utf8_lossy(&body));
         }
@@ -285,12 +302,12 @@ pub fn trust_root() -> [u8; 32] {
     oy_hub::certificate::Signer::from_bytes(&TEST_SIGNER).unwrap().root()
 }
 
-/// The test hubs' zkgroup public params (spec 3.4), as an app pins them.
 /// The test hubs' ML-KEM-1024 OHTTP key config (`Config::for_tests`), as apps pin it.
 pub fn ohttp_config() -> Vec<u8> {
     oy_hub::ohttp::pq_key_config(oy_hub::config::TEST_OHTTP_PQ_KEY_ID, &oy_hub::config::TEST_OHTTP_PQ_KEY)
 }
 
+/// The test hubs' zkgroup public params (spec 3.4), as an app pins them.
 pub fn zk_params() -> Vec<u8> {
     oy_hub::groups::Zk::from_bytes(&oy_hub::groups::test_params()).expect("params").public().to_vec()
 }
@@ -361,44 +378,60 @@ pub fn junk(fill: u8) -> Vec<u8> {
     envelope
 }
 
-/// The device check for a user, as any stranger can learn it: from the hub's 409 to a delivery with a wrong one.
-/// `None` for a user the hub does not know, or one that takes no delivery without its profile key (spec 3.3).
+/// `envelope` for each of a user's devices, as a delivery's body (`Yo-Copies`, spec 4.1).
+pub fn copies(devices: &[u8], envelope: &[u8]) -> Vec<u8> {
+    let copy = |device: &u8| oyip::net::api::CopyFor { device: *device, envelope: envelope.to_vec().into() };
+    oyip::encode(&oyip::net::api::Copies { copies: devices.iter().map(copy).collect() })
+}
+
+/// The devices of a user, as any stranger can learn them: from the hub's 409 to a delivery with a wrong device check.
+/// `None` for a user the hub does not know, or one that takes no delivery without its profile key (spec 3.3), which
+/// `access` shows (`Yo-Access`, as sent).
+fn devices_of(url: &str, user: &str, access: Option<&str>) -> Option<oyip::net::api::Devices> {
+    let answer = post_copies(url, user, &[0; 32], access, copies(&[1], &junk(0)));
+    (answer.status().as_u16() == 409).then(|| oyip::decode(&answer.bytes().unwrap()).unwrap())
+}
+
+fn post_copies(
+    url: &str,
+    user: &str,
+    devices: &[u8; 32],
+    access: Option<&str>,
+    body: Vec<u8>,
+) -> reqwest::blocking::Response {
+    let mut request = reqwest::blocking::Client::new()
+        .post(format!("{url}{}", oyip::net::api::deliver_path(&user_id(user))))
+        .header(oyip::net::api::HEADER_COPIES, "1")
+        .header(oyip::net::api::HEADER_DEVICES, oyip::b64(devices));
+    if let Some(access) = access {
+        request = request.header(oyip::net::api::HEADER_ACCESS, access);
+    }
+    request.body(body).inside().unwrap()
+}
+
+/// The device check for a user (`devices_of`).
 pub fn devices_hash(url: &str, user: &str) -> Option<[u8; 32]> {
     devices_hash_with(url, user, None)
 }
 
 /// `devices_hash` showing a profile key (`Yo-Access`, as sent).
 pub fn devices_hash_with(url: &str, user: &str, access: Option<&str>) -> Option<[u8; 32]> {
-    let mut probe = reqwest::blocking::Client::new()
-        .post(format!("{url}{}", oyip::net::api::deliver_path(&user_id(user))))
-        .header(oyip::net::api::HEADER_DEVICES, oyip::b64(&[0; 32]));
-    if let Some(access) = access {
-        probe = probe.header(oyip::net::api::HEADER_ACCESS, access);
-    }
-    let probe = probe.body(junk(0)).send().unwrap();
-    if probe.status().as_u16() != 409 {
-        return None;
-    }
-    let devices: oyip::net::api::Devices = oyip::decode(&probe.bytes().unwrap()).unwrap();
+    let devices = devices_of(url, user, access)?;
     Some(oyip::net::devices::hash(&devices.account_key, &devices.keys()))
 }
 
-/// Delivers raw bytes to a user as any stranger could (sealed sender), with the device check learned from the hub.
-/// Returns the status.
-pub fn deliver_raw(url: &str, user: &str, body: Vec<u8>) -> u16 {
-    deliver_raw_with(url, user, None, body)
+/// Delivers raw bytes to each of a user's devices as any stranger could (sealed sender), with the device check learned
+/// from the hub. Returns the status.
+pub fn deliver_raw(url: &str, user: &str, envelope: Vec<u8>) -> u16 {
+    deliver_raw_with(url, user, None, envelope)
 }
 
 /// `deliver_raw` as a contact: showing the recipient's profile key as a contact's delivery did (`access`).
-pub fn deliver_raw_with(url: &str, user: &str, access: Option<&str>, body: Vec<u8>) -> u16 {
-    let Some(hash) = devices_hash_with(url, user, access) else { return 404 };
-    let mut request = reqwest::blocking::Client::new()
-        .post(format!("{url}{}", oyip::net::api::deliver_path(&user_id(user))))
-        .header(oyip::net::api::HEADER_DEVICES, oyip::b64(&hash));
-    if let Some(access) = access {
-        request = request.header(oyip::net::api::HEADER_ACCESS, access);
-    }
-    request.body(body).send().unwrap().status().as_u16()
+pub fn deliver_raw_with(url: &str, user: &str, access: Option<&str>, envelope: Vec<u8>) -> u16 {
+    let Some(devices) = devices_of(url, user, access) else { return 404 };
+    let hash = oyip::net::devices::hash(&devices.account_key, &devices.keys());
+    let numbers: Vec<u8> = devices.devices.iter().map(|d| d.id).collect();
+    post_copies(url, user, &hash, access, copies(&numbers, &envelope)).status().as_u16()
 }
 
 /// The last delivery `http`'s client posted to `path`, posted again as it was (its headers too: a request's signature,
@@ -410,7 +443,7 @@ pub fn deliver_held(url: &str, http: &Http, path: &str) -> u16 {
     for (name, value) in headers {
         request = request.header(name, value);
     }
-    request.body(body).send().unwrap().status().as_u16()
+    request.body(body).inside().unwrap().status().as_u16()
 }
 
 /// The profile key `http`'s client showed in its last delivery to `to` (`Yo-Access`), if it did.

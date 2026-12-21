@@ -804,7 +804,6 @@ pub struct SecurityStatus {
     pub pq_sessions: u32,
     pub contacts: u32,
     pub verified: u32,
-    pub hub_signed: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -930,7 +929,7 @@ pub fn open_backup(
             Door::Code(&code)
         }
     };
-    let opened = Client::open_backup(&*wire(transport), user_id.as_deref(), &door, &[])?;
+    let opened = Client::open_backup(&*wire(transport), user_id.as_deref(), &door)?;
     Ok(opened.map(|o| YoOpenedBackup { k: o.k.to_vec(), sealed: o.plain, record: o.record.into() }))
 }
 

@@ -5,7 +5,7 @@
 //!
 //!           [--make-group NAME --members A,B | --group --to GROUP --add A | --remove A | --rename NEW]
 //!
-//! With `--url https://dev.justyo.app` the dev hub is pinned as the app pins it (hub keys, trust roots, zk params).
+//! With `--url https://dev.justyo.app` the dev hub is pinned as the app pins it (trust roots, zk params).
 //!
 //! `--group`: `--to` names a group this account is in (after a sync); the Yos and the photo or video go there.
 //!

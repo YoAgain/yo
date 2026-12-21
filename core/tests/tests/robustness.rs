@@ -5,7 +5,7 @@ use oyip::net::api;
 use std::sync::{Arc, Mutex};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Store};
-use yo_tests::{deliver_raw, new_phone, random_u64, register, user_of, username, Fault, Http, TestHub};
+use yo_tests::{deliver_raw, new_phone, random_u64, register, user_of, username, Fault, Http, Inside, TestHub};
 
 fn yos(events: &[Event]) -> usize {
     events.iter().filter(|e| matches!(e, Event::Message { content: Content::Yo, .. })).count()
@@ -113,7 +113,7 @@ fn a_long_poll_cut_off_leaves_nothing_behind() {
     for (name, value) in headers {
         request = request.header(name, value);
     }
-    assert!(request.send().unwrap_err().is_timeout());
+    assert_eq!(request.inside().err().as_deref(), Some(yo_tests::TIMED_OUT));
     assert!(nothing_under_way(&hub), "{:?}", hub.hub.under_way());
 }
 

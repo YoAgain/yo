@@ -8,7 +8,7 @@ use oyip::{decode, encode};
 use std::sync::Arc;
 use yo_core::SendYo;
 use yo_core::{help, Client, Error, Event};
-use yo_tests::{junk, new_phone, random_u64, register, user_id, username, Http, TestHub};
+use yo_tests::{copies, junk, new_phone, random_u64, register, user_id, username, Http, Inside, TestHub};
 
 /// A request as anyone can send it: method, path, headers, body; the status and the body of the answer.
 fn raw(hub: &TestHub, method: &str, path: &str, headers: &[(&str, String)], body: Vec<u8>) -> (u16, Vec<u8>) {
@@ -17,8 +17,18 @@ fn raw(hub: &TestHub, method: &str, path: &str, headers: &[(&str, String)], body
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let response = request.send().unwrap();
+    let response = request.inside().unwrap();
     (response.status().as_u16(), response.bytes().unwrap().to_vec())
+}
+
+/// The headers of a delivery (one copy per device, `Yo-Copies`) with this device check.
+fn delivery(hash: &[u8]) -> [(&'static str, String); 2] {
+    [(api::HEADER_COPIES, "1".into()), (api::HEADER_DEVICES, oyip::b64(hash))]
+}
+
+/// `envelope` for a user's first device.
+fn copy(envelope: Vec<u8>) -> Vec<u8> {
+    copies(&[1], &envelope)
 }
 
 /// A request signed by the client's device, whatever its body.
@@ -190,9 +200,7 @@ fn a_malformed_body_is_400_on_every_route() {
         assert_eq!(raw(&hub, "POST", api::REGISTER, &[], bad).0, status::BAD_REQUEST);
     }
     let hash = yo_tests::devices_hash(&hub.url(), &me).unwrap();
-    let deliver = |body: Vec<u8>| {
-        raw(&hub, "POST", &api::deliver_path(&user_id(&me)), &[(api::HEADER_DEVICES, oyip::b64(&hash))], body).0
-    };
+    let deliver = |body: Vec<u8>| raw(&hub, "POST", &api::deliver_path(&user_id(&me)), &delivery(&hash), copy(body)).0;
     let mut unsealed = junk(1);
     unsealed[0] = 1;
     let mut longer = junk(1);
@@ -207,19 +215,21 @@ fn a_malformed_body_is_400_on_every_route() {
     }
     // The device check: missing or not 32 bytes of base64url.
     let path = api::deliver_path(&user_id(&me));
-    assert_eq!(raw(&hub, "POST", &path, &[], junk(1)).0, status::BAD_REQUEST);
+    assert_eq!(raw(&hub, "POST", &path, &delivery(&hash)[..1], copy(junk(1))).0, status::BAD_REQUEST);
+    // One envelope for all devices, as apps from before sent it: no more.
+    assert_eq!(raw(&hub, "POST", &path, &delivery(&hash)[1..], junk(1)).0, status::BAD_REQUEST);
     for bad in ["!!", "AAAA", &oyip::b64(&[0; 33])] {
-        assert_eq!(raw(&hub, "POST", &path, &[(api::HEADER_DEVICES, bad.to_owned())], junk(1)).0, status::BAD_REQUEST);
+        let headers = [(api::HEADER_COPIES, "1".into()), (api::HEADER_DEVICES, bad.to_owned())];
+        assert_eq!(raw(&hub, "POST", &path, &headers, copy(junk(1))).0, status::BAD_REQUEST);
     }
     // A user id that is not 16 bytes of base64url is no route.
     for user in ["!!", "AAAA", &oyip::b64(&[0; 17])] {
-        let (code, _) =
-            raw(&hub, "POST", &format!("/v1/inbox/{user}"), &[(api::HEADER_DEVICES, oyip::b64(&hash))], junk(1));
+        let (code, _) = raw(&hub, "POST", &format!("/v1/inbox/{user}"), &delivery(&hash), copy(junk(1)));
         assert_eq!(code, status::NOT_FOUND, "{user}");
     }
 }
 
-/// Spec 4.1: a request body beyond 65 KiB is `413` on every route, and each route's own limits hold.
+/// Spec 4.1: a request body beyond 65 KiB (a delivery's: 257 KiB) is `413` on every route, and each route's own limits hold.
 #[test]
 fn bodies_are_held_to_their_limits() {
     let hub = TestHub::start();
@@ -236,17 +246,17 @@ fn bodies_are_held_to_their_limits() {
             Err(error) => assert!(matches!(error, Error::Network(_)), "{method} {path}: {error:?}"),
         }
     }
-    let too_large = |path: &str, headers: Vec<(&'static str, String)>| {
+    let too_large = |path: &str, headers: Vec<(&'static str, String)>, most: usize| {
         let mut request = reqwest::blocking::Client::new().post(format!("{}{path}", hub.url())).body(vec![2; most + 1]);
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        request.send().map(|r| r.status().as_u16()).unwrap_or(status::TOO_LARGE)
+        request.inside().map(|r| r.status().as_u16()).unwrap_or(status::TOO_LARGE)
     };
-    assert_eq!(too_large(api::REGISTER, Vec::new()), status::TOO_LARGE);
+    assert_eq!(too_large(api::REGISTER, Vec::new(), most), status::TOO_LARGE);
     let hash = yo_tests::devices_hash(&hub.url(), &me).unwrap();
     let path = api::deliver_path(&user_id(&me));
-    assert_eq!(too_large(&path, vec![(api::HEADER_DEVICES, oyip::b64(&hash))]), status::TOO_LARGE);
+    assert_eq!(too_large(&path, delivery(&hash).to_vec(), oyip::net::limits::MAX_DELIVERY_BODY), status::TOO_LARGE);
 
     // Prekeys (4.1): 32 one-time of each kind per upload, 2 KiB each, signatures of 64 bytes.
     let mut put = |prekeys: &api::Prekeys| signed(&mut a, "PUT", api::PREKEYS, &encode(prekeys)).0;
@@ -419,7 +429,7 @@ fn short_names_need_attestation_when_switched_on() {
                 reqwest::blocking::Client::new().get(format!("{}{}", hub.url(), api::username_path("Abcde"))),
                 |r, (n, v)| r.header(*n, v),
             )
-            .send()
+            .inside()
             .unwrap();
         (response.status().as_u16(), response.headers()[api::HEADER_NAME_MIN].to_str().unwrap().to_owned())
     };
@@ -677,7 +687,7 @@ fn a_delivery_names_the_devices_or_gets_them() {
     let (mut looker, _, _) = account(&hub);
     let who = b.user_id().to_owned();
     let path = api::deliver_path(&user_id(&who));
-    let deliver = |hash: &[u8]| raw(&hub, "POST", &path, &[(api::HEADER_DEVICES, oyip::b64(hash))], junk(3));
+    let deliver = |hash: &[u8]| raw(&hub, "POST", &path, &delivery(hash), copy(junk(3)));
     let (code, body) = deliver(&[0; 32]);
     assert_eq!(code, status::CONFLICT);
     let devices: api::Devices = decode(&body).unwrap();
@@ -699,10 +709,7 @@ fn a_delivery_names_the_devices_or_gets_them() {
     assert_eq!(phone.sync(0).unwrap(), vec![], "junk, dropped");
     phone.delete_account().unwrap();
     assert_eq!(deliver(&hash).0, status::NOT_FOUND);
-    assert_eq!(
-        raw(&hub, "POST", &api::deliver_path(&[0; 16]), &[(api::HEADER_DEVICES, oyip::b64(&hash))], junk(1)).0,
-        404
-    );
+    assert_eq!(raw(&hub, "POST", &api::deliver_path(&[0; 16]), &delivery(&hash), copy(junk(1))).0, 404);
 }
 
 /// Spec 4.1: deliveries count in the anonymous rate per address (here 4); a full inbox `507` for that recipient only.
@@ -746,7 +753,7 @@ fn the_inbox_answers_and_takes_acks() {
     let hash = yo_tests::devices_hash(&hub.url(), a.user_id()).unwrap();
     let path = api::deliver_path(&user_id(a.user_id()));
     for i in 0..101u8 {
-        let (code, _) = raw(&hub, "POST", &path, &[(api::HEADER_DEVICES, oyip::b64(&hash))], junk(i));
+        let (code, _) = raw(&hub, "POST", &path, &delivery(&hash), copy(junk(i)));
         assert_eq!(code, status::ACCEPTED);
     }
     let fetch = |a: &mut Client| decode::<api::Inbox>(&signed(a, "GET", &api::inbox_path(0), &[]).1).unwrap();
@@ -874,10 +881,10 @@ fn an_old_delivery_token_is_ignored() {
     let (a, _, _) = account(&hub);
     let hash = yo_tests::devices_hash(&hub.url(), a.user_id()).unwrap();
     let path = api::deliver_path(&user_id(a.user_id()));
-    let headers =
-        [(api::HEADER_DEVICES, oyip::b64(&hash)), ("authorization", "PrivateToken token=\"AAAA\"".to_owned())];
-    assert_eq!(raw(&hub, "POST", &path, &headers, junk(1)).0, status::ACCEPTED);
-    assert_eq!(raw(&hub, "POST", &path, &headers, junk(2)).0, status::RATE_LIMITED, "by address all the same");
+    let [copied, devices] = delivery(&hash);
+    let headers = [copied, devices, ("authorization", "PrivateToken token=\"AAAA\"".to_owned())];
+    assert_eq!(raw(&hub, "POST", &path, &headers, copy(junk(1))).0, status::ACCEPTED);
+    assert_eq!(raw(&hub, "POST", &path, &headers, copy(junk(2))).0, status::RATE_LIMITED, "by address all the same");
     assert_eq!(raw(&hub, "GET", "/.well-known/private-token-issuer-directory", &[], Vec::new()).0, status::NOT_FOUND);
     assert_eq!(raw(&hub, "POST", "/v1/tokens", &[], Vec::new()).0, status::NOT_FOUND);
 }
@@ -990,22 +997,27 @@ fn a_replaced_device_is_gone_for_good() {
 }
 
 /// A body that says it is larger than any request may be is refused before it is read (spec 4.1): `413` at once,
-/// with not a byte of it sent, on a route with a small body and on a delivery.
+/// with not a byte of it sent. OHTTP's own route takes the largest bucket and no more.
 #[test]
 fn a_body_too_large_is_refused_before_it_is_read() {
     use std::io::{Read, Write};
     let hub = TestHub::start();
     let host = hub.url().trim_start_matches("http://").trim_end_matches('/').to_owned();
-    for path in [api::REGISTER.to_owned(), api::deliver_path(&[7; 16])] {
+    let answer = |path: &str, length: usize, sent: usize| {
         let mut stream = std::net::TcpStream::connect(&host).unwrap();
         stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-        let head = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 10000000\r\n\r\n");
+        let head = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {length}\r\n\r\n");
         stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&vec![0; sent]).unwrap();
         let mut answer = [0u8; 64];
-        let n = stream.read(&mut answer).expect("answered without the body");
-        let line = String::from_utf8_lossy(&answer[..n]);
-        assert!(line.starts_with("HTTP/1.1 413"), "{path}: {line}");
-    }
+        let n = stream.read(&mut answer).expect("answered without the whole body");
+        String::from_utf8_lossy(&answer[..n]).into_owned()
+    };
+    let line = answer(api::HELP_ERROR, 10_000_000, 0);
+    assert!(line.starts_with("HTTP/1.1 413"), "{line}");
+    let most = oyip::net::limits::MAX_OHTTP_REQUEST;
+    let line = answer(api::OHTTP, 10_000_000, most + 1);
+    assert!(line.starts_with("HTTP/1.1 413"), "{line}");
 }
 
 #[test]
@@ -1031,11 +1043,11 @@ fn delivery_urgency_selects_alert_or_background_and_defaults_to_alert() {
     let hash = yo_tests::devices_hash(&hub.url(), user).unwrap();
     let path = api::deliver_path(&user_id(user));
     for (index, value) in [None, Some("true"), Some("false")].into_iter().enumerate() {
-        let mut headers = vec![(api::HEADER_DEVICES, oyip::b64(&hash))];
+        let mut headers = delivery(&hash).to_vec();
         if let Some(value) = value {
             headers.push((api::HEADER_URGENT, value.into()));
         }
-        assert_eq!(raw(&hub, "POST", &path, &headers, junk(index as u8)).0, status::ACCEPTED);
+        assert_eq!(raw(&hub, "POST", &path, &headers, copy(junk(index as u8))).0, status::ACCEPTED);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             if hub.push.sent.lock().unwrap().len() > index {
@@ -1065,8 +1077,8 @@ fn delivery_urgency_selects_alert_or_background_and_defaults_to_alert() {
             &hub,
             "POST",
             &path,
-            &[(api::HEADER_DEVICES, oyip::b64(&hash)), (api::HEADER_URGENT, "invalid".into())],
-            junk(4)
+            &[&delivery(&hash)[..], &[(api::HEADER_URGENT, "invalid".into())]].concat(),
+            copy(junk(4))
         )
         .0,
         status::BAD_REQUEST
@@ -1213,7 +1225,7 @@ fn the_live_stream_is_the_operators_and_tells_each_yo_at_once() {
     let hash = yo_tests::devices_hash(&hub.url(), a.user_id()).unwrap();
     let path = api::deliver_path(&user_id(a.user_id()));
     for i in 0..3u8 {
-        let (code, _) = raw(&hub, "POST", &path, &[(api::HEADER_DEVICES, oyip::b64(&hash))], junk(i));
+        let (code, _) = raw(&hub, "POST", &path, &delivery(&hash), copy(junk(i)));
         assert_eq!(code, status::ACCEPTED);
     }
     // Each Yo as it is counted, long before the minute's flush; its kind only, nothing of who.

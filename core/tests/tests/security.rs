@@ -3,7 +3,7 @@
 
 use oy_hub::config::Config;
 use oyip::net::api;
-use yo_tests::{devices_hash, random_u64, register, user_id, username, Http, TestHub};
+use yo_tests::{devices_hash, random_u64, register, user_id, username, Http, Inside, TestHub};
 
 fn now_ms() -> u64 {
     oy_hub::now_ms()
@@ -13,12 +13,13 @@ fn now_ms() -> u64 {
 fn post_envelope(url: &str, user: &str, hash: &[u8; 32], extra: &[(&str, &str)]) -> u16 {
     let mut request = reqwest::blocking::Client::new()
         .post(format!("{url}{}", api::deliver_path(&user_id(user))))
+        .header(api::HEADER_COPIES, "1")
         .header(api::HEADER_DEVICES, oyip::b64(hash))
-        .body(yo_tests::junk(7));
+        .body(yo_tests::copies(&[1], &yo_tests::junk(7)));
     for (name, value) in extra {
         request = request.header(*name, *value);
     }
-    request.send().unwrap().status().as_u16()
+    request.inside().unwrap().status().as_u16()
 }
 
 #[test]
@@ -35,7 +36,7 @@ fn a_stranger_who_knows_a_device_id_cannot_spend_its_requests() {
             .header(oyip::net::request::HEADER_DEVICE, &device)
             .header(oyip::net::request::HEADER_TIME, now_ms().to_string())
             .header(oyip::net::request::HEADER_SIGNATURE, oyip::b64(&[1; 64]))
-            .send()
+            .inside()
             .unwrap()
             .status()
             .as_u16();
@@ -85,9 +86,10 @@ fn nothing_is_stored_without_identity_while_the_disk_is_nearly_full() {
     let url = hub.url();
     let probe = reqwest::blocking::Client::new()
         .post(format!("{url}{}", api::deliver_path(&user_id(b.user_id()))))
+        .header(api::HEADER_COPIES, "1")
         .header(api::HEADER_DEVICES, oyip::b64(&[0; 32]))
-        .body(yo_tests::junk(0))
-        .send()
+        .body(yo_tests::copies(&[1], &yo_tests::junk(0)))
+        .inside()
         .unwrap();
     assert_eq!(probe.status().as_u16(), 507);
     hub.stop();

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use yo_core::backup::Door;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Push};
-use yo_tests::{deliver_raw, random_u64, register, user_of, username, Http, Lying, TestHub};
+use yo_tests::{deliver_raw, random_u64, register, user_of, username, Http, Inside, Lying, TestHub};
 
 fn pair(hub: &TestHub) -> (Client, Client, String, String) {
     let n = random_u64() % 1_000_000_000;
@@ -239,7 +239,7 @@ fn garbage_from_a_stranger_is_dropped_and_harms_nothing() {
     // Anyone may deliver (sealed sender), but only well-formed envelopes and with the user's devices named.
     let client = reqwest::blocking::Client::new();
     let without_devices =
-        client.post(format!("{}{}", hub.url(), api::deliver_path(&[1; 16]))).body(vec![1, 2, 3]).send().unwrap();
+        client.post(format!("{}{}", hub.url(), api::deliver_path(&[1; 16]))).body(vec![1, 2, 3]).inside().unwrap();
     assert_eq!(without_devices.status().as_u16(), api::status::BAD_REQUEST);
     assert_eq!(deliver_raw(&hub.url(), b.user_id(), vec![1, 2, 3]), api::status::BAD_REQUEST);
     // Not sealed: refused at the door; sealed to nobody: taken, and dropped by the device that cannot open it.
@@ -324,7 +324,7 @@ fn backup(locator: Vec<u8>) -> api::Backup {
 }
 
 fn fetch(http: &Http, id: &[u8]) -> Result<Option<api::Backup>, Error> {
-    Client::fetch_backup(http, id, &Door::Code(&yo_tests::backup::pool(&words())), &[])
+    Client::fetch_backup(http, id, &Door::Code(&yo_tests::backup::pool(&words())))
 }
 
 #[test]
@@ -528,12 +528,12 @@ fn only_failed_backup_fetches_spend_the_address_limit() {
     // Missing records, wrong door keys and missing signatures all spend the same bucket.
     assert_eq!(fetch(&http, &[5; 16]), Ok(None));
     let wrong = yo_tests::backup::pool(&yo_tests::backup::recovery_key([2; 16]));
-    assert_eq!(Client::fetch_backup(&*http, &user, &Door::Code(&wrong), &[]), Ok(None));
+    assert_eq!(Client::fetch_backup(&*http, &user, &Door::Code(&wrong)), Ok(None));
     let raw = reqwest::blocking::Client::new();
     let url = format!("{}{}", hub.url(), api::backup_path(&user));
-    assert_eq!(raw.get(&url).send().unwrap().status().as_u16(), api::status::NOT_FOUND);
+    assert_eq!(raw.get(&url).inside().unwrap().status().as_u16(), api::status::NOT_FOUND);
     assert_eq!(fetch(&http, &[5; 16]), Err(Error::Refused(api::status::RATE_LIMITED)));
-    assert_eq!(raw.get(&url).send().unwrap().status().as_u16(), api::status::RATE_LIMITED);
+    assert_eq!(raw.get(&url).inside().unwrap().status().as_u16(), api::status::RATE_LIMITED);
     // Even an exhausted bucket cannot shut out the owner.
     assert_eq!(fetch(&http, &user), Ok(Some(record.clone())));
     assert_eq!(fetch(&http, &[9; 16]), Ok(Some(record)));
@@ -554,7 +554,7 @@ fn a_copied_registration_registers_no_one() {
     let replay = reqwest::blocking::Client::new()
         .post(format!("{}{}", hub.url(), api::REGISTER))
         .body(oyip::encode(&copied))
-        .send()
+        .inside()
         .unwrap();
     assert_eq!(replay.status().as_u16(), api::status::BAD_REQUEST);
 }
@@ -606,7 +606,7 @@ fn usernames_are_bounded_in_bytes_and_lookalikes_are_one_name() {
     {
         assert!(by_name(&hub, &name, None).is_err(), "{name:?}");
         let raw = reqwest::blocking::Client::new().get(format!("{}{}", hub.url(), api::username_path(&name)));
-        assert_eq!(raw.send().unwrap().status().as_u16(), api::status::BAD_REQUEST, "{name:?}");
+        assert_eq!(raw.inside().unwrap().status().as_u16(), api::status::BAD_REQUEST, "{name:?}");
     }
     by_name(&hub, &format!("Leo{n}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"), None).unwrap();
     let taken = Err(Error::Refused(api::status::CONFLICT));
