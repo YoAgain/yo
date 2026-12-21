@@ -1743,15 +1743,27 @@ impl YoClient {
                 let sent = shared::deliver(&sending, deliveries);
                 sending.answer(sent)
             }
-            // Not to be sent in steps: the core's own way in one, from here on never again.
+            // Not to be sent in steps: the core's own way in one, taken all through it. Then queued where the outbox has
+            // or had it, put back only where nothing of it was saved:
+            // - `Ok`: saved, whatever came after. `Outdated`: comes only after the save, it waits for their update.
+            // - What may go later (`retry_later`): once it is saved the core keeps this to itself (`Ok`, sent again from the
+            //   outbox), so it came before. `GroupEmpty`: found before anything is made.
+            // - Any other comes before the save and after it alike (`NotOnYo`: no such account, or the hub refusing the
+            //   delivery): left taken, told, never sent again.
             Once::NoSession => {
                 let sent = self.with(|c| {
                     once.take().then(|| {
-                        once.queued();
-                        match &target {
+                        let sent = match &target {
                             shared::Target::User(user) => c.send(user, content.clone()),
                             shared::Target::Group(id) => c.send_group(id, content.clone()),
+                        };
+                        match &sent {
+                            Ok(_) | Err(yo_core::Error::Outdated) => once.queued(),
+                            Err(yo_core::Error::GroupEmpty) => once.put_back(),
+                            Err(e) if yo_core::retry_later(e) => once.put_back(),
+                            Err(_) => {}
                         }
+                        sent
                     })
                 })?;
                 match sent {

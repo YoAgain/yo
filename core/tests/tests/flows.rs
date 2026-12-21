@@ -359,7 +359,7 @@ fn lost_duplicated_and_reordered_envelopes() {
     assert_eq!(yos(&b.drain(), &a.user()), 1);
 }
 
-fn hub_on_file() -> (oy_hub::config::Config, std::path::PathBuf) {
+pub(crate) fn hub_on_file() -> (oy_hub::config::Config, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("yo-flows-{}", random_u64()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut config = oy_hub::config::Config::for_tests();
@@ -784,15 +784,13 @@ fn later(phone: &Phone, ms: u64) {
 const HOUR: u64 = 3600 * 1000;
 const DAY: u64 = 24 * HOUR;
 
-/// B's device as an app from before sessions has it at the hub: without prekeys. The closure brings them back, as
+/// `user`'s device as an app from before sessions has it at the hub: without prekeys. The closure brings them back, as
 /// the update uploads them.
-fn old_app(config: &oy_hub::config::Config, b: &Phone) -> impl FnOnce() {
+pub(crate) fn old_app(config: &oy_hub::config::Config, user: &str) -> impl FnOnce() {
     let db = rusqlite::Connection::open(&config.db_path).unwrap();
     db.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
     let device: Vec<u8> = db
-        .query_row("SELECT id FROM account_device WHERE user_id = ?1", [yo_tests::user_id(&b.user()).to_vec()], |r| {
-            r.get(0)
-        })
+        .query_row("SELECT id FROM account_device WHERE user_id = ?1", [yo_tests::user_id(user).to_vec()], |r| r.get(0))
         .unwrap();
     let rows: Vec<(i64, i64, Vec<u8>, Vec<u8>)> = db
         .prepare("SELECT kind, id, key, signature FROM account_prekey WHERE device_id = ?1")
@@ -820,7 +818,7 @@ fn a_friend_who_must_update_gets_what_waited_once_prekeys_appear() {
     let (config, dir) = hub_on_file();
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let (a, b) = pair(&hub);
-    let updated = old_app(&config, &b);
+    let updated = old_app(&config, &b.user());
     assert!(matches!(a.send_yo(b.name.clone()), Err(YoError::Outdated)));
     assert!(matches!(a.send_yo(b.user()), Err(YoError::Outdated)));
     assert!(a.contacts().iter().any(|c| c.user == b.user() && c.outdated));
@@ -937,7 +935,7 @@ fn a_friend_who_updated_and_writes_first_is_no_longer_outdated() {
     let (config, dir) = hub_on_file();
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let (a, b) = pair(&hub);
-    let updated = old_app(&config, &b);
+    let updated = old_app(&config, &b.user());
     assert!(matches!(a.send_yo(b.user()), Err(YoError::Outdated)));
     updated();
     b.send_yo(a.user()).unwrap();

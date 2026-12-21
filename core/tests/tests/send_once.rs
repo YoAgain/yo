@@ -2,10 +2,10 @@
 //! turn on the shared state back (apps/ios SharedAccess), from then on every step of that send fails. Whenever it ends,
 //! one tap is one Yo.
 
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Barrier, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, OneSend, SendTarget, YoClient, YoError, YoEvent};
-use yo_tests::{random_u64, register_on, username, AppClient, Disk, Http, Process, TestHub};
+use yo_tests::{random_u64, register_on, user_id, username, AppClient, Disk, Fault, Http, Process, TestHub};
 
 /// When the widget's background time ends.
 #[derive(Clone, Copy, PartialEq)]
@@ -49,7 +49,8 @@ impl HttpTransport for Phone {
     }
 }
 
-struct Turn(Arc<Process>, Arc<AtomicBool>);
+/// The widget's turn on the state: gone once its time ended, and no save goes while the disk is full.
+struct Turn(Arc<Process>, Arc<AtomicBool>, Arc<Disk>);
 
 impl yo::StateLock for Turn {
     fn lock(&self) -> Result<(), YoError> {
@@ -59,7 +60,7 @@ impl yo::StateLock for Turn {
         }
     }
     fn held(&self) -> bool {
-        !self.1.load(SeqCst) && yo::StateLock::held(self.0.as_ref())
+        !self.1.load(SeqCst) && !self.2.full.load(SeqCst) && yo::StateLock::held(self.0.as_ref())
     }
     fn unlock(&self, saved: bool) {
         yo::StateLock::unlock(self.0.as_ref(), saved);
@@ -140,9 +141,13 @@ fn yos(c: &YoClient) -> usize {
 
 /// A widget's process, a guest on the app's state.
 fn widget(hub: &TestHub, disk: &Arc<Disk>, ends: Ends) -> Arc<YoClient> {
-    let ended = Arc::new(AtomicBool::new(false));
-    let phone = Arc::new(Phone { http: Http::new(hub.url()), ended: ended.clone(), ends });
-    let turn = Arc::new(Turn(Process::new(disk), ended.clone()));
+    widget_on(Http::new(hub.url()), disk, ends, Arc::default())
+}
+
+/// `widget` over `http`, its time over once `ended`.
+fn widget_on(http: Arc<Http>, disk: &Arc<Disk>, ends: Ends, ended: Arc<AtomicBool>) -> Arc<YoClient> {
+    let phone = Arc::new(Phone { http, ended: ended.clone(), ends });
+    let turn = Arc::new(Turn(Process::new(disk), ended.clone(), disk.clone()));
     let guest = YoClient::open_db(phone, disk.db(), KEY.to_vec(), true, Some(turn)).unwrap();
     ended.store(ends == Ends::AtStart, SeqCst);
     guest
@@ -250,5 +255,136 @@ fn a_refusal_is_told_as_one() {
     let (app, _, friend) = friends(&hub);
     app.set_blocked(friend.user_id(), true).unwrap();
     let tap = Arc::new(Tap::default());
-    assert!(matches!(app.send_once(to(&friend), MessageKind::Yo, tap), Err(YoError::Blocked)));
+    assert!(matches!(app.send_once(to(&friend), MessageKind::Yo, tap.clone()), Err(YoError::Blocked)));
+    assert_eq!(*tap.0.lock().unwrap(), (Kept::Going, 0), "told, never sent again");
+    let tap = Arc::new(Tap::default());
+    let empty = SendTarget::Group { id: app.create_group("Empty".into(), Vec::new()).unwrap().id };
+    assert!(matches!(app.send_once(empty, MessageKind::Yo, tap.clone()), Err(YoError::GroupEmpty)));
+    assert_eq!(*tap.0.lock().unwrap(), (Kept::Due, 0), "never in the outbox");
+    yos(&app);
+    assert_eq!(yos(&friend), 0);
+}
+
+/// What happens to a send that cannot go in steps (`send_once`'s last way), as it begins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meets {
+    Nothing,
+    FullDisk,
+    /// Its time is over.
+    End,
+}
+
+/// A tap whose first two tries find no room to save, so it goes the last way: its third take.
+struct LastWay {
+    tap: Tap,
+    takes: AtomicUsize,
+    disk: Arc<Disk>,
+    ended: Arc<AtomicBool>,
+    meets: Meets,
+}
+
+impl OneSend for LastWay {
+    fn take(&self) -> bool {
+        let last = self.takes.fetch_add(1, SeqCst) == 2;
+        self.disk.full.store(!last || self.meets == Meets::FullDisk, SeqCst);
+        self.ended.store(last && self.meets == Meets::End, SeqCst);
+        self.tap.take()
+    }
+    fn put_back(&self) {
+        self.disk.full.store(false, SeqCst);
+        self.tap.put_back();
+    }
+    fn queued(&self) {
+        self.tap.queued();
+    }
+}
+
+/// A Yo sent the last way, to a friend or a group: what the widget's call said, how the tap was kept, and how many
+/// Yos arrived once the app went on with it.
+fn last_way(group: bool, meets: Meets, ends: Ends, answer: Option<u16>) -> (Result<bool, YoError>, Kept, usize) {
+    let hub = TestHub::start();
+    let (app, disk, friend) = friends(&hub);
+    let group = group.then(|| {
+        let id = app.create_group("Night".into(), vec![friend.user_id()]).unwrap().id;
+        yos(&friend);
+        friend.accept_group(id.clone()).unwrap();
+        yos(&app);
+        id
+    });
+    let to = || group.clone().map_or_else(|| to(&friend), |id| SendTarget::Group { id });
+    let ended = Arc::<AtomicBool>::default();
+    let http = Http::new(hub.url());
+    if let Some(status) = answer {
+        http.fault(&oyip::net::api::deliver_path(&user_id(&friend.user_id())), Fault::Answer(status));
+    }
+    let guest = widget_on(http, &disk, ends, ended.clone());
+    let once = Arc::new(LastWay { tap: Tap::default(), takes: AtomicUsize::new(0), disk: disk.clone(), ended, meets });
+    let said = guest.send_once(to(), MessageKind::Yo, once.clone()).map(|sent| sent.is_some());
+    assert_eq!(once.takes.load(SeqCst), 3, "the last way");
+    disk.full.store(false, SeqCst);
+    let tap = Arc::new(Tap(Mutex::new(*once.tap.0.lock().unwrap())));
+    let kept = tap.kept();
+    for _ in 0..2 {
+        app.send_once(to(), MessageKind::Yo, tap.clone()).unwrap();
+        yos(&app);
+    }
+    (said, kept, yos(&friend))
+}
+
+/// The disk full, or the time over, before the outbox has it: nothing of it is saved, so the app sends it.
+#[test]
+fn the_last_way_gives_back_a_yo_that_was_not_saved() {
+    for group in [false, true] {
+        for meets in [Meets::FullDisk, Meets::End] {
+            let (said, kept, arrived) = last_way(group, meets, Ends::Never, None);
+            assert!(matches!(said, Err(YoError::Save { .. })), "{said:?}");
+            assert_eq!((kept, arrived), (Kept::Due, 1), "group {group}, {meets:?}");
+        }
+    }
+}
+
+/// Saved, whatever comes after: it goes from the outbox, once.
+#[test]
+fn the_last_way_keeps_a_saved_yo_queued() {
+    for group in [false, true] {
+        for ends in [Ends::Never, Ends::AtDelivery, Ends::BeforeDelivery] {
+            let (said, kept, arrived) = last_way(group, Meets::Nothing, ends, None);
+            assert!(matches!(said, Ok(true)), "{said:?}");
+            assert_eq!((kept, arrived), (Kept::Queued, 1), "group {group}");
+        }
+    }
+}
+
+/// The hub refuses it for good, or knows the friend no more: the refusal is told. The core says so with the same errors
+/// it has before a save, so nobody knows, and it is never sent again.
+#[test]
+fn the_last_way_tells_a_refusal_and_never_sends_it_again() {
+    let (said, kept, arrived) = last_way(false, Meets::Nothing, Ends::Never, Some(400));
+    assert!(matches!(said, Err(YoError::Refused { status: 400 })), "{said:?}");
+    assert_eq!((kept, arrived), (Kept::Going, 0));
+    let (said, kept, arrived) = last_way(false, Meets::Nothing, Ends::Never, Some(404));
+    assert!(matches!(said, Err(YoError::NotOnYo)), "{said:?}");
+    assert_eq!((kept, arrived), (Kept::Going, 0));
+}
+
+/// A friend whose app is too old for sessions: `Outdated`, and the Yo waits in the outbox. Given back, it would go twice.
+#[test]
+fn a_yo_that_waits_for_the_friends_update_goes_once() {
+    let (config, dir) = crate::flows::hub_on_file();
+    let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
+    let disk = Disk::new();
+    let (app, friend) = (account(&hub, disk.clone()), account(&hub, Disk::new()));
+    let updated = crate::flows::old_app(&config, &friend.user_id());
+    let tap = Arc::new(Tap::default());
+    let said = widget(&hub, &disk, Ends::Never).send_once(to(&friend), MessageKind::Yo, tap.clone());
+    assert!(matches!(said, Err(YoError::Outdated)));
+    assert_eq!(*tap.0.lock().unwrap(), (Kept::Queued, 1));
+    assert!(app.send_once(to(&friend), MessageKind::Yo, tap).unwrap().is_none());
+    updated();
+    let later = oy_hub::now_ms() + 3601 * 1000;
+    app.core_for_tests(|c| c.set_clock(Arc::new(move || later)));
+    app.deliver().unwrap();
+    assert_eq!(yos(&friend), 1);
+    drop(hub);
+    let _ = std::fs::remove_dir_all(dir);
 }
