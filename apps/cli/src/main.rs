@@ -1,11 +1,10 @@
 //! yo: a Yo account on the command line. On a terminal it speaks to a person (text, `yo tui`); piped or with
 //! `--json` every command prints one JSON value and `yo listen` one JSON line per event. Bots drive it (README.md).
 //!
-//!   yo [--profile NAME] [--state DIR] [--hub URL] [--hub-key KEY]… [--trust-root KEY]… [--zk-params PARAMS] [--ohttp-key CONFIG]…
-//!      [--direct] [--json] [--quiet] [--no-color] COMMAND …
+//!   yo [--profile NAME] [--state DIR] [--hub URL] [--trust-root KEY]… [--zk-params PARAMS] [--ohttp-key CONFIG]…
+//!      [--json] [--quiet] [--no-color] COMMAND …
 //!
-//! Every request goes wrapped (Oblivious HTTP, spec 4.1) to the hub's pinned OHTTP key; `--direct` sends them as
-//! they are.
+//! Every request goes wrapped (Oblivious HTTP, spec 4.1) to the hub's pinned OHTTP key.
 //!
 //! One process owns a state directory at a time. While `yo listen` runs, the other commands go to it over the
 //! directory's control socket and run there, on its client; otherwise they open the directory themselves.
@@ -103,8 +102,7 @@ FLAGS
       --profile NAME  Use another account: ~/.local/share/yo/profiles/NAME (YO_PROFILE)
       --state DIR   Account folder (YO_STATE; default ~/.local/share/yo); overrides --profile
       --hub URL     Hub (YO_HUB; default https://hub.justyo.app)
-      --direct      Skip Oblivious HTTP (debugging only)
-      --hub-key K…  --trust-root K…  --zk-params P  --ohttp-key C…  Keys to pin (built in for known hubs)
+      --trust-root K…  --zk-params P  --ohttp-key C…  Keys to pin (built in for known hubs)
   -h, --help        Show help
   -V, --version     Show the version
 
@@ -179,7 +177,7 @@ const HELP_EXIT: &str =
     "Exit codes: 0 done · 1 failed (see retryable) · 2 wrong usage · 3 device removed for good: stop ·
 4 no account · 5 hub refused the signature: try again later · 130 stopped (Ctrl-C)";
 
-const HELP_ENV: &str = "Environment: YO_PROFILE, YO_STATE, YO_HUB, YO_HUB_KEYS, YO_TRUST_ROOTS, YO_ZK_PARAMS,
+const HELP_ENV: &str = "Environment: YO_PROFILE, YO_STATE, YO_HUB, YO_TRUST_ROOTS, YO_ZK_PARAMS,
 YO_OHTTP_KEYS (lists comma separated), YO_JSON=1, NO_COLOR, YO_HTTP3=0 (HTTP/2 only), YO_SMALL_ENVELOPES=1,
 YO_RECOVERY_LOOKUPS (default 10; a bot raises it), YO_TIMING=1 (timing notes on stderr)";
 
@@ -341,7 +339,7 @@ fn main() {
     if let Some(at) = args
         .iter()
         .position(|a| !a.starts_with('-'))
-        .filter(|&i| args[i] == "tui" && (i == 0 || !args[i - 1].starts_with("--") || args[i - 1] == "--direct"))
+        .filter(|&i| args[i] == "tui" && (i == 0 || !args[i - 1].starts_with("--")))
     {
         args.remove(at);
         args.push("tui".into());
@@ -355,7 +353,14 @@ fn main() {
         Ok(parsed) => parsed,
         Err(failure) => std::process::exit(print("", Err(failure))),
     };
-    let globals: Vec<String> = args[..args.len() - command.len()].to_vec();
+    let mut globals: Vec<String> = args[..args.len() - command.len()].to_vec();
+    let given = globals.len();
+    while let Some(at) = globals.iter().step_by(2).position(|flag| flag == account::HUB_KEY) {
+        globals.drain(2 * at..2 * at + 2);
+    }
+    if globals.len() < given {
+        eprintln!("yo: --hub-key is no longer needed and ignored");
+    }
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if tui || command.first().is_some_and(|c| c == "tui") || (command.is_empty() && interactive) {
         std::process::exit(tui::run(&config, &globals));
@@ -701,14 +706,13 @@ fn profiles() -> Value {
 /// What may be wrong: the directory, the pins, the account, a listener.
 fn doctor(config: &Config) -> Value {
     let hub = config.hub.clone().unwrap_or_default();
-    let ohttp = config.direct || !config.ohttp_keys.is_empty() || !yo_core::ohttp::pinned(&hub).is_empty();
+    let ohttp = !config.ohttp_keys.is_empty() || !yo_core::ohttp::pinned(&hub).is_empty();
     let status = execute(config, &["status".into()]);
     let check = |name: &str, ok: bool, detail: String| json!({ "check": name, "ok": ok, "detail": detail });
     let checks = vec![
         check("state", config.state.is_dir(), config.state.display().to_string()),
         check("hub", !hub.is_empty(), hub.clone()),
-        check("ohttp", ohttp, if config.direct { "off (--direct)".into() } else { "on".into() }),
-        check("hub keys", !config.hub_keys.is_empty(), format!("{} pinned", config.hub_keys.len())),
+        check("ohttp", ohttp, if ohttp { "on" } else { "no key for this hub (--ohttp-key)" }.into()),
         check("trust roots", !config.trust_roots.is_empty(), format!("{} pinned", config.trust_roots.len())),
         check("group params", config.zk_params.is_some(), String::new()),
         match &status {

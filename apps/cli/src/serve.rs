@@ -6,7 +6,7 @@
 //! answered by one line `{"code", "out"}` as on a listener's control socket; or `{…, "listen": true}`, answered by
 //! the listener's lines (`ready`, the events, each message with its claim id) for as long as the connection is open,
 //! and `{"exit": CODE}` when the device is gone for good (3). A second listener of an account takes over from the
-//! first. DIR is an account's directory inside `--root`; `env` gives its hub and pins (YO_HUB, YO_HUB_KEYS, …), never
+//! first. DIR is an account's directory inside `--root`; `env` gives its hub and pins (YO_HUB, YO_TRUST_ROOTS, …), never
 //! anything else of the process's.
 
 use crate::account::{self, Config, Open};
@@ -39,7 +39,7 @@ const REQUEST_TIME: Duration = Duration::from_secs(10);
 /// The environment a request may give an account: the hub and its pins, as `yo` reads them (`Config::parse`).
 const ENV: [&str; 7] = [
     "YO_HUB",
-    "YO_HUB_KEYS",
+    "YO_HUB_KEYS", // from before, ignored: a service host may still send it
     "YO_TRUST_ROOTS",
     "YO_ZK_PARAMS",
     "YO_OHTTP_KEYS",

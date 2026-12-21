@@ -903,51 +903,58 @@ fn a_signout_leaves_no_device_behind() {
 
 #[test]
 fn removed_as_inactive_shows_clear_message_and_gone_exit_code() {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-
-    let hub = TestHub::start();
+    const INACTIVE: &str =
+        "This device was removed because it wasn't used for a long time. Link it again from your other device.";
+    let mut config = oy_hub::config::Config::for_tests();
+    let db_path = state_dir();
+    config.db_path = db_path.display().to_string();
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
     let yo = Yo::new(&hub);
     let name = format!("Inact{}", random_u64() % 1_000_000);
     yo.ok(&["register", &name]);
 
-    let serve_410 = |body: &'static [u8]| -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf);
-                let header =
-                    format!("HTTP/1.1 410 Gone\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = stream.write_all(header.as_bytes());
-                let _ = stream.write_all(body);
-            }
-        });
-        format!("http://{addr}")
+    // Another phone takes the account: the device is gone, for no reason told.
+    let secret: [u8; 32] = std::fs::read(yo.state.join("account")).unwrap().try_into().unwrap();
+    Client::register_username(Http::new(hub.url()), &name, Some(secret), None, yo_core::Push::none()).unwrap();
+    let gone = || {
+        let out = yo.command().arg("devices").output().unwrap();
+        assert_eq!(out.status.code(), Some(3), "expected GONE exit code");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1, "expected one clear line, got: {stderr}");
+        let json: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+        json["error"].as_str().unwrap().to_owned()
     };
+    assert_ne!(gone(), INACTIVE);
 
-    let inactive_url = serve_410(b"inactive");
-    let out = yo.command().env("YO_HUB", &inactive_url).args(["--direct", "devices"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(3), "expected GONE exit code");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<&str> = stderr.lines().collect();
-    assert_eq!(lines.len(), 1, "expected one clear line, got: {stderr}");
-    let json: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
-    assert_eq!(
-        json["error"].as_str(),
-        Some("This device was removed because it wasn't used for a long time. Link it again from your other device.")
+    // Removed as dormant, as the hub's sweep notes it: told so.
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let noted = db.execute(
+        "INSERT INTO device_gone_reason(id, reason, at) SELECT id, 'inactive', gone_at FROM account_device_gone",
+        [],
     );
+    assert_eq!(noted.unwrap(), 1);
+    drop(db);
+    assert_eq!(gone(), INACTIVE);
 
-    let plain_url = serve_410(b"");
-    let out = yo.command().env("YO_HUB", &plain_url).args(["--direct", "devices"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(3), "expected GONE exit code");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let json: serde_json::Value = serde_json::from_str(stderr.trim()).unwrap();
-    assert_ne!(
-        json["error"].as_str(),
-        Some("This device was removed because it wasn't used for a long time. Link it again from your other device.")
-    );
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&yo.state);
+    let _ = std::fs::remove_file(&db_path);
+}
 
+/// Hubs sign their answers no more: a script's `--hub-key` is ignored with a word on stderr, `YO_HUB_KEYS` without
+/// one, whatever they hold. `--direct` is gone: no such flag.
+#[test]
+fn hub_keys_from_before_are_ignored() {
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    yo.registered_as(&format!("Keys{}", random_u64() % 1_000_000));
+    let run = |args: &[&str]| yo.command().env("YO_HUB_KEYS", "no key").args(args).output().unwrap();
+    let out = run(&["whoami"]);
+    assert_eq!((out.status.code(), out.stderr.as_slice()), (Some(0), &b""[..]));
+    let out = run(&["--hub-key", "AAAA", "--hub", &hub.url(), "--hub-key", "BBBB", "whoami"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "yo: --hub-key is no longer needed and ignored\n");
+    assert_eq!(run(&["--direct", "whoami"]).status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&yo.state);
 }

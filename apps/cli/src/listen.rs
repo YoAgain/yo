@@ -642,11 +642,9 @@ mod tests {
         Config {
             state: dir,
             hub: None,
-            hub_keys: Vec::new(),
             trust_roots: Vec::new(),
             zk_params: None,
             recovery_lookups: None,
-            direct: true,
             ohttp_keys: Vec::new(),
             small_envelopes: false,
         }
@@ -674,7 +672,6 @@ mod tests {
             None,
         )
         .unwrap();
-        bot.set_hub_keys(vec![yo_tests::hub_key()]);
 
         alice.send_yo(bot.user_id()).unwrap();
         let events = bot.sync(0).unwrap();
@@ -1185,12 +1182,11 @@ mod tests {
     #[test]
     fn give_way_waits_for_a_reply_past_the_old_20ms_window() {
         let hub = yo_tests::TestHub::start();
-        let mut bot = yo_tests::register(
+        let bot = yo_tests::register(
             yo_tests::Http::new(hub.url()),
             &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
             None,
         );
-        bot.set_hub_keys(vec![yo_tests::hub_key()]);
         let config = test_config("giveway");
         let client = Mutex::new(bot);
         let out: Out = Mutex::new(Some(Box::new(std::io::sink())));

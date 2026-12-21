@@ -80,7 +80,7 @@ pub fn recovery(config: &Config, typed: &str) -> Result<Value, Failure> {
         Err(error) => return Err(error.into()),
     }
     let door = yo_core::backup::Door::Code(&code);
-    let opened = yo_core::Client::open_backup(transport.as_ref(), None, &door, &config.hub_keys)?
+    let opened = yo_core::Client::open_backup(transport.as_ref(), None, &door, &[])?
         .ok_or_else(|| Failure::new("no account for this Recovery Key"))?;
     let sealed: Value = serde_json::from_slice(&opened.plain).map_err(|_| Failure::new("the backup is damaged"))?;
     let username =

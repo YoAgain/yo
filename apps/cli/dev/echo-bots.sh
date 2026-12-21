@@ -41,7 +41,7 @@ PHOTO=$REPO/../yo-services/yo/yogpt/assets/001.jpg
 mkdir -p -m 700 "$DIR" "$DIR/bin"
 
 pins() {
-  # The dev hub's keys, trust roots and zk params, as the app pins them.
+  # The dev hub's trust roots and zk params, as the app pins them.
   python3 -I - "$REPO/apps/ios/YoApp/Sources/YoApp/Shared/Hub.swift" <<'EOF'
 import re, sys
 s = open(sys.argv[1]).read()
@@ -50,7 +50,6 @@ def dev(name):
     block = block[:block.index("\n  ]")]
     rest = block[block.index('"dev.justyo.app"') + 16:]
     return re.findall(r'"([A-Za-z0-9_-]{20,})"', re.split(r'\n\s*"[a-z.]+":', rest)[0])
-print(f"export YO_HUB_KEYS={','.join(dev('keys'))}")
 print(f"export YO_TRUST_ROOTS={','.join(dev('trustRoots'))}")
 print(f"export YO_ZK_PARAMS={dev('zkParams')[0]}")
 EOF

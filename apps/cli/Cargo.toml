@@ -35,3 +35,4 @@ tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sy
 yo-core = { path = "../../core", features = ["test-support"] }
 yo-tests = { path = "../../core/tests" }
 oy-hub = { workspace = true }
+rusqlite = { workspace = true }

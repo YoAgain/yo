@@ -29,22 +29,12 @@ fn app_header() -> String {
     format!("yo/cli/{BUILD} {}", crate::VERSION)
 }
 
-/// Whether a request names `Yo-App` on itself (YoIP 4.1): a wrapped one (`/v1/ohttp`) names it only inside, and a
-/// ticket transfer carries the one sealed in its ticket (OyIP 4.1), so the TLS proxy sees neither's app and version.
-fn names_app_outside(path: &str) -> bool {
-    let route = path.split('?').next().unwrap_or(path);
-    route != "/v1/ohttp" && !route.starts_with("/v1/blobs/t/")
-}
-
 /// Where the account lives and how its hub is reached: flags, else the environment (`YO_STATE`, `YO_HUB`,
-/// `YO_HUB_KEYS`, `YO_TRUST_ROOTS`, `YO_ZK_PARAMS`; lists comma separated). `YO_RECOVERY_LOOKUPS` only from the
-/// environment.
+/// `YO_TRUST_ROOTS`, `YO_ZK_PARAMS`; lists comma separated). `YO_RECOVERY_LOOKUPS` only from the environment.
 #[derive(Clone)]
 pub struct Config {
     pub state: PathBuf,
     pub hub: Option<String>,
-    /// The hub's public keys, pinned (spec 4.1): the current one and a spare.
-    pub hub_keys: Vec<[u8; 32]>,
     /// The hub's sender-certificate trust roots (spec 4.1): without one no sealed Yo opens.
     pub trust_roots: Vec<[u8; 32]>,
     /// The hub's zkgroup public params (spec 3.4): without them no group.
@@ -52,13 +42,14 @@ pub struct Config {
     /// Roster lookups a day for messages from a replaced phone (`YO_RECOVERY_LOOKUPS`; else the core's 10): a bot the
     /// hub does not limit raises it, or messages from users with new phones wait for days.
     pub recovery_lookups: Option<u32>,
-    /// `--direct`: no Oblivious HTTP, every request straight to the hub (spec 4.1); the default wraps them.
-    pub direct: bool,
     /// The hub's OHTTP key configs (`--ohttp-key`, `YO_OHTTP_KEYS`): else those the core pins for the hub.
     pub ohttp_keys: Vec<Vec<u8>>,
     /// `YO_SMALL_ENVELOPES=1`: seal to the small first bucket (spec 4.1), once receivers take it.
     pub small_envelopes: bool,
 }
+
+/// The flag that pinned the hub's signing key, until the hub signed its answers no more: scripts may still give it.
+pub const HUB_KEY: &str = "--hub-key";
 
 /// `$XDG_DATA_HOME/yo`, else `~/.local/share/yo`.
 pub fn default_state() -> Option<String> {
@@ -98,8 +89,8 @@ fn lookups(text: &str) -> Result<u32, Failure> {
 }
 
 impl Config {
-    /// The global flags before the command (`--state`, `--hub`, `--hub-key`, `--trust-root`, `--zk-params`), the
-    /// environment for those not given; the rest of the arguments.
+    /// The global flags before the command (`--state`, `--hub`, `--trust-root`, `--zk-params`), the environment for
+    /// those not given; the rest of the arguments.
     pub fn parse(args: &[String]) -> Result<(Config, &[String]), Failure> {
         Config::parse_with(args, &|name| std::env::var(name).ok())
     }
@@ -117,22 +108,17 @@ impl Config {
         };
         let (mut state, mut hub) = (env("YO_STATE"), env("YO_HUB"));
         let mut profile = env("YO_PROFILE");
-        let (mut hub_keys, mut trust_roots, mut zk) = (Vec::new(), Vec::new(), env("YO_ZK_PARAMS"));
-        let (mut keys_given, mut roots_given) = (false, false);
+        let (mut trust_roots, mut zk, mut roots_given) = (Vec::new(), env("YO_ZK_PARAMS"), false);
         let mut i = 0;
-        let (mut direct, mut ohttp_keys) = (false, Vec::new());
+        let mut ohttp_keys = Vec::new();
         let config = |text: &str| oyip::unb64(text.trim()).map_err(|_| Failure::usage("--ohttp-key: base64url"));
         while let Some(flag) = args.get(i).filter(|a| a.starts_with("--")) {
-            if flag == "--direct" {
-                (direct, i) = (true, i + 1);
-                continue;
-            }
             let value = args.get(i + 1).ok_or_else(|| Failure::usage(format!("{flag}: missing value")))?.clone();
             match flag.as_str() {
                 "--state" => state = Some(value),
                 "--profile" => profile = Some(value),
                 "--hub" => hub = Some(value),
-                "--hub-key" => (keys_given, _) = (true, hub_keys.push(key32("--hub-key", &value)?)),
+                HUB_KEY => {} // from before, ignored (`main` says so)
                 "--trust-root" => (roots_given, _) = (true, trust_roots.push(key32("--trust-root", &value)?)),
                 "--zk-params" => zk = Some(value),
                 "--ohttp-key" => ohttp_keys.push(config(&value)?),
@@ -142,18 +128,12 @@ impl Config {
         }
         let hub = hub.unwrap_or_else(|| crate::pins::DEFAULT_HUB.to_owned());
         let pins = crate::pins::for_hub(&hub);
-        if !keys_given {
-            hub_keys = list("YO_HUB_KEYS").iter().map(|k| key32("YO_HUB_KEYS", k)).collect::<Result<_, _>>()?;
-        }
         if !roots_given {
             trust_roots =
                 list("YO_TRUST_ROOTS").iter().map(|k| key32("YO_TRUST_ROOTS", k)).collect::<Result<_, _>>()?;
         }
         // A known hub (live or dev) without pins given: those the apps pin.
         if let Some(pins) = pins {
-            if hub_keys.is_empty() {
-                hub_keys = pins.hub_keys.iter().map(|k| key32("pin", k)).collect::<Result<_, _>>()?;
-            }
             if trust_roots.is_empty() {
                 trust_roots = pins.trust_roots.iter().map(|k| key32("pin", k)).collect::<Result<_, _>>()?;
             }
@@ -180,17 +160,8 @@ impl Config {
             .or_else(default_state)
             .ok_or_else(|| Failure::usage("no account folder: use --state DIR or YO_STATE"))?;
         let hub = Some(hub.trim_end_matches('/').to_owned());
-        let config = Config {
-            state: state.into(),
-            hub,
-            hub_keys,
-            trust_roots,
-            zk_params,
-            recovery_lookups,
-            direct,
-            ohttp_keys,
-            small_envelopes,
-        };
+        let config =
+            Config { state: state.into(), hub, trust_roots, zk_params, recovery_lookups, ohttp_keys, small_envelopes };
         Ok((config, &args[i..]))
     }
 
@@ -237,12 +208,7 @@ fn control_path(state: &Path, runtime: Option<&Path>) -> PathBuf {
     }
 }
 
-/// Direct requests use separate pools and TLS session caches (spec 1.1).
-struct Http {
-    signed: Line,
-    anonymous: Line,
-}
-
+/// A line of its own for signed and for anonymous requests, each with its pool and TLS session cache (spec 1.1).
 /// One client per line, built on its first request: HTTP/3 first, HTTP/2 when UDP does not get through.
 struct Line {
     base: String,
@@ -269,43 +235,17 @@ fn line_tls() -> Result<rustls::ClientConfig, String> {
 
 impl Transport for Line {
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
-        self.send(false, method, path, headers, body)
+        self.send(method, path, headers, body)
     }
 
     /// The connection, and one request naming nobody (the hub's features, as the apps' checks): the front answers the
     /// first request on a connection slower, so the first Yo pays neither that nor the handshake.
     fn warm(&self) {
-        let _ = self.send(false, "GET", oyip::net::api::FEATURES_PATH, &[], &[]);
+        let _ = self.send("GET", oyip::net::api::FEATURES_PATH, &[], &[]);
     }
 
     fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
-        self.send_into(false, "GET", path, &[], &[], sink, true)
-    }
-}
-
-impl Transport for Http {
-    fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
-        // Only what names nobody goes anonymously; a registration or a backup's fetch names the account (spec 1).
-        let signed = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("yo-device"));
-        let anonymous = !signed && oyip::net::api::anonymous(method, path);
-        let line = if anonymous { &self.anonymous } else { &self.signed };
-        line.send(signed, method, path, headers, body)
-    }
-
-    fn warm(&self) {
-        self.anonymous.warm();
-    }
-
-    /// A blob's fetch names nobody: anonymously, streamed; anything else as `request` sends it.
-    fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
-        if !oyip::net::api::anonymous("GET", path) {
-            let response = self.request("GET", path, &[], &[])?;
-            if response.status == 200 {
-                sink.write_all(&response.body).map_err(|e| e.to_string())?;
-            }
-            return Ok(response.status);
-        }
-        self.anonymous.send_into(false, "GET", path, &[], &[], sink, true)
+        self.send_into("GET", path, &[], &[], sink, true)
     }
 }
 
@@ -314,16 +254,9 @@ impl Line {
         Self { base, client: OnceLock::new(), quic: OnceLock::new() }
     }
 
-    fn send(
-        &self,
-        signed: bool,
-        method: &str,
-        path: &str,
-        headers: &[(String, String)],
-        body: &[u8],
-    ) -> Result<Response, String> {
+    fn send(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
         let mut answer = Vec::new();
-        let status = self.send_into(signed, method, path, headers, body, &mut answer, false)?;
+        let status = self.send_into(method, path, headers, body, &mut answer, false)?;
         Ok(Response { status, body: answer })
     }
 
@@ -332,7 +265,6 @@ impl Line {
     #[allow(clippy::too_many_arguments)]
     fn send_into(
         &self,
-        signed: bool,
         method: &str,
         path: &str,
         headers: &[(String, String)],
@@ -340,12 +272,6 @@ impl Line {
         sink: &mut dyn Write,
         ok_only: bool,
     ) -> Result<u16, String> {
-        let mut headers = headers.to_vec();
-        // Its build, as an app names its own (spec 4.1), on what names the account anyway: never on an anonymous one,
-        // and never outside OHTTP's wrapping (`names_app_outside`).
-        if signed && names_app_outside(path) {
-            headers.push((oyip::net::api::HEADER_APP.to_owned(), app_header()));
-        }
         let quic = self.quic.get_or_init(|| line_tls().ok().and_then(|tls| crate::quic::Quic::new(&self.base, tls)));
         if let Some(quic) = quic {
             let started = std::time::Instant::now();
@@ -353,7 +279,7 @@ impl Line {
             let answer = quic.request_into(
                 method,
                 path,
-                &headers,
+                headers,
                 body,
                 Duration::from_secs(60),
                 MAX_RESPONSE,
@@ -395,7 +321,7 @@ impl Line {
             .map_err(Clone::clone)?;
         let url = format!("{}{}", self.base, path);
         let mut request = client.request(method.parse().map_err(|_| "method")?, url).body(body.to_vec());
-        for (name, value) in &headers {
+        for (name, value) in headers {
             request = request.header(name, value);
         }
         // Without the URL: a blob's path is its capability (spec 4.3), never for an error or a log.
@@ -456,21 +382,18 @@ pub(crate) fn transport(config: &Config) -> Result<Arc<dyn Transport>, Failure> 
     yo_core::timing::note("transport: building");
     let signed = Line::new(base.clone());
     let anonymous = Line::new(base);
-    if config.direct {
-        return Ok(Arc::new(Http { signed, anonymous }));
-    }
-    // Oblivious HTTP by default (spec 4.1), never falling back to direct requests.
+    // Oblivious HTTP (spec 4.1), never direct requests: the hub refuses them.
     let keys = match config.ohttp_keys.is_empty() {
         true => yo_core::ohttp::pinned(&signed.base),
         false => config.ohttp_keys.clone(),
     };
-    // None pinned for this hub: every request fails (never direct), until `--ohttp-key` or `--direct` is given.
+    // None pinned for this hub: every request fails (never direct), until `--ohttp-key` is given.
     yo_core::timing::note("transport: built");
     let ohttp = yo_core::ohttp::Ohttp::new(Arc::new(signed), Arc::new(anonymous), keys).with_app(&app_header());
     Ok(Arc::new(Named(ohttp)))
 }
 
-/// Its build on a signed request, inside the wrapping, as `Http` does directly.
+/// Its build on a signed request (spec 4.1), inside the wrapping only: the TLS proxy sees no app and no version.
 struct Named(yo_core::ohttp::Ohttp);
 
 impl Transport for Named {
@@ -669,9 +592,6 @@ fn take_old_state(db: &Arc<StateDb>, old: &Path, key: [u8; 32]) -> Result<(), St
 
 /// The pins, and for `listen --drain-media` no media keys kept.
 fn configure(client: &mut Client, config: &Config) -> Result<(), Failure> {
-    if !config.hub_keys.is_empty() {
-        client.set_hub_keys(config.hub_keys.clone());
-    }
     client.set_trust_roots(config.trust_roots.clone());
     if let Some(lookups) = config.recovery_lookups {
         client.set_recovery_lookups_per_day(lookups);
@@ -971,7 +891,7 @@ mod tests {
     }
 
     /// `Yo-App` only inside OHTTP: the outer request of a wrapped one and a ticket transfer name no app, so the TLS proxy
-    /// sees no app or version; a signed direct request still does.
+    /// sees no app or version.
     #[test]
     fn the_outer_request_names_no_app() {
         use std::io::{BufRead, BufReader};
@@ -979,7 +899,7 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let heads = std::thread::spawn(move || {
             let mut heads = Vec::new();
-            for _ in 0..3 {
+            for _ in 0..2 {
                 let (stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut head = String::new();
@@ -1002,17 +922,13 @@ mod tests {
             }
             heads
         });
-        for (method, path) in [("POST", "/v1/ohttp"), ("PUT", "/v1/blobs/t/AAAA"), ("GET", "/v1/devices")] {
+        for (method, path) in [("POST", "/v1/ohttp"), ("PUT", "/v1/blobs/t/AAAA")] {
             let line = Line::new(base.clone());
-            assert_eq!(line.send(true, method, path, &[], b"x").unwrap().status, 200);
+            assert_eq!(line.send(method, path, &[], b"x").unwrap().status, 200);
         }
         let heads = heads.join().unwrap();
         assert!(!heads[0].contains("yo-app:"), "wrapped: {}", heads[0]);
         assert!(!heads[1].contains("yo-app:"), "ticket transfer: {}", heads[1]);
-        assert!(heads[2].contains(&format!("yo-app: {}", app_header()).to_ascii_lowercase()), "direct: {}", heads[2]);
-        assert!(
-            !names_app_outside("/v1/ohttp") && !names_app_outside("/v1/blobs/t/x?y") && names_app_outside("/v1/help/x")
-        );
     }
 
     #[test]
@@ -1027,12 +943,10 @@ mod tests {
         let config = Config {
             state: PathBuf::new(),
             hub: Some("http://127.0.0.1:1".into()),
-            hub_keys: Vec::new(),
             trust_roots: Vec::new(),
             zk_params: None,
             recovery_lookups: None,
-            direct: true,
-            ohttp_keys: Vec::new(),
+            ohttp_keys: vec![yo_tests::ohttp_config()],
             small_envelopes: false,
         };
         let Err(error) = transport(&config).unwrap().request("GET", "/v1/blobs/SECRETID", &[], &[]) else {

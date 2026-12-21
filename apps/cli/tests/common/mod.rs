@@ -28,7 +28,6 @@ impl Yo {
         vec![
             ("YO_STATE", self.state.display().to_string()),
             ("YO_HUB", self.hub.clone()),
-            ("YO_HUB_KEYS", oyip::b64(&yo_tests::hub_key())),
             ("YO_TRUST_ROOTS", oyip::b64(&yo_tests::trust_root())),
             ("YO_ZK_PARAMS", oyip::b64(&yo_tests::zk_params())),
             ("YO_OHTTP_KEYS", oyip::b64(&yo_tests::ohttp_config())),
