@@ -1,0 +1,73 @@
+package app.justyo.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.yo.ListKind
+
+/** The Yos nobody saw yet outlive the process (#54): on the bars again after a restart, until seen, never twice. */
+class UnseenYosTest {
+    private fun yo(target: String, at: Long) = UnseenYo("$target/mia/$at", target, "mia", at, ListKind.YO, "Mia")
+    private fun of(vararg yos: UnseenYo) = UnseenYos().apply { yos.forEach(::add) }
+    /** What the next process reads: the app was killed. */
+    private fun UnseenYos.killed() = UnseenYos().also { it.restore(all()) }
+
+    @Test fun killedBeforeAnyoneLookedTheyAreAllThere() {
+        val yos = of(yo("a", 1), yo("a", 2), yo("b", 3)).killed()
+        assertEquals(listOf(1L, 2L, 3L), yos.all().map { it.at })
+    }
+
+    @Test fun aGlimpseAtTheStartLeavesThem() {
+        val yos = of(yo("a", 1))
+        assertEquals("looked at again when they may be seen", 1_000L, yos.onScreen(0, setOf("a")).next)
+        assertFalse(yos.onScreen(999, setOf("a")).changed)
+        assertEquals(1, yos.killed().all().size)
+        yos.onScreen(1_000, emptySet())
+        assertFalse("the second starts over", yos.onScreen(1_500, setOf("a")).changed)
+        assertFalse(yos.onScreen(2_499, setOf("a")).changed)
+        assertTrue(yos.onScreen(2_500, setOf("a")).changed)
+    }
+
+    @Test fun seenOnceTheyNeverComeAgain() {
+        val yos = of(yo("a", 1), yo("a", 2), yo("b", 3))
+        yos.onScreen(0, setOf("a"))
+        val seen = yos.onScreen(1_000, setOf("a"))
+        assertTrue(seen.changed)
+        assertNull(seen.next)
+        assertEquals("one below the fold waits", listOf("b"), yos.killed().all().map { it.target })
+    }
+
+    @Test fun oneThatComesWhileItsBarIsShownHasItsOwnSecond() {
+        val yos = of(yo("a", 1))
+        yos.onScreen(0, setOf("a"))
+        yos.add(yo("a", 2))
+        yos.onScreen(900, setOf("a"))
+        assertEquals(1_900L, yos.onScreen(1_000, setOf("a")).next)
+        assertEquals(listOf(2L), yos.all().map { it.at })
+    }
+
+    @Test fun theSameYoCountsOnce() {
+        val yos = of(yo("a", 1), yo("a", 1)).killed()
+        yos.add(yo("a", 1))
+        assertEquals(1, yos.all().size)
+    }
+
+    /** Sync Read (#34): another device showed the thread through a message; a later one still waits here. */
+    @Test fun seenOnAnotherDeviceTheyGoUpToThatMessage() {
+        val yos = of(yo("a", 1), yo("a", 2), yo("a", 3), yo("b", 1))
+        assertTrue(yos.seen("a", 2))
+        assertFalse(yos.seen("a", 2))
+        assertEquals(listOf("a/mia/3", "b/mia/1"), yos.killed().all().map { it.id })
+        assertTrue(yos.seen("a"))
+        assertEquals(listOf("b"), yos.all().map { it.target })
+    }
+
+    @Test fun ofVeryManyTheNewestStay() {
+        val yos = UnseenYos()
+        for (at in 1L..600L) yos.add(yo("a", at))
+        assertEquals(500, yos.all().size)
+        assertEquals(600L, yos.all().last().at)
+    }
+}
