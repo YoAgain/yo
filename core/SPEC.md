@@ -88,11 +88,11 @@ are OyIP's; the minimums are Yo's (`[apps.yo.names]`). An operator may override 
 | `min` | 3 | unused | the minimum for everyone while `attest` is off |
 | `attest` | false | true | whether the minimum depends on attestation |
 | `min_attested` | 4 | 4 | while `attest` is on: with a valid attestation (§4.2) |
-| `min_unattested` | 8 | 4 | while `attest` is on: without |
+| `min_unattested` | 8 | 8 | while `attest` is on: without |
 
-So a new name on Yo's hub has at least 4 characters today, on every client. The minimum follows trust signals such as
-device attestation and may change at any time: clients take it from `Yo-Name-Min` and never fix it. Short names are
-meant for people, longer ones for bot and CLI accounts (planned). Names already taken stay valid.
+So a new name on Yo's hub has at least 4 characters today with a valid attestation and 8 without. The minimum follows
+trust signals such as device attestation and may change at any time: clients take it from `Yo-Name-Min` and never fix
+it. Short names are meant for people, longer ones for bot and CLI accounts (planned). Names already taken stay valid.
 
 ### 2.3 Verification
 
