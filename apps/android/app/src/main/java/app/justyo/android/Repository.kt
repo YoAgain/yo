@@ -172,7 +172,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun nameThisDevice(name: String) = checkNotNull(client).setDeviceName(name)
     /** The ways back into the account (Oy spec 2.6); none without a vault. The cloud counts once its copy is written. */
     internal fun waysBack(): WaysBack? = client?.takeIf { it.hasVault() }?.let { c ->
-        WaysBack(c.vaultDoors(), c.backupStatus(state.value.backedUp))
+        WaysBack(c.vaultDoors(), c.backupStatus(state.value.backedUp), backedUp = state.value.backedUp)
     }
     internal fun hasVault(): Boolean = client?.hasVault() == true
     internal fun vaultDoors(): List<YoVaultDoor> = client?.takeIf { it.hasVault() }?.vaultDoors().orEmpty()

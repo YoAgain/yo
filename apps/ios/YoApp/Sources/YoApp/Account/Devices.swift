@@ -147,9 +147,13 @@ extension AccountStore {
   func waysBack() async -> WaysBack? {
     guard let client else { return nil }
     let cloud = FileManager.default.ubiquityIdentityToken != nil
+    let active = keychainRecoveryActive
+    let door = account.flatMap { SyncedAccount.load($0.userID) }.flatMap { syncedItemDoor(item: $0) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
-      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud))
+      // A door another device renewed since opens nothing any more.
+      let own = active && (door.map { client.keychainDoorCurrent(secret: $0) } ?? true)
+      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own), own: own)
     }
   }
 
@@ -704,15 +708,20 @@ struct WaysBack: Sendable, Equatable {
   enum Nudge: Sendable { case none, secondWay, onlyThisDevice }
   let recoveryKey: String
   let passkey: String
+  /// This iPhone's own iCloud Keychain, as Security shows it.
   let keychain: String
+  /// The account's cloud copy when it is not this iPhone's: the vault does not say whose (an Android's Google backup).
+  let cloud: String?
   let nudge: Nudge
 
-  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus) {
+  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, own: Bool) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
     let passkeyCount = doors.filter { $0.kind == 2 }.count
     recoveryKey = door(1).map { $0.confirmed ? trKey("Saved") : trKey("Not confirmed") } ?? trKey("Off")
     passkey = passkeyCount == 0 ? trKey("Off") : "\(passkeyCount)"
-    keychain = door(3).map { $0.confirmed ? trKey("Used") : trKey("On") } ?? trKey("Off")
+    let copy = door(3).map { $0.confirmed ? trKey("Used") : trKey("On") }
+    keychain = own ? copy ?? trKey("On") : trKey("Off")
+    cloud = own ? nil : copy
     nudge =
       switch status {
       case .keychainOnly: .secondWay
@@ -730,6 +739,7 @@ struct WaysBackSection: View {
     Section {
       row("key.fill", tr("Recovery Key"), tr(ways.recoveryKey))
       row("person.badge.key.fill", tr("Passkeys"), tr(ways.passkey))
+      if let cloud = ways.cloud { row("cloud.fill", tr("Cloud Backup"), tr(cloud)) }
       row("key.icloud.fill", tr("iCloud Keychain"), tr(ways.keychain))
     } header: {
       Text(tr("Ways Back"))

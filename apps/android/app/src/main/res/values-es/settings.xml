@@ -259,4 +259,5 @@
     <string name="create_new_recovery_key_message">Tu clave de respaldo guardada dejará de funcionar. La nueva se muestra una sola vez: guárdala enseguida.</string>
     <string name="settings_camera_denied">Permite el acceso a la cámara en los Ajustes de Android para escanear un código.</string>
     <string name="settings_no_camera">Sin cámara</string>
+    <string name="ways_cloud">Copia en la nube</string>
 </resources>

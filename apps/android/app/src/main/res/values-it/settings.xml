@@ -259,4 +259,5 @@
     <string name="create_new_recovery_key_message">La chiave di recupero salvata smetterà di funzionare. La nuova viene mostrata una sola volta: salvala subito.</string>
     <string name="settings_camera_denied">Consenti l’accesso alla fotocamera nelle Impostazioni di Android per scansionare un codice.</string>
     <string name="settings_no_camera">Nessuna fotocamera</string>
+    <string name="ways_cloud">Backup nel cloud</string>
 </resources>

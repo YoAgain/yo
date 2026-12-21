@@ -259,4 +259,5 @@
     <string name="create_new_recovery_key_message">保存した復旧キーは使えなくなります。新しいキーは一度だけ表示されます。すぐに保存してください。</string>
     <string name="settings_camera_denied">コードをスキャンするには、Androidの設定でカメラへのアクセスを許可してください。</string>
     <string name="settings_no_camera">カメラなし</string>
+    <string name="ways_cloud">クラウドバックアップ</string>
 </resources>

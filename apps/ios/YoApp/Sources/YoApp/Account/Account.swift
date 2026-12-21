@@ -165,7 +165,8 @@ final class AccountStore {
   var keychainRecoveryActive: Bool {
     guard let account, let secret, !SyncedAccount.needsSave(account.userID),
       let item = SyncedAccount.load(account.userID) else { return false }
-    return item.accountKey == secret && item.signedOut != true
+    // With the vault the item holds the keychain door in place of the account key (Oy spec 2.6).
+    return (item.accountKey == secret || syncedItemDoor(item: item) != nil) && item.signedOut != true
   }
 
   private func use(_ client: YoClient, secret: Data) {

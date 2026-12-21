@@ -259,4 +259,5 @@
     <string name="create_new_recovery_key_message">Сохранённый резервный ключ перестанет работать. Новый показывается только один раз: сохраните его сразу.</string>
     <string name="settings_camera_denied">Разрешите доступ к камере в настройках Android, чтобы отсканировать код.</string>
     <string name="settings_no_camera">Нет камеры</string>
+    <string name="ways_cloud">Облачная копия</string>
 </resources>

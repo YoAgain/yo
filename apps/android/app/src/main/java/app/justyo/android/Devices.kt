@@ -56,11 +56,17 @@ private fun YoDevice.platform() = devicePlatform(app)
 }
 
 /** The ways back into the account (Oy spec 2.6) as the page shows them: each door's state and the nudge. */
-internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered()) {
+internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered(),
+    backedUp: Boolean = false, google: Boolean = !BuildConfig.FLOSS) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
     val passkeyCount = doors.count { it.kind.toInt() == 2 }
-    val keychain = door(doors, 3)?.let { if (it.confirmed) R.string.ways_used else R.string.ways_on } ?: R.string.ways_off
+    private val keychain = door(doors, 3)?.let { if (it.confirmed) R.string.ways_used else R.string.ways_on }
+    /** This phone's own copy, as Security shows it (`backedUp`); none on F-Droid. */
+    val googleBackup = if (!google) null else if (backedUp) keychain ?: R.string.ways_on else R.string.ways_off
+    /** The account's cloud copy when it is not this phone's: the vault does not say whose (an iPhone's iCloud Keychain,
+     *  another Android's Google backup). */
+    val cloudBackup = keychain?.takeIf { !(google && backedUp) }
     val nudge = when (status) {
         // A phone that can make no passkey (F-Droid below Android 14) is told of the recovery key alone.
         YoBackupStatus.KEYCHAIN_ONLY -> if (passkeys) R.string.ways_second else R.string.ways_second_key
@@ -86,7 +92,9 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
         Section(stringResource(R.string.ways_back), w.nudge?.let { stringResource(it) },
             Setting(stringResource(R.string.ways_recovery_key), Icons.Default.Key, value = stringResource(w.recoveryKey)),
             if (passkeysOffered() || w.passkeyCount > 0) Setting(stringResource(R.string.passkeys_title), Icons.Default.Fingerprint, value = passkeyValue) else null,
-            Setting(stringResource(R.string.ways_google), Icons.Default.Cloud, value = stringResource(w.keychain)))
+            w.cloudBackup?.let { Setting(stringResource(R.string.ways_cloud), Icons.Default.Cloud, value = stringResource(it)) },
+            w.googleBackup?.let { Setting(stringResource(R.string.ways_google), Icons.Default.Cloud,
+                supporting = stringResource(R.string.md_this_device), value = stringResource(it)) })
     }
     if (loadError != null) {
         Text(loadError)

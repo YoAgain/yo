@@ -259,4 +259,5 @@
     <string name="create_new_recovery_key_message">Sua chave de backup salva vai parar de funcionar. A nova aparece só uma vez: salve agora mesmo.</string>
     <string name="settings_camera_denied">Permita o acesso à câmera nas Configurações do Android para escanear um código.</string>
     <string name="settings_no_camera">Sem câmera</string>
+    <string name="ways_cloud">Backup na nuvem</string>
 </resources>
