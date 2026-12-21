@@ -24,8 +24,14 @@ class Sessions<C : Any> {
 
     fun isNow(session: Session<C>) = now?.id == session.id
 
-    /** [work] signs out, in the account's turn. [only]: for an error of that session (its hub's `410`); with another one
-     *  here by then, or none, nothing. */
-    suspend fun signOut(only: Session<C>?, work: suspend () -> Unit) =
-        turn.withLock { if (only == null || isNow(only)) work() }
+    /** The number of the session an action starting now is of: the one here, or before any (a cold start, a sign-in) the
+     *  next one to begin. */
+    @get:Synchronized val origin: Long get() = now?.id ?: (last + 1)
+    /** The session of that number was here and is not any more. */
+    @Synchronized fun isOver(origin: Long) = last >= origin && now?.id != origin
+
+    /** [work] signs out, in the account's turn. [only]: for an error of that session (`origin`; its hub's `410`); with it
+     *  over by then, nothing. */
+    suspend fun signOut(only: Long?, work: suspend () -> Unit) =
+        turn.withLock { if (only == null || !isOver(only)) work() }
 }

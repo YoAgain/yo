@@ -652,17 +652,17 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         true
     }
     /** A user action: what the hub did not do goes to the banner (`Problems`); this phone's own words to the snackbar,
-     *  and before sign-in everything to the onboarding note. [began]: the session it is an action of (null: signed out). */
-    fun command(began: Session<YoClient>? = sessions.now, work: suspend Repository.() -> Unit) = scope.launch(Dispatchers.IO) {
-        try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, began) }
+     *  and before sign-in everything to the onboarding note. [origin]: the session it is an action of (`Sessions.origin`). */
+    fun command(origin: Long = sessions.origin, work: suspend Repository.() -> Unit) = scope.launch(Dispatchers.IO) {
+        try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, origin) }
     }
-    /** A page's own action failed with [e] in the session [began]: a `410` signs that one out. The page says the rest. */
-    fun ifReplaced(e: Exception, began: Session<YoClient>?) { if (e is YoException.Replaced) command(began) { throw e } }
-    private suspend fun failed(e: Exception, began: Session<YoClient>?) {
-        if (ofAccountBefore(e, began?.id, sessionId)) return
+    /** A page's own action failed with [e] in the session [origin]: a `410` signs that one out. The page says the rest. */
+    fun ifReplaced(e: Exception, origin: Long) { if (e is YoException.Replaced) command(origin) { throw e } }
+    private suspend fun failed(e: Exception, origin: Long) {
+        if (ofAccountBefore(e, sessions.isOver(origin))) return
         // A client closed under the app (its state written by another client meanwhile): opened again, no problem then.
         if (e is YoException.Closed && reopenClosed()) return
-        if (e is YoException.Replaced) signOut(replaced = true, only = began ?: sessions.now)
+        if (e is YoException.Replaced) signOut(replaced = true, only = origin)
         else if (client != null && (e is YoException || e is java.io.IOException)) Problems.report(e)
         else mutable.update { it.copy(error = friendlyError(context,e)) }
     }
@@ -1173,7 +1173,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     if (c.waitingUnheld() == 0u) Problems.resolve(ProductProblem.WAITING)
                     media.wake(); pause = 1000
                 } catch (e: CancellationException) { throw e }
-                catch (e: YoException.Replaced) { withContext(NonCancellable) { signOut(replaced = true, only = began) }; break }
+                catch (e: YoException.Replaced) { withContext(NonCancellable) { signOut(replaced = true, only = began.id) }; break }
                 catch (e: YoException.Closed) { if (!reopenClosed()) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) } }
                 catch (e: Exception) {
                     StorageFull.failed(e) // a Yo not saved stays at the hub: said, and fetched again
@@ -1399,7 +1399,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 Lat.mark("send.begin")
                 c.send(sendTarget(friend.target), MessageKind.Yo)
             }, failed = { e ->
-                if (ofAccountBefore(e, began.id, sessionId)) return@sendOnce
+                if (ofAccountBefore(e, !sessions.isNow(began))) return@sendOnce
                 val wait = waitOf(e)
                 val reason = wait?.text ?: when (e) {
                     is YoException.NotOnYo -> ProductText.NOT_ON_YO
@@ -1442,7 +1442,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 }
             }, after = { e ->
                 if (e is YoException.Replaced) throw e
-                if (!StorageFull.failed(e)) failed(e, began)
+                if (!StorageFull.failed(e)) failed(e, began.id)
             })
         }
     }
@@ -1930,7 +1930,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             ContactDetails(contact,friend.user?.let { c.accountKeyOf(it) },
                 friend.user?.takeIf { contact!=null }?.let { c.safetyNumber(it) },friend.user?.let { c.sessionsWith(it) }.orEmpty(),
                 friend.user?.takeIf { contact!=null }?.let { c.safetyCode(it) })
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, began); null }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, began.id); null }
     }
     /** Verified only when the code scanned off the contact's screen matches (spec 2.3). */
     suspend fun verifyScan(friend: Friend, scanned: ByteArray): Boolean {
@@ -1965,7 +1965,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun deleteAccount() {
         val began = sessions.now ?: return
         began.client.deleteAccount()
-        signOut(change = "delete", only = began)
+        signOut(change = "delete", only = began.id)
     }
     /**
      * `byPerson`: the person signed out, so the synced item is marked (no automatic sign-in until they sign in);
@@ -1973,7 +1973,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      * account, which this one never takes back by itself (iOS: `SyncedAccount.left`). `only`: `Sessions.signOut`.
      */
     suspend fun signOut(byPerson: Boolean = false, replaced: Boolean = false, change: String? = "signedOut".takeIf { byPerson },
-        only: Session<YoClient>? = null) = sessions.signOut(only) {
+        only: Long? = null) = sessions.signOut(only) {
         client?.userId()?.let { user ->
             if (change != null) vault.write("synced-pending", "$change $user".toByteArray())
             if (replaced) vault.write("left", user.hexBytes())

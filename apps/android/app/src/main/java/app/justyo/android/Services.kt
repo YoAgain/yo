@@ -76,14 +76,14 @@ internal fun connectedService(c: YoConnection, sinceMs: ULong): ConnectedService
             confirmButton = { TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
-                    val began = repo.sessions.now
+                    val origin = repo.sessions.origin
                     try {
                         withContext(Dispatchers.IO) { repo.disconnectService(service.user) }
                         leaving = null
                         load()
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        repo.ifReplaced(e, began)
+                        repo.ifReplaced(e, origin)
                         error = friendlyError(context, e)
                     } finally { busy = false }
                 }

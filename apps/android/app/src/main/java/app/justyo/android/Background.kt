@@ -87,7 +87,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         } catch (e: CancellationException) {
             throw e
         } catch (_: YoException.Replaced) {
-            if (began != null) repo.signOut(replaced = true, only = began)
+            if (began != null) repo.signOut(replaced = true, only = began.id)
             Result.failure()
         } catch (e: Exception) {
             if (runAttemptCount == 0 && inputData.getBoolean("urgent", false)) repo.pushFallback(fallbackCode(e), began)

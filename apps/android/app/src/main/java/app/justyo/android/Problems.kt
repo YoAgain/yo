@@ -9,12 +9,12 @@ import uniffi.yo.*
 internal fun waitOf(error: Throwable): ProductWait? = (error as? YoException)?.let(::productWaitOf)
 
 /**
- * Whether [error] is only the end of an account this phone is signed out of: an action began in the session [began]
- * (null: signed out), now it is [now]. Nothing of it is told, or done, to whoever is signed in now. A failed write is this
+ * Whether [error] is only the end of an account this phone is signed out of: the session its action began in is [over]
+ * (`Sessions.isOver`). Nothing of it is told, or done, to whoever is signed in now. A failed write is this
  * phone's own (the sign-out's, say).
  */
-internal fun ofAccountBefore(error: Exception, began: Long?, now: Long) =
-    began != null && began != now && (error is YoException || error is IllegalStateException)
+internal fun ofAccountBefore(error: Exception, over: Boolean) =
+    over && (error is YoException || error is IllegalStateException)
 
 /**
  * Why a user action did not happen, said in the one banner floating over the list (the "Offline" line; offline wins, as the

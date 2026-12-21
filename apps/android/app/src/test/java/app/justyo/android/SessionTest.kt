@@ -17,18 +17,18 @@ class SessionTest {
     @Test fun anEndedPollSignsOutNobodyElse() = runBlocking {
         val sessions = Sessions<String>()
         var out = 0
-        suspend fun signOut(only: Session<String>?) = sessions.signOut(only) { sessions.end(); out++ }
+        suspend fun signOut(only: Long?) = sessions.signOut(only) { sessions.end(); out++ }
         sessions.begin("A")
         val began = sessions.now!!
         val answer = CompletableDeferred<Unit>()
-        val poll = async { answer.await(); signOut(only = began) }
+        val poll = async { answer.await(); signOut(only = began.id) }
         yield()
         signOut(only = null)
         sessions.begin("B")
         answer.complete(Unit); poll.await()
         assertEquals("B", sessions.now?.client)
         assertEquals(1, out)
-        signOut(only = sessions.now)
+        signOut(only = sessions.origin)
         assertNull("its own 410", sessions.now)
     }
 
@@ -38,11 +38,28 @@ class SessionTest {
         sessions.begin("A")
         val began = sessions.now!!
         sessions.turn.lock()
-        val late = async { sessions.signOut(began) { sessions.end() } }
+        val late = async { sessions.signOut(began.id) { sessions.end() } }
         yield()
         sessions.end(); sessions.begin("B")
         sessions.turn.unlock(); late.await()
         assertEquals("B", sessions.now?.client)
+    }
+
+    /** Started before any account is there (a cold start, an intent, a sign-in), it is of the first one to begin: that one
+     *  its `410` signs out, never the one after. */
+    @Test fun anActionOfAColdStartIsOfTheFirstSession() = runBlocking {
+        val sessions = Sessions<String>()
+        val origin = sessions.origin
+        assertEquals("a sign-in's own error is told", false, sessions.isOver(origin))
+        sessions.begin("A")
+        assertEquals(false, sessions.isOver(origin))
+        sessions.signOut(origin) { sessions.end() }
+        assertNull("its own 410", sessions.now)
+        assertEquals("signed out already", true, sessions.isOver(origin))
+        sessions.begin("B")
+        sessions.signOut(origin) { sessions.end() }
+        assertEquals("B", sessions.now?.client)
+        assertEquals("nothing of it is told", true, sessions.isOver(origin))
     }
 
     /** Read while accounts change, a client never comes with another one's number. */

@@ -155,14 +155,14 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
             confirmButton = { TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
-                    val began = repo.sessions.now
+                    val origin = repo.sessions.origin
                     try {
                         withContext(Dispatchers.IO) { repo.removeDevice(device.number) }
                         removing = null
                         refresh()
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        repo.ifReplaced(e, began)
+                        repo.ifReplaced(e, origin)
                         if (e is YoException.Refused && e.status.toInt() == 404) {
                             removing = null
                             refresh()
@@ -197,14 +197,14 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                         busy = true
                         error = null
                         scope.launch {
-                            val began = repo.sessions.now
+                            val origin = repo.sessions.origin
                             try {
                                 withContext(Dispatchers.IO) { repo.approveDevice(offer) }
                                 repo.showDeviceBanner()
                                 onLinked()
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) {
-                                repo.ifReplaced(e, began)
+                                repo.ifReplaced(e, origin)
                                 when ((e as? YoException.Refused)?.status?.toInt()) {
                                     // The hub forgets a used code once the new device took its answer: a 404 from
                                     // then on, as an expired one.
