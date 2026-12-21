@@ -8,11 +8,11 @@ use std::time::Duration;
 use yo_core::ohttp::Ohttp;
 use yo_core::{Response, Transport};
 
-/// Whether the hub takes a path only inside: not OHTTP and its tickets themselves, discovery, help (both ways, for
-/// apps from before), the operator's.
+/// Whether the hub takes a path only inside: not OHTTP and its tickets themselves, discovery, the operator's.
+/// Help it takes both ways (direct from apps from before); the apps send it inside, so do the tests.
 pub fn wrapped(path: &str) -> bool {
     path.starts_with("/v1/")
-        && !["/v1/ohttp", "/v1/blobs/t/", "/v1/help/", "/v1/admin/"].iter().any(|outside| path.starts_with(outside))
+        && !["/v1/ohttp", "/v1/blobs/t/", "/v1/admin/"].iter().any(|outside| path.starts_with(outside))
 }
 
 /// Requests as they are, over one connection pool.

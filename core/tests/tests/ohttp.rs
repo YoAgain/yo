@@ -122,3 +122,90 @@ fn a_yo_while_the_clocks_are_minutes_apart_arrives() {
         assert!(events.iter().any(|e| matches!(e, Event::Message { content: Content::Yo, .. })), "{shift}: {events:?}");
     }
 }
+
+/// Help (messages, the thread, read, a user reported, crash and error reports) as the apps send it: every route inside
+/// OHTTP on the anonymous line, in buckets, a full crash report too; the hub's own refusals come back as they are.
+#[test]
+fn every_help_route_goes_wrapped() {
+    use yo_core::help::{self, Diagnostic};
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let reported = phone(&hub, &username(n));
+    let line = || Arc::new(Seen(Http::unrecorded(hub.url()), Mutex::default()));
+    let (signed, anonymous) = (line(), line());
+    let ohttp = Ohttp::new(signed.clone(), anonymous.clone(), vec![ohttp_config()]);
+    let install = help::new_install_id();
+
+    help::send_message(&ohttp, &install, "More colors, please", "1.1 (1)").unwrap();
+    let thread = help::thread(&ohttp, &install).unwrap();
+    assert_eq!(thread.messages.len(), 1);
+    help::read(&ohttp, &install, thread.messages[0].id).unwrap();
+    help::report(&ohttp, &install, yo_tests::user_id(reported.client.user_id()), api::REPORT_SPAM).unwrap();
+    // As large as the hub takes a report (60 KiB), one byte more, and what is no report.
+    let report = |own: &str, size: usize| {
+        let head = format!(r#"{{"app":"ios/202612211700","os":"26.1","model":"iPhone17,1",{own},"details":""#);
+        format!("{head}{}\"}}", "x".repeat(size - head.len() - 2)).into_bytes()
+    };
+    for (kind, own) in [
+        (Diagnostic::Crash, r#""exception":"E","frames":"YoApp +0x1","termination":"t""#),
+        (Diagnostic::Error, r#""domain":"D","code":"C","place":"p""#),
+    ] {
+        for (body, status) in [(report(own, 60 * 1024), 204), (report(own, 60 * 1024 + 1), 413), (b"{}".to_vec(), 400)]
+        {
+            assert_eq!(help::send_diagnostic(&ohttp, &install, kind, &body), Ok(status), "{kind:?}");
+        }
+    }
+
+    assert!(signed.1.lock().unwrap().is_empty(), "help names no account: never on the signed line");
+    let seen = anonymous.1.lock().unwrap();
+    assert_eq!(seen.len(), 10);
+    for (method, path, sent, answered) in seen.iter() {
+        assert_eq!((method.as_str(), path.as_str()), ("POST", api::OHTTP));
+        assert!(limits::OHTTP_PQ_REQUEST_BUCKETS.contains(sent), "{sent}");
+        assert!(limits::OHTTP_BUCKETS.contains(answered), "{answered}");
+    }
+}
+
+/// OHTTP not working (a key the hub does not have, no way to it): help says "no answer", so the app keeps the report
+/// and sends it later; nothing ever goes direct instead.
+#[test]
+fn help_never_falls_back_to_direct() {
+    use yo_core::help::{self, Diagnostic};
+    use yo_core::Error;
+    /// Answers every request outside with one status (none: no answer), noting its path.
+    struct Broken(Option<u16>, Mutex<Vec<String>>);
+    impl Transport for Broken {
+        fn request(&self, _: &str, path: &str, _: &[(String, String)], _: &[u8]) -> Result<Response, String> {
+            self.1.lock().unwrap().push(path.to_owned());
+            self.0.map(|status| Response { status, body: Vec::new() }).ok_or_else(|| "offline".to_owned())
+        }
+    }
+    let install = help::new_install_id();
+    let report = br#"{"app":"ios/1","os":"1","model":"m","domain":"HTTP","code":"422","place":"p"}"#;
+    // 422: the hub has none of the pinned keys; 204 and 400 outside are not the hub's word (anyone may forge them).
+    for outer in [None, Some(422), Some(204), Some(400), Some(426), Some(502)] {
+        let line = Arc::new(Broken(outer, Mutex::default()));
+        let ohttp = Ohttp::new(line.clone(), line.clone(), vec![ohttp_config()]);
+        for kind in [Diagnostic::Crash, Diagnostic::Error] {
+            let answer = help::send_diagnostic(&ohttp, &install, kind, report);
+            assert!(matches!(answer, Err(Error::Network(_))), "{outer:?}: {answer:?}");
+        }
+        assert!(matches!(help::send_message(&ohttp, &install, "hi", "1"), Err(Error::Network(_))), "{outer:?}");
+        assert!(line.1.lock().unwrap().iter().all(|path| path == api::OHTTP), "{outer:?}");
+    }
+}
+
+/// Apps from before send help direct: the hub still takes it so.
+#[test]
+fn help_from_before_is_still_taken_direct() {
+    let hub = TestHub::start();
+    let client = reqwest::blocking::Client::new();
+    let body = r#"{"app":"ios/1","os":"1","model":"m","domain":"D","code":"C","place":"p"}"#;
+    let answer = client
+        .post(format!("{}{}", hub.url(), api::HELP_ERROR))
+        .header(api::HEADER_INSTALL, yo_core::help::new_install_id())
+        .body(body)
+        .send()
+        .unwrap();
+    assert_eq!(answer.status().as_u16(), 204);
+}

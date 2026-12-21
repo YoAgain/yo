@@ -65,6 +65,9 @@ precondition(Noise.reported(403, method: "GET", path: "/v1/vault", anonymous: fa
 precondition(Noise.reported(503, method: "GET", path: "/v1/inbox?wait=25", anonymous: false))
 precondition(!Noise.reported(200, method: "GET", path: "/v1/vault", anonymous: false))
 precondition(!Noise.reported(500, method: "POST", path: "/v1/help/error", anonymous: true))
+// A report's own upload answered 426 is not reported either: that report would be answered 426 as well, and so on.
+precondition(Noise.ownUpload("/v1/help/error") && Noise.ownUpload("/v1/help/crash"))
+precondition(!Noise.ownUpload("/v1/help/messages") && !Noise.ownUpload("/v1/inbox"))
 precondition(Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed, badDates: false))
 precondition(!Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed, badDates: false, refused: true))
 precondition(Noise.urlError(domain: NSPOSIXErrorDomain, code: 80, badDates: false) && Noise.urlError(domain: NSURLErrorDomain, code: NSURLErrorCannotParseResponse, badDates: false))

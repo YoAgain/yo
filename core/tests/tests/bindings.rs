@@ -1345,6 +1345,8 @@ fn the_app_layer_reads_and_marks_support_replies() {
         oy_hub::config::Config { admin_token: Some("test-token".into()), ..oy_hub::config::Config::for_tests() };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     // Help goes by the install id, without an account (spec 4).
+    // Only once the hub is named, as the apps do; the test's `Http` wraps it (no key of this hub is pinned).
+    yo::use_hub(hub.url().to_owned(), false);
     let app = Arc::new(App(Http::new(hub.url())));
     let install = yo_core::help::new_install_id();
     assert!(yo::help_thread(app.clone(), install.clone()).unwrap().messages.is_empty());
