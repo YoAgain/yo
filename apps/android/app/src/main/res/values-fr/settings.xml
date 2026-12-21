@@ -260,4 +260,5 @@
     <string name="settings_camera_denied">Autorise l’accès à l’appareil photo dans les Paramètres d’Android pour scanner un code.</string>
     <string name="settings_no_camera">Pas d’appareil photo</string>
     <string name="ways_cloud">Sauvegarde cloud</string>
+    <string name="status_push_refused">Le serveur de Yo n’accepte pas %1$s, Yo garde donc sa propre connexion.</string>
 </resources>

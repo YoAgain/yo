@@ -151,3 +151,6 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
             else ExistingWorkPolicy.REPLACE
     }
 }
+
+/** F-Droid: the hub takes no UnifiedPush address (its app has it off), or not this one: `400` (spec 4.2). */
+internal fun pushRefused(e: YoException): Boolean = BuildConfig.FLOSS && e is YoException.Refused && e.status.toInt() == 400

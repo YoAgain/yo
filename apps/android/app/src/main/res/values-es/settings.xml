@@ -260,4 +260,5 @@
     <string name="settings_camera_denied">Permite el acceso a la cámara en los Ajustes de Android para escanear un código.</string>
     <string name="settings_no_camera">Sin cámara</string>
     <string name="ways_cloud">Copia en la nube</string>
+    <string name="status_push_refused">El servidor de Yo no acepta %1$s, así que Yo mantiene su propia conexión.</string>
 </resources>

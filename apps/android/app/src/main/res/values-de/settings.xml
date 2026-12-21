@@ -260,4 +260,5 @@
     <string name="settings_camera_denied">Erlaube den Kamerazugriff in den Android-Einstellungen, um einen Code zu scannen.</string>
     <string name="settings_no_camera">Keine Kamera</string>
     <string name="ways_cloud">Cloud-Backup</string>
+    <string name="status_push_refused">Yos Server nimmt %1$s nicht an, also hält Yo die eigene Verbindung.</string>
 </resources>

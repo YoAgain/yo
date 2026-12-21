@@ -1179,16 +1179,18 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     var choosing by remember { mutableStateOf(false) }
     val distributor = remember(pushSession, s.keepConnection, picks) { if (BuildConfig.FLOSS) Push.distributorLabel(context) else null }
     val distributors = remember(picks) { Push.distributors(context) }
-    val via = if (pushReady && !s.keepConnection) distributor ?: "UnifiedPush" else stringResource(R.string.status_connection)
+    val pushRefused by repo.pushRefused.collectAsStateWithLifecycle()
+    val viaDistributor = pushReady && !s.keepConnection
+    val via = if (viaDistributor) distributor ?: "UnifiedPush" else stringResource(R.string.status_connection)
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
         title = { Text(stringResource(R.string.status_push_via)) },
         text = {
             Column {
                 distributors.forEach { (name, label) ->
-                    ListItem(headlineContent = { Text(label) }, trailingContent = { RadioButton(label == distributor, onClick = null) },
-                        modifier = Modifier.selectable(label == distributor) {
-                            choosing = false; Push.use(context, name); picks++
+                    ListItem(headlineContent = { Text(label) }, trailingContent = { RadioButton(viaDistributor && label == distributor, onClick = null) },
+                        modifier = Modifier.selectable(viaDistributor && label == distributor) {
+                            choosing = false; repo.pushRefused.value = false; Push.use(context, name); picks++
                         })
                 }
             }
@@ -1221,6 +1223,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             good = if (!notifications) false else if (ready) true else null,
             onClick = if (notifications) null else { { openNotificationSettings(context) } }),
         if (!BuildConfig.FLOSS) null else Setting(stringResource(R.string.status_push_via), Icons.Default.CellTower, via,
+            supporting = if (pushRefused) stringResource(R.string.status_push_refused, distributor ?: "UnifiedPush") else null,
             onClick = if (distributors.isEmpty()) null else { { picks++; choosing = true } }),
         // As Signal's: a new token to the hub. What failed is said on the row as well: the red banner is under this sheet.
         // The failure under the title: as the row's value it took the title's width ("Registrat-ion" broke in two).

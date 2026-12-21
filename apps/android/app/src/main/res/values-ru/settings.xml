@@ -260,4 +260,5 @@
     <string name="settings_camera_denied">Разрешите доступ к камере в настройках Android, чтобы отсканировать код.</string>
     <string name="settings_no_camera">Нет камеры</string>
     <string name="ways_cloud">Облачная копия</string>
+    <string name="status_push_refused">Сервер Yo не принимает %1$s, поэтому Yo держит своё соединение.</string>
 </resources>

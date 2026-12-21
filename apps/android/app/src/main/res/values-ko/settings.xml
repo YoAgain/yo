@@ -260,4 +260,5 @@
     <string name="settings_camera_denied">코드를 스캔하려면 Android 설정에서 카메라 접근을 허용하세요.</string>
     <string name="settings_no_camera">카메라 없음</string>
     <string name="ways_cloud">클라우드 백업</string>
+    <string name="status_push_refused">Yo 서버가 %1$s을(를) 받지 않아 Yo가 자체 연결을 유지해요.</string>
 </resources>

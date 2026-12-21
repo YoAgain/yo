@@ -1172,15 +1172,23 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private var registeredPush: Pair<Long, String>? = null
     /** The session whose push token the hub has: Status says Ready for it, No Token otherwise (as iOS). */
     val pushSession = MutableStateFlow<Long?>(null)
+    /** F-Droid: the hub does not take the push app's address (`pushRefused`); the kept connection wakes Yo. */
+    val pushRefused = MutableStateFlow(false)
 
     /** Whether the hub has `token` for this session (false: signed out meanwhile). */
     suspend fun registerPush(token: String, again: Boolean = false): Boolean = accountTurn.withLock {
         val c = client ?: return@withLock false
         val registration = sessionId to token
         if (again || registeredPush != registration) {
-            c.setPush(Push.PLATFORM, token)
+            try { c.setPush(Push.PLATFORM, token) } catch (e: YoException) {
+                if (!pushRefused(e)) throw e
+                // Not an error to try again: said in Status, and the connection stays.
+                pushRefused.value = true; registeredPush = null; pushSession.value = null
+                return@withLock false
+            }
             registeredPush = registration
         }
+        pushRefused.value = false
         pushSession.value = registration.first
         true
     }
@@ -1190,6 +1198,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         c.setPush(0u, "")
         registeredPush = null
         pushSession.value = null
+        pushRefused.value = false
     }
 
     suspend fun renewPush() = withContext(Dispatchers.IO) {
