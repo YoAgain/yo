@@ -614,7 +614,8 @@ struct LinkThisDevicePage: View {
               Label {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(device.name).foregroundStyle(.black)
-                  Text(device.lastSeenText).font(.footnote).foregroundStyle(.secondary)
+                  // Not `.secondary`: on this page that is a white one.
+                  Text(device.lastSeenText).font(.footnote).foregroundStyle(.black.opacity(0.6))
                 }
               } icon: {
                 Image(systemName: device.symbol)
