@@ -190,7 +190,7 @@ fn a_strangers_group_is_a_request_a_contacts_is_joined() {
     assert_eq!(view(a, &id).name, "YES");
 }
 
-/// At most 20 accounts in a group, its maker among them.
+/// At most 20 accounts in a group, its maker among them, until the app gives the client the hub's limit.
 #[test]
 fn a_group_has_twenty_members_at_most() {
     let hub = TestHub::start();
@@ -199,6 +199,37 @@ fn a_group_has_twenty_members_at_most() {
     let others: Vec<String> = (1..=20u32).map(|i| format!("{i:032x}")).collect();
     assert!(a.create_group("TOO MANY", &others).is_err());
     assert!(a.groups().is_empty());
+}
+
+/// Past 20 where the hub says so: the app asks it and tells the client; one more than the hub takes is refused.
+#[test]
+fn a_group_grows_to_the_size_the_hub_names() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().group_size = 23;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let mut p = people(&hub, 24);
+    let all: Vec<String> = p.iter().map(|c| c.user_id().to_owned()).collect();
+    assert_eq!(p[0].group_size(), 20);
+    let size = Client::hub_group_size(&*Http::new(hub.url())).unwrap();
+    assert_eq!(size, 23);
+    p[0].set_group_size(size);
+    let id = p[0].create_group("LARGE", &all[1..22]).unwrap().0;
+    p[0].add_to_group(&id, &all[22..23]).unwrap();
+    let refused = p[0].add_to_group(&id, &all[23..]);
+    assert!(matches!(refused, Err(yo_core::Error::GroupFull(23))), "{refused:?}");
+    p[0].set_group_size(50);
+    assert!(p[0].add_to_group(&id, &all[23..]).is_err(), "the hub holds its limit by itself");
+    p[0].send_group(&id, Content::Yo).unwrap();
+    for c in &mut p[1..23] {
+        assert_eq!(group_yos(&take(c)).len(), 1);
+        assert_eq!(view(c, &id).members.len(), 23);
+    }
+    // A member that never asked for the limit still renames and leaves.
+    p[5].accept_group(&id).unwrap();
+    p[5].rename_group(&id, "STILL").unwrap();
+    p[5].leave_group(&id).unwrap();
+    take(&mut p[0]);
+    assert_eq!((view(&p[0], &id).members.len(), view(&p[0], &id).name.as_str()), (22, "STILL"));
 }
 
 /// The last member leaving ends the group at the hub, without an error. Who left before had said yes: the word of it goes

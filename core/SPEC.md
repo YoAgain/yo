@@ -221,7 +221,12 @@ keys and blocking are OyIP's (§3.3). In Yo:
 **Configured, extended** ([OyIP §3.4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#34-groups)). Groups
 are OyIP's (§3.4). In Yo:
 
-- At most 20 accounts (`[apps.yo.limits] group_size = 20`, OyIP's default); the title is 1–32 bytes.
+- At most as many accounts as the hub's `group_size` says (`[apps.yo.limits]`, OyIP's default 20, at most 50); an app
+  asks for it (`/.well-known/yo-hub`) as its sheet to make or grow a group opens. The title is 1–32 bytes.
+- An app from before 1.1 in a group past 20 receives and sends as any member; renaming, removing and leaving fail there
+  ("Something Went Wrong") until it is updated.
+- Friends who never answered are strangers to the hub: a new group reaches 20 of them at once, the others about one an
+  hour (OyIP §4.1). The sheet says so before the group is made.
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct
   chat.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.

@@ -1141,6 +1141,13 @@ fn push_off_retried(error: &YoError) -> bool {
     }
 }
 
+/// The most members the hub's groups may have (`group_size` in `/.well-known/yo-hub`, asked direct: OHTTP carries only
+/// `/v1/`), for `YoClient::set_group_size`. A hub that names none: 20.
+#[uniffi::export]
+pub fn hub_group_size(transport: Arc<dyn HttpTransport>) -> Result<u32, YoError> {
+    Ok(Client::hub_group_size(&Http(transport))? as u32)
+}
+
 /// Whether a username (NFC) is free, also in other spellings and look-alikes. `Refused` 400: no username; 429:
 /// asked too often.
 #[uniffi::export]
@@ -2469,7 +2476,24 @@ impl YoClient {
         self.look(|c| c.groups())
     }
 
-    /// Makes a group of this account and `members` (at most 19) and tells them: its id and what the inbox brought.
+    /// The most members a group may have here, this account among them (Oy spec 3.4): 20 until `set_group_size`.
+    pub fn group_size(&self) -> Result<u32, YoError> {
+        self.look(|c| c.group_size() as u32)
+    }
+
+    /// The hub's limit as the app read it (`hub_group_size`), before a group is made or grows.
+    pub fn set_group_size(&self, size: u32) -> Result<(), YoError> {
+        self.with(|c| c.set_group_size(size as usize))
+    }
+
+    /// Whether a group of `members` reaches some only later: more of them than the hub lets a stranger write to at once
+    /// (Oy spec 4.1, 20, then one more about every hour) never answered this account. For the sheet that makes it.
+    pub fn group_waits(&self, members: Vec<String>) -> Result<bool, YoError> {
+        self.look(|c| c.strangers(&members) > yo_core::group_size::NEW_RECIPIENTS)
+    }
+
+    /// Makes a group of this account and `members` (with it at most `group_size`) and tells them: its id and what the
+    /// inbox brought.
     pub fn create_group(&self, name: String, members: Vec<String>) -> Result<CreatedGroup, YoError> {
         let (id, received) = self.with(|c| c.create_group(&name, &members))??;
         Ok(CreatedGroup { id, events: received.into_iter().map(Into::into).collect() })
