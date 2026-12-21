@@ -215,6 +215,7 @@
     <string name="md_limit">16 Devices</string>
     <string name="md_limit_message">Your account has the most devices it can have. Choose one to remove; it gets signed out.</string>
     <string name="md_limit_remove_other">Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.</string>
+    <string name="md_limit_wait">The place of a device you removed is free after 10 minutes. Try again then.</string>
     <string name="md_replace">Remove and Link</string>
     <string name="md_expired">The code expired. Make a new one.</string>
     <string name="md_try_again">Try Again</string>

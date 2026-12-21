@@ -97,7 +97,7 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
                 // Vault linking cannot pass a replacement slot; free one on the other device first.
                 if (e is YoException.DeviceLimit) {
                     bundle = null
-                    screen = LinkScreen.Failed(context.getString(R.string.md_limit_remove_other))
+                    screen = LinkScreen.Failed(context.getString(deviceLimitText(e.devices.size)))
                 } else {
                     screen = LinkScreen.Retry(friendlyError(context, e))
                 }
@@ -113,6 +113,9 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
         if (screen is LinkScreen.Retry) job = scope.launch { register() }
     }
 }
+
+/** Full with fewer than 16 devices: the hub gives the place of a removed one again only after ten minutes. */
+internal fun deviceLimitText(devices: Int) = if (devices < 16) R.string.md_limit_wait else R.string.md_limit_remove_other
 
 @Composable internal fun LinkDevicePage(flow: DeviceLink, page: LinkScreen) {
     val context = LocalContext.current
