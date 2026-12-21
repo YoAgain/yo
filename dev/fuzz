@@ -5,7 +5,7 @@
 # core/tests/fuzz/corpus/<target>, crashes in core/tests/fuzz/artifacts/<target>.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
-image=yo-fuzz:2026-10-20
+image=yo-fuzz:2026-12-21
 docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" -f "$root/dev/Dockerfile.fuzz" "$root/dev" >/dev/null
 . "$root/dev/oy-mount.sh"
 seconds=${2:-60}
@@ -18,6 +18,6 @@ for target in $targets; do
   [ -d "$root/core/tests/fuzz/seeds/$target" ] && cp -n "$root/core/tests/fuzz/seeds/$target/"* "$root/core/tests/fuzz/corpus/$target/" 2>/dev/null || true
   docker run --rm -i --network host -e CARGO_HOME=/cargo -e CARGO_TERM_COLOR=never \
     -v "$HOME/.cache/yo-cargo:/cargo" -v "$root:/yo" $oy_mount -w /yo/core/tests/fuzz "$image" \
-    cargo +nightly-2026-12-07 fuzz run "$target" -- -max_total_time="$seconds" 2>&1 \
+    cargo +nightly-2026-12-21 fuzz run "$target" -- -max_total_time="$seconds" 2>&1 \
     | grep -E "^#[0-9]+.*(DONE|pulse)|Done [0-9]+ runs|SUMMARY|panicked|ERROR|crash-|cov:" | tail -3
 done
