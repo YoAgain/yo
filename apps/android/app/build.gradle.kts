@@ -131,20 +131,20 @@ val buildCore = tasks.register<Exec>("buildCore") {
 }
 tasks.named("preBuild") { dependsOn(buildCore) }
 dependencies {
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.heifwriter:heifwriter:1.2.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
-    "playImplementation"("com.google.android.play:integrity:1.6.0")
+    "playImplementation"("com.google.android.play:integrity:1.7.0")
     // The invite a justyo.co/NAME Play link carries, read once on the first start (none in F-Droid's build).
     "playImplementation"("com.android.installreferrer:installreferrer:2.2")
-    "playImplementation"("com.google.firebase:firebase-messaging:26.0.2")
+    "playImplementation"("com.google.firebase:firebase-messaging:26.0.3")
     "flossImplementation"("org.unifiedpush.android:connector:3.3.6")
     // HTTP/3 to the hub: Cronet from Google Play services behind OkHttp (Quic.kt); the floss build stays on OkHttp.
     "playImplementation"("com.google.android.gms:play-services-cronet:18.1.1")
     "playImplementation"("com.google.net.cronet:cronet-okhttp:0.1.2")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.material3:material3:1.5.0")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -161,14 +161,14 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.camera:camera-view:1.7.0")
     implementation("androidx.camera:camera-video:1.7.0")
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
-    implementation("androidx.media3:media3-transformer:1.11.1")
-    implementation("androidx.media3:media3-effect:1.11.1")
+    implementation("androidx.media3:media3-transformer:1.11.2")
+    implementation("androidx.media3:media3-effect:1.11.2")
     testRuntimeOnly("net.java.dev.jna:jna:5.19.1@jar")
     testImplementation("junit:junit:4.13.2")
     // Android has its own; the stubs the unit tests run against only throw.
-    testImplementation("org.json:json:20250517")
+    testImplementation("org.json:json:20261213")
 }
 androidComponents {
     beforeVariants(selector().withFlavor("store" to "floss")) { if (deviceSoak) it.enable = false }
