@@ -453,11 +453,9 @@ struct LinkConfirmSheet: View {
       // The bar on the list says so at once (the core tells of the new device only at its next roster).
       withAnimation(.smooth) { inbox.deviceLinked = true }
       linked()
-    } catch YoError.Refused(let status) where status == 404 {
-      problem = tr("This code expired. Make a new one on the new device.")
-      dead = true
-    } catch YoError.Refused(let status) where status == 409 {
-      problem = tr("This code was already used. Make a new one on the new device.")
+    } catch YoError.Refused(let status) where status == 404 || status == 409 {
+      // The hub forgets a used code once the new device took its answer: a 404 from then on, as an expired one.
+      problem = tr("This code expired or was already used. Make a new one on the new device.")
       dead = true
     } catch {
       problem = Problems.words(for: error)

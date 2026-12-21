@@ -43,12 +43,11 @@
     <string name="md_add_device">Aggiungi dispositivo</string>
     <string name="md_add_message">Tu e %1$s potrete scambiarvi Yo.</string>
     <string name="md_add_title">Aggiungere %1$s?</string>
-    <string name="md_already_used">Il codice è già stato usato. Creane uno nuovo sul nuovo dispositivo.</string>
     <string name="md_confirm_message">Questo dispositivo avrà accesso al tuo account: nome, amici e Yo. Continua solo se il codice è su un dispositivo davanti a te.</string>
     <string name="md_confirm_title">Collegare questo dispositivo?</string>
     <string name="md_devices">Dispositivi</string>
     <string name="md_devices_count">%1$d di 16 dispositivi</string>
-    <string name="md_expired_other">Il codice è scaduto. Creane uno nuovo sul nuovo dispositivo.</string>
+    <string name="md_expired_other">Il codice è scaduto o è già stato usato. Creane uno nuovo sul nuovo dispositivo.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Non è un codice di collegamento Yo valido.</string>
     <string name="md_left_footer">Mancino inverte i lati delle barre e sposta le impostazioni in basso a destra.</string>

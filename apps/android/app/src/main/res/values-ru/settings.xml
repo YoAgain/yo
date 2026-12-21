@@ -43,12 +43,11 @@
     <string name="md_add_device">Добавить устройство</string>
     <string name="md_add_message">Вы и %1$s сможете отправлять друг другу Yo.</string>
     <string name="md_add_title">Добавить %1$s?</string>
-    <string name="md_already_used">Код уже использован. Создайте новый на новом устройстве.</string>
     <string name="md_confirm_message">Это устройство получит доступ к аккаунту: имени, друзьям и Yo. Продолжайте, только если код на устройстве перед вами.</string>
     <string name="md_confirm_title">Привязать устройство?</string>
     <string name="md_devices">Устройства</string>
     <string name="md_devices_count">Устройств: %1$d из 16</string>
-    <string name="md_expired_other">Срок кода истёк. Создайте новый на новом устройстве.</string>
+    <string name="md_expired_other">Срок кода истёк, или он уже использован. Создайте новый на новом устройстве.</string>
     <string name="md_feedback">Отзыв</string>
     <string name="md_invalid_code">Это не действующий код привязки Yo.</string>
     <string name="md_left_footer">«Для левши» меняет панели местами и переносит настройки вниз справа.</string>

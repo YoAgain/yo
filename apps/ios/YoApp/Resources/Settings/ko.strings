@@ -219,8 +219,7 @@
 "That isn’t a Yo code." = "Yo 코드가 아니에요.";
 "The passkey is removed, but no new recovery key was made: %@" = "패스키는 제거됐지만 새 복구 키는 만들어지지 않았어요: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "복구 키나 패스키로 새 휴대전화에서 계정을 복구할 수 있어요.";
-"This code expired. Make a new one on the new device." = "코드가 만료됐어요. 새 기기에서 다시 만드세요.";
-"This code was already used. Make a new one on the new device." = "이미 사용된 코드예요. 새 기기에서 다시 만드세요.";
+"This code expired or was already used. Make a new one on the new device." = "코드가 만료됐거나 이미 사용됐어요. 새 기기에서 다시 만드세요.";
 "This Device" = "이 기기";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "이 기기가 내 계정(이름, 친구, Yo)에 접근하게 돼요. 코드가 눈앞의 기기에 있을 때만 계속하세요.";
 "This password manager or key already has a passkey for your account." = "이 비밀번호 관리자나 키에는 이미 내 계정의 패스키가 있어요.";

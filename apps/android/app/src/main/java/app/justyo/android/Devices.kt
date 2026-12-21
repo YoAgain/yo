@@ -204,8 +204,9 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                             catch (e: Exception) {
                                 if (e is YoException.Replaced) repo.command { throw e }
                                 when ((e as? YoException.Refused)?.status?.toInt()) {
-                                    404 -> { error = res.getString(R.string.md_expired_other); dead = true }
-                                    409 -> { error = res.getString(R.string.md_already_used); dead = true }
+                                    // The hub forgets a used code once the new device took its answer: a 404 from
+                                    // then on, as an expired one.
+                                    404, 409 -> { error = res.getString(R.string.md_expired_other); dead = true }
                                     else -> error = friendlyError(context, e)
                                 }
                             } finally { busy = false }

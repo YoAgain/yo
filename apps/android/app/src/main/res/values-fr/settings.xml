@@ -43,12 +43,11 @@
     <string name="md_add_device">Ajouter un appareil</string>
     <string name="md_add_message">%1$s et toi pouvez vous envoyer des Yo.</string>
     <string name="md_add_title">Ajouter %1$s ?</string>
-    <string name="md_already_used">Ce code a déjà servi. Crées-en un nouveau sur le nouvel appareil.</string>
     <string name="md_confirm_message">Cet appareil aura accès à ton compte : ton nom, tes amis et tes Yos. Continue seulement si le code est sur un appareil devant toi.</string>
     <string name="md_confirm_title">Associer cet appareil ?</string>
     <string name="md_devices">Appareils</string>
     <string name="md_devices_count">Appareils : %1$d/16</string>
-    <string name="md_expired_other">Ce code a expiré. Crées-en un nouveau sur le nouvel appareil.</string>
+    <string name="md_expired_other">Ce code a expiré ou a déjà servi. Crées-en un nouveau sur le nouvel appareil.</string>
     <string name="md_feedback">Commentaires</string>
     <string name="md_invalid_code">Ce n’est pas un code d’association Yo valide.</string>
     <string name="md_left_footer">Le mode gaucher inverse les barres et place Paramètres en bas à droite.</string>

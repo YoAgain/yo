@@ -219,8 +219,7 @@
 "That isn’t a Yo code." = "Yoのコードではありません。";
 "The passkey is removed, but no new recovery key was made: %@" = "パスキーは削除されましたが、新しい復旧キーは作成されませんでした：%@";
 "The recovery key or a passkey brings your account back on a new phone." = "復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。";
-"This code expired. Make a new one on the new device." = "このコードは期限切れです。新しいデバイスで作り直してください。";
-"This code was already used. Make a new one on the new device." = "このコードは使用済みです。新しいデバイスで作り直してください。";
+"This code expired or was already used. Make a new one on the new device." = "このコードは期限切れか使用済みです。新しいデバイスで作り直してください。";
 "This Device" = "このデバイス";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "このデバイスがあなたのアカウント（名前、友達、Yo）にアクセスできるようになります。コードが目の前のデバイスに表示されている場合のみ続けてください。";
 "This password manager or key already has a passkey for your account." = "このパスワードマネージャーまたはキーには、すでにあなたのアカウントのパスキーがあります。";

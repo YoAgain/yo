@@ -219,8 +219,7 @@
 "That isn’t a Yo code." = "Αυτός δεν είναι κωδικός Yo.";
 "The passkey is removed, but no new recovery key was made: %@" = "Το passkey αφαιρέθηκε, αλλά δεν δημιουργήθηκε νέο κλειδί ανάκτησης: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "Το κλειδί ανάκτησης ή ένα passkey επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο.";
-"This code expired. Make a new one on the new device." = "Ο κωδικός έληξε. Φτιάξε νέο στη νέα συσκευή.";
-"This code was already used. Make a new one on the new device." = "Ο κωδικός έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.";
+"This code expired or was already used. Make a new one on the new device." = "Ο κωδικός έληξε ή έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.";
 "This Device" = "Αυτή η συσκευή";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Αυτή η συσκευή αποκτά πρόσβαση στον λογαριασμό σου: το όνομά σου, τους φίλους και τα Yo σου. Συνέχισε μόνο αν ο κωδικός βρίσκεται σε συσκευή μπροστά σου.";
 "This password manager or key already has a passkey for your account." = "Αυτός ο διαχειριστής κωδικών πρόσβασης ή το κλειδί έχει ήδη passkey για τον λογαριασμό σου.";

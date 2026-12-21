@@ -43,12 +43,11 @@
     <string name="md_add_device">Gerät hinzufügen</string>
     <string name="md_add_message">%1$s und du könnt euch Yo senden.</string>
     <string name="md_add_title">%1$s hinzufügen?</string>
-    <string name="md_already_used">Der Code wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.</string>
     <string name="md_confirm_message">Dieses Gerät bekommt Zugriff auf deinen Account: deinen Namen, deine Freunde und Yos. Mach nur weiter, wenn der Code auf einem Gerät vor dir ist.</string>
     <string name="md_confirm_title">Dieses Gerät verknüpfen?</string>
     <string name="md_devices">Geräte</string>
     <string name="md_devices_count">%1$d von 16 Geräten</string>
-    <string name="md_expired_other">Der Code ist abgelaufen. Erstelle auf dem neuen Gerät einen neuen.</string>
+    <string name="md_expired_other">Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Das ist kein aktueller Yo-Link-Code.</string>
     <string name="md_left_footer">„Linkshänder“ tauscht die Seiten der Leisten und legt die Einstellungen nach unten rechts.</string>

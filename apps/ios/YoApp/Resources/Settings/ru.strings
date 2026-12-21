@@ -219,8 +219,7 @@
 "That isn’t a Yo code." = "Это не код Yo.";
 "The passkey is removed, but no new recovery key was made: %@" = "Ключ доступа удалён, но новый резервный ключ не создан: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "Резервный ключ или ключ доступа вернёт аккаунт на новом телефоне.";
-"This code expired. Make a new one on the new device." = "Срок кода истёк. Создайте новый на новом устройстве.";
-"This code was already used. Make a new one on the new device." = "Код уже использован. Создайте новый на новом устройстве.";
+"This code expired or was already used. Make a new one on the new device." = "Срок кода истёк, или он уже использован. Создайте новый на новом устройстве.";
 "This Device" = "Это устройство";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Это устройство получит доступ к аккаунту: имени, друзьям и Yo. Продолжайте, только если код на устройстве перед вами.";
 "This password manager or key already has a passkey for your account." = "В этом менеджере паролей или ключе уже есть ключ доступа для вашего аккаунта.";

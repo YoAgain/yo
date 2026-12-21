@@ -44,12 +44,11 @@
     <string name="md_add_device">Add Device</string>
     <string name="md_add_message">%1$s can Yo you and you can Yo %1$s.</string>
     <string name="md_add_title">Add %1$s?</string>
-    <string name="md_already_used">This code was already used. Make a new one on the new device.</string>
     <string name="md_confirm_message">This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you.</string>
     <string name="md_confirm_title">Link this device?</string>
     <string name="md_devices">Devices</string>
     <string name="md_devices_count">%1$d of 16 Devices</string>
-    <string name="md_expired_other">This code expired. Make a new one on the new device.</string>
+    <string name="md_expired_other">This code expired or was already used. Make a new one on the new device.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">That isn’t a current Yo link code.</string>
     <string name="md_left_footer">Left-Handed swaps the bars’ sides and moves Settings to the bottom right.</string>

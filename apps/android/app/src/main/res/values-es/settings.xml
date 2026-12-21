@@ -43,12 +43,11 @@
     <string name="md_add_device">Añadir dispositivo</string>
     <string name="md_add_message">Podrás intercambiar Yo con %1$s.</string>
     <string name="md_add_title">¿Añadir a %1$s?</string>
-    <string name="md_already_used">Este código ya se usó. Crea otro en el dispositivo nuevo.</string>
     <string name="md_confirm_message">Este dispositivo tendrá acceso a tu cuenta: tu nombre, amigos y Yos. Continúa solo si el código está en un dispositivo delante de ti.</string>
     <string name="md_confirm_title">¿Vincular este dispositivo?</string>
     <string name="md_devices">Dispositivos</string>
     <string name="md_devices_count">%1$d de 16 dispositivos</string>
-    <string name="md_expired_other">Este código caducó. Crea otro en el dispositivo nuevo.</string>
+    <string name="md_expired_other">Este código caducó o ya se usó. Crea otro en el dispositivo nuevo.</string>
     <string name="md_feedback">Comentarios</string>
     <string name="md_invalid_code">No es un código de vinculación de Yo vigente.</string>
     <string name="md_left_footer">Zurdo invierte los lados de las barras y mueve los ajustes abajo a la derecha.</string>

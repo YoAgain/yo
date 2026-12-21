@@ -219,8 +219,7 @@
 "That isn’t a Yo code." = "Isso não é um código do Yo.";
 "The passkey is removed, but no new recovery key was made: %@" = "A chave de acesso foi removida, mas nenhuma chave de backup nova foi criada: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "A chave de backup ou uma chave de acesso recupera sua conta num celular novo.";
-"This code expired. Make a new one on the new device." = "Este código expirou. Crie outro no dispositivo novo.";
-"This code was already used. Make a new one on the new device." = "Este código já foi usado. Crie outro no dispositivo novo.";
+"This code expired or was already used. Make a new one on the new device." = "Este código expirou ou já foi usado. Crie outro no dispositivo novo.";
 "This Device" = "Este dispositivo";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Este dispositivo terá acesso à sua conta: seu nome, amigos e Yos. Só continue se o código estiver num dispositivo à sua frente.";
 "This password manager or key already has a passkey for your account." = "Este gerenciador de senhas ou chave já tem uma chave de acesso da sua conta.";

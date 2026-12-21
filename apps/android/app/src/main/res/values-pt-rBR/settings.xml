@@ -43,12 +43,11 @@
     <string name="md_add_device">Adicionar dispositivo</string>
     <string name="md_add_message">Você e %1$s podem trocar Yo.</string>
     <string name="md_add_title">Adicionar %1$s?</string>
-    <string name="md_already_used">Este código já foi usado. Crie outro no dispositivo novo.</string>
     <string name="md_confirm_message">Este dispositivo terá acesso à sua conta: seu nome, amigos e Yos. Só continue se o código estiver num dispositivo à sua frente.</string>
     <string name="md_confirm_title">Vincular este dispositivo?</string>
     <string name="md_devices">Dispositivos</string>
     <string name="md_devices_count">%1$d de 16 dispositivos</string>
-    <string name="md_expired_other">Este código expirou. Crie outro no dispositivo novo.</string>
+    <string name="md_expired_other">Este código expirou ou já foi usado. Crie outro no dispositivo novo.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Isso não é um código de vínculo do Yo válido.</string>
     <string name="md_left_footer">Canhoto inverte os lados das barras e move as configurações para baixo à direita.</string>
