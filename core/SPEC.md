@@ -265,13 +265,13 @@ Bridge    other service ──► Oy: /v1/svc/NAME/hook/… ──► executor �
 ### 4.1 Transport
 
 **Configured, extended** ([OyIP §4.1](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)).
-Envelopes, padding, signed requests and answers, endpoints and status codes are OyIP's.
+Envelopes, padding, signed requests, endpoints and status codes are OyIP's.
 
 - **OHTTP.** Yo's apps pin, per hub, the ML-KEM-1024 key configs with key ids 3 (in use) and 4 (the spare), from
   oy-client's `ohttp::PINNED`; the development hub has one pin. No X25519 pin; no fallback to direct requests.
 - **`Yo-App`.** Clients MUST name the app as OyIP §4.1 asks, `yo/PLATFORM/BUILD[ VERSION]`: `yo/ios/YYYYMMDDHHMM`,
   `yo/android/YYYYMMDDHHMM` (development builds `yo/android/0YYYYMMDDHHMM`: digits, never taken for a Play build),
-  `yo/cli/YYYYMMDDHHMM` (the CLI: inside every wrapped request, and on signed requests sent directly). The standalone
+  `yo/cli/YYYYMMDDHHMM` (the CLI: inside every wrapped request). The standalone
   watch apps, not released yet, are `yo/watchos/…` and `yo/wearos/…`. Release builds add the version; Android's tags it
   with the install source as build metadata, `+play`, `+fdroid` or `+github`, the store or download the build was made
   for (self-reported, for counts). Platforms `ios`, `android`, `cli` are what `min_build` names. Yo 1.0.3 and before
@@ -284,7 +284,7 @@ Envelopes, padding, signed requests and answers, endpoints and status codes are 
   `Ohttp::with_app`): the hub takes that one first; the outer one, which the TLS proxy may change, is for apps from
   before. From Yo 1.1 the apps name it only inside, as the CLI does, not on the outer request (nor on a ticket
   transfer, which carries the one sealed in its ticket). The apps' direct requests (discovery) still name it; the CLI's
-  only when signed.
+  never.
 - **Round trip** (`Yo-Rtt`). Adopted: reported as OyIP says by oy-client's OHTTP transport.
 - **Relay** (`Oy-Relay`, OyIP §4.1 Relay). Adopted from Yo 1.1 by oy-client's `relay`: the apps send their OHTTP posts
   and ticket transfers to the nearest node's host the hub names (one label under `justyo.app`, its name the operator's

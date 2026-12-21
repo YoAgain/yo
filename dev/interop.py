@@ -4,9 +4,9 @@
 Usage: interop.py [--mesh] [--workdir DIR] OY_BIN NEW_YO_BIN OLD_YO_BIN [MURMUR_TOML]
 
 One `oy` on localhost (standalone SQLite; with --mesh a one-node Murmur mesh from Oy's server/murmur.toml), keys made
-by oy's own tools and pinned in both CLIs (hub key, trust root, zk params, OHTTP key config). For old->new and new->old:
-register, add friend, Yo, photo (the blob fetched from the server: byte for byte the sealed blob the Yo names, and it
-opens to the photo sent), group create + group Yo, recovery-key sign-in on a fresh device with the other CLI (backup
+by oy's own tools and pinned in both CLIs (trust root, zk params, ML-KEM-1024 OHTTP key config). For old->new and
+new->old: register, add friend, Yo, photo (the server's blob: byte for byte the sealed one the Yo names, and it opens to
+the photo sent; a second one fetched and acknowledged by the receiving CLI), group create + group Yo, recovery-key sign-in on a fresh device with the other CLI (backup
 restore) and a Yo from the restored device. One line per check, a JSON summary last; exit 1 on any failure.
 Nothing leaves localhost."""
 
@@ -63,15 +63,6 @@ def wait_http(url, timeout=60, proc=None):
         except Exception:
             time.sleep(0.2)
     return False
-
-
-def http_get(url, headers=None):
-    req = urllib.request.Request(url, headers=headers or {})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read()
 
 
 # A 1x1 baseline JPEG without metadata (what `send --photo` takes as it is).
@@ -152,13 +143,13 @@ class Keys:
         tool = lambda *a: run([oy, *a], cwd=d).stdout.strip()
         self.root = tool("trust-root", "new", "root.key")
         tool("trust-root", "server", "root.key", "1", "server.cert")
-        self.hub = tool("hub-key", "new", "hub.key")
         self.zk = tool("zk", "new", "zk.params")
-        self.ohttp = tool("ohttp", "new", "ohttp.key", "1")
+        tool("ohttp", "new", "ohttp-pq.key", "3")
+        self.ohttp = tool("ohttp", "public", "ohttp-pq.key", "3", "--mlkem1024")
 
     def server_env(self):
-        return {"YO_HUB_KEY_FILE": str(self.d / "hub.key"), "YO_SERVER_CERT_FILE": str(self.d / "server.cert"),
-                "YO_ZK_PARAMS_FILE": str(self.d / "zk.params"), "YO_OHTTP_KEY_FILE": str(self.d / "ohttp.key"),
+        return {"YO_SERVER_CERT_FILE": str(self.d / "server.cert"), "YO_ZK_PARAMS_FILE": str(self.d / "zk.params"),
+                "YO_OHTTP_PQ_KEY_FILE": str(self.d / "ohttp-pq.key"),
                 "YO_LIMITS": "unlimited", "PATH": os.environ.get("PATH", "/usr/bin")}
 
 
@@ -172,9 +163,8 @@ class Cli:
         self.home.mkdir(parents=True)
 
     def env(self):
-        return {"YO_STATE": str(self.state), "YO_HUB": self.url, "YO_HUB_KEYS": self.keys.hub,
-                "YO_TRUST_ROOTS": self.keys.root, "YO_ZK_PARAMS": self.keys.zk, "YO_OHTTP_KEYS": self.keys.ohttp,
-                "YO_JSON": "1", "NO_COLOR": "1", "HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin")}
+        return {"YO_STATE": str(self.state), "YO_HUB": self.url, "YO_TRUST_ROOTS": self.keys.root,
+                "YO_ZK_PARAMS": self.keys.zk, "YO_OHTTP_KEYS": self.keys.ohttp, "YO_JSON": "1", "NO_COLOR": "1", "HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin")}
 
     def __call__(self, *args, input=None):
         """(ok, parsed output): one JSON value, or a list of them for several lines."""
@@ -189,8 +179,8 @@ class Cli:
             print(f"     ({self.label}: yo {' '.join(map(str, args))} -> {r.returncode}: {out[:300]})", flush=True)
         return r.returncode == 0, value
 
-    def events(self, wait=5):
-        ok, value = self("sync", "--wait", wait)
+    def events(self, wait=5, *args):
+        ok, value = self("sync", "--wait", wait, *args)
         if not ok:
             return []
         if isinstance(value, dict):
@@ -222,6 +212,11 @@ def start_server(oy, keys, work, mesh, murmur_toml):
     proc = subprocess.Popen([str(oy)], env=env, cwd=d, stdout=log, stderr=log)
     atexit.register(lambda: proc.poll() is None and proc.kill())
     return proc, f"http://127.0.0.1:{http_port}"
+
+
+def stored(work):
+    """The server's blobs, by file."""
+    return {p: p.read_bytes() for p in (work / "oy" / "blobs").rglob("*") if p.is_file()}
 
 
 def direction(tag, a_cli, b_cli, keys, work, url, run_id):
@@ -258,14 +253,20 @@ def direction(tag, a_cli, b_cli, keys, work, url, run_id):
     ref = media_ref(((got[0].get("media") or {}).get("ref") or "")) if got else None
     check(ok and got and ref, f"{tag}: photo arrives (with its media reference)", f"sent {ok}, got {got}")
     if ref:
-        blob_id = base64.urlsafe_b64encode(ref["id"]).decode().rstrip("=")
-        status, body = http_get(f"{url}/v1/blobs/{blob_id}")
-        check(status == 200 and len(body) == ref["size"] and hashlib.sha256(body).digest() == ref["sha256"],
-              f"{tag}: blob fetched from the server byte-identical to the one the Yo names ({len(body)} bytes)",
-              f"status {status}, {len(body)} bytes, want {ref['size']}")
-        plain = chacha20poly1305_open(ref["key"], b"\x00" * 12, body) if status == 200 else None
+        # The server gives a blob only by a ticket asked for inside OHTTP: looked at on its disk instead.
+        body = next((b for b in stored(work).values() if hashlib.sha256(b).digest() == ref["sha256"]), b"")
+        check(len(body) == ref["size"], f"{tag}: the server's blob is byte for byte the one the Yo names ({len(body)} "
+              "bytes)", f"{len(body)} bytes, want {ref['size']}")
+        plain = chacha20poly1305_open(ref["key"], b"\x00" * 12, body) if body else None
         check(plain == JPEG, f"{tag}: the blob opens to the photo sent, byte for byte",
               f"opened {plain is not None}, {len(plain or b'')} bytes vs {len(JPEG)}")
+        before = set(stored(work))
+        ok, _ = A("send", names[B], "--photo", photo)
+        new = set(stored(work)) - before
+        got = messages(B.events(5, "--drain-media"), ids[A], "photo")
+        check(ok and got and new and not new & set(stored(work)),
+              f"{tag}: a photo's blob fetched and acknowledged by the {b_cli[0]} CLI (gone from the server)",
+              f"sent {ok}, got {got}, stored {new}")
 
     ok, group = A("groups", "create", f"Interop {tag}", names[B], names[C])
     gid = (group.get("id") or group.get("group")) if ok and isinstance(group, dict) else None

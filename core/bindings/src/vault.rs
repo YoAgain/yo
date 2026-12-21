@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use yo_core::Client;
 
 /// The network and app an account identity is bound to (Oy spec 2.6, scope), pinned by the app at each start as it
-/// pins the hub's keys (`set_vault_scope`). Without it a client has no vault.
+/// names the hub (`set_vault_scope`). Without it a client has no vault.
 static VAULT_SCOPE: Mutex<Option<VaultScope>> = Mutex::new(None);
 /// A test network's build (`allow_vault_remake`): a vault the hub no longer has is made again. Release builds: never.
 static VAULT_REMAKE: AtomicBool = AtomicBool::new(false);

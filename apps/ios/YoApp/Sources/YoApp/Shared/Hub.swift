@@ -198,7 +198,7 @@ final class HubTransport: HttpTransport {
   init(base: URL, timeout: TimeInterval = 70) {
     self.base = base
     self.timeout = timeout
-    // Oblivious HTTP to the hub's pinned key (spec 4.1); Yo Dev goes direct with YO_DIRECT=1 (measurements). The app
+    // Oblivious HTTP to the hub's pinned key (spec 4.1); Yo Dev goes direct with YO_DIRECT=1 (a hub before Oy v0.8.0). The app
     // names itself inside the wrapping too: the hub takes that one first.
     useApp(wire: AppUpdate.wire)
     useHub(url: base.absoluteString, direct: Hub.isDevApp && ProcessInfo.processInfo.environment["YO_DIRECT"] == "1")

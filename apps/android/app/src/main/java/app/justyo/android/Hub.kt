@@ -17,7 +17,7 @@ object Hub {
         }.getOrDefault(false)
         if (testLab) url = "https://dev.justyo.app"
         // Oblivious HTTP to the hub's pinned key (spec 4.1); a debug or QA build goes direct after
-        // `adb shell settings put global yo_direct 1` (measurements against the old way).
+        // `adb shell settings put global yo_direct 1` (a hub before Oy v0.8.0).
         val direct = (BuildConfig.DEBUG || BuildConfig.APPLICATION_ID.endsWith(".soak")) && runCatching {
             android.provider.Settings.Global.getString(context.contentResolver, "yo_direct") == "1"
         }.getOrDefault(false)
