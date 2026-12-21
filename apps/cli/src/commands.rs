@@ -36,6 +36,18 @@ impl Locked for Context<'_> {
     }
 }
 
+/// The same, keeping the core's own error: a send tells by it what waits from what failed.
+struct Sending<'a>(&'a Context<'a>);
+
+impl Locked for Sending<'_> {
+    type Content = yo_core::Content;
+    type Error = yo_core::Error;
+
+    fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> yo_core::Result<T> {
+        Ok(step(&mut self.0.client()))
+    }
+}
+
 type Outcome = Result<Value, Failure>;
 
 /// A command on the account, here or in the listener. A storage change it made (a friend through a Yo or a yes, the
@@ -771,14 +783,14 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -]")),
     };
     let target = Target::parse(to);
-    let count = || waits(&context.client(), to, &target).map_or(0, |e| e.count);
+    let count = || waits(&context.client(), to, &target).iter().map(|e| e.count).sum::<usize>();
     let before = count();
-    match shared::send(context, &target, content) {
+    match shared::send(&Sending(context), &target, content) {
         Ok(events) => (context.emit)(events),
         // Queued, then held for their new key or their update: it waits, `sent` says for what. As an error it would be
-        // sent again.
-        Err(_) if held(&context.client(), to, &target) && count() > before => {}
-        Err(error) => return Err(error),
+        // sent again. Any other error stays one (`410` stops a bot).
+        Err(yo_core::Error::Unconfirmed | yo_core::Error::Outdated) if count() > before => {}
+        Err(error) => return Err(error.into()),
     }
     sent(context, to, &target)
 }
@@ -791,14 +803,16 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
 fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
     let mut waiting = waits(&context.client(), to, target);
     let held = |e: &OutboxEntry| e.reason == OutboxReason::RateLimited && e.request;
-    if !context.listening && waiting.as_ref().is_some_and(held) {
+    if !context.listening && waiting.iter().any(held) {
         let events = context.client().maintenance();
         if let Ok(events) = events {
             (context.emit)(events);
         }
         waiting = waits(&context.client(), to, target);
     }
-    let Some(entry) = waiting else { return Ok(json!({ "sent": true })) };
+    // Of a group's members first one who has something to do: confirm a key, update.
+    let person = |e: &&OutboxEntry| matches!(e.reason, OutboxReason::Unconfirmed | OutboxReason::Outdated);
+    let Some(entry) = waiting.iter().find(person).or(waiting.first()) else { return Ok(json!({ "sent": true })) };
     let mut out = json!({ "sent": false, "waiting": waiting_reason(entry.reason) });
     if let Some(at) = entry.retry_at_ms {
         out["retry_at_ms"] = json!(at);
@@ -806,22 +820,17 @@ fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
     Ok(out)
 }
 
-/// What waits in the outbox for a send's target.
-fn waits(client: &Client, to: &str, target: &Target) -> Option<OutboxEntry> {
-    let view = client.outbox_view();
+/// What waits in the outbox for a send's target: a group has an entry for each member.
+fn waits(client: &Client, to: &str, target: &Target) -> Vec<OutboxEntry> {
+    let mut view = client.outbox_view();
     match target {
-        Target::Group(id) => view.into_iter().find(|e| e.group.as_deref() == Some(id.as_str())),
+        Target::Group(id) => view.retain(|e| e.group.as_deref() == Some(id.as_str())),
         Target::User(_) => {
             let user = if Client::is_user_id(to) { Some(to.to_owned()) } else { client.pinned_contact(to) };
-            view.into_iter()
-                .find(|e| e.group.is_none() && user.as_ref().is_some_and(|u| e.user.eq_ignore_ascii_case(u)))
+            view.retain(|e| e.group.is_none() && user.as_ref().is_some_and(|u| e.user.eq_ignore_ascii_case(u)));
         }
     }
-}
-
-/// Whether it waits for their new key to be confirmed or their app's update.
-fn held(client: &Client, to: &str, target: &Target) -> bool {
-    waits(client, to, target).is_some_and(|e| matches!(e.reason, OutboxReason::Unconfirmed | OutboxReason::Outdated))
+    view
 }
 
 /// Why something waits in the outbox, as `send` says it.

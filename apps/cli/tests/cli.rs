@@ -390,6 +390,45 @@ fn a_send_held_in_the_outbox_is_no_error() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// In a group one member's app is too old: the Yo waits for them, whoever comes first in the outbox. Then this device is
+/// removed: exit code 3, which stops a bot, never "it waits".
+#[test]
+fn a_group_send_says_who_it_waits_for_and_still_that_the_device_is_gone() {
+    let db_path = state_dir();
+    let mut config = oy_hub::config::Config::for_tests();
+    config.db_path = db_path.display().to_string();
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let yo = Yo::new(&hub);
+    let name = format!("Clig{}", random_u64() % 1_000_000);
+    let me = yo.ok(&["register", &name]);
+    let mut friends: Vec<_> = (0..3).map(|_| someone(&hub)).collect();
+    let ids: Vec<_> = friends.iter().map(|f| f.user_id().to_owned()).collect();
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute(
+        "DELETE FROM account_prekey WHERE device_id IN (SELECT id FROM account_device WHERE user_id = ?1)",
+        [yo_tests::user_id(&ids[1]).to_vec()],
+    )
+    .unwrap();
+    // The first is a friend both ways: this device has their access key.
+    yo.ok(&["send", &ids[0]]);
+    friends[0].sync(0).unwrap();
+    friends[0].send_yo(me["user"].as_str().unwrap()).unwrap();
+    yo.ok(&["sync", "--wait", "1"]);
+    friends[0].sync(0).unwrap();
+    yo.ok(&["sync"]);
+    yo.run(&["groups", "create", "Trio", &ids[0], &ids[1], &ids[2]]);
+    let group = format!("group:{}", yo.ok(&["groups"])[0]["id"].as_str().unwrap());
+    assert_eq!(yo.ok(&["send", &group]), serde_json::json!({ "sent": false, "waiting": "outdated" }));
+    let secret: [u8; 32] = std::fs::read(yo.state.join("account")).unwrap().try_into().unwrap();
+    // This hub has one device for each account: signed in elsewhere, the one before is out. A Yo names no sender to the
+    // hub; the `410` comes after it is queued, as the friend's access key changed and the inbox is asked for the new one.
+    let _new = Client::register_username(Http::new(hub.url()), &name, Some(secret), None, Push::none()).unwrap();
+    friends[0].set_blocked(someone(&hub).user_id(), true).unwrap();
+    let (code, out) = yo.run(&["send", &group]);
+    assert_eq!(code, 3, "{out}");
+}
+
 /// A recipient whose inbox is full (`507`, spec 4.1: no device of theirs has room): `send` says it did not go and
 /// why, `inbox_full`, never `sent: true`; it waits in the outbox and goes once they have room.
 #[test]

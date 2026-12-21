@@ -753,6 +753,16 @@ impl App {
                         self.report("", result);
                         self.show_ping();
                     }
+                    // It waits: said for what, never "Sent Yo!".
+                    (Job::Send(to, _), Ok(v)) if v["sent"] == false => {
+                        self.photos.remove(&to);
+                        let text = match v["waiting"].as_str() {
+                            Some("unconfirmed") => yo_ui::Text::ConfirmNewKey,
+                            Some("outdated") => yo_ui::Text::NeedsUpdate,
+                            _ => yo_ui::Text::WaitingToSend,
+                        };
+                        self.apply(Input::SendFailed { id: to, text: text.get(English).into() });
+                    }
                     (Job::Send(to, path), Ok(_)) => {
                         let kind = if path.is_some() { Kind::Photo } else { Kind::Yo };
                         self.media_sent(&to, kind);
@@ -2932,6 +2942,23 @@ mod tests {
         }
         assert!(matches!(row_text(&list.snapshot().rows[0], 40, None),
             BarText::Split(lead, name) if lead == "2× Yo from" && name == "/PING"));
+    }
+
+    #[test]
+    fn a_yo_that_waits_is_not_told_as_sent() {
+        let mut app = App::new(&Config::parse(&[]).unwrap().0, channel().0);
+        app.screen = Screen::Main;
+        app.refresh(json!([{"target":"f1","kind":"friend","name":"bravo"}]));
+        for (answer, says) in [
+            (json!({"sent": false, "waiting": "unconfirmed"}), "Confirm New Key"),
+            (json!({"sent": false, "waiting": "outdated"}), "Needs Update"),
+            (json!({"sent": false, "waiting": "offline"}), "Waiting to Send"),
+            (json!({"sent": true}), "Sent Yo"),
+        ] {
+            app.jobs = 1;
+            app.message(Msg::Done(Job::Send("f1".into(), None), Ok(answer)), &[]);
+            assert_eq!(app.snapshot.rows[0].title, says);
+        }
     }
 
     #[test]
