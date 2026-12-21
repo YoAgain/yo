@@ -151,6 +151,8 @@ pub fn product_problem_of(error: &crate::YoError) -> Problem {
         E::NotOnYo => Problem::NotOnYo,
         E::Blocked => Problem::Blocked,
         E::Clock => Problem::WrongClock,
+        // The database's "Full" (SQLITE_FULL): a Yo that could not be sent or received for want of room.
+        E::Save { message } if message == "Full" => Problem::StorageFull,
         _ => Problem::Failed,
     }
 }

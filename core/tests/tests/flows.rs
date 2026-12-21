@@ -450,6 +450,27 @@ fn a_crash_before_or_after_a_save_loses_nothing_and_shows_nothing_twice() {
     assert_eq!(yos(&b.drain(), &a.user()), 1);
 }
 
+/// A full phone: the received Yo cannot be saved, so the hub is never told of it and keeps it, however often it is asked
+/// again; once there is room it is there, once.
+#[test]
+fn a_yo_a_full_phone_could_not_save_stays_at_the_hub() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    a.send_yo(b.user()).unwrap();
+    b.file.full.store(true, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        // Handed out before its save (Android), or not at all.
+        _ = b.sync_unsaved(0);
+        assert!(matches!(b.sync(0), Err(yo::YoError::Save { .. })), "not saved, not received");
+    }
+    b.file.freeze();
+    let b = b.restart(&hub);
+    b.file.full.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(yos(&b.drain(), &a.user()), 1, "still at the hub");
+    let b = b.restart(&hub);
+    assert_eq!(yos(&b.drain(), &a.user()), 0, "once");
+}
+
 /// Shown before it is saved (`sync_unsaved`, Android): nothing is acknowledged at the hub until the save. Died before
 /// any save, the Yo comes again, once; saved, the hub's copy sent again is skipped; saved and acknowledged, never again.
 #[test]

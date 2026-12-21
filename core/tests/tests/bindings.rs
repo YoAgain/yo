@@ -1025,6 +1025,17 @@ fn a_photo_whose_state_did_not_save_is_tried_again_later() {
     a.upload_media_to(yo::send_target(pb), sealed.media, sealed.ciphertext).unwrap();
 }
 
+/// The database out of room ("Full", the core's word for SQLITE_FULL) is the phone's storage: the banner says that, not
+/// "Something went wrong" or "Not Sent". Any other failed save is not.
+#[test]
+fn a_full_database_is_a_full_phone() {
+    let problem = |kind: &str| yo::product_problem_of(&yo::YoError::Save { message: kind.into() });
+    assert_eq!(problem("Full"), yo_ui::Problem::StorageFull);
+    for other in ["Busy", "Io/5386", "InvalidDatabase"] {
+        assert_eq!(problem(other), yo_ui::Problem::Failed, "{other}");
+    }
+}
+
 /// The app's transport with the blob store down: every upload fails.
 struct NoBlobs(App);
 
