@@ -333,20 +333,27 @@ class MediaQueue(
                             if (item.owner != c.userId()) continue
                             val latest = gate.withLock { outgoing.firstOrNull { it.id == item.id } }
                             if (latest == null || latest.held || !latest.uploaded || latest.failed || latest.next > now) { blockedTargets += item.target; continue }
-                            val events = c.send(sendTarget(item.target),
-                                if (item.video) MessageKind.Video(item.media, item.duration.toUInt()) else MessageKind.Photo(item.media))
-                            absorb(c, events)
-                            val last = gate.withLock {
-                                if (generation != version) return@withLock null
-                                outgoing = outgoing.filterNot { it.id == item.id }
-                                saveOut()
-                                vault.delete("out-${item.id}")
-                                vault.delete("thumb-${item.id}")
-                                publishPreviews(); publishUnsent()
-                                outgoing.none { it.target == item.target }
-                            }
-                            if (last != null && c === client()) sent?.invoke(item.target, last, item.video)
-                            progress = true
+                            sendOnce(send = {
+                                c.send(sendTarget(item.target),
+                                    if (item.video) MessageKind.Video(item.media, item.duration.toUInt()) else MessageKind.Photo(item.media))
+                            }, failed = { throw it }, went = { events ->
+                                progress = true
+                                val last = gate.withLock {
+                                    if (generation != version) return@withLock null
+                                    outgoing = outgoing.filterNot { it.id == item.id }
+                                    publishPreviews(); publishUnsent()
+                                    outgoing.none { it.target == item.target }
+                                }
+                                if (last != null && c === client()) sent?.invoke(item.target, last, item.video)
+                                // Its files first: on a full phone the shorter list then has room.
+                                gate.withLock {
+                                    if (generation != version) return@withLock
+                                    vault.delete("out-${item.id}")
+                                    vault.delete("thumb-${item.id}")
+                                    saveOut()
+                                }
+                                absorb(c, events)
+                            }, after = { e -> if (!StorageFull.failed(e)) android.util.Log.w("YoMedia", "after a send", e) })
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { blockedTargets += item.target; missed(item, e, version, c) }
                     }

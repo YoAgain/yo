@@ -1381,9 +1381,29 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val lock = synchronized(sending) { sending.getOrPut(friend.target) { Mutex() } }
         lock.withLock {
             if (c !== client) return
-            try {
+            sendOnce(send = {
                 Lat.mark("send.begin")
-                val events = c.send(sendTarget(friend.target), MessageKind.Yo)
+                c.send(sendTarget(friend.target), MessageKind.Yo)
+            }, failed = { e ->
+                val reason = when (e) {
+                    is YoException.NotOnYo -> ProductText.NOT_ON_YO
+                    is YoException.GroupEmpty -> ProductText.GROUP_EMPTY
+                    is YoException.Unconfirmed -> ProductText.CONFIRM_NEW_KEY
+                    is YoException.Blocked -> ProductText.BLOCKED
+                    is YoException.Outdated -> ProductText.NEEDS_UPDATE
+                    else -> null
+                }
+                showSent(friend, copy(reason ?: ProductText.NOT_SENT))
+                if (e is YoException.Replaced) throw e
+                if (e is YoException.GroupEmpty) mutable.update { it.copy(emptyGroup = friend) }
+                else {
+                    // A reason of its own is the bar's clear end; any other Yo is kept for the bar's tap ("Not Sent ·
+                    // Tap to Retry"), never dropped. The banner says why.
+                    if (reason == null) keepUnsent(friend.target, 1)
+                    Problems.report(Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, ::retryNow)
+                    deliverLater(c)
+                }
+            }, went = { events ->
                 val went = System.currentTimeMillis()
                 Lat.mark("send.end")
                 // The hub has it: the bar says so now; what the send brought along and the bookkeeping follow. A
@@ -1397,31 +1417,17 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 reportShortcutUsed(context, friend)
                 // Taken by the core, not by the hub yet (offline after sealing): "Waiting to Send" until it went.
                 if (c.waitingUnheld() > 0u) Problems.report(ProductProblem.WAITING, ::retryNow)
-                absorb(events, c)
+                deliverLater(c)
                 recordStat(friend, true, went)
-                saveList(c) // it went: a list not saved for want of room never makes it "Not Sent", and then sent twice
+                absorb(events, c)
+                saveList(c)
                 if (vault.read("first-yo") == null) {
                     vault.write("first-yo", byteArrayOf(1)); mutable.update { it.copy(firstYo = true) }
                 }
-                deliverLater(c)
-            } catch (e: Exception) {
-                val reason = when (e) {
-                    is YoException.NotOnYo -> ProductText.NOT_ON_YO
-                    is YoException.GroupEmpty -> ProductText.GROUP_EMPTY
-                    is YoException.Unconfirmed -> ProductText.CONFIRM_NEW_KEY
-                    is YoException.Blocked -> ProductText.BLOCKED
-                    is YoException.Outdated -> ProductText.NEEDS_UPDATE
-                    else -> null
-                }
-                showSent(friend, copy(reason ?: ProductText.NOT_SENT))
+            }, after = { e ->
                 if (e is YoException.Replaced) throw e
-                if (e is YoException.GroupEmpty) { mutable.update { it.copy(emptyGroup = friend) }; return@withLock }
-                // A reason of its own is the bar's clear end; any other Yo is kept for the bar's tap ("Not Sent · Tap
-                // to Retry"), never dropped. The banner says why.
-                if (reason == null) keepUnsent(friend.target, 1)
-                Problems.report(Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, ::retryNow)
-                deliverLater(c)
-            }
+                if (!StorageFull.failed(e)) failed(e)
+            })
         }
     }
     /** The banner tapped: its problem's own retry, else everything that waits goes again now, not after its backoff. */
