@@ -32,9 +32,14 @@ class MediaQueueTest {
     }
 
     /** `send` answers for the photo's number (its id's only byte). */
-    private class Core(private val user: String, val answer: (Int) -> Unit) : YoClient(NoHandle) {
+    private class Core(private val user: String, val upload: (Int) -> Unit = { }, val answer: (Int) -> Unit) : YoClient(NoHandle) {
         val asked = CopyOnWriteArrayList<Int>()
-        override fun userId() = user
+        /** The queue's looks at the account: it is running. */
+        @Volatile var looks = 0
+        override fun userId() = user.also { looks++ }
+        override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
+            upload(media.id.first().toInt()); return emptyList()
+        }
         override fun send(target: SendTarget, kind: MessageKind): List<YoEvent> {
             val photo = (kind as MessageKind.Photo).media.id.first().toInt()
             asked += photo
@@ -55,10 +60,10 @@ class MediaQueueTest {
     }
 
     /** Photos uploaded, about to be sent: the manifest as a launch finds it. */
-    private fun line(owner: String, vararg photos: Int) = kept.write("outbox", JSONArray(photos.map { photo ->
+    private fun line(owner: String, vararg photos: Int, target: String = "friend", uploaded: Boolean = true) = kept.write("outbox", JSONArray(photos.map { photo ->
         val media = YoMedia(byteArrayOf(photo.toByte()), ByteArray(1), ByteArray(1), 1u, 8u, 8u)
-        JSONObject().put("id", "$photo").put("owner", owner).put("target", "friend").put("media", MediaQueue.mediaJson(media))
-            .put("video", false).put("duration", 0).put("held", false).put("uploaded", true)
+        JSONObject().put("id", "$photo").put("owner", owner).put("target", target).put("media", MediaQueue.mediaJson(media))
+            .put("video", false).put("duration", 0).put("held", false).put("uploaded", uploaded).also { kept.write("out-$photo", ByteArray(1)) }
     }).toString().toByteArray())
 
     private suspend fun until(what: String, done: suspend () -> Boolean) = try {
@@ -90,7 +95,7 @@ class MediaQueueTest {
         assertEquals(listOf(1, 2), core.asked)
 
         confirmed = true
-        queue.retry("friend") // `Repository.confirm`
+        queue.confirmed("friend") // `Repository.confirm`
         until("the second went") { said.last() == "sent" }
         assertEquals(true, queue.went("2"))
         assertEquals("the first is the outbox's, never sent again", listOf(1, 2, 2), core.asked)
@@ -108,6 +113,88 @@ class MediaQueueTest {
         android.os.SystemClock.now += Backoff.CONFIRM_MS + 1
         queue.wake()
         until("went") { queue.went("1") == true }
+    }
+
+    /** Whether the queue is at rest: after its last look (2 s after the try) none at the account any more, as it would have
+     *  4 s later. */
+    private suspend fun rests(core: Core): Boolean { delay(3_000); val before = core.looks; delay(5_000); return core.looks == before }
+
+    /** It waited, was asked again and met no connection: that is a try to repeat, not one that waits; and it goes. */
+    @Test fun aWaitOverIsNoWait() = runBlocking {
+        var answer: Exception? = YoException.Unconfirmed()
+        val core = Core("A") { answer?.let { throw it } }
+        sessions.begin(core)
+        line("A", 1)
+        queue.wake()
+        until("waits") { said.size == 1 }
+        answer = YoException.Network("gone")
+        android.os.SystemClock.now += Backoff.CONFIRM_MS + 1
+        queue.wake()
+        until("a failed try") { "unsent true" in said }
+        assertNull("on its way again", queue.went("1"))
+        answer = null
+        android.os.SystemClock.now += Backoff.waitMs(1) + 1
+        until("went by itself") { queue.went("1") == true }
+    }
+
+    /** Its upload waited for their update; once it is up it is on its way, before its Yo's answer. */
+    @Test fun anUploadThatWaitedIsOnItsWayOnceUp() = runBlocking {
+        var old = true
+        val (sending, over) = CountDownLatch(1) to CountDownLatch(1)
+        sessions.begin(Core("A", upload = { if (old) throw YoException.Outdated() }) { sending.countDown(); over.await() })
+        line("A", 1, uploaded = false)
+        queue.wake()
+        until("waits") { said.size == 1 }
+        assertEquals(false, queue.went("1"))
+        old = false
+        android.os.SystemClock.now += Backoff.CONFIRM_MS + 1
+        queue.wake()
+        sending.await()
+        assertNull(queue.went("1"))
+        over.countDown()
+        until("went") { queue.went("1") == true }
+    }
+
+    /** One behind it to the same friend waits with it: told so at once, and the queue rests. */
+    @Test fun whatIsBehindAWaitingOneWaitsWithIt() = runBlocking {
+        val core = Core("A") { throw YoException.Unconfirmed() }
+        sessions.begin(core)
+        line("A", 1, 2)
+        queue.wake()
+        until("waits") { said.size == 1 }
+        assertEquals("behind it", false, queue.went("2"))
+        assertTrue("at rest", rests(core))
+        assertEquals("never passes it", listOf(1), core.asked)
+    }
+
+    /** The same behind one that waits for a tap. */
+    @Test fun whatIsBehindARefusedOneKeepsNothingAwake() = runBlocking {
+        val core = Core("A") { throw YoException.Refused(400u) }
+        sessions.begin(core)
+        line("A", 1, 2)
+        queue.wake()
+        until("refused") { "unsent true" in said }
+        assertEquals(false, queue.went("2"))
+        assertTrue("at rest", rests(core))
+    }
+
+    /** In a group it was one member's key: confirmed there, the group's photo goes too; still another's: not told twice. */
+    @Test fun aConfirmedKeyLetsTheGroupsPhotosGo() = runBlocking {
+        var left = 2
+        val core = Core("A") { if (left > 0) throw YoException.Unconfirmed() }
+        sessions.begin(core)
+        line("A", 1, target = "group:ab")
+        queue.wake()
+        until("waits") { said.size == 1 }
+        left = 1
+        queue.confirmed("friend")
+        until("asked again") { core.asked.size == 2 }
+        delay(200)
+        assertEquals("told once", listOf("CONFIRM_NEW_KEY"), said)
+        left = 0
+        queue.confirmed("other")
+        until("went") { queue.went("1") == true }
+        assertEquals(listOf("CONFIRM_NEW_KEY", "sent"), said.filter { !it.startsWith("unsent") })
     }
 
     /** The first account's photo ends after it is signed out and the next one in: nothing of it is told to that one. */

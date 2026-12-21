@@ -1936,11 +1936,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun verifyScan(friend: Friend, scanned: ByteArray): Boolean {
         val c = client ?: return false
         if (!c.safetyCodeMatches(friend.target, scanned)) return false
-        c.setVerified(friend.target, true); refreshContact(friend); media.retry(friend.target); return true
+        c.setVerified(friend.target, true); refreshContact(friend); media.confirmed(friend.target); return true
     }
-    suspend fun verify(friend: Friend, verified: Boolean) { client?.setVerified(friend.target, verified); refreshContact(friend); media.retry(friend.target) }
+    suspend fun verify(friend: Friend, verified: Boolean) { client?.setVerified(friend.target, verified); refreshContact(friend); media.confirmed(friend.target) }
     /** Their new key confirmed: what waited for it goes, without a tap. */
-    suspend fun confirm(friend: Friend) { client?.confirmIdentity(friend.target); refreshContact(friend); media.retry(friend.target); client?.let { deliverLater(it) } }
+    suspend fun confirm(friend: Friend) { client?.confirmIdentity(friend.target); refreshContact(friend); media.confirmed(friend.target); client?.let { deliverLater(it) } }
     suspend fun icon(name: String?) {
         // The names iOS uses (its alternate icons), so the choice syncs between both.
         val aliases = mapOf<String?,String>(null to "Default", "Negative" to "Negative", "Original" to "Original", "OG2014" to "OG2014", "Lilac2015" to "Lilac2015")

@@ -24,13 +24,25 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** `missed`: a try failed and it is tried again (`tries` so far, not before `next`, elapsed ms); `failed`: the hub
- *  refused it for good, or its last try went (`Backoff`), kept until a tap retries it; `waits`: nothing failed, their new
- *  key is to be confirmed first ([waitOf]), told on the bar (not saved: told again after a restart). */
+/** How an item stands: one of these, never two. Times are elapsed ms. */
+private sealed interface Stands {
+    /** On its way, nothing against it so far. */
+    data object Going : Stands
+    /** A try failed, the `tries`-th; again from `next` on. */
+    data class Again(val tries: Int, val next: Long) : Stands
+    /** Nothing failed: for their new key or their update ([waitOf]), told on the bar; looked at again from `next` on.
+     *  Not saved: told again after a restart. */
+    data class Waits(val next: Long) : Stands
+    /** The hub refused it for good, or its last try went (`Backoff`): kept until a tap. */
+    data object Failed : Stands
+
+    fun due(time: Long) = when (this) { Going -> true; is Again -> next <= time; is Waits -> next <= time; Failed -> false }
+    val missed get() = this is Again || this is Failed
+}
+
 private data class Outgoing(val id: String, val owner: String, val target: String, val media: YoMedia,
     val video: Boolean, val duration: Int, val held: Boolean = true, val uploaded: Boolean = false,
-    val missed: Boolean = false, val failed: Boolean = false, val tries: Int = 0, val next: Long = 0,
-    val waits: Boolean = false)
+    val stands: Stands = Stands.Going)
 
 /**
  * The waits between tries the hub must never see hammered: one blob was put 50 times in a row (Cloudflare, 7.12.).
@@ -103,7 +115,7 @@ class MediaQueue(
     /** A tap on the bar or the banner: the wait between tries ends now. */
     private val nudge = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private fun publishUnsent() {
-        val now = outgoing.filter { it.missed || it.failed }.map { it.target }.toSet()
+        val now = outgoing.filter { it.stands.missed }.map { it.target }.toSet()
         val before = unsentTargets; unsentTargets = now
         (now - before).forEach { unsent?.invoke(it, true) }
         (before - now).forEach { unsent?.invoke(it, false) }
@@ -114,7 +126,7 @@ class MediaQueue(
         outgoing = vault.read("outbox")?.let { data -> JSONArray(String(data)).objects().map { j ->
             Outgoing(j.getString("id"), j.getString("owner"), j.getString("target"), mediaFrom(j.getJSONObject("media")),
                 j.getBoolean("video"), j.getInt("duration"), j.getBoolean("held"), j.getBoolean("uploaded"),
-                j.optBoolean("missed"), j.optBoolean("failed"), j.optInt("tries"))
+                if (j.optBoolean("failed")) Stands.Failed else if (j.optBoolean("missed")) Stands.Again(j.optInt("tries"), 0) else Stands.Going)
         } }.orEmpty()
         incoming = vault.read("received")?.let { data -> JSONArray(String(data)).objects().map { j ->
             Received(j.getString("id"), j.getString("target"), j.getString("sender"), mediaFrom(j.getJSONObject("media")),
@@ -131,7 +143,8 @@ class MediaQueue(
         check(loaded)
         vault.write("outbox", JSONArray(outgoing.map { item -> JSONObject().put("id",item.id).put("owner",item.owner)
             .put("target",item.target).put("media",mediaJson(item.media)).put("video",item.video).put("duration",item.duration)
-            .put("held",item.held).put("uploaded",item.uploaded).put("missed",item.missed).put("failed",item.failed).put("tries",item.tries) }).toString().toByteArray())
+            .put("held",item.held).put("uploaded",item.uploaded).put("missed",item.stands.missed)
+            .put("failed",item.stands == Stands.Failed).put("tries",(item.stands as? Stands.Again)?.tries ?: 0) }).toString().toByteArray())
     }
     private fun saveIn() {
         check(loaded)
@@ -211,15 +224,24 @@ class MediaQueue(
     }
 
     /** Something for `target` is under its undo ring or on its way. */
-    suspend fun waits(target: String) = gate.withLock { waitsFor(target, yoStacks + mediaStacks, outgoing.filter { !it.failed }.map { it.target }) }
+    suspend fun waits(target: String) = gate.withLock { waitsFor(target, yoStacks + mediaStacks, outgoing.filter { it.stands != Stands.Failed }.map { it.target }) }
     suspend fun isWaiting(id: String) = gate.withLock { outgoing.any { it.id == id } }
-    /** How a staged one ended: the hub has it, or not (it waits, or it was dropped); null: still on its way. */
+    /** How a staged one ended: the hub has it, or not (it was dropped, or it waits for someone, or behind one that does);
+     *  null: still on its way. */
     suspend fun went(id: String): Boolean? = gate.withLock {
-        val item = outgoing.firstOrNull { it.id == id }
-        if (item == null) id in gone else if (item.waits) false else null
+        val item = outgoing.firstOrNull { it.id == id } ?: return@withLock id in gone
+        val upTo = outgoing.filter { it.target == item.target && it.owner == item.owner }.takeWhile { it.id != id } + item
+        if (upTo.any { it.stands is Stands.Waits || it.stands == Stands.Failed }) false else null
     }
     /** Under [gate]: what waits for `target`'s key asks again now, and says so again: something new goes there. */
-    private fun again(target: String) = outgoing.map { if (it.waits && it.target == target) it.copy(waits = false, next = 0) else it }
+    private fun again(target: String) = outgoing.map { if (it.stands is Stands.Waits && it.target == target) it.copy(stands = Stands.Going) else it }
+    /** Whether the queue has something to do by itself for `owner`: an upload, or a target's first in line. What waits
+     *  for someone or for a tap keeps nothing awake, nor does what is behind it. */
+    private fun busy(items: List<Outgoing>, owner: String, time: Long): Boolean {
+        fun goes(item: Outgoing) = item.stands is Stands.Going || item.stands is Stands.Again || item.stands.due(time)
+        val own = items.filter { it.owner == owner }
+        return own.any { !it.uploaded && goes(it) } || own.distinctBy { it.target }.any(::goes)
+    }
     suspend fun holdYo(friend: Friend) = gate.withLock {
         val target = friend.target
         val count = (yoStacks[target]?.count ?: 0) + 1
@@ -280,11 +302,20 @@ class MediaQueue(
     suspend fun retry(target: String? = null) {
         load()
         gate.withLock {
-            val waiting = { o: Outgoing -> (o.failed || o.missed || o.waits) && (target == null || o.target == target) }
+            val waiting = { o: Outgoing -> o.stands != Stands.Going && (target == null || o.target == target) }
             if (outgoing.none(waiting)) return@withLock
-            outgoing = outgoing.map { if (waiting(it)) it.copy(failed = false, waits = false, tries = 0, next = 0) else it }
+            // Its bar says "Not Sent" until it went.
+            outgoing = outgoing.map { if (waiting(it)) it.copy(stands = if (it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }
             saveOut()
         }
+        nudge.trySend(Unit); wake()
+    }
+    /** `target`'s key was confirmed: its own go, and all that waits is looked at, a group may have waited for them too.
+     *  What waits for someone else still does, told once. */
+    suspend fun confirmed(target: String) {
+        load()
+        gate.withLock { outgoing = outgoing.map { if (it.stands is Stands.Waits) it.copy(stands = Stands.Waits(0)) else it } }
+        retry(target)
         nudge.trySend(Unit); wake()
     }
     /** A try that failed: kept on disk in any case. One that may go later (no connection, the hub busy) is tried again
@@ -304,10 +335,9 @@ class MediaQueue(
             val told = gate.withLock {
                 val latest = outgoing.firstOrNull { it.id == item.id }
                 if (version != generation || session() != began.id || latest == null) return
-                outgoing = outgoing.map { if (it.id != item.id) it else it.copy(waits = true, missed = false, tries = 0,
-                    next = SystemClock.elapsedRealtime() + Backoff.CONFIRM_MS) }
+                outgoing = outgoing.map { if (it.id != item.id) it else it.copy(stands = Stands.Waits(SystemClock.elapsedRealtime() + Backoff.CONFIRM_MS)) }
                 saveOut(); publishUnsent()
-                latest.waits
+                latest.stands is Stands.Waits
             }
             if (!told) waiting?.invoke(item.target, wait.text)
             return
@@ -319,8 +349,8 @@ class MediaQueue(
             // One that may go later is tried again with a growing wait; after its last try it waits for a tap.
             outgoing = outgoing.map {
                 if (it.id != item.id) it
-                else (it.tries + 1).let { tries -> it.copy(missed = true, failed = !passing || Backoff.givesUp(tries), tries = tries,
-                    next = SystemClock.elapsedRealtime() + Backoff.waitMs(tries)) }
+                else (((it.stands as? Stands.Again)?.tries ?: 0) + 1).let { tries -> it.copy(stands = if (!passing || Backoff.givesUp(tries))
+                    Stands.Failed else Stands.Again(tries, SystemClock.elapsedRealtime() + Backoff.waitMs(tries))) }
             }
             saveOut(); publishUnsent()
             // Here, not after: a sign-out's `clear` waits for the gate, and the banner's own clear follows it.
@@ -342,15 +372,13 @@ class MediaQueue(
                     // One refused for good waits for a tap; it holds back what came after it to the same target.
                     val items = gate.withLock { outgoing }
                     val pending = gate.withLock { incoming.filter { !it.ready && !it.consumed } }
-                    // One that waits for their key keeps nothing awake: looked at again at the next wake after `next`.
-                    val time = SystemClock.elapsedRealtime()
-                    if (items.none { !it.failed && !(it.waits && it.next > time) && it.owner == c.userId() } && pending.isEmpty() && !acks.pending()) break
-                    var progress = false
                     val now = SystemClock.elapsedRealtime()
+                    if (!busy(items, c.userId(), now) && pending.isEmpty() && !acks.pending()) break
+                    var progress = false
                     // Upload independently, but emit messages below in manifest/target order.
                     val slots = Semaphore(3)
                     coroutineScope {
-                        items.filter { !it.uploaded && !it.failed && it.next <= now && it.owner == c.userId() }.map { item ->
+                        items.filter { !it.uploaded && it.stands.due(now) && it.owner == c.userId() }.map { item ->
                             async(Dispatchers.IO) { slots.withPermit {
                                 if(c !== client() || version != generation) return@withPermit
                                 try {
@@ -358,7 +386,7 @@ class MediaQueue(
                                     absorb(c, c.uploadMediaTo(sendTarget(item.target), item.media, data))
                                     gate.withLock {
                                         if(c === client() && version == generation) {
-                                            outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, tries=0, next=0) else it }; saveOut()
+                                            outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, stands=if(it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }; saveOut()
                                         }
                                     }
                                 } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version, began) }
@@ -371,7 +399,7 @@ class MediaQueue(
                         try {
                             if (item.owner != c.userId()) continue
                             val latest = gate.withLock { outgoing.firstOrNull { it.id == item.id } }
-                            if (latest == null || latest.held || !latest.uploaded || latest.failed || latest.next > now) { blockedTargets += item.target; continue }
+                            if (latest == null || latest.held || !latest.uploaded || !latest.stands.due(now)) { blockedTargets += item.target; continue }
                             sendOnce(send = {
                                 try {
                                     c.send(sendTarget(item.target),
