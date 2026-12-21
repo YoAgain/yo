@@ -40,8 +40,9 @@ object Problems {
     /** A failure as the person reads it: a core error by the core's own mapping, no answer as "No Connection". */
     fun report(error: Throwable, retry: (() -> Unit)? = null) {
         if (error is CancellationException) return
-        // The phone's storage full: the hint (once), not "No Connection" for a failed write.
-        if (StorageFull.failed(error)) return
+        // The phone's storage full: the hint, not "No Connection" for a failed write. At each action that failed so: only
+        // writes nobody waits for tell once.
+        if (StorageFull.failed(error)) return report(ProductProblem.STORAGE_FULL, retry)
         report(problemOf(error), retry)
     }
 

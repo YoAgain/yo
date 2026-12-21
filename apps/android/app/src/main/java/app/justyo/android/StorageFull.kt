@@ -4,7 +4,7 @@ import uniffi.yo.ProductProblem
 import uniffi.yo.YoException
 import uniffi.yo.productProblemOf
 
-/** The hint "Phone Storage Full" is told once, not at each failed write, and goes when a write went through again
+/** The hint "Phone Storage Full" is told once, not at each failed write in the background, and goes when a write went through again
  *  (then a full phone later is told again). As iOS's `StorageFullGate`. */
 internal class StorageFullGate {
     private var told = false
@@ -31,7 +31,8 @@ internal class StorageFullGate {
 internal object StorageFull {
     private val gate = StorageFullGate()
 
-    /** True when [error] was the phone's storage full: then the hint shows (once), not another banner. */
+    /** True when [error] was the phone's storage full: then the hint shows (once), not another banner. What the person
+     *  did says so each time ([Problems.report]). */
     fun failed(error: Throwable): Boolean {
         if (!StorageFullGate.isFull(error)) return false
         if (gate.failed()) Problems.report(ProductProblem.STORAGE_FULL)
@@ -41,4 +42,11 @@ internal object StorageFull {
     fun written() {
         if (gate.written()) Problems.resolve(ProductProblem.STORAGE_FULL)
     }
+}
+
+/** A received photo or video, then its preview. Without the media nothing after this runs (it is fetched again, never
+ *  acknowledged); without the preview the bar shows none, and [previewFailed] hears why. */
+internal fun keepReceived(media: () -> Unit, preview: (() -> Unit)?, previewFailed: (Exception) -> Unit) {
+    media()
+    try { preview?.invoke() } catch (e: Exception) { previewFailed(e) }
 }

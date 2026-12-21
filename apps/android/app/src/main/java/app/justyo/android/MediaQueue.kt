@@ -367,8 +367,8 @@ class MediaQueue(
                                 val thumbnail=runCatching { mediaThumbnail(bytes,item.video) }.getOrNull()
                                 gate.withLock {
                                     if(c !== client() || version != generation) return@withLock
-                                    if(thumbnail!=null) vault.write("in-thumb-${item.id}",thumbnail)
-                                    keep(receivedFile(item.id),bytes)
+                                    keepReceived({ keep(receivedFile(item.id),bytes) },
+                                        thumbnail?.let { { vault.write("in-thumb-${item.id}",it) } }) { StorageFull.failed(it) }
                                     // Stored: its fetch is to be acknowledged at the hub (never before; `MediaAcks`),
                                     // noted before it counts as ready: cut off in between, it is fetched and noted again.
                                     acks.add(item.media.id.hex())
@@ -379,6 +379,7 @@ class MediaQueue(
                             downloadChanges.update { it + 1 }; progress = true; changed()
                         } catch (e: CancellationException) { throw e } catch (e: Exception) {
                             android.util.Log.w("YoMedia", "fetch failed", e)
+                            StorageFull.failed(e)
                             val tries = (fetchWaits[item.id]?.first ?: 0) + 1
                             fetchWaits[item.id] = tries to SystemClock.elapsedRealtime() + Backoff.waitMs(tries)
                         }
