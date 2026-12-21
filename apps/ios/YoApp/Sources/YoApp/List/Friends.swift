@@ -435,6 +435,14 @@ final class Friends {
         list.removeAll { !$0.request && ($0.user.map { !users.contains($0) } ?? false) }  // requests aren't kept there
       }
       if list.map(Self.mirrored) != all.map(Self.mirrored) { quietly { all = list } }
+      // Whoever the core made a contact by itself (a service connected, a request said yes to) is kept there without a
+      // name: it gets the list's, so the account's other devices show it by name.
+      let unnamed = Set(kept.filter { $0.name == nil }.map(\.user))
+      let named = all.filter { friend in
+        guard let user = friend.user, unnamed.contains(user), !friend.request else { return false }
+        return friend.name != productText(text: .yoUser, lang: .english) && friend.name != "?" && Self.storedName(friend.name) != nil
+      }
+      if !seed, !named.isEmpty { stored?(named, []) }
       guard seed else { return }
       let keptUsers = Dictionary(kept.map { ($0.user, $0) }, uniquingKeysWith: { a, _ in a })
       let missing = all.filter { friend in

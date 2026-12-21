@@ -269,6 +269,7 @@ struct FriendList: View {
       do {
         try await Hub.run { try client.connectService(service: request.service, code: request.code) }
         Haptic.tap()
+        await accounts.takeStorage(into: friends)  // on the list at once, and kept with its name
       } catch {
         Problems.shared.report(error)
       }

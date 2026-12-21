@@ -1353,7 +1353,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** Allowed: that service's account is told the code, end-to-end encrypted. */
     suspend fun connect(request: ConnectRequest) {
         askToConnect(null)
-        client?.connectService(request.service, request.code)
+        val c = client ?: return
+        c.connectService(request.service, request.code)
+        refreshLocal() // on the list at once, and kept with its name
     }
     fun dismissInvite() { mutable.update { it.copy(invitation = null) } }
     suspend fun send(friend: Friend) {
@@ -1529,7 +1531,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun refresh() {
         val c = client ?: return
         refreshLocal()
-        if (c === client) fetchStoredGroups(c)
+        if (c === client) { fetchStoredGroups(c); askNames(c) }
     }
     private suspend fun refreshLocal() = changes.withLock {
         val c = client ?: return@withLock
@@ -1549,8 +1551,34 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             friends = if (old == null) friends + row else friends.map { if (it.key == row.key) row else it }
         }
         for (contact in contacts) friends = mergeContact(friends, contact)
+        keepNames(c, keptFriends, friends)
         friends = mergeGroups(friends, groups); forgetLeft(groups)
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
+    }
+    /** Whoever the core made a contact by itself (a request said yes to, a service connected, someone written to) is in
+     *  the account's storage without a name: it gets the list's name and color here, as an added one has them, so every
+     *  other device shows it by name. The one place for all of them, also for those of before. */
+    private fun keepNames(c: YoClient, kept: List<YoFriend>, friends: List<Friend>) {
+        val rows = friends.associateBy { it.user }
+        var changed = false
+        for (friend in kept) {
+            val row = rows[friend.user]?.takeIf { nameDue(friend, it, yoUser) } ?: continue
+            try { c.setFriend(friend.user, storableName(row.name), row.color.toUByte()); changed = true }
+            catch (e: Exception) { if (e is YoException.Replaced) throw e; if (!StorageFull.failed(e)) android.util.Log.w("Yo", "name not kept: ${e::class.simpleName}") }
+        }
+        if (changed) command { if (c === client) store(c) }
+    }
+    private val askedNames = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** Kept without a name by a device of before, and nothing here knows it: the hub is asked, once a start (as iOS). */
+    private fun askNames(c: YoClient) {
+        val due = state.value.friends.filter { it.user != null && it.name == yoUser && !it.request && !it.gone && askedNames.add(it.user) }
+        if (due.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val names = due.associate { it.user!! to runCatching { c.whois(it.user) }.getOrNull()?.username }.filterValues { !it.isNullOrBlank() }
+            if (names.isEmpty() || c !== client) return@launch
+            changes.withLock { mutable.update { s -> s.copy(friends = s.friends.map { f -> names[f.user]?.takeIf { f.name == yoUser }?.let { f.copy(name = it) } ?: f }) } }
+            refreshLocal()
+        }
     }
     /** Updates one friend from `contact` without scanning the whole contact list. */
     private suspend fun refreshContact(friend: Friend, blocked: Boolean? = null) = changes.withLock {
@@ -1761,14 +1789,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         else if (friend.group != null) absorb(c.leaveGroup(friend.group), c)
         else if (block) c.setBlocked(friend.target, true) else c.decline(friend.target)
         if (!yes && !block) remove(friend)
-        if (friend.group != null) refreshGroups() else refreshContact(friend, blocked = true.takeIf { !yes && block })
-        if (yes && friend.group == null) keepAccepted(c, friend)
-    }
-    /** A contact said yes to is kept with its name and color in the account's storage, as an added one is: a device linked
-     *  or signed in later shows it by name. Written to the hub with the core's next sync, as the yes itself. */
-    private suspend fun keepAccepted(c: YoClient, friend: Friend) = changes.withLock {
-        val row = state.value.friends.firstOrNull { it.user != null && it.user == friend.user } ?: return@withLock
-        if (c === client && row.name != yoUser) c.setFriend(row.user!!, row.name, row.color.toUByte())
+        if (friend.group != null) refreshGroups()
+        else if (yes) refreshLocal() // a contact now: kept with its name (`keepNames`)
+        else refreshContact(friend, blocked = true.takeIf { block })
     }
     suspend fun remove(friend: Friend) {
         if (synchronized(unsentYos) { unsentYos.remove(friend.target) } != null) saveUnsent()
@@ -1985,7 +2008,13 @@ class ContactDetails(val contact: YoContact?, val accountKey: String?, val safet
 /** The name on a contact's bar: the one it has, else its username, else its profile's; [placeholder] only until one of them
  *  is known. */
 internal fun contactName(old: String?, handle: String?, profile: String?, placeholder: String): String =
-    old?.takeUnless { it == placeholder } ?: handle ?: profile ?: placeholder
+    listOf(old, handle, profile).firstOrNull { !it.isNullOrBlank() && it != placeholder } ?: placeholder
+/** [name] as the account's storage takes it (up to 64 bytes, as iOS); none: the contact is kept by its user id alone. */
+internal fun storableName(name: String): String? =
+    name.takeIf { it.isNotBlank() && it.toByteArray().size <= 64 && it.none(Char::isISOControl) }
+/** Whether the storage's [kept] lacks what its bar [row] shows. A name that is there stays: it may be another device's. */
+internal fun nameDue(kept: YoFriend, row: Friend, placeholder: String): Boolean =
+    row.name != placeholder && !row.request && (kept.name == null && storableName(row.name) != null || kept.color == null)
 fun String.hexBytes() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 fun ByteArray.sha256Hex(): String = java.security.MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
