@@ -257,4 +257,6 @@
     <string name="create_new_recovery_key_title">新しい復旧キーを作成しますか？</string>
     <string name="settings_create">作成</string>
     <string name="create_new_recovery_key_message">保存した復旧キーは使えなくなります。新しいキーは一度だけ表示されます。すぐに保存してください。</string>
+    <string name="settings_camera_denied">コードをスキャンするには、Androidの設定でカメラへのアクセスを許可してください。</string>
+    <string name="settings_no_camera">カメラなし</string>
 </resources>

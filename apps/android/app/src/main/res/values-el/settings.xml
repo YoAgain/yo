@@ -257,4 +257,6 @@
     <string name="create_new_recovery_key_title">Δημιουργία νέου κλειδιού ανάκτησης;</string>
     <string name="settings_create">Δημιουργία</string>
     <string name="create_new_recovery_key_message">Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί. Το νέο εμφανίζεται μόνο μία φορά: αποθήκευσέ το αμέσως.</string>
+    <string name="settings_camera_denied">Επίτρεψε την πρόσβαση στην κάμερα στις Ρυθμίσεις του Android για να σαρώσεις έναν κωδικό.</string>
+    <string name="settings_no_camera">Χωρίς κάμερα</string>
 </resources>

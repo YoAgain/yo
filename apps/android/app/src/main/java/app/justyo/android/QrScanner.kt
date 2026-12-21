@@ -47,8 +47,11 @@ internal fun readQr(image: ImageProxy): com.google.zxing.Result {
     return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)),mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
 }
 
-/** `title`, `cancel`: Settings' own words (#39); the sign-in's scanner keeps the core's English. */
-@Composable internal fun QrScanner(onClose: ()->Unit,onCode: (ScannedQr)->Unit,title: String=stringResource(R.string.scan_qr),cancel: String=stringResource(R.string.ui_cancel)) {
+/** `title`, `cancel`, `denied`, `unavailable`: Settings' own words (#39); the sign-in's scanner keeps the core's English. */
+@Composable internal fun QrScanner(onClose: ()->Unit,onCode: (ScannedQr)->Unit,title: String=stringResource(R.string.scan_qr), // l10n: core
+    cancel: String=stringResource(R.string.ui_cancel), // l10n: core
+    denied: String=stringResource(R.string.camera_permission_needed), // l10n: core
+    unavailable: String=stringResource(R.string.camera_unavailable)) { // l10n: core
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -56,13 +59,13 @@ internal fun readQr(image: ImageProxy): com.google.zxing.Result {
                     Text(title,style=MaterialTheme.typography.titleLarge)
                     TextButton(onClick=onClose){Text(cancel)}
                 }
-                QrCamera(Modifier.fillMaxWidth().weight(1f), onCode = onCode)
+                QrCamera(Modifier.fillMaxWidth().weight(1f), denied, unavailable, onCode = onCode)
             }
         }
     }
 }
 
-@Composable internal fun QrCamera(modifier: Modifier, continuous: Boolean = false, onCode: (ScannedQr) -> Unit) {
+@Composable internal fun QrCamera(modifier: Modifier, denied: String, unavailable: String, continuous: Boolean = false, onCode: (ScannedQr) -> Unit) {
     val context=LocalContext.current
     val owner=LocalLifecycleOwner.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED) }
@@ -107,5 +110,5 @@ internal fun readQr(image: ImageProxy): com.google.zxing.Result {
         onDispose { disposed.set(true);analysis.clearAnalyzer();provider?.unbind(display,analysis);executor.shutdown() }
     }
     if (granted && !failed) AndroidView(factory = { preview }, modifier = modifier.clipToBounds())
-    else Text(stringResource(if (failed) R.string.camera_unavailable else R.string.camera_permission_needed), Modifier.padding(24.dp))
+    else Text(if (failed) unavailable else denied, Modifier.padding(24.dp))
 }

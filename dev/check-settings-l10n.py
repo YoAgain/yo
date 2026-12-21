@@ -39,7 +39,7 @@ IOS_SCOPE = [p for p in sorted((IOS / "Sources/YoApp/Settings").glob("*.swift"))
     for name in ["AccountPage", "AccountRecovery", "AccountSync", "Blocked", "Contacts", "Devices", "PasskeysPage", "SecureName",
                  "Services"]
 ]
-ANDROID_SCOPE = [ANDROID / f"java/app/justyo/android/{name}.kt" for name in ["Profile", "Devices", "PasskeysPage", "Services", "SettingsLanguage"]]
+ANDROID_SCOPE = [ANDROID / f"java/app/justyo/android/{name}.kt" for name in ["Profile", "Devices", "PasskeysPage", "Services", "SettingsLanguage", "QrScanner"]]
 
 # Kept as they are in every language: "Yo" and the words with it, product and technical names Apple's and Google's
 # own settings keep in English, legal names. A literal made of these (and punctuation, numbers) is not UI text.

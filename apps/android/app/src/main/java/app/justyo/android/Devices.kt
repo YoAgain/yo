@@ -235,7 +235,8 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     Column(Modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Gone while the confirmation is up, so a new code shown meanwhile is read once it closes.
         if (!paste && !showingCode && offer == null)
-            QrCamera(Modifier.fillMaxWidth().weight(1f), continuous = true) {
+            QrCamera(Modifier.fillMaxWidth().weight(1f), stringResource(R.string.settings_camera_denied),
+                stringResource(R.string.settings_no_camera), continuous = true) {
                 if (offer == null && friend == null && !checking) read(it.text)
             }
         else Spacer(Modifier.weight(1f))

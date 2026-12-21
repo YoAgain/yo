@@ -258,4 +258,6 @@
     <string name="create_new_recovery_key_title">Create New Recovery Key?</string>
     <string name="settings_create">Create</string>
     <string name="create_new_recovery_key_message">Your saved recovery key will stop working. The new one is shown once: save it right away.</string>
+    <string name="settings_camera_denied">Allow camera access in Android Settings to scan a code.</string>
+    <string name="settings_no_camera">No Camera</string>
 </resources>

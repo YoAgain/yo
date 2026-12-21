@@ -1473,6 +1473,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         dismissButton = { TextButton(onClick = { confirmingVerify = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
     if (scanning) QrScanner(title = stringResource(R.string.settings_scan_qr), cancel = stringResource(R.string.settings_cancel),
+        denied = stringResource(R.string.settings_camera_denied), unavailable = stringResource(R.string.settings_no_camera),
         onClose = { scanning = false }, onCode = { qr ->
         scanning = false
         repo.command {
