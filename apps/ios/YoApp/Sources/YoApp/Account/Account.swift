@@ -450,7 +450,7 @@ final class AccountStore {
 
   /// "Sign In Again" replaces this phone's device at the hub, so with the hub down it waits instead of signing out.
   static func hubAnswers() async -> Bool {
-    var request = URLRequest(url: Hub.url.appending(path: ".well-known/yo-hub-key"), timeoutInterval: 8)
+    var request = URLRequest(url: Hub.url.appending(path: ".well-known/yo-hub"), timeoutInterval: 8)
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     guard let (_, response) = await Diagnostics.attempt({ try await HubTransport.publicData(for: request) }) else { return false }
     return (response as? HTTPURLResponse)?.statusCode == 200

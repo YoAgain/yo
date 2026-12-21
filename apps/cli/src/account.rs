@@ -272,10 +272,10 @@ impl Transport for Line {
         self.send(false, method, path, headers, body)
     }
 
-    /// The connection, and one request naming nobody (the hub's key, as the apps' checks): the front answers the
+    /// The connection, and one request naming nobody (the hub's features, as the apps' checks): the front answers the
     /// first request on a connection slower, so the first Yo pays neither that nor the handshake.
     fn warm(&self) {
-        let _ = self.send(false, "GET", oyip::net::hubsig::KEY_PATH, &[], &[]);
+        let _ = self.send(false, "GET", oyip::net::api::FEATURES_PATH, &[], &[]);
     }
 
     fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {

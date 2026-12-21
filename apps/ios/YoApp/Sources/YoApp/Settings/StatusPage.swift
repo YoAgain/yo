@@ -354,7 +354,7 @@ struct StatusPage: View {
         let code = try? await Hub.run {
           if let client { return try client.statusProbe() }
           return HubTransport(base: Hub.url, timeout: 10).request(
-            method: "GET", path: "/.well-known/yo-hub-key", headers: [], body: Data()
+            method: "GET", path: "/.well-known/yo-hub", headers: [], body: Data()
           ).status
         }
         guard !Task.isCancelled, client === accounts.client else { return }
