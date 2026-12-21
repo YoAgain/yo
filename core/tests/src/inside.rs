@@ -1,5 +1,5 @@
 //! Requests as the apps send them (OyIP 4.1): the hub takes its `/v1/` routes only inside OHTTP, a blob's bytes by a
-//! ticket asked for inside. A test says the request inside; `Http` and `Inside` wrap it to the test hubs' key.
+//! ticket asked for inside. A test says the request inside; `Http` and `Inside` wrap it to that hub's key.
 
 use oyip::net::api;
 use reqwest::blocking::{Body, Client, RequestBuilder};
@@ -63,9 +63,19 @@ impl Transport for Direct {
 /// What a request cut off by its timeout says.
 pub const TIMED_OUT: &str = "timed out";
 
-/// `Ohttp` to the test hubs' key, over `line`.
+/// The OHTTP keys of the hub at `url`: the pinned ones where the core has some (a deployed hub), else the test hubs'.
+fn keys(url: &str) -> Vec<Vec<u8>> {
+    let pinned = yo_core::ohttp::pinned(url);
+    match pinned.is_empty() {
+        true => vec![crate::ohttp_config()],
+        false => pinned,
+    }
+}
+
+/// `Ohttp` to the keys of the hub `line` goes to.
 pub(crate) fn ohttp(line: &Arc<Direct>) -> Ohttp {
-    Ohttp::new(line.clone(), line.clone(), vec![crate::ohttp_config()])
+    let keys = keys(&line.base.read().unwrap_or_else(PoisonError::into_inner));
+    Ohttp::new(line.clone(), line.clone(), keys)
 }
 
 pub trait Inside {
@@ -142,8 +152,20 @@ pub fn ticket(
         status: Mutex::default(),
     };
     let asked = Arc::new(Asked(Arc::new(line), Mutex::default()));
-    let ohttp = Ohttp::new(asked.clone(), asked.clone(), vec![crate::ohttp_config()]);
+    let ohttp = Ohttp::new(asked.clone(), asked.clone(), keys(url));
     let answer = ohttp.request(method, path, headers, &vec![0; length]);
     let path = asked.1.lock().unwrap().take();
     path.ok_or_else(|| answer.expect("an answer inside").status)
+}
+
+#[cfg(test)]
+mod tests {
+    /// A deployed hub does not hold the test hubs' key: wrapped to it, every request there is refused (`422`).
+    #[test]
+    fn a_deployed_hub_is_asked_by_its_pinned_keys() {
+        let pinned = yo_core::ohttp::pinned("dev.justyo.app");
+        assert!(!pinned.is_empty() && !pinned.contains(&crate::ohttp_config()));
+        assert_eq!(super::keys("https://dev.justyo.app"), pinned);
+        assert_eq!(super::keys("http://127.0.0.1:4000"), [crate::ohttp_config()]);
+    }
 }
