@@ -1,0 +1,106 @@
+// What Inbox.sendNow needs around it, for list-send.sh.
+import Foundation
+
+enum YoError: Error { case Network, NotOnYo, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16) }
+enum ProductText: Sendable { case notSent, notOnYo, blocked, needsUpdate, confirmNewKey, confirmKey, groupEmpty, waitingToSend }
+enum ProductLanguage { case english }
+enum ProductProblem { case noConnection, notOnYo, blocked, failed, waiting }
+struct ProductWait: Equatable, Sendable { let text: ProductText, short: ProductText, queued: Bool }
+enum SendTarget: Sendable { case group(id: String), contact(id: String) }
+enum MessageKind: Sendable { case yo }
+func productText(text: ProductText, lang: ProductLanguage) -> String { "\(text)" }
+func productWaitOf(error: YoError) -> ProductWait? {
+  switch error {
+  case .Held: ProductWait(text: .confirmNewKey, short: .confirmKey, queued: true)
+  case .Unconfirmed: ProductWait(text: .confirmNewKey, short: .confirmKey, queued: false)
+  case .Outdated: ProductWait(text: .needsUpdate, short: .needsUpdate, queued: true)
+  default: nil
+  }
+}
+func retryLater(error: YoError) -> Bool { if case .Network = error { true } else { false } }
+
+struct YoEvent: Sendable {}
+struct YoContact: Sendable { var user = "", handles: [String] = [] }
+final class YoClient: Sendable {
+  let error: YoError?
+  init(_ error: YoError?) { self.error = error }
+  func send(target: SendTarget, kind: MessageKind) throws -> [YoEvent] { if let error { throw error }; return [] }
+  func contact(user: String) throws -> YoContact { YoContact(user: user) }
+  func waiting() -> UInt32 { 0 }
+  func waitingUnheld() -> UInt32 { 0 }
+  func requestHeld(user: String) -> Bool { false }
+}
+enum Hub { static func run<T: Sendable>(_ work: @Sendable () throws -> T) async throws -> T { try work() } }
+enum Perf {
+  static func timed<T>(_ name: String, _ work: () throws -> T) rethrows -> T { try work() }
+  static func mark(_ name: String) {}
+}
+enum ContactPages {
+  static func forEvents(_ events: [YoEvent], excluding: [String] = [], client: YoClient) throws -> [YoContact] { [] }
+  static func contact(_ client: YoClient, where found: (YoContact) -> Bool) throws -> YoContact? { nil }
+}
+enum Username { static func skeleton(_ name: String) -> String { name } }
+@MainActor enum Stats { static var sent = 0; static func sentYo(to name: String, at: Date) { sent += 1 } }
+@MainActor final class Problems {
+  static let shared = Problems()
+  func report(_ problem: ProductProblem, retry: @escaping () -> Void) {}
+  static func problem(of error: Error) -> ProductProblem { if case YoError.Network = error { .noConnection } else { .failed } }
+}
+struct Friend { let name: String, user: String?, group: String? }
+@MainActor final class Friends {
+  var gone = 0
+  func friend(user: String, handles: [String]) -> Friend { Friend(name: user, user: user, group: nil) }
+  func markGone(_ contacts: [YoContact]) { gone += 1 }
+}
+@MainActor final class AccountStore {
+  var client: YoClient?, replacedOnce = false
+  init(_ client: YoClient) { self.client = client }
+  func replaced(_ client: YoClient) { replacedOnce = true }
+}
+@MainActor final class Inbox {
+  static let groupEmpty = "\(ProductText.groupEmpty)", requestWaiting = "\(ProductText.waitingToSend)"
+  static let confirmNewKey = "\(ProductText.confirmNewKey)"
+  var lastProblem: ProductProblem?, kept = 0, delivers = 0
+  func take(_ events: [YoEvent], contacts: [YoContact], client: YoClient, accounts: AccountStore, friends: Friends) async {}
+  func noteContact(_ contact: YoContact, client: YoClient) {}
+  func keepAndRetry(_ friend: Friend, accounts: AccountStore, friends: Friends) { kept += 1 }
+  func deliverLater(accounts: AccountStore, friends: Friends) { delivers += 1 }
+  func resume(accounts: AccountStore, friends: Friends) {}
+}
+
+@main @MainActor struct Check {
+  static let ann = Friend(name: "ANN", user: "a1", group: nil), family = Friend(name: "#FAMILY", user: nil, group: "ab")
+  static var failed = false
+
+  static func check(_ to: Friend, _ error: YoError?, _ bar: ProductText?, problem: ProductProblem? = nil, kept: Int = 0,
+    delivers: Int = 0, line: Int = #line) async {
+    let inbox = Inbox(), client = YoClient(error), accounts = AccountStore(client), friends = Friends()
+    let said = await inbox.sendNow(to: to, client: client, accounts: accounts, friends: friends)
+    let replaced = if case .Replaced? = error { true } else { false }
+    guard said == bar.map({ "\($0)" }), inbox.lastProblem == problem, inbox.kept == kept, inbox.delivers == delivers,
+      accounts.replacedOnce == replaced
+    else {
+      print("FAILED line \(line): \(to.name) \(error.map { "\($0)" } ?? "sent"): \(said ?? "nil"), problem \(String(describing: inbox.lastProblem)), kept \(inbox.kept), delivers \(inbox.delivers)")
+      failed = true
+      return
+    }
+  }
+
+  static func main() async {
+    for to in [ann, family] {
+      await check(to, nil, nil)
+      // In the outbox, or their new key first: said so, no banner (`lastProblem`), no second Yo kept.
+      await check(to, .Held, .confirmNewKey)
+      await check(to, .Unconfirmed, .confirmNewKey)
+      await check(to, .Outdated, .needsUpdate, delivers: 1)
+      await check(to, .Network, .notSent, problem: .noConnection, kept: 1)
+      await check(to, .Refused(status: 400), .notSent, problem: .failed)
+      await check(to, .Replaced, .notSent)
+    }
+    await check(ann, .NotOnYo, .notOnYo, problem: .notOnYo)
+    await check(ann, .Blocked, .blocked, problem: .blocked)
+    await check(family, .GroupEmpty, .groupEmpty)
+    if failed { exit(1) }
+    print("list-send: ok")
+  }
+}

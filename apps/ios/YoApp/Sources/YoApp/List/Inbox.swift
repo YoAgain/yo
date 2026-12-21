@@ -367,72 +367,14 @@ final class Inbox {
   static let confirmNewKey = productText(text: .confirmNewKey, lang: .english)
 
   private func sendNow(to friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async -> String? {
-    if let group = friend.group {
-      do {
-        let (events, contacts) = try await Hub.run {
-          let events = try client.send(target: .group(id: group), kind: .yo)
-          return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
-        }
-        let went = Date.now
-        guard client === accounts.client else { return nil }
-        await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
-        Stats.sentYo(to: friend.name, at: went)
-        return nil
-      } catch YoError.Replaced {
-        accounts.replaced(client)
-        return productText(text: .notSent, lang: .english)
-      } catch YoError.GroupEmpty {
-        return Self.groupEmpty  // nobody left in it: the list offers to delete it
-      } catch let error as YoError where retryLater(error: error) {
-        lastProblem = Problems.problem(of: error)
-        keepAndRetry(friend, accounts: accounts, friends: friends)  // kept and tried again, as a friend's
-        return productText(text: .notSent, lang: .english)
-      } catch {
-        lastProblem = Problems.problem(of: error)
-        return productText(text: .notSent, lang: .english)
-      }
-    }
-    let target = friend.user ?? friend.name
-    let friendUser = friend.user
-    let friendSkeleton = friendUser == nil ? Username.skeleton(friend.name) : nil
     do {
-      let (events, contacts, targetContact, waiting, unheld) = try await Hub.run {
-        try Perf.timed("send.core") {
-          let events = try client.send(target: .contact(id: target), kind: .yo)
-          let targetContact: YoContact? =
-            if let friendUser {
-              try? client.contact(user: friendUser)
-            } else if let friendSkeleton {
-              try? ContactPages.contact(client) { contact in
-                contact.handles.contains { Username.skeleton($0) == friendSkeleton }
-              }
-            } else {
-              nil
-            }
-          var contacts = (try? ContactPages.forEvents(
-            events, excluding: targetContact.map { [$0.user] } ?? [], client: client)) ?? []
-          if let targetContact { contacts.append(targetContact) }
-          return (events, contacts, targetContact, client.waiting(), client.waitingUnheld())
-        }
+      if let group = friend.group {
+        try await sendToGroup(group, friend, client: client, accounts: accounts, friends: friends)
+        return nil
       }
-      let went = Date.now
-      guard client === accounts.client else { return nil }  // signed out meanwhile: nothing of it stays
-      if waiting > 0 {
-        // The core keeps it and sends it; until the hub took it the banner says so. Not a request past its bucket:
-        // that one waits quietly (its bar says so) and goes by itself, at once with their yes.
-        if unheld > 0 { Problems.shared.report(.waiting, retry: { self.resume(accounts: accounts, friends: friends) }) }
-        deliverLater(accounts: accounts, friends: friends)
-      }
-      let user = friend.user ?? targetContact?.user
-      if friend.user == nil, let targetContact {
-        _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
-      }
-      await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
-      Stats.sentYo(to: friend.name, at: went)
-      if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
-      return nil
-    } catch YoError.NotOnYo {
-      if let user = friendUser, let contact = try? await Hub.run({ try client.contact(user: user) }),
+      return try await sendToFriend(friend, client: client, accounts: accounts, friends: friends)
+    } catch YoError.NotOnYo where friend.group == nil {
+      if let user = friend.user, let contact = try? await Hub.run({ try client.contact(user: user) }),
         client === accounts.client
       {
         noteContact(contact, client: client)
@@ -440,11 +382,13 @@ final class Inbox {
       }
       lastProblem = .notOnYo
       return productText(text: .notOnYo, lang: .english)
-    } catch YoError.Blocked {
+    } catch YoError.GroupEmpty {
+      return Self.groupEmpty  // nobody left in it: the list offers to delete it
+    } catch YoError.Blocked where friend.group == nil {
       lastProblem = .blocked
       return productText(text: .blocked, lang: .english)
     } catch where ProductWait.of(error) != nil {
-      // Their app is too old: the Yo waits in the outbox until they update.
+      // One app is too old: the Yo waits in the outbox until they update.
       if case YoError.Outdated = error { deliverLater(accounts: accounts, friends: friends) }
       return ProductWait.of(error)?.words
     } catch YoError.Replaced {
@@ -460,6 +404,59 @@ final class Inbox {
       lastProblem = Problems.problem(of: error)
       return productText(text: .notSent, lang: .english)
     }
+  }
+
+  private func sendToGroup(_ group: String, _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async throws {
+    let (events, contacts) = try await Hub.run {
+      let events = try client.send(target: .group(id: group), kind: .yo)
+      return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
+    }
+    let went = Date.now
+    guard client === accounts.client else { return }
+    await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
+    Stats.sentYo(to: friend.name, at: went)
+  }
+
+  /// What its bar says though it went.
+  private func sendToFriend(_ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async throws -> String? {
+    let target = friend.user ?? friend.name
+    let friendUser = friend.user
+    let friendSkeleton = friendUser == nil ? Username.skeleton(friend.name) : nil
+    let (events, contacts, targetContact, waiting, unheld) = try await Hub.run {
+      try Perf.timed("send.core") {
+        let events = try client.send(target: .contact(id: target), kind: .yo)
+        let targetContact: YoContact? =
+          if let friendUser {
+            try? client.contact(user: friendUser)
+          } else if let friendSkeleton {
+            try? ContactPages.contact(client) { contact in
+              contact.handles.contains { Username.skeleton($0) == friendSkeleton }
+            }
+          } else {
+            nil
+          }
+        var contacts = (try? ContactPages.forEvents(
+          events, excluding: targetContact.map { [$0.user] } ?? [], client: client)) ?? []
+        if let targetContact { contacts.append(targetContact) }
+        return (events, contacts, targetContact, client.waiting(), client.waitingUnheld())
+      }
+    }
+    let went = Date.now
+    guard client === accounts.client else { return nil }  // signed out meanwhile: nothing of it stays
+    if waiting > 0 {
+      // The core keeps it and sends it; until the hub took it the banner says so. Not a request past its bucket:
+      // that one waits quietly (its bar says so) and goes by itself, at once with their yes.
+      if unheld > 0 { Problems.shared.report(.waiting, retry: { self.resume(accounts: accounts, friends: friends) }) }
+      deliverLater(accounts: accounts, friends: friends)
+    }
+    let user = friend.user ?? targetContact?.user
+    if friend.user == nil, let targetContact {
+      _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
+    }
+    await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
+    Stats.sentYo(to: friend.name, at: went)
+    if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
+    return nil
   }
 
   /// Yos that met "not now" before the core could keep them, by friend.
