@@ -179,7 +179,14 @@ pub fn render(kind: &str, value: &Value) -> String {
         "connections" => list(value)
             .iter()
             .map(|c| {
-                format!("  {:<20} {}", s(&c["name"]), if c["connected"] == true { "connected" } else { "connecting" })
+                let states = [
+                    ("ending", "disconnecting"),
+                    ("refused", "refused"),
+                    ("connected", "connected"),
+                    ("waiting", "connecting"),
+                ];
+                let state = states.iter().find(|(key, _)| c[*key] == true).map_or("disconnected", |(_, word)| word);
+                format!("  {:<20} {state}", s(&c["name"]))
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -307,5 +314,20 @@ mod tests {
         assert_eq!(render("devices", &json!({ "removed": 2 })), "Removed device 2");
         assert_eq!(render("safety", &json!({ "user": "u", "safety_number": "1 2" })), "Safety number  1 2");
         assert!(render("recovery", &json!({ "recovery_key": "ab", "shown_once": true })).contains("not shown again"));
+    }
+
+    /// A service that said no, or that goes, is not "connecting".
+    #[test]
+    fn a_service_says_its_state() {
+        let states = [
+            ("waiting", "connecting"),
+            ("connected", "connected"),
+            ("refused", "refused"),
+            ("ending", "disconnecting"),
+        ];
+        for (key, word) in states {
+            let line = render("connections", &json!([{ "name": "ifttt", key: true }]));
+            assert!(line.ends_with(&format!(" {word}")), "{key}: {line}");
+        }
     }
 }
