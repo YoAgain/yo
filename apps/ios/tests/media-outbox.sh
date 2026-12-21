@@ -153,6 +153,20 @@ await until("went") { outbox.waiting == 0 && client.asked == ["o"] }
 client.sends = { _ in throw YoError.Outdated }
 check(await camera("q", outbox) == .says("needsUpdate") && outbox.waiting == 0, "the core's")
 
+// Confirmed, but then no connection: one behind it did not go; it does not wait for a key any more.
+client.uploads = { _ in }
+client.sends = { _ in throw YoError.Unconfirmed }
+check(await camera("c", outbox) == .says("confirmNewKey"), "waits")
+client.sends = { _ in throw YoError.Network }
+client.asked = []
+outbox.retryNow()
+await until("tried again") { client.asked == ["c"] && Problems.shared.told == [.noConnection] }
+check(await camera("d", outbox) == .not, "behind one that did not go")
+client.sends = { _ in }
+outbox.retryNow()
+await until("both went") { outbox.waiting == 0 }
+Problems.shared.told = []
+
 // Failures stay failures.
 client.sends = { _ in throw YoError.Refused(status: 400) }
 check(await camera("f", outbox) == .not && Problems.shared.told == [.notSent] && outbox.unsentTo == ["a"], "not sent")

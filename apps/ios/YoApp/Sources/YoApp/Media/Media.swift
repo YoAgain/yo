@@ -486,6 +486,8 @@ final class MediaOutbox {
   private func settle(_ item: Item, _ outcome: Outcome, client: YoClient, accounts: AccountStore) -> Bool {
     guard let at = items.firstIndex(where: { $0.id == item.id }) else { return true }
     let told = waitsFor[item.id] != nil
+    // What it waits for is what this try said, nothing older; one uploaded only is told by its Yo.
+    if outcome != .uploaded { waitsFor[item.id] = if case .held(let words) = outcome { words } else { nil } }
     let end: SendEnd = switch outcome {
     case .sent: .sent
     case .outbox(let words), .held(let words?): .says(words)
@@ -511,7 +513,6 @@ final class MediaOutbox {
     switch outcome {
     case .sent, .outbox, .dropped:
       items.remove(at: at)
-      waitsFor[item.id] = nil
       unlinked.insert(item.id)  // its blob goes once the queue without it is written (`save`)
     case .refused:
       // Never dropped: kept until a tap on its bar (or the banner) tries it again.
@@ -530,8 +531,7 @@ final class MediaOutbox {
       } else {
         items[at].failed = true
       }
-    case .held(let words):
-      if let words { waitsFor[item.id] = words }
+    case .held:
       items[at].next = .now + Self.heldSeconds
     case .replaced:
       accounts.replaced(client)  // clears this outbox too
