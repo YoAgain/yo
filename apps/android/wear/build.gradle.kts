@@ -41,7 +41,8 @@ android {
         debug {
             applicationIdSuffix = ".dev"
             // A local test hub for the emulator (-PyoWearHub=http://10.0.2.2:PORT; adb settings yo_direct 1 and the
-            // hub's pins, MainActivity.kt): debug builds only, cleartext to 10.0.2.2 only (src/debug).
+            // hub's pins, MainActivity.kt): debug builds only, cleartext to 10.0.2.2 only (src/debug). Before Oy v0.8.0
+            // only: from then on a hub refuses direct requests, and the app has no OHTTP pin for a local one.
             providers.gradleProperty("yoWearHub").orNull?.let { buildConfigField("String", "HUB", "\"$it\"") }
         }
         release {
