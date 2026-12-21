@@ -10,7 +10,7 @@ Tap a name to send an encrypted Yo, photo or video.</p>
 ## Under the hood
 
 Every Yo is end-to-end encrypted with the Signal protocol, and all apps share one [Rust core](core).<br>
-They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as a mesh near the users; bots live in [yo-services](https://github.com/YoAgain/yo-services) ([spec](core/SPEC.md)).
+They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as a mesh near the users via [Murmur](https://github.com/chriopter/murmur); bots live in [yo-services](https://github.com/YoAgain/yo-services) ([spec](core/SPEC.md)).
 
 <details>
 <summary><b>App</b></summary>
