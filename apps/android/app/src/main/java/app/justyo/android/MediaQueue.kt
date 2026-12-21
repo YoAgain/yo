@@ -87,6 +87,8 @@ class MediaQueue(
     var sendYo: (suspend (Friend) -> Unit)? = null
     /** A target with media that did not go (on) or nothing waiting for it any more (off): its bar says so. */
     var unsent: ((String, Boolean) -> Unit)? = null
+    /** A photo or video waits in the core's outbox ([inOutbox]): its bar says for what. */
+    var outboxed: ((String, Exception) -> Unit)? = null
     /** A photo or video was dropped, its group has nobody else in it. */
     var groupEmpty: ((String) -> Unit)? = null
     private var unsentTargets = emptySet<String>()
@@ -134,9 +136,10 @@ class MediaQueue(
         try { vault.write(name, bytes) } catch (e: Exception) { StorageFull.failed(e); throw e }
         StorageFull.written()
     }
-    suspend fun stage(target: String, bytes: ByteArray, width: Int, height: Int, video: Boolean = false, duration: Int = 0, held: Boolean = true): String {
+    /** [c]: the account's client it was made for; never queued for another one. */
+    suspend fun stage(c: YoClient, target: String, bytes: ByteArray, width: Int, height: Int, video: Boolean = false, duration: Int = 0, held: Boolean = true): String {
         load()
-        val c = client() ?: error(context.getString(R.string.sign_in_first))
+        check(c === client())
         val version = generation
         val sealed = sealMedia(bytes, width.toUShort(), height.toUShort())
         val thumbnail=mediaThumbnail(bytes,video)
@@ -336,9 +339,11 @@ class MediaQueue(
                             val latest = gate.withLock { outgoing.firstOrNull { it.id == item.id } }
                             if (latest == null || latest.held || !latest.uploaded || latest.failed || latest.next > now) { blockedTargets += item.target; continue }
                             sendOnce(send = {
-                                c.send(sendTarget(item.target),
-                                    if (item.video) MessageKind.Video(item.media, item.duration.toUInt()) else MessageKind.Photo(item.media))
-                            }, failed = { throw it }, went = { events ->
+                                try {
+                                    c.send(sendTarget(item.target),
+                                        if (item.video) MessageKind.Video(item.media, item.duration.toUInt()) else MessageKind.Photo(item.media)) to null
+                                } catch (e: YoException) { if (inOutbox(e)) emptyList<YoEvent>() to e else throw e }
+                            }, failed = { throw it }, went = { (events, waiting) ->
                                 progress = true
                                 val last = gate.withLock {
                                     if (generation != version) return@withLock null
@@ -346,7 +351,9 @@ class MediaQueue(
                                     publishPreviews(); publishUnsent()
                                     outgoing.none { it.target == item.target }
                                 }
-                                if (last != null && c === client()) sent?.invoke(item.target, last, item.video)
+                                if (last != null && c === client()) {
+                                    if (waiting != null) outboxed?.invoke(item.target, waiting) else sent?.invoke(item.target, last, item.video)
+                                }
                                 // Its files first: on a full phone the shorter list then has room.
                                 gate.withLock {
                                     if (generation != version) return@withLock
@@ -435,7 +442,7 @@ class MediaQueue(
         outgoing=emptyList(); incoming=emptyList(); loaded=false; stacks.value=emptyMap();previews.value=emptyMap(); downloadChanges.update { it + 1 }
         unsentTargets=emptySet()
     }
-    suspend fun stageCard(context: Context, target: String, text: String,users: List<String>,groups: List<String>): String {
+    suspend fun stageCard(context: Context, c: YoClient, target: String, text: String,users: List<String>,groups: List<String>): String {
         val bitmap=androidx.core.graphics.createBitmap(1080,1080)
         val canvas=Canvas(bitmap); canvas.drawColor(Color.rgb(155,89,182))
         val typeface=androidx.core.content.res.ResourcesCompat.getFont(context,R.font.montserrat_bold) ?: Typeface.DEFAULT_BOLD
@@ -456,7 +463,7 @@ class MediaQueue(
         while((layout.lineCount>5 || layout.height>790) && paint.textSize>35f) { paint.textSize=(paint.textSize*.9f).coerceAtLeast(35f);layout=layout() }
         canvas.withTranslation(90f,200f+(790f-layout.height)/2) { layout.draw(this) }
         val bytes=ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG,90,it) }.toByteArray(); bitmap.recycle()
-        return stage(target,bytes,1080,1080,held=false)
+        return stage(c,target,bytes,1080,1080,held=false)
     }
     companion object {
         /** What a bar's sign opens: only media downloaded, checked and written whole (`ready`), oldest first. One

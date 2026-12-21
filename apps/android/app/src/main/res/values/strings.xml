@@ -110,7 +110,6 @@
 <string name="video_not_prepared">Couldn’t prepare this video on this phone.</string>
 <string name="keystore_missing">Keystore key missing. Sign in with your recovery key.</string>
 <string name="vault_damaged">Damaged vault item</string>
-<string name="sign_in_first">Sign in first</string>
 <string name="photo_unavailable">Photo no longer available</string>
 <string name="icon_negative">Yo!</string>
 <string name="icon_original">Just Yo</string>

@@ -135,6 +135,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     @Volatile private var client: YoClient? = null
     @Volatile var sessionId: Long = 0
         private set
+    /** The client of [session], while that is the one signed in. */
+    internal fun clientOf(session: Long) = client?.takeIf { sessionId == session }
     private val changes = Mutex()
     internal val pendingShares=PendingShares(context,vault,changes) { sessionId }
     private val capabilityLock = Mutex()
@@ -376,6 +378,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         queue.sendYo = { friend -> client?.let { sendNow(friend, it) } }
         queue.opened = { doneBy(it.target, it.at) }
         queue.unsent = { target, on -> synchronized(unsentYos) { if (on) mediaUnsent += target else mediaUnsent -= target }; markUnsent(target) }
+        queue.outboxed = { target, why ->
+            state.value.friends.firstOrNull { it.target == target }?.let {
+                showSent(it, copy(if (why is YoException.Held) ProductText.CONFIRM_NEW_KEY else ProductText.NEEDS_UPDATE))
+            }
+        }
         // A photo for a group nobody else is in did not go and never will: the list asks to delete it, as after a Yo.
         queue.groupEmpty = { target ->
             state.value.friends.firstOrNull { it.target == target }?.let { friend ->
@@ -648,12 +655,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** A user action: what the hub did not do goes to the banner (`Problems`); this phone's own words to the snackbar,
      *  and before sign-in everything to the onboarding note. */
     fun command(work: suspend Repository.() -> Unit) = scope.launch(Dispatchers.IO) {
-        try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) }
+        val session = session()
+        try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, session) }
     }
-    private suspend fun failed(e: Exception) {
+    /** The session signed in now; null: signed out. */
+    private fun session() = sessionId.takeIf { client != null }
+    private suspend fun failed(e: Exception, session: Long?) {
+        if (ofAccountBefore(e, session, sessionId)) return
         // A client closed under the app (its state written by another client meanwhile): opened again, no problem then.
-        // Or the old account's, signed out or deleted while this ran: nothing of it is told to whoever signs in next.
-        if (e is YoException.Closed && (client == null || reopenClosed())) return
+        if (e is YoException.Closed && reopenClosed()) return
         if (e is YoException.Replaced) signOut(replaced = true)
         else if (client != null && (e is YoException || e is java.io.IOException)) Problems.report(e)
         else mutable.update { it.copy(error = friendlyError(context,e)) }
@@ -1384,14 +1394,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val lock = synchronized(sending) { sending.getOrPut(friend.target) { Mutex() } }
         lock.withLock {
             if (c !== client) return
+            val session = session()
             sendOnce(send = {
                 Lat.mark("send.begin")
                 c.send(sendTarget(friend.target), MessageKind.Yo)
             }, failed = { e ->
+                if (ofAccountBefore(e, session, sessionId)) return@sendOnce
                 val reason = when (e) {
                     is YoException.NotOnYo -> ProductText.NOT_ON_YO
                     is YoException.GroupEmpty -> ProductText.GROUP_EMPTY
-                    is YoException.Unconfirmed -> ProductText.CONFIRM_NEW_KEY
+                    is YoException.Held, is YoException.Unconfirmed -> ProductText.CONFIRM_NEW_KEY
                     is YoException.Blocked -> ProductText.BLOCKED
                     is YoException.Outdated -> ProductText.NEEDS_UPDATE
                     else -> null
@@ -1403,10 +1415,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     // A reason of its own is the bar's clear end; any other Yo is kept for the bar's tap ("Not Sent ·
                     // Tap to Retry"), never dropped. The banner says why.
                     if (reason == null) keepUnsent(friend.target, 1)
-                    Problems.report(Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, ::retryNow)
+                    // In the outbox, or their new key first: "Not Sent" would ask for a second one.
+                    if (!inOutbox(e) && e !is YoException.Unconfirmed) Problems.report(Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, ::retryNow)
                     deliverLater(c)
                 }
             }, went = { events ->
+                if (sessionId != session) return@sendOnce
                 val went = System.currentTimeMillis()
                 Lat.mark("send.end")
                 // The hub has it: the bar says so now; what the send brought along and the bookkeeping follow. A
@@ -1429,7 +1443,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 }
             }, after = { e ->
                 if (e is YoException.Replaced) throw e
-                if (!StorageFull.failed(e)) failed(e)
+                if (!StorageFull.failed(e)) failed(e, session)
             })
         }
     }
@@ -1876,8 +1890,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     /** Null with nobody else in it: nobody to tell; or once [c], the account it happened in, is signed out. */
     private suspend fun groupNotice(c: YoClient, group: String,text: String,users: List<String>,groups: List<String>): String? =
-        if (c !== client || (c.groups().firstOrNull { it.id == group }?.members?.size ?: 2) <= 1) null
-        else media.stageCard(context,"group:$group",text,users+state.value.username.orEmpty(),groups)
+        try {
+            if (c !== client || (c.groups().firstOrNull { it.id == group }?.members?.size ?: 2) <= 1) null
+            else media.stageCard(context,c,"group:$group",text,users+state.value.username.orEmpty(),groups)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { if (c === client) throw e; null }
     // Help goes by the install id alone, signed in or not.
     fun feedback(text: String) = if (TestLab.isRunning(context)) Unit else helpSend(transport, InstallId.current(context), utf8Limit(text.trim(), 2000), BuildConfig.VERSION_NAME)
     /** Null until this install has an id: no thread to read yet. */
@@ -1909,12 +1925,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      *  goes where [command]'s do and shows no details, never escapes into the screen. */
     suspend fun contact(friend: Friend): ContactDetails? {
         val c=client ?: return null
+        val session=session()
         return try {
             val contact = friend.user?.let { c.contact(it) }
             ContactDetails(contact,friend.user?.let { c.accountKeyOf(it) },
                 friend.user?.takeIf { contact!=null }?.let { c.safetyNumber(it) },friend.user?.let { c.sessionsWith(it) }.orEmpty(),
                 friend.user?.takeIf { contact!=null }?.let { c.safetyCode(it) })
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e); null }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, session); null }
     }
     /** Verified only when the code scanned off the contact's screen matches (spec 2.3). */
     suspend fun verifyScan(friend: Friend, scanned: ByteArray): Boolean {

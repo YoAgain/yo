@@ -129,8 +129,8 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
                         val isVideo = staged?.video ?: (context.contentResolver.getType(uri)?.startsWith("video/") == true ||
                             uri.path?.endsWith(".mp4") == true)
                         val prepared = staged ?: if (isVideo) MediaFiles.video(context, uri, fromCamera = fromCamera) else MediaFiles.photo(context, uri)
-                        if (sessionId != session) continue
-                        queued += media.stage(friend.target, prepared.bytes, prepared.width, prepared.height, prepared.video,
+                        val c = clientOf(session) ?: continue
+                        queued += media.stage(c, friend.target, prepared.bytes, prepared.width, prepared.height, prepared.video,
                             prepared.duration, held = !shared)
                         if (shared) {
                             sharedVideo = isVideo

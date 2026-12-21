@@ -5,6 +5,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.yo.*
 
+/** It waits in the core's outbox, until their new key is confirmed or their app updated, and goes then: never sent again. */
+internal fun inOutbox(error: Exception) = error is YoException.Held || error is YoException.Outdated
+
+/**
+ * Whether [error] is only the end of an account this phone is signed out of: an action began in the session [began]
+ * (null: signed out), now it is [now]. Nothing of it is told, or done, to whoever is signed in now. A failed write is this
+ * phone's own (the sign-out's, say).
+ */
+internal fun ofAccountBefore(error: Exception, began: Long?, now: Long) =
+    began != null && began != now && (error is YoException || error is IllegalStateException)
+
 /**
  * Why a user action did not happen, said in the one banner floating over the list (the "Offline" line; offline wins, as the
  * core decides). Every action that needs the hub reports its failure here, never nowhere. The same problem shows once

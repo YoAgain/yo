@@ -71,6 +71,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
             return@withContext Result.failure()
         }
         if (state.username == null) return@withContext Result.success()
+        val session = repo.sessionId
         try {
             when (inputData.getString("action")) {
                 "token" -> when (val token = Push.token(applicationContext)) {
@@ -86,7 +87,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         } catch (e: CancellationException) {
             throw e
         } catch (_: YoException.Replaced) {
-            repo.signOut(replaced = true)
+            if (repo.sessionId == session) repo.signOut(replaced = true)
             Result.failure()
         } catch (e: Exception) {
             if (runAttemptCount == 0 && inputData.getBoolean("urgent", false)) repo.pushFallback(fallbackCode(e))
