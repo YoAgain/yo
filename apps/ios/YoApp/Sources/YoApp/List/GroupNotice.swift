@@ -40,8 +40,8 @@ enum GroupNotice {
   static func me(_ accounts: AccountStore) -> String { accounts.account?.username ?? productText(text: .someone, lang: .english) }
 }
 
-/// A group's members: each by name, removable (asked first), and friends not in it to add, up to 20 in all. A change
-/// goes to the group as a picture too (GroupNotice).
+/// A group's members: each by name, removable (asked first), and friends not in it to add, up to the hub's
+/// limit (GroupSize). A change goes to the group as a picture too (GroupNotice).
 struct GroupMembersSheet: View {
   let bar: Friend
   @Environment(\.dismiss) private var dismiss
@@ -56,12 +56,12 @@ struct GroupMembersSheet: View {
   @State private var busy = false
   @State private var failed = false
 
-  static let most = 20
+  @State private var most = GroupSize.usual
 
   var body: some View {
     NavigationStack {
       Form {
-        Section("Members · \(members.count) of 20") {
+        Section("Members · \(members.count) of \(max(most, members.count))") {
           if let ownUser {
             GroupMemberRow(name: name(of: ownUser), selected: true).disabled(true)
           }
@@ -91,6 +91,7 @@ struct GroupMembersSheet: View {
           change(remove: [who.user], line: [.user(GroupNotice.me(accounts)), " removed ", .user(who.name), " from ", .group(bar.name)])
         })
       .task { await load() }
+      .task { most = await GroupSize.load(accounts.client) }
     }
   }
 
@@ -105,7 +106,7 @@ struct GroupMembersSheet: View {
       GroupMemberRow(name: name(of: user), selected: selected)
     }
     .buttonStyle(.plain)
-    .disabled(busy || (!selected && members.count >= Self.most))
+    .disabled(busy || (!selected && members.count >= most))
   }
 
   private var choices: [String] {

@@ -33,12 +33,25 @@ import YoCore
     return vault == true ? .dryRun : .notShown
   }
 
-  static func check() async -> Bool {
-    if asked, let on { return on }
+  /// What the hub says it offers this build (`/.well-known/yo-hub`), asked now.
+  private static var request: URLRequest {
     var request = URLRequest(url: Hub.url.appending(path: ".well-known/yo-hub"), timeoutInterval: 8)
     request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
     // The build: the hub shows the vault only from its first one (`vault_min_build`).
     request.setValue(AppUpdate.wire, forHTTPHeaderField: "Yo-App")
+    return request
+  }
+
+  /// The most members of a group as the hub names it now (Oy spec 3.4); nil: no answer, or it names none.
+  static func groupSize() async -> Int? {
+    guard let (data, _) = try? await HubTransport.publicData(for: request),
+      let features = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return nil }
+    return features["group_size"] as? Int
+  }
+
+  static func check() async -> Bool {
+    if asked, let on { return on }
     if let (data, response) = try? await HubTransport.publicData(for: request),
        let status = (response as? HTTPURLResponse)?.statusCode {
       if status == 200, let features = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
