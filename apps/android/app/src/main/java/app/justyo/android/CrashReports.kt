@@ -205,10 +205,10 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
     companion object {
         private var installed=false
         /** The one place deciding which push fallbacks are expected, never reported (as iOS's Noise): the phone
-         * offline, the update the hub asks for (426), a limit (429), the proxy with the hub away (502, 504, and the edge's 520). The notification still shows, its count is
+         * offline or its clock wrong (the hub's certificate not valid by its date), the update the hub asks for (426), a limit (429), the proxy with the hub away (502, 504, and the edge's 520). The notification still shows, its count is
          * discarded. A problem, reported: the hub failing (500, 503), a storage failure, one that does not decrypt. */
         internal fun noise(code: String): Boolean = when (code) {
-            "network", "hubStatus/426", "hubStatus/429", "hubStatus/502", "hubStatus/504", "hubStatus/520" -> true
+            "network", "clock", "hubStatus/426", "hubStatus/429", "hubStatus/502", "hubStatus/504", "hubStatus/520" -> true
             // Builds before 22 Nov counted every failure as this one code; such a count left on the phone says nothing.
             "pushSyncFailed" -> true
             else -> false
