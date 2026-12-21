@@ -245,6 +245,9 @@ internal fun fitCheck(text: String): (androidx.compose.ui.text.TextLayoutResult)
     }
 }
 
+/** One page back. The first page always stays: a second back may come before the first one is drawn, the handler still on. */
+internal fun trailBack(trail: List<String>): List<String> = if (trail.size > 1) trail.dropLast(1) else trail
+
 /** The settings pages that fit at half height without scrolling. */
 private val DeviceTrail = listOf("Profile", "Devices")
 /** As iOS: Devices and the scanner are pushed in the half sheet too. */
@@ -276,7 +279,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     }
     val back = { if (trail.size > 1) trail = trail.dropLast(1) else onClose() }
     // A pushed page goes back one; on the first page the sheet's own back closes it.
-    androidx.activity.compose.BackHandler(enabled = trail.size > 1) { trail = trail.dropLast(1) }
+    androidx.activity.compose.BackHandler(enabled = trail.size > 1) { trail = trailBack(trail) }
 
     var secure by remember { mutableStateOf(false) }
     var passkeyPage by remember { mutableStateOf(false) }
@@ -432,7 +435,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                     }
                 }
                 shown == "Scan" -> DeviceScanner(repo, capable, code,
-                    onLinked = { trail = trail.dropLast(1); revision++ }, onFriendAdded = onClose)
+                    onLinked = { trail = trailBack(trail); revision++ }, onFriendAdded = onClose)
                 shown == "Licenses" -> LicensesPage()
                 // At half height the first page never scrolls: the profile card takes the room the rows leave, so the
                 // gap under the last section is the one at the top. Accessibility font sizes keep the compact card and scroll.
