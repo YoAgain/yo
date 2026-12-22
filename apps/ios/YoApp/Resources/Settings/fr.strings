@@ -46,6 +46,7 @@
 "Can’t be undone." = "Action irréversible.";
 "Changed" = "Modifiée";
 "Chat" = "Discussion";
+"Check that you still have your recovery key." = "Vérifie que tu as toujours ta clé de secours.";
 "Checking" = "Vérification";
 "Checking…" = "Vérification…";
 "Clear Verification" = "Retirer la vérification";
@@ -106,6 +107,7 @@
 "Icon Couldn’t Be Changed" = "Icône non modifiée";
 "Identity" = "Identité";
 "If someone might have used it: also make a new Recovery Key." = "Si quelqu’un a pu l’utiliser : crée aussi une nouvelle clé de secours.";
+"If you already have a recovery key, a new one replaces it." = "Si tu as déjà une clé de secours, une nouvelle la remplace.";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "Elle ne pourra plus récupérer ton compte. Supprime-la aussi dans ton gestionnaire de mots de passe ou sur la clé de sécurité.";
 "It gets signed out and can’t send or get Yos until it’s linked again." = "Il sera déconnecté et ne pourra plus envoyer ni recevoir de Yos avant d’être à nouveau associé.";
 "Just now" = "À l’instant";
@@ -174,6 +176,8 @@
 "Rename" = "Renommer";
 "Rename Passkey" = "Renommer la clé d’accès";
 "Renew Push Registration" = "Renouveler le push";
+"Replace" = "Remplacer";
+"Replace Recovery Key?" = "Remplacer la clé de secours ?";
 "Round Trip" = "Aller-retour";
 "Safety Number" = "Numéro de sécurité";
 "Save" = "Enregistrer";
@@ -221,6 +225,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "La clé de secours ou une clé d’accès récupère ton compte sur un nouveau téléphone.";
 "This code expired or was already used. Make a new one on the new device." = "Ce code a expiré ou a déjà servi. Crées-en un nouveau sur le nouvel appareil.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "La place d’un appareil retiré se libère au bout de 10 minutes. Réessaie à ce moment-là.";
+"You already have a recovery key. A new one replaces it." = "Tu as déjà une clé de secours. Une nouvelle la remplace.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ton compte a 16 appareils. Retires-en un sur ton autre appareil dans Yodentity › Appareils, puis réessaie.";
 "This Device" = "Cet appareil";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Cet appareil aura accès à ton compte : ton nom, tes amis et tes Yos. Continue seulement si le code est sur un appareil devant toi.";
@@ -264,6 +269,8 @@
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Tes contacts, groupes et réglages sont gardés sur le serveur de Yo, chiffrés avec une clé issue de celle de ton compte, pour qu’un nouvel appareil les retrouve. Les Yos, photos et vidéos ne sont pas sauvegardés.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Ton gestionnaire de mots de passe ne le permet pas. Essaie le Trousseau iCloud.";
 "Your recovery key isn’t on this device." = "Ta clé de secours n’est pas sur cet appareil.";
+"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "Ta clé de secours n’a pas été enregistrée. Si tu l’as partagée, elle ne récupérera pas ton compte.";
+"Your recovery key was not saved. Try again." = "Ta clé de secours n’a pas été enregistrée. Réessaie.";
 "Your saved recovery key will stop working." = "Ta clé de secours enregistrée ne fonctionnera plus.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Ta clé de secours enregistrée ne fonctionnera plus. Seul le Trousseau iCloud restera. Si tu y perds l’accès, tu risques de perdre ton compte.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Ta clé de secours enregistrée ne fonctionnera plus. La nouvelle ne s’affiche qu’une fois : enregistre-la tout de suite.";

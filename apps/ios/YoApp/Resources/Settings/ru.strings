@@ -46,6 +46,7 @@
 "Can’t be undone." = "Это нельзя отменить.";
 "Changed" = "Изменён";
 "Chat" = "Чат";
+"Check that you still have your recovery key." = "Проверьте, что резервный ключ всё ещё у вас.";
 "Checking" = "Проверка";
 "Checking…" = "Проверка…";
 "Clear Verification" = "Снять проверку";
@@ -106,6 +107,7 @@
 "Icon Couldn’t Be Changed" = "Не удалось сменить иконку";
 "Identity" = "Подлинность";
 "If someone might have used it: also make a new Recovery Key." = "Если им мог воспользоваться кто-то другой, создайте и новый резервный ключ.";
+"If you already have a recovery key, a new one replaces it." = "Если у вас уже есть резервный ключ, новый его заменит.";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "Он больше не сможет вернуть аккаунт. Удалите его и в менеджере паролей или на ключе безопасности.";
 "It gets signed out and can’t send or get Yos until it’s linked again." = "Устройство выйдет из аккаунта и не сможет отправлять и получать Yo, пока его снова не привяжут.";
 "Just now" = "Только что";
@@ -174,6 +176,8 @@
 "Rename" = "Переименовать";
 "Rename Passkey" = "Переименовать ключ";
 "Renew Push Registration" = "Обновить push";
+"Replace" = "Заменить";
+"Replace Recovery Key?" = "Заменить резервный ключ?";
 "Round Trip" = "Туда-обратно";
 "Safety Number" = "Код безопасности";
 "Save" = "Сохранить";
@@ -221,6 +225,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Резервный ключ или ключ доступа вернёт аккаунт на новом телефоне.";
 "This code expired or was already used. Make a new one on the new device." = "Срок кода истёк, или он уже использован. Создайте новый на новом устройстве.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Место удалённого устройства освобождается через 10 минут. Тогда попробуйте снова.";
+"You already have a recovery key. A new one replaces it." = "У вас уже есть резервный ключ. Новый его заменит.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства и попробуйте снова.";
 "This Device" = "Это устройство";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Это устройство получит доступ к аккаунту: имени, друзьям и Yo. Продолжайте, только если код на устройстве перед вами.";
@@ -264,6 +269,8 @@
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Контакты, группы и настройки хранятся на сервере Yo, зашифрованные на основе ключа аккаунта, чтобы новое устройство их нашло. В копию не входят Yo, фото и видео.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Ваш менеджер паролей так не умеет. Попробуйте Связку ключей iCloud.";
 "Your recovery key isn’t on this device." = "Резервного ключа нет на этом устройстве.";
+"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "Резервный ключ не сохранён. Если вы им поделились, он не вернёт ваш аккаунт.";
+"Your recovery key was not saved. Try again." = "Резервный ключ не сохранён. Попробуйте ещё раз.";
 "Your saved recovery key will stop working." = "Сохранённый резервный ключ перестанет работать.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Сохранённый резервный ключ перестанет работать. Останется только Связка ключей iCloud. Потеряв к ней доступ, вы можете потерять аккаунт.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Сохранённый резервный ключ перестанет работать. Новый показывается только один раз: сохраните его сразу.";

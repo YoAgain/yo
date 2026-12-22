@@ -1,0 +1,308 @@
+import Foundation
+
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+  guard ok else { print("FAILED line \(line): \(what)"); exit(1) }
+}
+
+// What the steps use of the app, as little as they need.
+final class YoClient: @unchecked Sendable {
+  var closed = false
+  func isClosed() -> Bool { closed }
+  func ownDevices() throws -> [Int] { Array(0..<devices) }
+  var devices = 1
+}
+enum YoError: Error { case Save(message: String), Network, Closed }
+enum AccountError: Error { case noBackup, noPRF, hub(YoError) }
+@MainActor enum RecoveryWords {
+  static var staged: String?
+  static var saved: String?
+  static func load() -> String? { saved }
+  static var unsaved: Bool { staged != nil && saved == nil }
+  static func delete() { (staged, saved) = (nil, nil) }
+  static func pending() -> String? { staged }
+  static func stage(_ key: String) throws { staged = key }
+}
+enum YoPasskeyDoor { case none, new(prf: Data) }
+enum Diagnostics {
+  static func failure(_ error: AccountError) -> AccountError { error }
+  static func expected(_ error: AccountError) -> AccountError { error }
+}
+enum BackupRecord {
+  static let prfSalt = Data()
+  static func newKey() -> Data { Data() }
+}
+@MainActor enum RecoveryCode {
+  static var made = 0
+  static func make() -> String { made += 1; return "key \(made)" }
+}
+struct Passkeys { func ask(salt: Data, only: Data) async throws -> (prf: Data?, userID: Data) { (Data([7]), Data()) } }
+struct Account {
+  var userID = Data([1])
+  var byPasskey = false
+  var byCode: Bool? = nil
+  var codeAuth: Bool? = nil
+  var passkeyAuth: Bool? = nil
+  var secured: Bool { byPasskey || byCode == true }
+}
+
+@MainActor final class Store {
+  var account: Account? = Account()
+  var client: YoClient? = YoClient()
+  var securing: (k: Data, code: String)?
+  var newPasskey: Data?
+  var passkeyTurnedOff = false
+  let hasVault = false
+  let vaultPasskeys: [Data] = []
+  let passkeys = Passkeys()
+  /// The keys the hub was given, and what its next answers are (none left: taken).
+  var put: [String] = []
+  var answers: [YoError] = []
+  /// Run while the hub is asked.
+  var meanwhile: () -> Void = {}
+
+  /// The passkeys the hub was given with them.
+  var prfs: [Data] = []
+  /// The hub took the next one, and its answer is lost.
+  var loses = false
+  /// Opened again after a closed client, as `reopenClosed` does; nil: it does not open.
+  var reopens: YoClient?
+
+  var wordsSaved = true
+  init() { RecoveryWords.delete() }
+
+  enum Door { case set(Data) }
+  func rewrap(_ door: Door) async throws {}
+  /// What the hub says of the place the key would take.
+  enum Place { case first, anew, done, vault, vaultDone }
+  var says = Place.first
+  var asks: RecoveryReplaces?
+  func place(for code: String, of account: Account, by client: YoClient, replace: Bool) async throws -> Place {
+    if client.closed { throw AccountError.hub(.Closed) }
+    if let asks, !replace { throw asks }
+    if put.contains(code) { return .done }
+    return replace ? .anew : says
+  }
+  func hub<T: Sendable>(_ work: @escaping @Sendable (YoClient) throws -> T) async throws -> T {
+    guard let client else { throw AccountError.noBackup }
+    do { return try work(client) } catch let error as YoError { throw AccountError.hub(error) }
+  }
+  func refreshVault() async {}
+  func clientSoon(seconds: Int, while still: () -> Bool) async -> YoClient? {
+    for _ in 0..<seconds * 10 where client == nil && still() { try? await Task.sleep(for: .milliseconds(100)) }
+    return client
+  }
+  func reopenClosed() async -> Bool {
+    guard let reopens else { return false }
+    client = reopens
+    return true
+  }
+  func put(
+    _ account: Account, code: String, passkey: YoPasskeyDoor, by client: YoClient, first: Bool, done: Bool
+  ) async throws {
+    guard client === self.client else { throw CancellationError() }
+    try await Task.sleep(for: .milliseconds(20))
+    meanwhile()
+    if client.closed { throw AccountError.hub(.Closed) }
+    if !answers.isEmpty { throw AccountError.hub(answers.removeFirst()) }
+    if !done { put.append(code) }
+    (RecoveryWords.staged, RecoveryWords.saved) = (nil, code)
+    if case .new(let prf) = passkey { prfs.append(prf) }
+    if loses {
+      loses = false
+      (RecoveryWords.staged, RecoveryWords.saved) = (code, nil)
+      throw AccountError.hub(.Network)
+    }
+    guard client === self.client else { throw CancellationError() }
+  }
+
+  /// As `AccountStore.reset`, for these steps.
+  func reset() { account = nil; client = nil; securing = nil }
+
+// STEPS
+}
+
+/// Two taps: the second waits behind the first. What each came to (nil: kept).
+@MainActor func twice(_ store: Store) async -> [Error?] {
+  func keep() async -> Error? { do { try await store.keepWords(); return nil } catch { return error } }
+  async let first = keep()
+  async let second = keep()
+  return await [first, second]
+}
+
+// The first kept the key: the second is about the same key, kept. One backup, no "We couldn't find your account".
+var store = Store()
+var key = store.secureWords()
+var ends = await twice(store)
+check(ends.allSatisfy { $0 == nil }, "a second tap fails though the key is kept: \(ends)")
+check(store.put == [key], "kept once: \(store.put)")
+check(store.account?.secured == true && store.securing == nil, "secured")
+
+// The first refused for a moment ("Busy"): its next try comes behind the second, which kept the key.
+store = Store()
+key = store.secureWords()
+store.answers = [.Save(message: "Busy")]
+ends = await twice(store)
+check(ends.allSatisfy { $0 == nil }, "a try again fails though the key is kept: \(ends)")
+check(store.put == [key], "kept once after Busy: \(store.put)")
+
+// The first failed: nothing is kept, so the second puts the key itself.
+store = Store()
+key = store.secureWords()
+store.answers = [.Network]
+ends = await twice(store)
+check(ends.filter { $0 == nil }.count == 1 && store.put == [key], "the second keeps what the first could not: \(ends)")
+
+// Never "kept" without a backup: both refused; no client, and none in time; signed out while waiting, also when
+// another account, secured, is there by then.
+store = Store()
+_ = store.secureWords()
+store.answers = [.Network, .Network]
+ends = await twice(store)
+check(ends.allSatisfy { $0 != nil } && store.put.isEmpty && store.account?.secured == false, "not kept is told")
+
+store = Store()
+_ = store.secureWords()
+store.client = nil
+store.clientWait = 1
+ends = await twice(store)
+check(ends.allSatisfy { $0 != nil } && store.put.isEmpty, "without a client nothing is kept, and it is told")
+
+store = Store()
+_ = store.secureWords()
+store.answers = [.Network]
+store.meanwhile = { [store] in
+  store.reset()
+  store.account = Account(userID: Data([2]), byCode: true)
+  store.client = YoClient()
+}
+ends = await twice(store)
+check(ends.allSatisfy { $0 != nil }, "another account's key is not this one: \(ends)")
+
+@MainActor func keep(_ store: Store) async -> Error? {
+  do { try await store.keepWords(); return nil } catch { return error }
+}
+
+// The state being opened again as the key is kept (`watchState`): waited for, then kept through the new client.
+store = Store()
+key = store.secureWords()
+store.client = nil
+Task { [store] in
+  try? await Task.sleep(for: .milliseconds(250))
+  store.client = YoClient()
+}
+var end = await keep(store)
+check(end == nil && store.put == [key], "kept once the client is back: \(String(describing: end))")
+
+// Not back in time: told as not saved, within the time, and the next tap saves the very same key.
+store = Store()
+key = store.secureWords()
+store.client = nil
+store.clientWait = 1
+let began = ContinuousClock.now
+end = await keep(store)
+check(end != nil, "told as not saved: \(String(describing: end))")
+check(ContinuousClock.now - began < .seconds(3), "a bounded wait")
+check(store.secureWords() == key, "the key written down is still the one")
+store.client = YoClient()
+end = await keep(store)
+check(end == nil && store.put == [key], "the second tap saves the key written down: \(store.put)")
+
+// Saved, but not known to be with the person before it was seen or shared.
+check(!store.wordsSaved, "not called saved by saving alone")
+
+// Another key is there, or may be: asked, nothing written; then replaced.
+for sure in [true, false] {
+  store = Store()
+  key = store.secureWords()
+  store.asks = RecoveryReplaces(sure: sure)
+  end = await keep(store)
+  check((end as? RecoveryReplaces)?.sure == sure && store.put.isEmpty && store.secureWords() == key, "asked first")
+  do { try await store.keepWords(replace: true) } catch { check(false, "said so: \(error)") }
+  check(store.put == [key], "then replaced by the key on the screen")
+}
+
+// The next start: the key made before is still the one, and it is saved by itself, but not called saved; nothing where
+// another is there, or the account has more devices.
+@MainActor func startedAgain(_ change: (Store) -> Void) async -> (Store, String) {
+  let before = Store()
+  let key = before.secureWords()
+  let staged = RecoveryWords.staged
+  let next = Store()
+  RecoveryWords.staged = staged
+  change(next)
+  await next.rescueWords()
+  return (next, key)
+}
+(store, key) = await startedAgain { _ in }
+check(store.put == [key] && store.account?.secured == true && !store.wordsSaved, "saved at the start: \(store.put)")
+(store, key) = await startedAgain { $0.asks = RecoveryReplaces(sure: true) }
+check(store.put.isEmpty && store.secureWords() == key, "another key stays")
+(store, key) = await startedAgain { $0.asks = RecoveryReplaces(sure: false) }
+check(store.put.isEmpty && RecoveryWords.unsaved, "in doubt nothing")
+(store, key) = await startedAgain { $0.client?.devices = 2 }
+check(store.put.isEmpty && RecoveryWords.unsaved, "nor with another device")
+(store, key) = await startedAgain { $0.account?.byCode = true }
+check(store.put.isEmpty, "nor on a secured account")
+
+// A passkey for an account in a vault: no recovery key nobody has seen goes in with it.
+store = Store()
+_ = store.secureWords()
+store.newPasskey = Data([9])
+store.says = .vault
+do { try await store.checkPasskey() } catch { check(false, "a passkey's door: \(error)") }
+check(store.account?.byCode != true && store.account?.byPasskey == true, "only the passkey")
+
+// The client closed under the save, or replaced while the hub was asked: again through the one open now.
+store = Store()
+key = store.secureWords()
+store.client?.closed = true
+store.reopens = YoClient()
+end = await keep(store)
+check(end == nil && store.put == [key], "kept through the client opened again: \(String(describing: end))")
+
+store = Store()
+key = store.secureWords()
+store.meanwhile = { [store] in if store.put.isEmpty { store.client = YoClient() } }
+end = await keep(store)
+check(end != nil && store.secureWords() == key, "replaced meanwhile: told, with the same key kept")
+end = await keep(store)
+check(end == nil && store.put == [key] && store.account?.secured == true, "the next tap: \(String(describing: end))")
+
+store = Store()
+_ = store.secureWords()
+store.client?.closed = true
+store.clientWait = 1
+end = await keep(store)
+check(end != nil && store.put.isEmpty, "a client that stays closed: \(String(describing: end))")
+
+// The hub's answer lost: told as failed, and the same key again.
+store = Store()
+key = store.secureWords()
+store.loses = true
+end = await keep(store)
+check(end != nil && store.account?.secured == false, "not known to be saved: not said so")
+end = await keep(store)
+check(end == nil && store.put == [key], "the same key again, which the hub has: \(store.put)")
+
+// The passkey the same way: the one made is tried and saved once the client is back, with the same key.
+store = Store()
+key = store.secureWords()
+store.newPasskey = Data([9])
+store.client = nil
+Task { [store] in
+  try? await Task.sleep(for: .milliseconds(150))
+  store.client = YoClient()
+}
+do { try await store.checkPasskey() } catch { check(false, "the passkey waits for the client: \(error)") }
+check(store.prfs == [Data([7])] && store.put == [key] && store.newPasskey == nil, "the passkey is saved")
+
+store = Store()
+_ = store.secureWords()
+store.newPasskey = Data([9])
+store.client = nil
+store.clientWait = 1
+do { try await store.checkPasskey(); check(false, "a passkey not saved is told") } catch {
+  check( store.newPasskey == Data([9]), "not saved, and the same passkey is tried again")
+}
+
+print("keep words: ok")

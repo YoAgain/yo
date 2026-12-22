@@ -46,6 +46,7 @@
 "Can’t be undone." = "元に戻せません。";
 "Changed" = "変更あり";
 "Chat" = "チャット";
+"Check that you still have your recovery key." = "復旧キーがまだ手元にあるか確認してください。";
 "Checking" = "確認中";
 "Checking…" = "確認中…";
 "Clear Verification" = "確認済みを解除";
@@ -106,6 +107,7 @@
 "Icon Couldn’t Be Changed" = "アイコンを変更できません";
 "Identity" = "アイデンティティ";
 "If someone might have used it: also make a new Recovery Key." = "誰かに使われた可能性がある場合は、新しい復旧キーも作成してください。";
+"If you already have a recovery key, a new one replaces it." = "すでに復旧キーがある場合は、新しいキーに置き換わります。";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "このパスキーではアカウントを復旧できなくなります。パスワードマネージャーやセキュリティキーからも削除してください。";
 "It gets signed out and can’t send or get Yos until it’s linked again." = "サインアウトされ、再びリンクするまでYoの送受信ができなくなります。";
 "Just now" = "たった今";
@@ -174,6 +176,8 @@
 "Rename" = "名前を変更";
 "Rename Passkey" = "パスキーの名前を変更";
 "Renew Push Registration" = "プッシュ登録を更新";
+"Replace" = "置き換える";
+"Replace Recovery Key?" = "復旧キーを置き換えますか？";
 "Round Trip" = "往復";
 "Safety Number" = "安全番号";
 "Save" = "保存";
@@ -221,6 +225,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。";
 "This code expired or was already used. Make a new one on the new device." = "このコードは期限切れか使用済みです。新しいデバイスで作り直してください。";
 "The place of a device you removed is free after 10 minutes. Try again then." = "削除したデバイスの枠は10分後に空きます。そのあとでもう一度お試しください。";
+"You already have a recovery key. A new one replaces it." = "すでに復旧キーがあります。新しいキーに置き換わります。";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除してから、もう一度お試しください。";
 "This Device" = "このデバイス";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "このデバイスがあなたのアカウント（名前、友達、Yo）にアクセスできるようになります。コードが目の前のデバイスに表示されている場合のみ続けてください。";
@@ -264,6 +269,8 @@
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "連絡先、グループ、設定は、アカウントキーから作られたキーで暗号化されてYoのサーバーに保管され、新しいデバイスで復元されます。Yo、写真、ビデオはバックアップされません。";
 "Your password manager can’t do this. Try iCloud Keychain." = "お使いのパスワードマネージャーは対応していません。iCloudキーチェーンをお試しください。";
 "Your recovery key isn’t on this device." = "復旧キーはこのデバイスにありません。";
+"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "復旧キーは保存されていません。共有したキーではアカウントを復旧できません。";
+"Your recovery key was not saved. Try again." = "復旧キーは保存されませんでした。もう一度お試しください。";
 "Your saved recovery key will stop working." = "保存した復旧キーは使えなくなります。";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "保存した復旧キーは使えなくなります。iCloudキーチェーンだけが残ります。アクセスできなくなるとアカウントを失う可能性があります。";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "保存した復旧キーは使えなくなります。新しいキーは一度だけ表示されます。すぐに保存してください。";

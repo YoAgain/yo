@@ -46,6 +46,7 @@
 "Can’t be undone." = "Δεν αναιρείται.";
 "Changed" = "Άλλαξε";
 "Chat" = "Συνομιλία";
+"Check that you still have your recovery key." = "Έλεγξε αν έχεις ακόμα το κλειδί ανάκτησης.";
 "Checking" = "Έλεγχος";
 "Checking…" = "Έλεγχος…";
 "Clear Verification" = "Αφαίρεση επαλήθευσης";
@@ -106,6 +107,7 @@
 "Icon Couldn’t Be Changed" = "Το εικονίδιο δεν άλλαξε";
 "Identity" = "Ταυτότητα";
 "If someone might have used it: also make a new Recovery Key." = "Αν μπορεί να το χρησιμοποίησε κάποιος: φτιάξε και νέο κλειδί ανάκτησης.";
+"If you already have a recovery key, a new one replaces it." = "Αν έχεις ήδη κλειδί ανάκτησης, ένα νέο το αντικαθιστά.";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "Δεν μπορεί πια να επαναφέρει τον λογαριασμό σου. Διάγραψέ το και από τον διαχειριστή κωδικών πρόσβασης ή το κλειδί ασφαλείας.";
 "It gets signed out and can’t send or get Yos until it’s linked again." = "Αποσυνδέεται και δεν μπορεί να στείλει ή να λάβει Yo μέχρι να συνδεθεί ξανά.";
 "Just now" = "Μόλις τώρα";
@@ -174,6 +176,8 @@
 "Rename" = "Μετονομασία";
 "Rename Passkey" = "Μετονομασία passkey";
 "Renew Push Registration" = "Ανανέωση εγγραφής push";
+"Replace" = "Αντικατάσταση";
+"Replace Recovery Key?" = "Αντικατάσταση κλειδιού ανάκτησης;";
 "Round Trip" = "Μετάβαση-επιστροφή";
 "Safety Number" = "Αριθμός ασφαλείας";
 "Save" = "Αποθήκευση";
@@ -221,6 +225,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Το κλειδί ανάκτησης ή ένα passkey επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο.";
 "This code expired or was already used. Make a new one on the new device." = "Ο κωδικός έληξε ή έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Η θέση μιας συσκευής που αφαίρεσες ελευθερώνεται μετά από 10 λεπτά. Δοκίμασε ξανά τότε.";
+"You already have a recovery key. A new one replaces it." = "Έχεις ήδη κλειδί ανάκτησης. Ένα νέο το αντικαθιστά.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ο λογαριασμός σου έχει 16 συσκευές. Αφαίρεσε μία από την άλλη συσκευή σου στο Yodentity › Συσκευές και δοκίμασε ξανά.";
 "This Device" = "Αυτή η συσκευή";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Αυτή η συσκευή αποκτά πρόσβαση στον λογαριασμό σου: το όνομά σου, τους φίλους και τα Yo σου. Συνέχισε μόνο αν ο κωδικός βρίσκεται σε συσκευή μπροστά σου.";
@@ -264,6 +269,8 @@
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Οι επαφές, οι ομάδες και οι ρυθμίσεις σου φυλάσσονται στον διακομιστή του Yo, κρυπτογραφημένες με κλειδί που παράγεται από το κλειδί λογαριασμού σου, ώστε μια νέα συσκευή να τις βρει ξανά. Τα Yo, οι φωτογραφίες και τα βίντεο δεν περιλαμβάνονται στο αντίγραφο.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Ο διαχειριστής κωδικών πρόσβασης δεν το υποστηρίζει. Δοκίμασε το iCloud Keychain.";
 "Your recovery key isn’t on this device." = "Το κλειδί ανάκτησης δεν είναι σε αυτή τη συσκευή.";
+"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "Το κλειδί ανάκτησης δεν αποθηκεύτηκε. Αν το κοινοποίησες, δεν θα επαναφέρει τον λογαριασμό σου.";
+"Your recovery key was not saved. Try again." = "Το κλειδί ανάκτησης δεν αποθηκεύτηκε. Δοκίμασε ξανά.";
 "Your saved recovery key will stop working." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί. Θα μείνει μόνο το iCloud Keychain. Αν χάσεις την πρόσβαση σε αυτό, μπορεί να χάσεις τον λογαριασμό σου.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί. Το νέο εμφανίζεται μόνο μία φορά: αποθήκευσέ το αμέσως.";

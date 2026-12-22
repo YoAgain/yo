@@ -46,6 +46,7 @@
 "Can’t be undone." = "Nicht rückgängig zu machen.";
 "Changed" = "Geändert";
 "Chat" = "Chat";
+"Check that you still have your recovery key." = "Prüfe, ob du deinen Recovery Key noch hast.";
 "Checking" = "Prüfe";
 "Checking…" = "Prüfe …";
 "Clear Verification" = "Verifizierung entfernen";
@@ -106,6 +107,7 @@
 "Icon Couldn’t Be Changed" = "Symbol nicht geändert";
 "Identity" = "Identität";
 "If someone might have used it: also make a new Recovery Key." = "Falls ihn jemand benutzt haben könnte: Erstelle auch einen neuen Recovery Key.";
+"If you already have a recovery key, a new one replaces it." = "Falls du schon einen Recovery Key hast, ersetzt ihn ein neuer.";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "Er bringt deinen Account nicht mehr zurück. Lösche ihn auch im Passwort-Manager oder auf dem Sicherheitsschlüssel.";
 "It gets signed out and can’t send or get Yos until it’s linked again." = "Es wird abgemeldet und kann keine Yos senden oder empfangen, bis es wieder verknüpft ist.";
 "Just now" = "Gerade eben";
@@ -174,6 +176,8 @@
 "Rename" = "Umbenennen";
 "Rename Passkey" = "Passkey umbenennen";
 "Renew Push Registration" = "Push neu registrieren";
+"Replace" = "Ersetzen";
+"Replace Recovery Key?" = "Recovery Key ersetzen?";
 "Round Trip" = "Round Trip";
 "Safety Number" = "Sicherheitsnummer";
 "Save" = "Sichern";
@@ -221,6 +225,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Der Recovery Key oder ein Passkey bringt deinen Account auf ein neues Telefon zurück.";
 "This code expired or was already used. Make a new one on the new device." = "Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuche es dann noch einmal.";
+"You already have a recovery key. A new one replaces it." = "Du hast schon einen Recovery Key. Ein neuer ersetzt ihn.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuche es dann noch einmal.";
 "This Device" = "Dieses Gerät";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Dieses Gerät bekommt Zugriff auf deinen Account: deinen Namen, deine Freunde und Yos. Mach nur weiter, wenn der Code auf einem Gerät vor dir ist.";
@@ -264,6 +269,8 @@
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Deine Kontakte, Gruppen und Einstellungen liegen auf dem Server von Yo, verschlüsselt mit einem Schlüssel aus deinem Account-Schlüssel, damit ein neues Gerät sie wiederfindet. Yos, Fotos und Videos werden nicht gesichert.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Dein Passwort-Manager kann das nicht. Versuch es mit dem iCloud-Schlüsselbund.";
 "Your recovery key isn’t on this device." = "Dein Recovery Key ist nicht auf diesem Gerät.";
+"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "Dein Recovery Key wurde nicht gesichert. Falls du ihn geteilt hast, bringt er deinen Account nicht zurück.";
+"Your recovery key was not saved. Try again." = "Dein Recovery Key wurde nicht gesichert. Versuch es erneut.";
 "Your saved recovery key will stop working." = "Dein gesicherter Recovery Key funktioniert dann nicht mehr.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Dein gesicherter Recovery Key funktioniert dann nicht mehr. Nur der iCloud-Schlüsselbund bleibt. Verlierst du den Zugriff darauf, kann dein Account verloren gehen.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Dein gesicherter Recovery Key funktioniert dann nicht mehr. Der neue wird nur einmal angezeigt: Sichere ihn sofort.";

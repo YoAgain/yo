@@ -140,14 +140,18 @@ struct RecoveryKeySheet: View {
   @State private var problem: String?
 
   @State private var confirmingNew = false
+  /// The key would take another's place: asked, then the step it was for goes on.
+  @State private var replacing: Replacing?
+  /// A step begun in one turn of the screen ends with it: left or gone, nothing is shown or handed over any more.
+  @State private var turn = 0
 
   @MainActor static var createNew: String { tr("Create New Recovery Key") }
 
   private var secured: Bool { accounts.account?.secured == true }
-  private var saved: Bool { secured && accounts.wordsSaved }
-  /// The vault keeps the key on no phone (issue #20): a saved one cannot be shown again, only replaced by a new one,
-  /// shown once.
-  private var onlyNew: Bool { secured && accounts.hasVault && words.count != 64 }
+  private var saved: Bool { secured && accounts.wordsSaved && (accounts.hasVault || words.count == 64) }
+  /// The vault keeps the key on no phone (issue #20), and a passkey may have brought the account back without it: it
+  /// cannot be shown again, only replaced by a new one, shown once.
+  private var onlyNew: Bool { secured && words.count != 64 }
 
   var body: some View {
     RecoveryScreen(
@@ -165,6 +169,13 @@ struct RecoveryKeySheet: View {
         KeyCard(key: words, copied: copiedKey) {
           UIPasteboard.general.string = RecoveryCode.shown(words)
           copiedKey = true
+        }
+        // Seen counts as kept, as saved does: the step is ticked and Done opens.
+        .onAppear {
+          guard !saved else { return }
+          authorized = true
+          keptByShowing = true
+          accounts.markWordsSaved(true)
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
       }
@@ -194,12 +205,17 @@ struct RecoveryKeySheet: View {
     } message: {
       Text(tr("Your saved recovery key will stop working. The new one is shown once: save it right away."))
     }
+    .replacingAlert($replacing)
     .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: saved)
     .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: showingKey)
     // Hidden again when Yo leaves the screen, so the app switcher's snapshot does not show it.
     .onChange(of: phase) { _, now in
-      if now != .active { showingKey = false }
+      if now != .active {
+        showingKey = false
+        turn += 1
+      }
     }
+    .onDisappear { turn += 1 }
     .onAppear {
       guard !initialized else { return }
       initialized = true
@@ -218,77 +234,79 @@ struct RecoveryKeySheet: View {
     return authorized
   }
 
-  /// The words to show or save; a secured account brought back without them gets new ones.
-  private func ensureWords() async -> Bool {
-    if words.count == 64 { return true }
-    guard secured else {
+  /// Every way the key leaves this screen: saved at the hub first, and only then `give`; not saved, it stays here.
+  private func keepThen(replace: Bool = false, _ give: @escaping @MainActor () -> Void) async {
+    guard !busy else { return }
+    guard words.count == 64 else {
       problem = tr("Your recovery key isn’t on this device.")
-      return false
+      return
     }
     busy = true
     defer { busy = false }
+    let began = turn
     do {
-      words = try await accounts.newRecoveryKey()
-      return true
+      if !secured { try await accounts.keepWords(replace: replace) }
+      if turn == began { give() }
+    } catch let asks as RecoveryReplaces {
+      replacing = Replacing(sure: asks.sure) { Task { await keepThen(replace: true, give) } }
     } catch {
-      problem = Problems.words(for: error)
-      return false
+      problem = tr("Your recovery key was not saved. Try again.")
     }
   }
 
   private func showKey() async {
     problem = nil
-    guard await allowed(tr("Show your recovery key.")), await ensureWords() else { return }
-    showingKey = true
-    // Seen counts as kept, as saved does: the step is ticked and Done opens.
-    if !saved {
-      authorized = true
-      keptByShowing = true
-      await markSaved()
-    }
+    guard await allowed(tr("Show your recovery key.")) else { return }
+    await keepThen { showingKey = true }
   }
 
-  /// A new key in place of the one saved (issue #20: no phone keeps it), shown at once; seen counts as kept, as at
-  /// `showKey`.
+  /// A new key in place of the one saved (issue #20: no phone keeps it), shown at once.
   private func createNew() async {
     problem = nil
     guard await allowed(tr("Create a new recovery key.")) else { return }
     busy = true
+    defer { busy = false }
+    let began = turn
     do {
       words = try await accounts.newRecoveryKey()
+      if turn == began { showingKey = true }
     } catch {
-      busy = false
-      problem = Problems.words(for: error)
-      return
+      if !Passkeys.isCancellation(error) { problem = Problems.words(for: error) }
     }
-    busy = false
-    showingKey = true
-    authorized = true
-    keptByShowing = true
-    await markSaved()
   }
 
   private func share() async {
     problem = nil
-    guard await allowed(tr("Save your recovery key.")), await ensureWords() else { return }
-    Share.recoveryKey(name: accounts.account?.username ?? "", key: words) { completed in
-      if completed {
-        keptByShowing = false
-        authorized = true
-        Task { await markSaved() }
+    guard await allowed(tr("Save your recovery key.")) else { return }
+    await keepThen {
+      Share.recoveryKey(name: accounts.account?.username ?? "", key: words) { completed in
+        if completed {
+          keptByShowing = false
+          authorized = true
+          accounts.markWordsSaved(true)
+        }
       }
     }
   }
+}
 
-  /// Kept (shown or shared): the backup opens with the words.
-  private func markSaved() async {
-    guard !saved, words.count == 64 else { return }
-    busy = true
-    defer { busy = false }
-    do {
-      if !secured { try await accounts.keepWords() }
-      accounts.markWordsSaved(true)
-    } catch { problem = Problems.words(for: error) }
+/// A recovery key would take another's place at the hub.
+private struct Replacing {
+  let sure: Bool
+  let go: () -> Void
+}
+
+extension View {
+  fileprivate func replacingAlert(_ replacing: Binding<Replacing?>) -> some View {
+    alert(tr("Replace Recovery Key?"), isPresented: replacing.isPresent, presenting: replacing.wrappedValue) { asked in
+      Button(tr("Replace"), role: .destructive, action: asked.go)
+      Button(tr("Cancel"), role: .cancel) {}
+    } message: { asked in
+      Text(
+        asked.sure
+          ? tr("You already have a recovery key. A new one replaces it.")
+          : tr("If you already have a recovery key, a new one replaces it."))
+    }
   }
 }
 
@@ -301,6 +319,7 @@ struct PasskeySheet: View {
   /// Saved in the password manager; trying it once is left.
   @State private var created = false
   @State private var busy = false
+  @State private var replacing: Replacing?
   @State private var problem: String?
 
   private var on: Bool { accounts.account?.byPasskey == true && accounts.account?.passkeyAuth == true }
@@ -323,6 +342,7 @@ struct PasskeySheet: View {
     }
     .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: on)
     .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: created)
+    .replacingAlert($replacing)
   }
 
   private func finish() { if let close { close() } else { dismiss() } }
@@ -342,13 +362,15 @@ struct PasskeySheet: View {
     }
   }
 
-  private func checkPasskey() async {
+  private func checkPasskey(replace: Bool = false) async {
     busy = true
     defer { busy = false }
     problem = nil
     do {
-      try await accounts.checkPasskey()
+      try await accounts.checkPasskey(replace: replace)
       created = false
+    } catch let asks as RecoveryReplaces {
+      replacing = Replacing(sure: asks.sure) { Task { await checkPasskey(replace: true) } }
     } catch AccountError.tooMany {
       problem = tr("Too many tries. Try again later.")
     } catch AccountError.noPRF {

@@ -81,7 +81,13 @@ struct AccountPage: View {
           Button(tr("Cancel"), role: .cancel) {}
         } message: { account in
           let safe = account.secured || (accounts.hasVault && !accounts.vaultPasskeys.isEmpty)
-          if !safe { Text(tr("Your account isn’t secured. Set up recovery methods to access your account.")) }
+          if RecoveryWords.unsaved {
+            Text(tr("Your recovery key was not saved. If you shared it, it won’t bring your account back."))
+          } else if !safe {
+            Text(tr("Your account isn’t secured. Set up recovery methods to access your account."))
+          } else if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) {
+            Text(tr("Check that you still have your recovery key."))
+          }
         }
       } footer: {
         // A footer link as iOS Settings writes them, still easy to find (App Review 5.1.1(v)).

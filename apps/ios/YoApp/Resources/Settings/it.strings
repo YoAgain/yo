@@ -46,6 +46,7 @@
 "Can’t be undone." = "Non si può annullare.";
 "Changed" = "Cambiata";
 "Chat" = "Chat";
+"Check that you still have your recovery key." = "Controlla di avere ancora la tua chiave di recupero.";
 "Checking" = "Verifica";
 "Checking…" = "Verifica…";
 "Clear Verification" = "Rimuovi verifica";
@@ -106,6 +107,7 @@
 "Icon Couldn’t Be Changed" = "Icona non cambiata";
 "Identity" = "Identità";
 "If someone might have used it: also make a new Recovery Key." = "Se qualcuno potrebbe averla usata, crea anche una nuova chiave di recupero.";
+"If you already have a recovery key, a new one replaces it." = "Se hai già una chiave di recupero, una nuova la sostituisce.";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "Non potrà più recuperare l’account. Eliminala anche dal gestore di password o dalla chiave di sicurezza.";
 "It gets signed out and can’t send or get Yos until it’s linked again." = "Verrà disconnesso e non potrà inviare né ricevere Yo finché non sarà di nuovo collegato.";
 "Just now" = "Adesso";
@@ -174,6 +176,8 @@
 "Rename" = "Rinomina";
 "Rename Passkey" = "Rinomina passkey";
 "Renew Push Registration" = "Rinnova registrazione push";
+"Replace" = "Sostituisci";
+"Replace Recovery Key?" = "Sostituire la chiave di recupero?";
 "Round Trip" = "Andata e ritorno";
 "Safety Number" = "Numero di sicurezza";
 "Save" = "Salva";
@@ -221,6 +225,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "La chiave di recupero o una passkey recupera l’account su un nuovo telefono.";
 "This code expired or was already used. Make a new one on the new device." = "Il codice è scaduto o è già stato usato. Creane uno nuovo sul nuovo dispositivo.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Il posto di un dispositivo rimosso si libera dopo 10 minuti. Riprova allora.";
+"You already have a recovery key. A new one replaces it." = "Hai già una chiave di recupero. Una nuova la sostituisce.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Il tuo account ha 16 dispositivi. Rimuovine uno sull’altro dispositivo in Yodentity › Dispositivi, poi riprova.";
 "This Device" = "Questo dispositivo";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Questo dispositivo avrà accesso al tuo account: nome, amici e Yo. Continua solo se il codice è su un dispositivo davanti a te.";
@@ -264,6 +269,8 @@
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Contatti, gruppi e impostazioni restano sul server di Yo, crittografati con una chiave derivata da quella dell’account, così un nuovo dispositivo li ritrova. Yo, foto e video non hanno backup.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Il tuo gestore di password non lo supporta. Prova il Portachiavi iCloud.";
 "Your recovery key isn’t on this device." = "La chiave di recupero non è su questo dispositivo.";
+"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "La chiave di recupero non è stata salvata. Se l’hai condivisa, non recupererà il tuo account.";
+"Your recovery key was not saved. Try again." = "La chiave di recupero non è stata salvata. Riprova.";
 "Your saved recovery key will stop working." = "La chiave di recupero salvata smetterà di funzionare.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "La chiave di recupero salvata smetterà di funzionare. Resterà solo il Portachiavi iCloud. Se perdi l’accesso, potresti perdere l’account.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "La chiave di recupero salvata smetterà di funzionare. La nuova viene mostrata una sola volta: salvala subito.";
