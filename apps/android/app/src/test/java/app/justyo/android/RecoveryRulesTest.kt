@@ -32,6 +32,14 @@ class RecoveryRulesTest {
         assertTrue(RecoveryRules.staged(passkey = false, secured = false))
     }
 
+    @Test fun aSaveWhoseEndIsUnknownIsTakenOverOnlyIfTheHubHasIt() {
+        for (status in listOf(400, 405, 409, 429)) assertTrue("$status", RecoveryRules.surelyNotThere(status))
+        for (status in listOf(408, 500, 503)) assertFalse("$status", RecoveryRules.surelyNotThere(status))
+        assertFalse("a key nobody saw", RecoveryRules.rescued(mayBeHeld = false, there = false))
+        assertTrue(RecoveryRules.rescued(mayBeHeld = false, there = true))
+        assertTrue("shared before", RecoveryRules.rescued(mayBeHeld = true, there = false))
+    }
+
     @Test fun thePasskeysSheetIsNoLeavingOfTheKeysScreen() {
         val screen = RecoveryScreenTurn()
         val step = screen.Step()

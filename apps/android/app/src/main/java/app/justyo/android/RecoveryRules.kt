@@ -24,6 +24,12 @@ internal object RecoveryRules {
     /** Kept here before the save, to be found again if its answer is lost. Not a key that goes in unseen beneath an
      *  account's first passkey: the next start would save it by itself. */
     fun staged(passkey: Boolean, secured: Boolean): Boolean = !passkey || secured
+
+    /** Refused by the hub itself: nothing was stored. Anything else (no answer, 5xx, 408) leaves it unknown. */
+    fun surelyNotThere(status: Int): Boolean = status in 400..499 && status != 408
+
+    /** At the start: a key someone may hold is saved; one nobody has seen is taken over only if the hub has it already. */
+    fun rescued(mayBeHeld: Boolean, there: Boolean): Boolean = mayBeHeld || there
 }
 
 /** The key's screen as its steps see it: left (paused) or gone, nothing is shown or handed over any more. */

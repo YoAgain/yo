@@ -65,7 +65,8 @@ class Vault(private val context: Context) : Secrets {
         atomicWrite(File(directory, name), cipher.iv + cipher.doFinal(value))
     }
     @Synchronized fun secret(name: String): ByteArray = read(name) ?: randomBytes(32).also { write(name, it) }
-    @Synchronized fun has(name: String) = File(directory, name).exists()
+    /** As `read` finds it: a write cut off leaves only the copy. */
+    @Synchronized fun has(name: String) = File(directory, name).exists() || File(directory, "$name.bak").exists()
     @Synchronized override fun delete(name: String) = AtomicFile(File(directory, name)).delete()
     @Synchronized override fun names(): List<String> =
         directory.listFiles().orEmpty().map { it.name.removeSuffix(".bak") }.distinct()

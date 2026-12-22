@@ -1084,8 +1084,21 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         ?.let { c -> c.vaultDoors().firstOrNull { it.kind.toInt() == 1 }?.id?.sha256Hex() }
         ?: vault.read("recovery")?.sha256Hex()
 
-    /** A recovery key made here that the hub does not have yet. */
-    internal fun unsavedRecovery(): Boolean = vault.has("recovery-pending") && !vault.has("recovery")
+    /** A recovery key made here that the hub does not have yet and someone may hold: an app before this one shared it
+     *  unsaved. */
+    internal fun unsavedRecovery(): Boolean =
+        vault.has("recovery-pending") && !vault.has("recovery") && !vault.has("recovery-pending-unseen")
+
+    /** Kept until the hub answered. One not kept before is noted as unseen: it leaves its screen only once saved. */
+    private fun stageRecovery(code: String) {
+        if (vault.read("recovery-pending")?.decodeToString() != code) vault.write("recovery-pending-unseen", byteArrayOf(1))
+        vault.write("recovery-pending", code.toByteArray())
+    }
+
+    /** Only while it is surely still this key: one not readable throws and stays. */
+    private fun unstageRecovery(code: String) {
+        if (vault.read("recovery-pending")?.decodeToString() == code) vault.delete("recovery-pending")
+    }
 
     /** Whether the hub's backup under this key is this very account's: its save's answer was lost. */
     private fun backedUp(c: YoClient, code: String): Boolean {
@@ -1133,6 +1146,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             syncItem()
             return@withLock
         }
+        if (RecoveryRules.waitsForVault(c.inVault(), state.value.secured, vault.has("recovery"))) error(context.getString(R.string.recovery_save_failed))
         val (backup, _) = listOfNotNull(vault.read("recovery"), vault.read("recovery-pending")).map { it.decodeToString() }
             .firstNotNullOfOrNull { key -> openBackup(transport, null, YoDoor.RecoveryKey(key))?.let { it to key } }
             ?: error(context.getString(R.string.ui_recovery_key_missing))
@@ -1146,7 +1160,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         check(c === client)
         val code = newRecoveryKey()
-        vault.write("recovery-pending", code.toByteArray())
+        stageRecovery(code)
         val sealed = JSONObject(backup.sealed.decodeToString()).put("code", code)
         sealed.optJSONObject("account")?.put("byCode", true)?.put("codeAuth", true)
         c.putBackup(sealed.toString().toByteArray(), code, door)
@@ -1190,10 +1204,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private suspend fun saveRecovery(answer: Passkeys.Answer?, removePasskey: Boolean = false, replace: Boolean = false,
         rescue: YoClient? = null) = accountTurn.withLock {
         val c = client ?: error(context.getString(R.string.recovery_save_failed))
-        if (rescue != null && (c !== rescue || state.value.secured || !unsavedRecovery())) return@withLock
+        if (rescue != null && (c !== rescue || state.value.secured || !vault.has("recovery-pending") || vault.has("recovery"))) return@withLock
+        val mayBeHeld = unsavedRecovery()
+        if (rescue != null && !mayBeHeld && c.hasVault()) return@withLock
         if (answer != null) check(answer.user.contentEquals(c.userId().hexBytes()))
         val old = vault.read("recovery")?.decodeToString()
-        val shown = state.value.recovery ?: vault.read("recovery-pending")?.decodeToString()
+        // At the start only what is kept counts. Not readable (the Keystore): that throws, and nothing happens.
+        val shown = state.value.recovery.takeIf { rescue == null } ?: vault.read("recovery-pending")?.decodeToString()
         if (c.hasVault()) {
             // Vault accounts write doors directly; passkey doors belong to PasskeysPage (only keep a new PRF if ever given).
             if (answer != null) c.addPasskeyDoor(answer.prf, byteArrayOf(), "")
@@ -1215,6 +1232,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // Its own backup is written again; else nothing is replaced unasked, and a first one goes only as one.
         val first = !replace && (backup == null || code != old)
         val there = first && backedUp(c, code)
+        if (rescue != null && !RecoveryRules.rescued(mayBeHeld, there)) {
+            sessions.ifNow(c) { unstageRecovery(code) }
+            return@withLock
+        }
         if (first && !there) RecoveryRules.question(c.hasBackup())?.let { throw it }
         // The passkey's door kept only under the same recovery key (the same K); any other door change a new K (the core's).
         val passkey = if (removePasskey) YoPasskeyDoor.None else answer?.let { YoPasskeyDoor.New(it.prf) }
@@ -1228,13 +1249,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val sealed = JSONObject().put("account", account).put("code", code).toString().toByteArray()
         val before = vault.has("recovery-pending")
         checkNotNull(sessions.ifNow(c) {
-            if (code != old && RecoveryRules.staged(answer != null, state.value.secured)) vault.write("recovery-pending", code.toByteArray())
+            if (code != old && RecoveryRules.staged(answer != null, state.value.secured)) stageRecovery(code)
         })
-        if (first && !there) try { c.putFirstBackup(sealed, code, passkey) } catch (e: YoException.Refused) {
-            val asks = RecoveryRules.refused(e.status.toInt()) ?: throw e
-            if (!before) sessions.ifNow(c) { vault.delete("recovery-pending") }  // surely not there
-            throw asks
-        } else if (!there || answer != null) c.putBackup(sealed, code, passkey)
+        try {
+            if (first && !there) c.putFirstBackup(sealed, code, passkey)
+            else if (!there || answer != null) c.putBackup(sealed, code, passkey)
+        } catch (e: YoException.Refused) {
+            val status = e.status.toInt()
+            if (!before && RecoveryRules.surelyNotThere(status)) sessions.ifNow(c) { unstageRecovery(code) }
+            throw (if (first && !there) RecoveryRules.refused(status) else null) ?: e
+        }
         checkNotNull(sessions.ifNow(c) {
             vault.write("recovery", code.toByteArray()); vault.delete("recovery-pending")
             passkeyBackup = byPasskey
