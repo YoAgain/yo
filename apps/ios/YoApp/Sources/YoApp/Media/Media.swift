@@ -73,7 +73,7 @@ enum MediaStorage {
   static func clearAll() async {
     await ReceivedMedia.shared.forgetAll()
     ReceivedMedia.drainWrites()
-    for name in ["Outbox", "Received"] {
+    for name in ["Outbox", "Received", "Undelivered"] {
       try? FileManager.default.removeItem(at: URL.applicationSupportDirectory.appending(path: name))
     }
     Prefetch.clear()
@@ -212,6 +212,8 @@ final class MediaOutbox {
   private(set) var waiting = 0
   /// Recipients (user id, or name before the first Yo) with something that did not go at its last try.
   private(set) var unsentTo: Set<String> = []
+  /// The core has this one for `to`, on its way or waiting: a later Yo than what nobody got.
+  @ObservationIgnored var passedOn: (@MainActor (String) -> Void)?
   /// A photo or video that did not go at first went now (`to`, its kind): its bar tells it.
   @ObservationIgnored var wentLater: (@MainActor (String, MediaFile.Kind) -> Void)?
   /// A photo or video nobody waits for here (shared, or kept over a restart) waits: its bar says for what, once.
@@ -520,6 +522,7 @@ final class MediaOutbox {
     }
     switch outcome {
     case .sent, .outbox, .dropped:
+      if outcome != .dropped { passedOn?(item.to) }
       items.remove(at: at)
       unlinked.insert(item.id)  // its blob goes once the queue without it is written (`save`)
     case .refused:

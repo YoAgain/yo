@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package app.justyo.android
 
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.testTag
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -152,6 +154,7 @@ import uniffi.yo.usernameValid
     // and its scrim (only the edge of the first one showing). The others follow when it is closed.
     val request = state.connecting
     val invitation = state.invitation; val group = state.emptyGroup; val change = state.keyChanged
+    val undelivered = state.undelivered
     when {
         request != null && state.username != null -> { YoSystemTheme { AlertDialog(
             onDismissRequest = { repo.askToConnect(null) },
@@ -188,9 +191,31 @@ import uniffi.yo.usernameValid
                 else TextButton(onClick=repo::keyChangeSeen){Text(stringResource(android.R.string.ok))}
             },
             dismissButton=if (change.confirm) {{ TextButton(onClick=repo::keyChangeSeen){Text(stringResource(android.R.string.ok))} }} else null) } }
+        undelivered != null -> { YoSystemTheme { UndeliveredQuestion(repo, undelivered) } }
     }
     val replacement by repo.replacement.collectAsStateWithLifecycle()
     replacement?.let { YoSystemTheme { ReplaceDevice(it) } }
+}
+/** The question behind "Not Delivered", its words the core's. A quick second tap was meant for the bar: just after it
+ *  came the buttons do nothing. */
+@Composable private fun UndeliveredQuestion(repo: Repository, friend: Friend) {
+    val words = remember(friend.key) { uniffi.yo.productUndelivered(friend.title) }
+    val came = remember(friend.key) { android.os.SystemClock.elapsedRealtime() }
+    fun chosen(run: () -> Unit) {
+        if (android.os.SystemClock.elapsedRealtime() - came < uniffi.yo.productQuestionGuardMs().toLong()) return
+        repo.undeliveredSeen(); run()
+    }
+    @Composable fun choice(text: String, tag: String, run: () -> Unit) =
+        TextButton(onClick = { chosen(run) }, modifier = Modifier.testTag(tag)) { Text(text) }
+    AlertDialog(onDismissRequest = { chosen {} },
+        modifier = Modifier.semantics { testTagsAsResourceId = true }.testTag("undelivered"),
+        title = { Text(words.title) },
+        text = { Text(words.text) },
+        confirmButton = { Column(horizontalAlignment = Alignment.End) {
+            choice(words.asRequest, "undelivered.request") { repo.command { sendAgain(friend, asRequest = true) } }
+            choice(words.again, "undelivered.again") { repo.command { sendAgain(friend, asRequest = false) } }
+            choice(words.cancel, "undelivered.cancel") {}
+        } })
 }
 @Composable fun BrandText(text: String, size: Int, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
     Text(text, modifier, maxLines = maxLines, softWrap = maxLines > 1,
@@ -902,8 +927,9 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     fun tap(friend: Friend) {
         Lat.mark("tap")
         if(importingShares) return
+        val row = repo.state.value.listRows[friend.key]
         val action = barTap(friend.request, friend.blocked, friend.gone, shares.isNotEmpty(), picked != null, cameraOn,
-            repo.state.value.listRows[friend.key]?.unsent == true)
+            row?.unsent == true, row?.undelivered == true)
         if (action == BarTap.Nothing || !touch(friend)) return
         if (action == BarTap.Accept) {
             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -929,6 +955,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
             }
             // "Not Sent · Tap to Retry": what waits for this bar goes again, no new Yo.
             BarTap.Retry -> repo.retryBar(friend)
+            BarTap.Ask -> repo.askUndelivered(friend)
             else -> repo.command { send(friend) }
         }
     }

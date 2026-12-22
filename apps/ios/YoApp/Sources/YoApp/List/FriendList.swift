@@ -27,6 +27,8 @@ struct FriendList: View {
     var each: [String: [Bool]] = [:]
     /// The bars last told "Not Sent · Tap to Retry" (`syncUnsent`).
     var unsent: Set<String> = []
+    /// The bars last told "Not Delivered" (`syncUndelivered`).
+    var undelivered: Set<String> = []
   }
   @State var listMedia = MediaInputCache()
   @State var listModel = DeleteNotice.shared.model
@@ -87,6 +89,7 @@ struct FriendList: View {
   @State var blocking: (friend: Friend, reported: Bool)?
   @State var leaving: Friend?
   @State var emptyGroup = EmptyGroup()
+  @State var undelivered: Undelivered?
   @State var hintShown = false
   /// Contacts whose new key waits for a confirmation (verified before): only they get "Confirm New Key".
   @State var unconfirmed: Set<String> = []
@@ -260,6 +263,15 @@ struct FriendList: View {
       Button("Cancel", role: .cancel) {}
     } message: { bar in
       Text("Nobody else is in \(bar.name) any more. Delete it?")
+    }
+    .alert(
+      undelivered?.words.title ?? "", isPresented: $undelivered.isPresent, presenting: undelivered
+    ) { asked in
+      Button(asked.words.asRequest) { sendAgain(asked, asRequest: true) }.accessibilityIdentifier("undelivered.request")
+      Button(asked.words.again) { sendAgain(asked, asRequest: false) }.accessibilityIdentifier("undelivered.again")
+      Button(asked.words.cancel, role: .cancel) {}.accessibilityIdentifier("undelivered.cancel")
+    } message: { asked in
+      Text(asked.words.text)
     }
   }
 

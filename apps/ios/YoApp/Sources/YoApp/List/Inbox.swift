@@ -240,6 +240,7 @@ final class Inbox {
     joining = nil
     deviceLinked = false
     unsent = [:]  // the account's Yos kept to send again: not the next account's
+    undelivered.clear()
     resending?.cancel()
     resending = nil
     unseenMedia = [:]
@@ -492,6 +493,7 @@ final class Inbox {
     if friend.user == nil, let targetContact {
       _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
     }
+    if let user = friend.user { undelivered.sent(user) }
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
     return waits?.words
@@ -504,6 +506,8 @@ final class Inbox {
   /// The bars with a Yo kept here that did not go yet: they say "Not Sent · Tap to Retry".
   private(set) var unsentBars: Set<UUID> = []
   @ObservationIgnored private var resending: Task<Void, Never>?
+  /// What nobody got: "Not Delivered".
+  let undelivered = UndeliveredYos()
 
   /// Sends what is kept again after 2 s, then less and less often (up to 30 s).
   private func keepAndRetry(_ friend: Friend, accounts: AccountStore, friends: Friends) {
@@ -526,6 +530,45 @@ final class Inbox {
       }
       resending = nil
     }
+  }
+
+  /// An extension sent `user` a Yo: a later one than what nobody got.
+  func sentElsewhere(to user: String, accounts: AccountStore) {
+    undelivered.sent(user)
+    guard let client = accounts.client else { return }
+    Task { _ = await undelivered.took([], client: client) }
+  }
+
+  /// "Not Delivered", decided: what nobody got goes again, plain Yos as one; `asRequest`: signed, so the hub sees who
+  /// sends. What its bar says then; nil: nothing was left to send (a tap before this one, another device).
+  func sendAgain(_ friend: Friend, asRequest: Bool, accounts: AccountStore, friends: Friends) async -> String? {
+    let failed = productText(text: .notSent, lang: .english)
+    guard let user = friend.user, let client = accounts.client else { return failed }
+    guard let again = await undelivered.queueAgain(user, client: client), client === accounts.client else { return nil }
+    do {
+      let (events, contacts, waits) = try await Hub.run {
+        var events = again.events
+        if again.queued {
+          // In the outbox: what fails here goes later from there. Should it end again, it comes back with its event.
+          do {
+            events += try asRequest ? client.sendAsRequest(user: user) : client.deliver()
+          } catch YoError.Replaced { throw YoError.Replaced } catch {}
+        }
+        return (
+          events, (try? ContactPages.forEvents(events, client: client)) ?? [],
+          client.sendWaits(target: .contact(id: user)))
+      }
+      guard client === accounts.client else { return nil }
+      if again.queued { deliverLater(accounts: accounts, friends: friends) }
+      await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
+      guard let error = again.error else { return waits?.words ?? BarSendText.sentYo }
+      if case .Replaced = error { throw error }
+      if let wait = ProductWait.of(error) { return wait.words }
+      Problems.shared.report(error)
+    } catch {
+      accounts.replaced(client)
+    }
+    return failed
   }
 
   /// Yos kept for groups this account is out of go.
@@ -836,6 +879,8 @@ final class Inbox {
     let start = Perf.on ? CACurrentMediaTime() : 0
     defer { if Perf.on { Perf.mark("take \(events.count) " + String(format: "%.1f ms", (CACurrentMediaTime() - start) * 1000)) } }
     updateContacts(contacts, client: client)
+    let noted = await undelivered.took(events, client: client)
+    guard client === accounts.client else { return }
     guard !events.isEmpty || !contacts.isEmpty else { return }
     var users: [String] = []
     var seenUsers: Set<String> = []
@@ -942,7 +987,9 @@ final class Inbox {
           sentElsewhere += 1
         case .connectionChanged:
           connectionsChanged += 1
-        case .profile, .deviceAdded, .notSent:
+        case .notSent:
+          guard noted else { continue }  // comes again
+        case .profile, .deviceAdded:
           break
         }
         kept.append(event)

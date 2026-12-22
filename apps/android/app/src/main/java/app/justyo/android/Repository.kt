@@ -248,6 +248,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private val unsentYos = mutableMapOf<String, Int>()
     /** Targets with media that did not go (`MediaQueue.unsent`), under the same lock. */
     private val mediaUnsent = mutableSetOf<String>()
+    /** What nobody got (the core's rule): those bars say "Not Delivered" until the person decides. Sealed in the vault. */
+    private var undelivered: uniffi.yo.YoUndelivered? = null
+    /** Its own, never waited for by the main thread: the core is asked under it. Taken before `Sessions.clearing`. */
+    private val undeliveredLock = Any()
+    private var undeliveredShown = emptySet<String>()
     private var list = YoList()
     private var listJob: Job? = null
     private val listLock = Any()
@@ -409,6 +414,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 showSent(friend, copy(ProductText.GROUP_EMPTY)); mutable.update { it.foundEmpty(friend, leaving) }
             }
         }
+        queue.queued = { target -> client?.let { sentLater(target, it) } }
         queue.sent = { target, last, video ->
             state.value.friends.firstOrNull { it.target == target }?.let {
                 // As a photo or video: sent while the camera is open, the bar keeps saying so until it closes (core).
@@ -507,7 +513,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 vault.delete("migration"); vault.delete("migration-storage")
                 pin(restored)
                 // Before the client is there to sync (Yo opened meanwhile, `active`): one thread at a time shows Yos.
-                loadUnsent()
+                loadUnsent(); showUndelivered()
                 media.load()
                 showUnseen()
                 sessions.begin(restored)
@@ -526,7 +532,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     )
                 }
                 absorb(restored.savedEvents(), restored)
-                refresh()
+                refresh(); showUndelivered()
                 refreshMedia()
                 media.wake()
                 deliverLater(restored)
@@ -1637,6 +1643,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 reportShortcutUsed(context, friend)
                 noteWaiting(c)
                 recordStat(friend, true, went)
+                friend.user?.let { sentLater(it, c) }
                 absorb(events, c)
                 saveList(c)
                 if (vault.read("first-yo") == null) {
@@ -1686,6 +1693,81 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val friend = state.value.friends.firstOrNull { it.target == target } ?: return
         val on = synchronized(unsentYos) { (unsentYos[target] ?: 0) > 0 || target in mediaUnsent }
         present { unsent(it, friend.key, on) }
+    }
+    private fun undelivered() = synchronized(undeliveredLock) { undelivered
+        ?: uniffi.yo.YoUndelivered(vault.read("undelivered"), System.currentTimeMillis().toULong()).also { undelivered = it } }
+    /** Only while [c] is the one signed in: nothing of an account signed out meanwhile stays for the next one. */
+    private fun changeUndelivered(c: YoClient, change: (uniffi.yo.YoUndelivered) -> Boolean): Unit = synchronized(undeliveredLock) {
+        if (c !== client) return
+        val kept = undelivered()
+        if (!change(kept)) return
+        val saved = kept.save()
+        if (sessions.ifNow(c) { vault.write("undelivered", saved) } == null) { undelivered = null; return }
+        kept.saved(saved)
+        showUndelivered()
+    }
+    /** Every batch of events, before the core may forget them; also none: what waited may have gone. False: a Yo that
+     *  went nowhere could not be noted (no room), its event is to come again. */
+    private fun noteUndelivered(events: List<YoEvent>, c: YoClient): Boolean = try {
+        if (events.isNotEmpty() || undelivered().users().isNotEmpty())
+            changeUndelivered(c) { it.took(events, c, System.currentTimeMillis().toULong()) }
+        true
+    } catch (e: Exception) {
+        if (!StorageFull.failed(e)) android.util.Log.w("Yo", "undelivered not saved: ${e::class.simpleName}")
+        false
+    }
+    /** Something else went to `target` (at least into the core's outbox): once the hub has it, the line goes. */
+    private fun sentLater(target: String, c: YoClient) {
+        if (target !in undelivered().users()) return
+        changeUndelivered(c) { it.sent(target) }
+        noteUndelivered(emptyList(), c)
+    }
+    private fun forgetUndelivered(friend: Friend) {
+        val user = friend.user ?: return
+        client?.let { c -> changeUndelivered(c) { it.forget(user) } }
+    }
+    /** Also after the list's refresh: a bar that came with it. */
+    private fun showUndelivered(): Unit = synchronized(undeliveredLock) {
+        val users = undelivered().users().toSet()
+        val now = state.value.friends.filter { it.user in users && !it.blocked }.map { it.key }.toSet()
+        val before = undeliveredShown
+        undeliveredShown = now
+        for (key in now - before) present { undelivered(it, key, true) }
+        for (key in before - now) present { undelivered(it, key, false) }
+    }
+    /** A tap on "Not Delivered" asks, and sends nothing by itself. */
+    fun askUndelivered(friend: Friend) { mutable.update { it.copy(undelivered = friend) } }
+    fun undeliveredSeen() { mutable.update { it.copy(undelivered = null) } }
+    /** The person's choice: what nobody got goes again, plain Yos as one; `asRequest`: signed, so the hub sees who sends. */
+    suspend fun sendAgain(friend: Friend, asRequest: Boolean) {
+        val c = client ?: return
+        val user = friend.user ?: return
+        click()
+        val lock = synchronized(sending) { sending.getOrPut(friend.target) { Mutex() } }
+        lock.withLock {
+            // None: nothing was left to send (a tap before this one, another device).
+            val again = undelivered().queueAgain(user, c) ?: return
+            if (c !== client) return
+            // In the outbox, and saved as off here before anything goes to the hub: cut off there, it is not sent twice.
+            try { changeUndelivered(c) { true } } catch (e: Exception) { if (!StorageFull.failed(e)) throw e }
+            val events = again.events.toMutableList()
+            // What fails here goes later from the outbox. Should it end again, it comes back with its event.
+            if (again.queued) try { events += if (asRequest) c.sendAsRequest(user) else c.deliver() }
+                catch (e: YoException.Replaced) { throw e } catch (_: YoException) { }
+            if (c !== client) return
+            val error = again.error
+            if (error is YoException.Replaced) throw error
+            val waits = if (error == null) c.sendWaits(sendTarget(user))?.text else waitOf(error)?.text ?: ProductText.NOT_SENT
+            when {
+                waits == null -> showSent(friend)
+                error == null -> { listFriends(); present { notice(it, friend.key, copy(waits), false) } }
+                else -> showSent(friend, copy(waits))
+            }
+            if (error != null && waits == ProductText.NOT_SENT)
+                Problems.report(Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, ::retryNow)
+            absorb(events, c)
+            deliverLater(c)
+        }
     }
     /** Taken by the core, not by the hub yet (offline after sealing): "Waiting to Send" until it went. */
     private fun noteWaiting(c: YoClient) {
@@ -1855,6 +1937,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }.distinct()
     /** `shown`: runs once the Yos are on their bars (and before the list's refresh), also when nothing arrived. */
     suspend fun absorb(events: List<YoEvent>, source: YoClient? = client, shown: (() -> Unit)? = null) {
+        val noted = source == null || source !== client || noteUndelivered(events, source)
         if (events.isEmpty() || source == null || source !== client) { shown?.invoke(); return }
         val c = source
         val profiles = events.filterIsInstance<YoEvent.Profile>().associate { it.user to it.name }
@@ -1903,7 +1986,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val light = events.all {
             (it is YoEvent.Message && it.user in listed) ||
                 (it is YoEvent.Sent && it.user in listed) ||
-                (it is YoEvent.GroupMessage && it.group in listedGroups)
+                (it is YoEvent.GroupMessage && it.group in listedGroups) || it is YoEvent.NotSent
         }
         val users = eventUsers(events)
         var contacts: Map<String, YoContact>? = null
@@ -1952,8 +2035,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 }
                 arrive(event, profiles, resolved)
             }
-            persist(); c.acknowledge(events)
+            persist(); c.acknowledge(if (noted) events else events.filter { it !is YoEvent.NotSent })
         }
+        showUndelivered()
         media.wake()
     }
     /** Threads shown in this app (a user id, or "group:" and a group id): this account's other devices clear their
@@ -2041,13 +2125,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         else refreshContact(friend, blocked = true.takeIf { block })
     }
     suspend fun remove(friend: Friend) {
+        forgetUndelivered(friend)
         if (synchronized(unsentYos) { unsentYos.remove(friend.target) } != null) saveUnsent()
         // Out of the core under the list's lock: a refresh running with the storage read before would put them back
         // (`keepNames`). Their Yos nobody saw go with the bar (`listFriends`).
         changes.withLock { friend.user?.let { client?.removeFriend(it); removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
         client?.let(::store)
     }
-    suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); refreshContact(friend, blocked = blocked); client?.let(::store); media.wake() }
+    suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); if (blocked) forgetUndelivered(friend); refreshContact(friend, blocked = blocked); client?.let(::store); media.wake() }
     suspend fun report(friend: Friend, reason: ReportReason) { if (TestLab.isRunning(context)) return; client?.report(friend.target, reason, InstallId.current(context)) }
     suspend fun createGroup(name: String, members: List<String>) {
         val c = client ?: return
@@ -2219,15 +2304,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         changes.withLock {
             if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }
             media.clear(); file.delete(vault.read("state-key"))
-            sessions.clearing {
-                vault.clear(); passkeyBackup = false
+            synchronized(undeliveredLock) { sessions.clearing {
+                vault.clear(); passkeyBackup = false; undelivered = null; undeliveredShown = emptySet()
                 seen.clear(); unseen.clear(); removedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
                 synchronized(listLock) {
                     listJob?.cancel();unseenJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()
                     val removedNote = if (removedInactive) context.getString(R.string.device_removed_inactive) else null
                     mutable.value=AppState(loading=false, googleBackup=backupWanted(), error=removedNote)
                 }
-            }
+            } }
         }
         syncShortcuts(context, emptyList())
         Problems.clear() // what its last uploads ended with meanwhile (`MediaQueue.missed`)

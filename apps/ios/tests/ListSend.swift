@@ -82,6 +82,8 @@ struct Friend { let name: String, user: String?, group: String? }
   func keepAndRetry(_ friend: Friend, accounts: AccountStore, friends: Friends) { kept += 1 }
   func deliverLater(accounts: AccountStore, friends: Friends) { delivers += 1 }
   func resume(accounts: AccountStore, friends: Friends) {}
+  struct Undelivered { func sent(_ user: String) {} }
+  let undelivered = Undelivered()
 }
 
 @main @MainActor struct Check {

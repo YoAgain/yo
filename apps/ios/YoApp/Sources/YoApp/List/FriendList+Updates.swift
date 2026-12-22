@@ -47,6 +47,14 @@ extension FriendList {
       .onChange(of: inbox.mediaChanges) { syncListMedia() }
       .onChange(of: outbox.unsentTo, initial: true) { syncUnsent() }
       .onChange(of: inbox.unsentBars) { syncUnsent() }
+      .onChange(of: inbox.undelivered.users, initial: true) { syncUndelivered() }
+      .onChange(of: friends.all.count { !$0.blocked }) { _, _ in
+        // Removed or blocked, here or on another device: nothing of theirs is kept.
+        let listed = Set(friends.all.filter { !$0.blocked }.compactMap(\.user))
+        if !listed.isEmpty { for user in inbox.undelivered.users.subtracting(listed) { inbox.undelivered.forget(user) } }
+        syncUndelivered()
+      }
+      .task { await inbox.undelivered.load() }
       .onChange(of: inbox.sentElsewhere) {
         // Sent from another device of this account: the bar shows it as a Yo sent here.
         for user in inbox.takeSentElsewhere() {
@@ -60,6 +68,7 @@ extension FriendList {
           Stats.sent(to: friend.name, at: .now)  // its time; counts stay as they were
           Task { await showGone(to: friend, kind == .video ? BarSendText.sentVideo : BarSendText.sentPhoto) }
         }
+        outbox.passedOn = { to in inbox.sentElsewhere(to: to, accounts: accounts) }
         outbox.waits = { to, words in
           guard let friend = friends.all.first(where: { $0.target == to }) else { return }
           showSent(to: friend, words)
@@ -230,7 +239,10 @@ extension FriendList {
       withAnimation(.snappy) { publish(listModel.undoDelete(now: listNow)) }
     }
     for id in snapshot.committedDeletes {
-      if let friend = friends.all.first(where: { $0.key.uuidString == id }) { friends.remove(friend) }
+      if let friend = friends.all.first(where: { $0.key.uuidString == id }) {
+        if let user = friend.user { inbox.undelivered.forget(user) }
+        friends.remove(friend)
+      }
     }
     let now = Date.now
     let order = snapshot.rows.map(\.id)
@@ -272,6 +284,7 @@ extension FriendList {
       let pauseChanged = bar.modelPaused != paused
       if pauseChanged { bar.modelPaused = paused }
       if bar.modelUnsent != row.unsent { bar.modelUnsent = row.unsent }
+      if bar.modelUndelivered != row.undelivered { bar.modelUndelivered = row.undelivered }
       if bar.modelLine != row.line { bar.modelLine = row.line }
       let previous = landings[friend.name]
       if row.yoCount > 0 {

@@ -158,6 +158,8 @@ data class AppState(
     val keyChanged: KeyChange? = null,
     /** A group with nobody else in it any more, after a Yo to it: asked whether to delete it (iOS). */
     val emptyGroup: Friend? = null,
+    /** A bar that said "Not Delivered" and was tapped: asked what to do with it. */
+    val undelivered: Friend? = null,
     /** The list's top line from the core: "Offline", a failed send's words (tap: try again), else none. */
     val banner: String? = null,
     /** An unread reply from the Yo team in the support chat (`/v1/help`, by the install id): the red dot on the menu,

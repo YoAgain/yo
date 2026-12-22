@@ -111,6 +111,8 @@ class MediaQueue(
     var unsent: ((String, Boolean) -> Unit)? = null
     /** A photo or video waits ([waitOf]), in the core's outbox or in line here: its bar says for what. */
     var waiting: ((String, ProductText) -> Unit)? = null
+    /** The core took one, whatever it waits for there. */
+    var queued: ((String) -> Unit)? = null
     /** The newest ones the hub has ([went]). Not saved. */
     private val arrived = ArrayDeque<String>()
     /** A photo or video was dropped, its group has nobody else in it. */
@@ -427,6 +429,7 @@ class MediaQueue(
                                     outgoing.none { it.target == item.target }
                                 }
                                 if (last != null && c === client()) {
+                                    queued?.invoke(item.target)
                                     if (wait != null) waiting?.invoke(item.target, wait.text) else sent?.invoke(item.target, last, item.video)
                                 }
                                 // Its files first: on a full phone the shorter list then has room.

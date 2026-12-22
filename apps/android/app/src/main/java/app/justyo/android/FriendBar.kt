@@ -99,10 +99,11 @@ internal class BarTapLock {
 
 /** What a tap on a bar does (the list's `tap`). A request's tap is its yes, a plain Yo, whatever media wait to go
  *  (picked, shared): they stay for the next name, as on iOS. Shared media go to nobody blocked or gone. */
-internal enum class BarTap { Nothing, Accept, StageShares, StagePicked, TakePhoto, Retry, Yo }
+internal enum class BarTap { Nothing, Accept, StageShares, StagePicked, TakePhoto, Retry, Ask, Yo }
 
 internal fun barTap(
     request: Boolean, blocked: Boolean, gone: Boolean, shares: Boolean, picked: Boolean, camera: Boolean, unsent: Boolean,
+    undelivered: Boolean,
 ): BarTap = when {
     shares && (blocked || gone) -> BarTap.Nothing
     request -> BarTap.Accept
@@ -110,6 +111,8 @@ internal fun barTap(
     picked -> BarTap.StagePicked
     camera -> BarTap.TakePhoto
     unsent -> BarTap.Retry
+    // "Not Delivered": asks, also for the second of two quick taps; nothing goes by itself.
+    undelivered -> BarTap.Ask
     else -> BarTap.Yo
 }
 

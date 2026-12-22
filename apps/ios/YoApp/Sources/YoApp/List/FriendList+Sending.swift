@@ -18,6 +18,8 @@ extension FriendList {
       var modelPaused = false
       /// Something to it did not go: a tap retries it (the core's `ListRow.unsent`).
       var modelUnsent = false
+      /// Something to it was never delivered: a tap asks what to do (the core's `ListRow.undelivered`).
+      var modelUndelivered = false
       /// What the bar's one line tells (the core's): the title, or the Yos that came after it.
       var modelLine: ListLine = .title
       /// Photos and videos on their way out; the ring at the bar's left undoes them.
@@ -102,6 +104,12 @@ extension FriendList {
       retryUnsent(friend)
       return
     }
+    // "Not Delivered": it asks, also for the second of two quick taps; nothing goes by itself.
+    if bars.of(friend).modelUndelivered, !cameraOn, swiped == nil {
+      Haptic.tap()
+      undelivered = Undelivered(friend: friend)
+      return
+    }
 
     // Firing back into a group: its senders' lines stay longer, so the bar does not shrink under the finger.
     if friend.group != nil { publish(listModel.keepAlive(now: listNow, id: friend.key.uuidString)) }
@@ -176,6 +184,36 @@ extension FriendList {
     outbox.retryNow(to: friend.target)
     if inbox.unsentBars.contains(friend.key) { inbox.resume(accounts: accounts, friends: friends) }
     Problems.shared.resolve(.notSent)
+  }
+
+  /// A bar that said "Not Delivered" and was tapped.
+  struct Undelivered: Equatable {
+    let friend: Friend
+    let came = Date.now
+    var words: ProductUndelivered { productUndelivered(name: listBarTitle(name: friend.name, group: false, bot: friend.bot)) }
+    /// A quick second tap was meant for the bar: just after the question came its buttons send nothing.
+    var tooSoon: Bool { Date.now.timeIntervalSince(came) * 1000 < Double(productQuestionGuardMs()) }
+  }
+
+  func sendAgain(_ asked: Undelivered, asRequest: Bool) {
+    guard !asked.tooSoon else { return }
+    Haptic.sendClick()
+    let friend = asked.friend
+    Task {
+      let said = await inbox.sendAgain(friend, asRequest: asRequest, accounts: accounts, friends: friends)
+      if let said { showSent(to: friend, said, thenOnTop: said == BarSendText.sentYo) }
+    }
+  }
+
+  /// The bars of what nobody got say so until the person decided.
+  func syncUndelivered() {
+    let now = Set(
+      friends.all.filter { bar in !bar.blocked && bar.user.map(inbox.undelivered.users.contains) == true }.map(\.key.uuidString))
+    let before = listMedia.undelivered
+    guard now != before else { return }
+    listMedia.undelivered = now
+    for id in now.subtracting(before) { publish(listModel.undelivered(now: listNow, id: id, on: true)) }
+    for id in before.subtracting(now) { publish(listModel.undelivered(now: listNow, id: id, on: false)) }
   }
 
   /// The bars of what waits after a failed try (photos, videos, Yos) say so until it went; one that went later
@@ -555,6 +593,7 @@ extension FriendList {
       guard let bar, !bar.blocked else { continue }
       // Its last Yo is when the extension sent it, not when the list heard of it; on top only if that was today.
       Stats.sent(to: bar.name, at: sent.at)
+      if let user = bar.user { inbox.sentElsewhere(to: user, accounts: accounts) }
       guard sent.at > .now - IntentSent.kept else { continue }
       gone.append((bar, sent.waits == true))
     }
