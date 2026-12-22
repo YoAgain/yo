@@ -202,8 +202,27 @@ class YoWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget = YoWidget()
 }
 
-/** What a widget says of a tap; a later tap on the same bar has its own. */
-internal class WidgetSaid(val words: String)
+/** What a widget says of a tap. */
+internal class WidgetSaid(val tap: Any, val words: String)
+
+/** What [run] says of one tap stands on [bar] until the tap is over. A later tap has the bar from its first word on: an
+ *  earlier one, still under way, neither writes over it nor takes it away. */
+internal suspend fun <K> kotlinx.coroutines.flow.MutableStateFlow<Map<K, WidgetSaid>>.tap(
+    bar: K, redraw: suspend () -> Unit, run: suspend (say: suspend (String) -> Unit) -> Unit) {
+    val tap = Any()
+    var first = true
+    try {
+        run { words ->
+            update { if (first || it[bar]?.tap === tap) it + (bar to WidgetSaid(tap, words)) else it }
+            first = false
+            redraw()
+        }
+    } finally {
+        update { if (it[bar]?.tap === tap) it - bar else it }
+        // Also where its time ran out: else the words would stay there.
+        withContext(NonCancellable) { redraw() }
+    }
+}
 
 /** Bars a widget tap sent a Yo to: "Sending", then how it ended ("Sent Yo", "Waiting to Send"), as the app's bar. */
 internal object WidgetSent {
@@ -226,17 +245,8 @@ internal object WidgetSent {
 class WidgetSend : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val key = parameters[friend] ?: return
-        var mine: WidgetSaid? = null
-        try {
-            WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", key, parameters[account]) }) { words ->
-                val said = WidgetSaid(words).also { mine = it }
-                WidgetSent.bars.update { it + (key to said) }
-                YoWidget().update(context, glanceId)
-            }
-        } finally {
-            WidgetSent.bars.update { if (it[key] === mine) it - key else it }
-            // Also where its time ran out: else the words would stay there.
-            withContext(NonCancellable) { YoWidget().update(context, glanceId) }
+        WidgetSent.bars.tap(key, { YoWidget().update(context, glanceId) }) { say ->
+            WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", key, parameters[account]) }, say)
         }
     }
 

@@ -135,16 +135,8 @@ private fun BackFace(context: Context, name: String?, sent: String?, action: Act
 class WidgetBack : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         context.repository.state.first { !it.loading }.widgetSender() ?: return
-        var mine: WidgetSaid? = null
-        try {
-            WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", latest = true) }) { words ->
-                val said = WidgetSaid(words).also { mine = it }
-                sent.update { it + (glanceId to said) }
-                YoBackWidget().update(context, glanceId)
-            }
-        } finally {
-            sent.update { if (it[glanceId] === mine) it - glanceId else it }
-            withContext(NonCancellable) { YoBackWidget().update(context, glanceId) }
+        sent.tap(glanceId, { YoBackWidget().update(context, glanceId) }) { say ->
+            WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", latest = true) }, say)
         }
     }
 

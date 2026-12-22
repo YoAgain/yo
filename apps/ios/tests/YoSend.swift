@@ -129,6 +129,11 @@ await YoSend.sendLate(settled: false)
 check(notices().count == 1, "not empty yet")
 await YoSend.sendLate(settled: true)
 check(notices().isEmpty && files().isEmpty, "it went")
+check(IntentSent.notes.last == true, "in the outbox, for all anyone knows: never \"sent\"")
+let empty = kept()
+_ = empty.take(); empty.queued()
+await YoSend.sendLate(settled: true, gone: true)
+check(files().isEmpty && IntentSent.notes.last == false, "the outbox is empty: sent")
 
 // In the outbox for their new key, or for their update: said, and when it goes; never one to send again, never "sent".
 let queues = { (once: OneSend) in _ = once.take(); once.queued() }

@@ -423,10 +423,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (waits != null) {
                     listFriends()
                     present { time -> notice(time, it.key, copy(waits.text), false) }
-                    client?.let(::noteWaiting)
                 } else if (last) showSent(it, kind = if (video) ListKind.VIDEO else ListKind.PHOTO)
                 recordStat(it, true)
             }
+            // One member's of a group may wait though another's went, or this one behind others for the same bar.
+            client?.let { if (it.waiting() > 0u) noteWaiting(it) }
         }
     }
     init {

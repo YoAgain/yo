@@ -468,8 +468,8 @@ enum YoSend {
   }
 
   /// The Yos iOS cut off, now that the app runs: those still young enough go, the others are told. `settled`: what
-  /// the core's outbox had is sent, or the app shows it waiting.
-  static func sendLate(settled: Bool) async {
+  /// the core's outbox had is sent (`gone`), or the app shows it waiting.
+  static func sendLate(settled: Bool, gone: Bool = false) async {
     guard let folder = LateYo.shared else { return }
     for late in LateYo.all(in: folder) where Trying.begin(late) {
       defer { Trying.end(late) }
@@ -478,7 +478,7 @@ enum YoSend {
       case nil: break
       case .queued:
         guard settled else { break }
-        IntentSent.note(to: tap.to, back: tap.back, at: tap.at)
+        IntentSent.note(to: tap.to, back: tap.back, at: tap.at, waits: !gone)
         late.settle()
       case .due where !late.over:
         let lifetime = SharedAccess.Lifetime()

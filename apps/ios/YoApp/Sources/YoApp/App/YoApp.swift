@@ -158,7 +158,7 @@ struct YoApp: App {
       let result = await inbox.syncOnce(accounts: accounts, friends: friends)
       var settled = false
       if let client = accounts.client { settled = (try? await Hub.run { client.waiting() == 0 }) ?? false }
-      await YoSend.sendLate(settled: settled)
+      await YoSend.sendLate(settled: settled, gone: settled)
       return result
     }
     // Yos from outside the app that iOS cut off (LateYo): now, or told. For as long as the app runs.

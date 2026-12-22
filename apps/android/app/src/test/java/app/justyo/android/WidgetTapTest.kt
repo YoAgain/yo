@@ -1,7 +1,9 @@
 package app.justyo.android
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -31,5 +33,21 @@ class WidgetTapTest {
         // Over before the widget asked, with nothing to say: it does not go on saying "Sending".
         ends.emit(three to null)
         withTimeout(2_000) { WidgetSent.follow(ends, { three }) { } }
+    }
+
+    /** Both on one bar: the first's end neither covers what the second says nor takes it away. */
+    @Test fun aLaterTapKeepsTheBar() = runBlocking<Unit> {
+        val bars = MutableStateFlow(emptyMap<String, WidgetSaid>())
+        val go = List(4) { CompletableDeferred<Unit>() }
+        val one = launch { bars.tap("LINA", { }) { say -> say("1 Sending"); go[0].complete(Unit); go[1].await(); say("1 Sent") } }
+        go[0].await()
+        val two = launch { bars.tap("LINA", { }) { say -> say("2 Sending"); go[2].complete(Unit); go[3].await() } }
+        go[2].await()
+        go[1].complete(Unit)
+        one.join()
+        assertEquals("2 Sending", bars.value["LINA"]?.words)
+        go[3].complete(Unit)
+        two.join()
+        assertEquals(emptyMap<String, WidgetSaid>(), bars.value)
     }
 }

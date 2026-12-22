@@ -470,10 +470,12 @@ extension FriendList {
           case .not: failed = true
           }
         }
+        // Asked while the bar still says "Sending": it goes from there to its end, never by way of "Sent".
+        let waits = !failed && says == nil && !went.isEmpty ? await waitsToSend(friend) : false
         if bars.left.contains(key) { return }  // no bar to tell it on
         // Starts already counted every item: finish the batch once, without replaying those counts.
         if bar.sendingBatch?.id == batchID {
-          bar.sentStack = failed ? [] : Recorded.sent(bar.sendingBatch?.items ?? [], went: went)
+          bar.sentStack = failed || waits ? [] : Recorded.sent(bar.sendingBatch?.items ?? [], went: went)
           bar.sendingBatch = nil
         }
         // Only videos with no data: nothing went and nothing failed, as an undo.
@@ -483,7 +485,7 @@ extension FriendList {
           return
         }
         // The hub does not have it yet: it waits by itself, and the bar says so, as for a Yo sent at once.
-        if !failed, says == nil, await waitsToSend(friend) {
+        if waits {
           showSent(to: friend, Inbox.requestWaiting)
           return
         }
@@ -563,22 +565,22 @@ extension FriendList {
     showSent(to: friend, BarSendText.canceled)
   }
 
-  /// Whether what was sent to `friend` is still in the outbox, by the core's word (`else`: no client to ask); what waits
-  /// is sent again as a Yo's.
-  func waitsToSend(_ friend: Friend, else unknown: Bool = false) async -> Bool {
+  /// Whether what was sent to `friend` is still in the outbox, by the core's word (`else`: no client to ask, so nobody
+  /// knows); what waits is sent again as a Yo's, one group member's too though another's went.
+  func waitsToSend(_ friend: Friend, else unknown: Bool = true) async -> Bool {
     guard let client = await accounts.clientSoon(seconds: 5) else { return unknown }
     let target = sendTarget(to: friend.target)
     guard let (waits, waiting, unheld) = try? await Hub.run({
       (client.sendWaits(target: target) != nil, client.waiting(), client.waitingUnheld())
     }) else { return unknown }
-    if waits, client === accounts.client {
+    if client === accounts.client {
       inbox.noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
     }
     return waits
   }
 
   /// Something that went from elsewhere or later: "Sent", unless it only reached the outbox.
-  func showGone(to friend: Friend, _ text: String, waits: Bool = false) async {
+  func showGone(to friend: Friend, _ text: String, waits: Bool = true) async {
     showSent(to: friend, await waitsToSend(friend, else: waits) ? Inbox.requestWaiting : text, thenOnTop: true)
   }
 
