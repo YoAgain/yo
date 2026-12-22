@@ -149,8 +149,8 @@ internal class YoNotifications(private val context: Context, private val scope: 
     /** The conversation's line counts its Yos: "5× Yo from Leo · 1 photo" (the core's line). */
     override fun line(talk: YoTalk): String = talk.news.last().let { yo ->
         if (yo.anonymous) productAndroidNotificationLine(null, null, yo.kind, Words)
-        else productNotificationConversationLine(ListKind.entries.flatMap { kind -> List(talk.kinds[kind.ordinal]) { kind } },
-            yo.name ?: copy(ProductText.SOMEONE), yo.groupName, false, Words)
+        else productNotificationConversationLine(talk.count.toUInt(), talk.kinds[ListKind.PHOTO.ordinal].toUInt(),
+            talk.kinds[ListKind.VIDEO.ordinal].toUInt(), yo.name ?: copy(ProductText.SOMEONE), yo.groupName, false, Words)
     }
 
     /** One notification per conversation, updated in place (MessagingStyle, as Android's messaging guidance has it). */

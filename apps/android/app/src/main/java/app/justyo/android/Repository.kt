@@ -342,7 +342,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** What a process that ended had not shown yet: on the bars again, without a sound or a notification (`UnseenYos`). */
     private fun showUnseen() {
         val friends = state.value.friends.filter { !it.blocked }.associateBy { it.target }
-        val yos = unseen.all().filter { it.target in friends && firstPresentation(it.id) }
+        val yos = unseen.all().filter { it.target in friends && seen.kept(it.id) }
         if (yos.isEmpty()) return
         listFriends()
         val users = state.value.friends.mapNotNull { it.user }.toSet()
@@ -375,7 +375,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun camera(on: Boolean) { cameraOn = on; present { camera(it, on) } }
     fun recording(key: String?) = present { recording(it, key) }
     fun press(key: String, down: Boolean) = present { press(it, key, down) }
-    private val seen = LinkedHashSet<String>()
+    private val seen = TakenIn()
     private val removedUsers = mutableSetOf<String>()
     @Volatile private var foreground = false
     /** Yo in front, taking touches (resumed): a Yo arriving now is seen on its bar, not notified. Leaving pauses at
@@ -2001,7 +2001,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (event is YoEvent.Sent) {
                     // The contact merge above mirrors the core’s accepted contact before presenting its sent bar.
                     state.value.friends.firstOrNull { it.user == event.user }?.let { friend ->
-                        if (!firstPresentation("sent/${friend.target}/${event.sentAtMs}")) return@let
+                        if (!seen.first("sent/${friend.target}/${event.sentAtMs}")) return@let
                         showBars(bars) // what came before it
                         showSent(friend, kind = when (event.kind) {
                             is MessageKind.Photo -> ListKind.PHOTO
@@ -2045,12 +2045,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (seen.count { (thread, through) -> notifications.clearSeen(thread, through) } > 0) saveList(c)
     }
 
-    private fun firstPresentation(id: String): Boolean {
-        if (!seen.add(id)) return false
-        if (seen.size > 2000) seen.remove(seen.first())
-        return true
-    }
-
     /** What `work` collects is notified and goes on the bars at its end, in one call: each hands back the whole list, and
      *  after many Yos at once one per Yo took many seconds (#54). */
     private suspend inline fun onBars(work: (MutableList<ListChange>, MutableList<YoNews>) -> Unit) {
@@ -2075,7 +2069,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val id = "${friend.target}/$user/$at"
         // First save the media descriptor; an unsuccessful save leaves the event in the Rust journal.
         media.expect(id, friend.target, user, kind, at.toLong())
-        if (!firstPresentation(id)) return
+        val first = seen.first(id)
+        if (!first && !seen.handedAgain(id)) return
         val contact = contacts[user]
         val sender = friends.firstOrNull { it.user == user }
         val name = profiles[user]?.takeIf { it.isNotBlank() }
@@ -2083,11 +2078,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             ?: contact?.handles?.firstOrNull()
             ?: sender?.name?.takeUnless { it == yoUser }
         val sentAt = minOf(at, Long.MAX_VALUE.toULong()).toLong()
-        // Before its bar shows it; saved with the list, before the core forgets it (`absorb`).
-        unseen.add(UnseenYo(id, friend.target, user, sentAt, listKind(kind), name))
-        arrival(friend, user, kind, id, sentAt, bars)
-        if (name == null) {
-            crashes.countNotificationFallback(if (group == null) "unknownSender" else "unknownGroupSender")
+        if (first) {
+            // Before its bar shows it; saved with the list, before the core forgets it (`absorb`).
+            unseen.add(UnseenYo(id, friend.target, user, sentAt, listKind(kind), name))
+            arrival(friend, user, kind, id, sentAt, bars)
+            if (name == null) crashes.countNotificationFallback(if (group == null) "unknownSender" else "unknownGroupSender")
         }
         if (!inFront) news += YoNews(friend.target, id, listKind(kind), friend, name, user, sender?.color,
             client?.userId(), friends.asSequence().filter { it.shortcutEligible }.indexOf(friend))

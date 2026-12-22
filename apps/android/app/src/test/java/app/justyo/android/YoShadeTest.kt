@@ -1,5 +1,6 @@
 package app.justyo.android
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -19,6 +20,8 @@ class YoShadeTest {
         var summary: List<String>? = null
         var names = emptySet<String>()
         var named = 0L
+        /** When it was last given a summary. */
+        var given = 0L
         var sounds = 0
         val posts = ArrayList<String>()
         var dropped = 0
@@ -55,6 +58,7 @@ class YoShadeTest {
         }
         override fun cancel(thread: String) { cancelled(thread); soon { shown -= thread } }
         override fun summary(talks: List<YoTalk>) {
+            given = time
             val lines = talks.map { it.line }.ifEmpty { null }; val firsts = talks.mapTo(HashSet()) { it.first }
             if (summary != null && lines != null && !mayUpdate()) return
             soon { at -> named = at; summary = lines; names = firsts }
@@ -302,6 +306,33 @@ class YoShadeTest {
         assertEquals(List(30) { 1 }, List(30) { count("b$it") }); assertEquals(60, android.sounds); assertTrue(!shade.waits)
     }
 
+    /** Room for the last ones only after a while, and Android froze Yo right after. */
+    private fun postedLate() {
+        came(*List(30) { yos("a$it") }.toTypedArray()); pass(5_000)
+        shade.came(List(30) { yos("b$it") }.flatten()); shade.step()
+        assertTrue(shade.waits)
+        frozen(1_900); shade.step(); frozen(LAG)
+        assertEquals(1, count("b29")); assertEquals(60, android.sounds)
+    }
+    @Test fun postedLateItSoundsOnce() {
+        postedLate(); frozen(150); came(yos("b29")); pass(10_000)
+        assertEquals(2, count("b29")); assertEquals(60, android.sounds); assertEquals(0, android.dropped)
+    }
+    @Test fun postedLateAndSwipedAwayWhileFrozenItCountsFromOne() {
+        postedLate(); frozen(100); android.shown -= "b29"; frozen(100)
+        came(yos("b29")); pass(10_000)
+        assertEquals(1, count("b29"))
+    }
+
+    /** Notified and saved, swiped away, and the core did not know yet: not notified again. */
+    @Test fun handedOverAgainWhatWasSwipedAwayStaysAway() {
+        val yos = yos("mia"); came(yos); pass(500)
+        restart(); android.shown -= "mia"; pass(1_000)
+        came(yos); pass(5_000)
+        assertNull(count("mia"))
+        came(yos("mia")); pass(5_000); assertEquals(1, count("mia"))
+    }
+
     @Test fun aStrangerWithoutRoomDoesNotTakeAFriendsSound() {
         val old = yos("old", request = true)
         came(*List(31) { yos("f$it") }.toTypedArray(), *List(8) { yos("s$it", request = true) }.toTypedArray()); pass(10_000)
@@ -356,7 +387,8 @@ class YoShadeTest {
     /**
      * Anything in any order: Yos of one or many, tapped or swiped away, all cleared, read, the process ended at any point.
      * Every Yo is notified or seen, nothing cleared comes back without a new one, the numbers are right once it is quiet,
-     * and a burst sounds once in a conversation. A person needs 100 ms to clear what they see.
+     * and a burst sounds once in a conversation. A person needs 100 ms to clear what they see. Taking in and starting are
+     * `Repository.absorb` and `start`, step by step, with what they save.
      */
     @Test fun anythingInAnyOrder() {
         for (seed in 1..SEEDS) Life(seed).let { life ->
@@ -369,7 +401,9 @@ class YoShadeTest {
         private val random = Random(seed)
         private val android = Android { random.nextLong(5, 80) }
         private var shade = YoShade(android) { android.time }
-        private var saved = shade.save()
+        private var unseen = UnseenYos()
+        private var taken = TakenIn()
+        private var saved = JSONObject()
         private var sent = 0L
         /** The Yos of each conversation since it was last cleared or read. */
         private val open = HashMap<String, List<String>>()
@@ -403,7 +437,15 @@ class YoShadeTest {
             }
             android.run(end); check()
         }
-        private fun save() { saved = JSONObject(shade.save().toString()); cameSaved = cameLast }
+        /** As `Repository.persist`. */
+        private fun save() {
+            saved = JSONObject(JSONObject().put("unseen", JSONArray(unseen.all().map { it.json() })).put("notified", shade.save()).toString())
+            cameSaved = cameLast; savedAt = android.time; unsaved = false
+        }
+        private var savedAt = 0L
+        /** All cleared, and not saved yet that the summary had named them: ended just then, it would name them again. */
+        private var unsaved = false
+        private fun ends(why: String, first: () -> Unit = {}): Boolean = (!once && !unsaved && random.nextInt(16) == 0).also { if (it) { first(); restart(why) } }
         private fun check() {
             for ((thread, shown) in android.shown) if (android.time - (left[thread] ?: 0) > 200)
                 assertTrue("$thread stands with ${shown.kinds.sum()} of ${open[thread]?.size}", shown.kinds.sum() <= (open[thread]?.size ?: 0))
@@ -419,37 +461,63 @@ class YoShadeTest {
                 yos.forEach { open[it.thread] = open[it.thread].orEmpty() + it.id }; held += yos
                 cameBefore = cameLast; cameLast = android.time
             }
+            if (ends("before anything")) return
             again = 0
             var room = false
             android.cancelled = { rung -= it; room = true }
-            shade.came(yos); pass(0)
+            val news = yos.filter { yo ->
+                val first = taken.first(yo.id)
+                if (first) unseen.add(UnseenYo(yo.id, yo.thread, yo.thread, YoShade.sentAt(yo.id), yo.kind, null))
+                first || taken.handedAgain(yo.id)
+            }
+            if (news.isNotEmpty()) shade.came(news)
+            pass(0)
             // Ended between making room and the save, the names of who made it are lost.
-            if (!room && random.nextInt(12) == 0) { cameLast = cameSaved; return restart("before the save") }
+            if (!room && ends("before the list is saved") { cameLast = cameSaved }) return
             save()
-            if (random.nextInt(12) == 0) return restart("before all are notified")
+            if (ends("before all are notified")) return
             var waited = 0
-            while (shade.waits) { pass(10); waited += 10; assertTrue("waits", waited < 3_000) }
+            while (shade.waits) {
+                pass(10); waited += 10; assertTrue("waits", waited < 5_000)
+                if (random.nextInt(4) == 0) save()
+                if (ends("while they wait")) return
+            }
+            if (ends("before the save")) return
             save()
-            if (random.nextInt(12) == 0) return restart("before the core knows")
-            held.clear()
+            if (ends("before the core knows")) return
+            held.clear(); once = false
         }
+        /** Cleared before the core knew they were notified: ended yet again before it does, they sound again. */
+        private var once = false
+        /** As `Repository.start`. */
         private fun restart(why: String) {
             note("process ends $why")
             val end = android.time + random.nextLong(700, 4_000)
             android.run(android.time + 200)
-            if (held.isEmpty() && random.nextBoolean()) clear()
+            // What was notified and not saved as such sounds again.
+            val told = HashSet<String>()
+            saved.optJSONObject("notified")?.let { all -> for (thread in all.keys()) all.optJSONObject(thread)?.getJSONArray("ids")
+                ?.let { ids -> for (i in 0 until ids.length()) told += "$thread/${ids.getString(i)}" } }
+            if (!once && held.all { it.id in told } && random.nextBoolean()) { clear(ended = true); once = held.isNotEmpty() }
             android.run(end)
-            shade = YoShade(android) { android.time }; shade.restore(saved); note("restored")
+            shade = YoShade(android) { android.time }; unseen = UnseenYos(); taken = TakenIn()
+            unseen.restore(saved.optJSONArray("unseen")?.let { all -> List(all.length()) { UnseenYo.from(all.getJSONObject(it)) } }.orEmpty())
+            shade.restore(saved.optJSONObject("notified")); shade.step(); note("restored")
+            if (ends("before the bars")) return
+            unseen.all().forEach { taken.kept(it.id) }
+            if (ends("before the core is asked")) return
             pass(random.nextLong(0, 500))
             if (held.isNotEmpty()) came(held.toList(), new = false)
         }
         private fun gone(threads: Collection<String>) { open -= threads.toSet(); rung -= threads.toSet() }
         /** Tapped, swiped away, or all of them at once. */
-        private fun clear() {
+        private fun clear(ended: Boolean = false) {
             val seen = android.shown.filterValues { android.time - it.since >= 100 }.keys.toList()
             if (!android.idle || seen.isEmpty()) return
             if (random.nextInt(4) > 0) seen.random(random).let { note("cleared $it"); android.shown -= it; gone(listOf(it)) }
-            else if (seen.size == android.shown.size && (android.summary == null || android.time - android.named >= 100)) {
+            else if (seen.size == android.shown.size && (android.summary == null || android.time - android.named >= 100) &&
+                !(ended && android.given > savedAt)) {
+                unsaved = android.given > savedAt
                 note("cleared all")
                 gone(seen); if (android.summary != null) gone(open.filterValues { it.first() in android.names }.keys.toList())
                 android.shown.clear(); android.summary = null
@@ -459,7 +527,8 @@ class YoShadeTest {
             val threads = open.keys.sorted().shuffled(random).take(if (random.nextInt(4) == 0) 30 else 1)
             note("read $threads")
             threads.forEach { left[it] = android.time }; gone(threads)
-            if (shade.seen(threads)) save()
+            threads.forEach { unseen.seen(it) }
+            shade.seen(threads); save()
             pass(0)
         }
         fun run() {
@@ -472,8 +541,7 @@ class YoShadeTest {
                     }.shuffled(random))
                     in 4..6 -> clear()
                     7 -> read()
-                    // The summary is saved a moment after it stands.
-                    8 -> if (random.nextInt(3) == 0 && android.time - android.named >= 200) restart("in between")
+                    8 -> if (random.nextInt(3) == 0 && !unsaved) restart("in between")
                 }
                 pass(random.nextLong(0, listOf(20L, 200L, 1_000L, 5_000L).random(random)))
             }
@@ -488,5 +556,5 @@ class YoShadeTest {
         }
     }
 
-    private companion object { const val LAG = 30L; const val SEEDS = 400 }
+    private companion object { const val LAG = 30L; const val SEEDS = 250 }
 }

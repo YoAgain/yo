@@ -89,6 +89,8 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
     private var summaryStood = false
     /** It says too little: updated with the gathered. */
     private var summaryDue = false
+    /** Notified by the process before, also what is gone since. */
+    private val told = HashSet<String>()
     private var lastCame = -QUIET_MS
     private var gatheredSince = 0L
     private var due = 0L
@@ -103,7 +105,7 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
     /** Yos that came together. `step` is to follow. */
     fun came(yos: List<YoNews>) {
         look()
-        val known = talks.values.flatMapTo(HashSet()) { it.ids }
+        val known = talks.values.flatMapTo(HashSet(told)) { it.ids }
         val touched = LinkedHashSet<YoTalk>()
         for (yo in yos) {
             // Handed over once more after the process ended: notified already.
@@ -138,6 +140,8 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
                 left.filterValues { now() - it < LOOK_MS }.keys).size
             val go = fresh.filter { it.thread !in there }.take(room.coerceAtLeast(0))
             go.forEach { post(it, rings = true) }
+            // It sounded only now: the quiet begins anew.
+            if (go.isNotEmpty()) lastCame = now()
             val more = fresh.isNotEmpty() && now() - lastCame < GONE_MS
             if (!more) { fresh.forEach { it.told() }; fresh.clear() }
             if (go.isNotEmpty() || !more) summarizeSoon()
@@ -169,7 +173,7 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
         return talks[thread]?.let { it.last <= through } == true && seen(listOf(thread))
     }
     fun threads(): Set<String> { look(); return talks.keys.toSet() }
-    fun clear() { talks.clear(); fresh.clear(); gathered.clear(); left.clear(); summary = null; named = emptySet(); summaryDue = false }
+    fun clear() { talks.clear(); fresh.clear(); gathered.clear(); left.clear(); told.clear(); summary = null; named = emptySet(); summaryDue = false }
 
     /** For the next process, without what the core hands over again (`waits`). */
     fun save(): JSONObject = JSONObject().put(CAME, lastCame).also { all ->
@@ -190,14 +194,16 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
         saved?.optLong(CAME, -QUIET_MS)?.takeIf { it <= now() }?.let { lastCame = it }
         for (thread in saved?.keys()?.asSequence()?.toList().orEmpty()) {
             val one = saved?.optJSONObject(thread) ?: continue
-            val kinds = one.optJSONArray("kinds").let { k -> IntArray(ListKind.entries.size) { k?.optInt(it) ?: 0 } }
+            val kinds = one.optJSONArray("kinds")?.let { k -> IntArray(ListKind.entries.size) { k.optInt(it) } } ?: continue
+            val ids = one.optJSONArray("ids")?.let { ids -> List(ids.length()) { "$thread/${ids.getString(it)}" } }.orEmpty()
+            told += ids
             val old = talks[thread]
             // Gone meanwhile, with its own notification or with the summary that named it.
             if (old == null && (one.optBoolean("up") || one.optBoolean("named") && one.optString("first") !in standing.summary.orEmpty())) continue
             if (old != null && (old.first != one.optString("first") || kinds.sum() <= old.count)) continue
             val talk = old ?: YoTalk(thread, one.optBoolean("request")).also { it.first = one.optString("first"); talks[thread] = it }
             kinds.copyInto(talk.kinds)
-            one.optJSONArray("ids")?.let { ids -> for (i in 0 until ids.length()) talk.ids += "$thread/${ids.getString(i)}" }
+            talk.ids += ids
             talk.line = one.optString("line"); talk.last = one.optLong("last")
             if (talk.up) gather(talk)
         }

@@ -366,16 +366,25 @@ pub fn product_notification_sounds(new: Vec<String>) -> Vec<bool> {
     product::notification_sounds(&new)
 }
 
-/// One conversation's notification for one fetch: "Yo from Leo", "5× Yo from Leo · 1 photo", "3× Yo in #CREW".
+/// One conversation's notification for its `yos`, so many of them photos and videos: "Yo from Leo",
+/// "5× Yo from Leo · 1 photo", "3× Yo in #CREW".
 #[uniffi::export]
 pub fn product_notification_conversation_line(
-    kinds: Vec<Kind>,
+    yos: u32,
+    photos: u32,
+    videos: u32,
     name: String,
     group: Option<String>,
     request: bool,
     lang: Language,
 ) -> String {
-    product::notification_conversation_line(NotificationTally::of(&kinds), &name, group.as_deref(), request, lang)
+    product::notification_conversation_line(
+        NotificationTally { yos, photos, videos },
+        &name,
+        group.as_deref(),
+        request,
+        lang,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

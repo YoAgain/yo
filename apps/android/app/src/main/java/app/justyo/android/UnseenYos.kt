@@ -13,6 +13,23 @@ internal data class UnseenYo(val id: String, val target: String, val user: Strin
     }
 }
 
+/** Which Yos this process has taken in, each once (#54). One `kept` by the process before (`UnseenYos`) is on its bar, but
+ *  that process may have ended before it was notified: handed over again by the core, it is still to be. */
+internal class TakenIn {
+    private val ids = LinkedHashSet<String>()
+    private val kept = HashSet<String>()
+
+    @Synchronized fun first(id: String): Boolean {
+        if (!ids.add(id)) return false
+        if (ids.size > 2000) ids.remove(ids.first())
+        return true
+    }
+    @Synchronized fun kept(id: String): Boolean = first(id).also { if (it) kept += id }
+    /** Once: `YoShade` knows the ones notified. */
+    @Synchronized fun handedAgain(id: String): Boolean = kept.remove(id)
+    @Synchronized fun clear() { ids.clear(); kept.clear() }
+}
+
 /**
  * The Yos nobody saw yet (#54). The list's bars live in the process alone: Android ends it in the background, or it dies
  * as it opens, and the core no longer has what it handed over. Kept with the list (`Repository.persist`, before the
