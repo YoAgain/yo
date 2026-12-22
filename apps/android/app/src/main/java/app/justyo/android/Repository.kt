@@ -321,7 +321,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         saveList(c)
         if (c !== client) return
         val done = targets - unseen.targets()
-        notifications.clear(done)
+        // One the summary alone names stands nowhere else: saved, it would be back in it after the process ended.
+        if (notifications.clear(done)) saveList(c)
         markSeen(c, done)
     }
     /** `target` answered, or its photo opened (`through`: when it was sent), before its bar had its second. Before there
@@ -332,7 +333,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     /** From the notification itself: "Yo Back" or "Mark as read". */
     fun clearNotification(thread: String): Job = scope.launch(Dispatchers.IO) { notifications.clear(listOf(thread)) }
-    suspend fun notificationsSettled() = notifications.settled()
+    /** Every number is up to date, and saved: whom the summary names now is not named again once it is cleared. */
+    suspend fun notificationsSettled() { notifications.settled(); client?.let { saveList(it) } }
     /** The list saved for [c], none any more once it is signed out. A full phone says so and stops nothing. */
     private suspend fun saveList(c: YoClient) = changes.withLock {
         if (c === client) try { persist() } catch (e: java.io.IOException) { StorageFull.failed(e) }
@@ -2016,6 +2018,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 }
                 arrive(event, profiles, resolved, bars, news)
             } }
+        }
+        // Only then does the core forget them. Mostly at once; Android may need a moment to make room.
+        notifications.posted()
+        changes.withLock {
+            if (c !== client) return
             persist(); c.acknowledge(if (noted) events else events.filter { it !is YoEvent.NotSent })
         }
         showUndelivered()
@@ -2035,7 +2042,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val seen = runCatching { c.takeSeen() }.getOrNull().orEmpty()
             .map { (if (it.thread.length == 64) "group:${it.thread}" else it.thread) to it.throughMs.toLong() }
         if (seen.count { (thread, through) -> unseen.seen(thread, through) } > 0) saveList(c)
-        seen.forEach { (thread, through) -> notifications.clearSeen(thread, through) }
+        if (seen.count { (thread, through) -> notifications.clearSeen(thread, through) } > 0) saveList(c)
     }
 
     private fun firstPresentation(id: String): Boolean {

@@ -1,6 +1,8 @@
 package app.justyo.android
 
 import android.app.Notification
+import androidx.core.app.NotificationCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.yo.ListKind
 
@@ -15,21 +17,42 @@ internal class YoTalk(val thread: String, var request: Boolean) {
     /** The Yo it began with: a saved number is this notification's only if it began with the same one. */
     var first = ""
     val ids = LinkedHashSet<String>()
-    val kinds = ArrayList<ListKind>()
+    /** How many of each `ListKind`; `added`: those of them not on its notification yet. */
+    val kinds = IntArray(ListKind.entries.size)
+    val added = IntArray(ListKind.entries.size)
+    val count get() = kinds.sum()
     var line = ""
     /** When its newest Yo was sent. */
     var last = 0L
     var up = false
     var posted = 0L
+    /** The newest Yo it was posted with: what Android has without it is one of before. */
+    var with = ""
     /** Android was seen to have it since: not there any more means gone. */
     var stood = false
-    /** Not on its notification yet. */
-    val news = ArrayList<YoNews>()
+    /** The newest of `added`. */
+    val news = ArrayDeque<YoNews>()
     var notification: Notification? = null
+
+    fun add(yo: YoNews) {
+        ids += yo.id
+        if (ids.size > IDS) ids -= ids.first()
+        kinds[yo.kind.ordinal]++; added[yo.kind.ordinal]++
+        last = maxOf(last, YoShade.sentAt(yo.id))
+        news += yo
+        if (news.size > NEWS) news.removeFirst()
+    }
+    fun told() { news.clear(); added.fill(0) }
+
+    private companion object {
+        const val IDS = 500
+        /** As many messages as Android keeps in one notification. */
+        const val NEWS = NotificationCompat.MessagingStyle.MAXIMUM_RETAINED_MESSAGES
+    }
 }
 
-/** What Android has: conversations, whether the summary is there, how many notifications of another kind. */
-internal class Standing(val talks: List<YoTalk>, val summary: Boolean, val others: Int)
+/** What Android has: conversations, the `first` of each the summary names (null: none there), how many notifications of another kind. */
+internal class Standing(val talks: List<YoTalk>, val summary: Set<String>?, val others: Int)
 
 /** Android's side (`YoNotifications`; a model of it in the tests). */
 internal interface Shade {
@@ -59,15 +82,23 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
     private val gathered = LinkedHashSet<YoTalk>()
     /** Taken away by Yo, when: Android has them for a moment longer. */
     private val left = HashMap<String, Long>()
+    /** The summary's lines, and the `first` of each conversation in it. */
     private var summary: List<String>? = null
+    private var named = emptySet<String>()
     private var summaryPosted = 0L
     private var summaryStood = false
-    /** It stands, and says too little: updated with the gathered. */
+    /** It says too little: updated with the gathered. */
     private var summaryDue = false
     private var lastCame = -QUIET_MS
     private var gatheredSince = 0L
     private var due = 0L
     private var updated = -PAUSE_MS
+
+    /** Nothing more is to be posted: `step` only looks. */
+    val settled get() = fresh.isEmpty() && gathered.isEmpty() && !summaryDue
+    /** Some Yo is not notified yet, and `save` leaves it out: the core is to keep it. Not for long. */
+    val waits get() = talks.values.any(::open)
+    private fun open(talk: YoTalk) = talk in fresh || talk.up && !talk.stood && talk.news.isNotEmpty()
 
     /** Yos that came together. `step` is to follow. */
     fun came(yos: List<YoNews>) {
@@ -79,20 +110,16 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
             if (!known.add(yo.id)) continue
             val talk = talks.getOrPut(yo.thread) { YoTalk(yo.thread, false).also { it.first = yo.id } }
             talk.request = yo.friend?.request == true
-            talk.ids += yo.id
-            if (talk.ids.size > IDS) talk.ids -= talk.ids.first()
-            talk.kinds += yo.kind
-            talk.last = maxOf(talk.last, sentAt(yo.id))
-            talk.news += yo
+            talk.add(yo)
             touched += talk
         }
         if (touched.isEmpty()) return
         touched.forEach { it.line = shade.line(it) }
         fresh += touched.filter { !it.up }
+        makeRoom()
         // Every Yo rings, a burst once: what is new does, else the first of these.
         var rings = fresh.isEmpty() && now() - lastCame >= QUIET_MS
         lastCame = now()
-        makeRoom()
         for (talk in touched) if (talk.up) {
             if (rings) post(talk, rings = true) else gather(talk)
             rings = false
@@ -102,58 +129,79 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
 
     /** Posts what may go now. How long until the next call; null: nothing is left. */
     fun step(): Long? {
+        val standing = look() // what does not stand any more is not updated
         if (fresh.isNotEmpty()) {
-            // Android still counts those just taken away, and does not have those just posted.
-            val there = shade.standing().let { s -> (s.talks.map { it.thread } + talks.values.filter { it.up }.map { it.thread }).toSet().size + s.others }
-            val go = fresh.take((ANDROID - 1 - there).coerceAtLeast(0))
-            go.forEach { fresh -= it; post(it, rings = true) }
-            if (fresh.isNotEmpty() && now() - lastCame < GONE_MS) { if (go.isNotEmpty()) summarizeSoon(); return ROOM_MS }
-            fresh.forEach { it.news.clear() }; fresh.clear()
-            summarizeSoon()
+            // Android still counts those just taken away, and does not have those just posted. One it still has, taken
+            // away a moment ago, would be an update of that one, and dropped among many.
+            val there = standing.talks.mapTo(HashSet()) { it.thread }
+            val room = ANDROID - 1 - standing.others - (there + talks.values.filter { it.up }.map { it.thread } +
+                left.filterValues { now() - it < LOOK_MS }.keys).size
+            val go = fresh.filter { it.thread !in there }.take(room.coerceAtLeast(0))
+            go.forEach { post(it, rings = true) }
+            val more = fresh.isNotEmpty() && now() - lastCame < GONE_MS
+            if (!more) { fresh.forEach { it.told() }; fresh.clear() }
+            if (go.isNotEmpty() || !more) summarizeSoon()
+            if (more) return ROOM_MS
         }
-        if (gathered.isEmpty() && !summaryDue) return null
-        maxOf(due, updated + PAUSE_MS).let { if (now() < it) return it - now() }
-        look() // what does not stand any more is not among them
-        gathered.firstOrNull()?.let { summaryDue = true; updated = now(); post(it, rings = false); return PAUSE_MS }
+        // Not seen to stand yet: looked at once more soon, or it could be swiped away and nobody knew.
+        val unsure = talks.values.any { it.up && !it.stood } || summary != null && !summaryStood
+        fun within(ms: Long) = if (unsure) minOf(ms, LOOK_MS) else ms
+        if (settled) return if (unsure) LOOK_MS else null
+        maxOf(due, updated + PAUSE_MS).let { if (now() < it) return within(it - now()) }
+        gathered.firstOrNull { it.stood }?.let { summaryDue = true; post(it, rings = false); return within(PAUSE_MS) }
+        if (gathered.isNotEmpty()) return LOOK_MS
         summarize()
-        return null
+        return if (unsure || !summaryStood) LOOK_MS else null
     }
 
-    /** Read here or on another device, or answered. `step` is to follow. */
-    fun seen(threads: Collection<String>) {
+    /** Read here or on another device, or answered. Whether any was there. `step` is to follow. */
+    fun seen(threads: Collection<String>): Boolean {
         look()
         val gone = threads.mapNotNull { talks.remove(it) }
-        if (gone.isEmpty()) return
+        if (gone.isEmpty()) return false
         gone.forEach(::takeAway)
         if (talks.isEmpty()) summarize() else summarizeSoon()
+        return true
     }
     /** Another device showed `thread` through the message sent at `through`: gone if it holds no later one. */
-    fun seen(thread: String, through: Long) {
+    fun seen(thread: String, through: Long): Boolean {
         look()
-        if (talks[thread]?.let { it.last <= through } == true) seen(listOf(thread))
+        return talks[thread]?.let { it.last <= through } == true && seen(listOf(thread))
     }
     fun threads(): Set<String> { look(); return talks.keys.toSet() }
-    fun clear() { talks.clear(); fresh.clear(); gathered.clear(); summary = null; summaryDue = false }
+    fun clear() { talks.clear(); fresh.clear(); gathered.clear(); left.clear(); summary = null; named = emptySet(); summaryDue = false }
 
-    /** For the next process. Out of date is no harm: what does not stand then is not taken (`restore`). */
-    fun save(): JSONObject = JSONObject().also { all ->
-        for (talk in talks.values) all.put(talk.thread, JSONObject().put("first", talk.first).put("line", talk.line).put("last", talk.last)
-            .put("request", talk.request).put("up", talk.up).put("kinds", talk.kinds.joinToString("") { it.ordinal.toString() }))
+    /** For the next process, without what the core hands over again (`waits`). */
+    fun save(): JSONObject = JSONObject().put(CAME, lastCame).also { all ->
+        for (talk in talks.values) {
+            val open = open(talk)
+            val kinds = if (open) talk.kinds.zip(talk.added, Int::minus) else talk.kinds.toList()
+            if (kinds.sum() == 0) continue
+            val ids = talk.ids.toList().dropLast(if (open) talk.added.sum() else 0).takeLast(SAVED_IDS)
+            all.put(talk.thread, JSONObject().put("first", talk.first).put("line", talk.line).put("last", talk.last)
+                .put("request", talk.request).put("up", talk.up).put("named", summary != null && talk.first in named)
+                .put("kinds", JSONArray(kinds)).put("ids", JSONArray(ids.map { it.removePrefix("${talk.thread}/") })))
+        }
     }
-    /** At the start: a notification left at an older number is brought up to it. `step` is to follow. */
+    /** At the start: what Android still has is brought up to the number saved, who was not named yet is. `step` is to follow. */
     fun restore(saved: JSONObject?) {
         val standing = look()
+        // Of before the phone restarted: the clock began anew.
+        saved?.optLong(CAME, -QUIET_MS)?.takeIf { it <= now() }?.let { lastCame = it }
         for (thread in saved?.keys()?.asSequence()?.toList().orEmpty()) {
             val one = saved?.optJSONObject(thread) ?: continue
-            val kinds = one.optString("kinds").map { ListKind.entries.getOrElse(it - '0') { ListKind.YO } }
+            val kinds = one.optJSONArray("kinds").let { k -> IntArray(ListKind.entries.size) { k?.optInt(it) ?: 0 } }
             val old = talks[thread]
-            if (old == null && (one.optBoolean("up") || !standing.summary)) continue
-            if (old != null && (old.first != one.optString("first") || kinds.size <= old.kinds.size)) continue
+            // Gone meanwhile, with its own notification or with the summary that named it.
+            if (old == null && (one.optBoolean("up") || one.optBoolean("named") && one.optString("first") !in standing.summary.orEmpty())) continue
+            if (old != null && (old.first != one.optString("first") || kinds.sum() <= old.count)) continue
             val talk = old ?: YoTalk(thread, one.optBoolean("request")).also { it.first = one.optString("first"); talks[thread] = it }
-            talk.kinds.clear(); talk.kinds += kinds
+            kinds.copyInto(talk.kinds)
+            one.optJSONArray("ids")?.let { ids -> for (i in 0 until ids.length()) talk.ids += "$thread/${ids.getString(i)}" }
             talk.line = one.optString("line"); talk.last = one.optLong("last")
             if (talk.up) gather(talk)
         }
+        if (standing.summary != null || talks.values.any { !it.up }) summarizeSoon()
     }
 
     /** `talks` as Android has them now: over is what it had, or should have by now, and has not. */
@@ -161,14 +209,18 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
         val standing = shade.standing()
         val there = standing.talks.associateBy { it.thread }
         for (talk in talks.values.filter { it.up }) {
-            if (talk.thread in there) talk.stood = true
-            else if (talk.stood || now() - talk.posted >= GONE_MS) { talks -= talk.thread; gathered -= talk }
+            val shown = there[talk.thread]
+            val late = now() - talk.posted >= GONE_MS
+            if (shown == null && (talk.stood || late)) over(talk)
+            else if (shown != null && (late || talk.with in shown.ids)) talk.stood = true
         }
-        if (standing.summary) { summaryStood = true; if (summary == null) summary = emptyList() }
-        else if (summary != null && (summaryStood || now() - summaryPosted >= GONE_MS)) {
-            // Its names went with it.
+        if (standing.summary != null && SUMMARY !in left) {
+            summaryStood = true
+            if (summary == null) { summary = emptyList(); named = standing.summary }
+        } else if (standing.summary == null && summary != null && (summaryStood || now() - summaryPosted >= GONE_MS)) {
+            // Whom it named went with it.
             summary = null
-            talks.values.removeAll { !it.up && it !in fresh }
+            talks.values.removeAll { !it.up && it !in fresh && it.first in named }
         }
         left.values.removeAll { now() - it >= GONE_MS }
         for (talk in standing.talks) if (talk.thread !in talks && talk.thread !in left) {
@@ -177,16 +229,29 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
         }
         return standing
     }
+    /** Gone, and what was gathered before with it. Never seen to stand, the Yos after it came once it was gone: new. */
+    private fun over(talk: YoTalk) {
+        talks -= talk.thread; gathered -= talk
+        if (talk.stood || talk.news.isEmpty()) return
+        val new = YoTalk(talk.thread, talk.request)
+        new.ids += talk.ids.toList().takeLast(talk.added.sum())
+        new.first = new.ids.first(); new.last = talk.last; new.news += talk.news
+        talk.added.copyInto(new.kinds); talk.added.copyInto(new.added)
+        new.line = shade.line(new)
+        talks[new.thread] = new; fresh += new; lastCame = now()
+    }
 
     private fun makeRoom() {
         val room = MOST - 1 - shade.standing().others
         val (strangers, friends) = talks.values.filter { it.up || it in fresh }.sortedByDescending { it.last }.partition { it.request }
         val kept = friends.take((room - minOf(STRANGERS, strangers.size)).coerceAtLeast(1))
         (friends.drop(kept.size) + strangers.drop((room - kept.size).coerceAtLeast(0))).forEach(::takeAway)
+        // Android shows a few lines of the summary only: who is far down in it is let go.
+        talks.values.filter { !it.up && it !in fresh }.sortedByDescending { it.last }.drop(NAMED).forEach { talks -= it.thread }
     }
     private fun takeAway(talk: YoTalk) {
         if (talk.up) { shade.cancel(talk.thread); left[talk.thread] = now() }
-        talk.up = false; talk.stood = false; talk.notification = null; talk.news.clear()
+        talk.up = false; talk.stood = false; talk.notification = null; talk.told()
         fresh -= talk; gathered -= talk
     }
     /** Updated once nothing came for a moment; Yos that never pause wait no longer than `LONGEST_MS`. */
@@ -197,20 +262,25 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
     }
     private fun post(talk: YoTalk, rings: Boolean) {
         shade.post(talk, rings)
-        talk.news.clear(); talk.up = true; talk.posted = now()
-        left -= talk.thread; gathered -= talk
+        // Many new ones at once count for Android's mean too: an update right after them would be dropped.
+        updated = maxOf(updated, now() + if (talk.up) 0 else NEW_MS)
+        if (!talk.up) { talk.up = true; talk.stood = false; talk.posted = now(); talk.with = talk.ids.last() }
+        talk.told(); left -= talk.thread; fresh -= talk; gathered -= talk
     }
-    /** The first at once (it bundles them), an update as any other: Android would drop the last of many. */
-    private fun summarizeSoon() { if (summary == null) summarize() else { later(); summaryDue = true } }
+    /** The first at once (it bundles them), an update as any other: Android would drop the last of many. So is one right after
+     *  the last was taken away: Android may still have that. */
+    private fun summarizeSoon() { if (summary == null && SUMMARY !in left) summarize() else { later(); summaryDue = true } }
     private fun summarize() {
         summaryDue = false
         val all = talks.values.filter { it !in fresh }
         val lines = all.map { it.line }
         // Taken away with one conversation left, Android would take that one with it.
-        if (lines == summary.orEmpty() || summary == null && all.size < 2 && all.all { it.up }) return
-        summary = lines.takeIf { it.isNotEmpty() }
-        summaryPosted = now(); summaryStood = false
-        updated = now()
+        if (lines.ifEmpty { null } == summary || summary == null && all.size < 2 && all.all { it.up }) return
+        if (summary == null) { summaryPosted = now(); summaryStood = false; left -= SUMMARY }
+        if (lines.isEmpty()) left[SUMMARY] = now()
+        summary = lines.ifEmpty { null }
+        named = all.mapTo(HashSet()) { it.first }
+        updated = maxOf(updated, now())
         shade.summary(all)
     }
 
@@ -224,10 +294,18 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
         private const val LONGEST_MS = 10_000L
         /** Between two updates: Android drops them past five a second, and a busy phone takes them unevenly. */
         private const val PAUSE_MS = 500L
+        /** Longer after a new one: many at once bring Android's mean down to nothing. */
+        private const val NEW_MS = 200L
         private const val ROOM_MS = 20L
+        private const val LOOK_MS = 100L
         /** Posted or taken away this long ago, Android has done it. */
         private const val GONE_MS = 2_000L
-        private const val IDS = 500
+        /** Conversations in the summary without a notification of their own. */
+        const val NAMED = 200
+        /** Saved of a conversation: enough to know those the core hands over again. */
+        private const val SAVED_IDS = 50
+        private const val SUMMARY = ""
+        private const val CAME = "came"
 
         fun sentAt(id: String): Long = id.substringAfterLast('/').toLongOrNull() ?: 0
     }

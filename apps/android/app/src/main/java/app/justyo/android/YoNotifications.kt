@@ -25,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -78,26 +80,33 @@ internal class YoNotifications(private val context: Context, private val scope: 
     private val shade = YoShade(this, SystemClock::elapsedRealtime)
     private val lock = Mutex()
     private var settling: Job? = null
+    private var working = false
     private val sooner = Channel<Unit>(Channel.CONFLATED)
+    private val waits = MutableStateFlow(false)
 
     /** Not cut short: a Yo is taken in once, and what is to be notified would be lost. */
-    private suspend fun <T> turn(work: YoShade.() -> T): T = withContext(NonCancellable + Dispatchers.IO) { lock.withLock { shade.work() } }
+    private suspend fun <T> turn(work: YoShade.() -> T): T = withContext(NonCancellable + Dispatchers.IO) {
+        lock.withLock { shade.work().also { waits.value = shade.waits } }
+    }
     /** `work`, then what is due now; the rest follows (`settled`). */
-    private suspend fun post(work: YoShade.() -> Unit) = turn {
-        work()
-        var wait = step() ?: return@turn
-        if (settling != null) { sooner.trySend(Unit); return@turn }
+    private suspend fun <T> post(work: YoShade.() -> T): T = turn {
+        val done = work()
+        var wait = step() ?: return@turn done
+        // Android ends the process a moment after the push's work; work of its own, so the next push does not wait for it.
+        if (!settled && !working) { working = true; YoWork.enqueue(context, "shade", expedited = true) }
+        if (settling != null) { sooner.trySend(Unit); return@turn done }
         settling = scope.launch(Dispatchers.IO) {
             while (true) {
                 withTimeoutOrNull(wait) { sooner.receive() }
-                wait = turn { step().also { if (it == null) settling = null } } ?: break
+                wait = turn { step().also { if (it == null) { settling = null; working = false } } } ?: break
             }
         }
-        // Android ends the process a moment after the push's work; work of its own, so the next push does not wait for it.
-        YoWork.enqueue(context, "shade", expedited = true)
+        done
     }
     /** Every number is up to date. */
     suspend fun settled() { turn { settling }?.join() }
+    /** Every Yo shown so far is notified, its number aside: until then the core keeps them for the next process. */
+    suspend fun posted() { waits.first { !it } }
 
     suspend fun show(yos: List<YoNews>) {
         if (yos.isEmpty() || !manager.areNotificationsEnabled()) return
@@ -109,9 +118,10 @@ internal class YoNotifications(private val context: Context, private val scope: 
     /** The threads with a notification now (a user id, or "group:" and a group id). */
     suspend fun threads(): Set<String> = turn { threads() }
     suspend fun clear() = turn { clear(); manager.cancelAll() }
-    suspend fun clear(threads: Collection<String>) = post { seen(threads) }
+    /** Whether any had one. */
+    suspend fun clear(threads: Collection<String>): Boolean = post { seen(threads) }
     /** Another device of this account showed `thread` through the message sent at `throughMs`. */
-    suspend fun clearSeen(thread: String, throughMs: Long) = post { seen(thread, throughMs) }
+    suspend fun clearSeen(thread: String, throughMs: Long): Boolean = post { seen(thread, throughMs) }
 
     override fun standing(): Standing {
         val (conversations, others) = manager.activeNotifications.partition { it.tag?.startsWith(CONVERSATION) == true }
@@ -120,13 +130,15 @@ internal class YoNotifications(private val context: Context, private val scope: 
             YoTalk(shown.tag.removePrefix(CONVERSATION), extras.getBoolean(REQUEST)).apply {
                 ids += extras.getStringArray(IDS).orEmpty()
                 first = extras.getString(FIRST) ?: ids.firstOrNull().orEmpty()
-                (extras.getIntArray(KINDS) ?: IntArray(0)).mapTo(kinds) { ListKind.entries.getOrElse(it) { ListKind.YO } }
+                extras.getIntArray(COUNTS)?.let { it.copyInto(kinds, endIndex = minOf(it.size, kinds.size)) }
+                    // Posted by a build of before: one number per Yo.
+                    ?: extras.getIntArray(KINDS)?.forEach { if (it in kinds.indices) kinds[it]++ }
                 line = extras.getString(LINE).orEmpty()
                 // One posted by a build without ids: by when it was posted.
                 last = ids.maxOfOrNull(YoShade::sentAt)?.takeIf { it > 0 } ?: shown.postTime
                 notification = shown.notification
             }
-        }, others.any { it.tag == SUMMARY }, others.count { it.tag != SUMMARY })
+        }, others.firstOrNull { it.tag == SUMMARY }?.let { it.notification.extras.getStringArray(NAMES).orEmpty().toSet() }, others.count { it.tag != SUMMARY })
     }
 
     // Nobody to name ("You may have received a Yo", the push's fallback among them): the line alone, not a
@@ -137,7 +149,8 @@ internal class YoNotifications(private val context: Context, private val scope: 
     /** The conversation's line counts its Yos: "5× Yo from Leo · 1 photo" (the core's line). */
     override fun line(talk: YoTalk): String = talk.news.last().let { yo ->
         if (yo.anonymous) productAndroidNotificationLine(null, null, yo.kind, Words)
-        else productNotificationConversationLine(talk.kinds, yo.name ?: copy(ProductText.SOMEONE), yo.groupName, false, Words)
+        else productNotificationConversationLine(ListKind.entries.flatMap { kind -> List(talk.kinds[kind.ordinal]) { kind } },
+            yo.name ?: copy(ProductText.SOMEONE), yo.groupName, false, Words)
     }
 
     /** One notification per conversation, updated in place (MessagingStyle, as Android's messaging guidance has it). */
@@ -155,13 +168,13 @@ internal class YoNotifications(private val context: Context, private val scope: 
             .setGroup(GROUP)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         if (yo?.friend != null && !yo.anonymous) converse(builder, talk, yo, yo.friend, shown)
-        builder.setContentTitle(talk.line).setNumber(talk.kinds.size)
+        builder.setContentTitle(talk.line).setNumber(talk.count)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setOnlyAlertOnce(!sounds).setSilent(!sounds)
             .addExtras(android.os.Bundle().apply {
                 putString(FIRST, talk.first)
                 putStringArray(IDS, talk.ids.toTypedArray())
-                putIntArray(KINDS, talk.kinds.map { it.ordinal }.toIntArray())
+                putIntArray(COUNTS, talk.kinds.copyOf())
                 putString(LINE, talk.line)
                 putBoolean(REQUEST, talk.request)
             })
@@ -180,8 +193,7 @@ internal class YoNotifications(private val context: Context, private val scope: 
         shown?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
             ?.messages?.forEach { style.addMessage(it) }
         val people = HashMap<String?, Person>()
-        // Android keeps no more messages than these.
-        for (yo in talk.news.takeLast(NotificationCompat.MessagingStyle.MAXIMUM_RETAINED_MESSAGES)) {
+        for (yo in talk.news) {
             val person = people.getOrPut(yo.sender) { Person.Builder().setKey(yo.sender).setName(yo.name ?: copy(ProductText.SOMEONE))
                 .setIcon(Avatars.icon(context, yo.name.orEmpty(), yo.color)).build() }
             val sign = when (yo.kind) { ListKind.PHOTO -> " 📷"; ListKind.VIDEO -> " 🎥"; else -> "" }
@@ -230,13 +242,14 @@ internal class YoNotifications(private val context: Context, private val scope: 
         if (talks.isEmpty()) return manager.cancel(SUMMARY, 1)
         val lines = NotificationCompat.InboxStyle()
         // Those with no notification of their own first: this is all there is of them.
-        talks.sortedBy { it.up }.forEach { lines.addLine(it.line) }
+        talks.sortedBy { it.up }.take(LINES).forEach { lines.addLine(it.line) }
         val summary = NotificationCompat.Builder(context, silent)
             .setSmallIcon(R.drawable.ic_yo_monochrome)
             .setStyle(lines)
             .setContentIntent(openYo())
             .setAutoCancel(true)
-            .setNumber(talks.sumOf { it.kinds.size.coerceAtLeast(1) })
+            .setNumber(talks.sumOf { it.count.coerceAtLeast(1) })
+            .addExtras(android.os.Bundle().apply { putStringArray(NAMES, talks.map { it.first }.toTypedArray()) })
             .setGroup(GROUP)
             .setGroupSummary(true)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -249,9 +262,13 @@ internal class YoNotifications(private val context: Context, private val scope: 
         const val CONVERSATION = "yo:"
         const val SUMMARY = "yo-summary"
         const val GROUP = "yo"
+        /** More than any phone shows of it. */
+        const val LINES = 50
         const val FIRST = "yo.first"
         const val IDS = "yo.ids"
         const val KINDS = "yo.kinds"
+        const val COUNTS = "yo.counts"
+        const val NAMES = "yo.names"
         const val LINE = "yo.line"
         const val REQUEST = "yo.request"
     }
