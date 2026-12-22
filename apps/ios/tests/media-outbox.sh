@@ -66,10 +66,17 @@ enum MediaStorage {
   static func write(_ data: Data, to url: URL, _: Protection) async -> Bool { (try? data.write(to: url)) != nil }
   static func quarantine(_: URL) -> Bool { false }
 }
+/// Set on the main queue: on Linux the main actor need not be on the thread `Thread.isMainThread` means.
+let onMain = DispatchSpecificKey<Bool>()
 enum ManifestSeal {
   enum Opened { case json(Data, legacy: Bool), notNow, unreadable }
-  static func key() throws {}
-  static func seal(_ json: Data) -> Data? { json }
+  /// As the app's: read off the main thread only, which has it once it was read.
+  nonisolated(unsafe) static var read = false
+  static func key() throws { if DispatchQueue.getSpecific(key: onMain) == nil { read = true } }
+  static func seal(_ json: Data) -> Data? {
+    try? key()
+    return read ? json : nil
+  }
   static func open(_ data: Data, of: URL) -> Opened { .json(data, legacy: false) }
   static func write(_ data: Data, to file: URL) -> Bool { (try? data.write(to: file)) != nil }
 }
@@ -115,10 +122,19 @@ var bar: [String] = []
   check(done(), "\(what): \(bar) \(client.asked)")
 }
 
+DispatchQueue.main.setSpecific(key: onMain, value: true)
+// Signed in just now: the key is not read yet, and the first photo goes all the same.
+var outbox = line()
+try? await Task.sleep(for: .milliseconds(100))
+ManifestSeal.read = false
+let first = await camera("0", outbox)
+check(first == .sent && client.asked == ["0"], "the first photo after a sign-in: \(first)")
+client.asked = []
+
 // From the camera, their key changed: the first is in the core's outbox, the second waits here, the third behind it.
 nonisolated(unsafe) var confirmed = false
 client.sends = { if !confirmed { throw $0 == "1" ? YoError.Held : YoError.Unconfirmed } }
-var outbox = line()
+outbox = line()
 let ends = [await camera("1", outbox), await camera("2", outbox), await camera("3", outbox)]
 check(ends == Array(repeating: .says("confirmNewKey"), count: 3), "said as it is: \(ends)")
 check(outbox.waiting == 2 && outbox.unsentTo.isEmpty && Problems.shared.told.isEmpty, "nothing failed")

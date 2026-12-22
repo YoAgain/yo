@@ -339,6 +339,8 @@ final class MediaOutbox {
     _ file: MediaFile, to friend: String, from client: YoClient?, accounts: AccountStore, id: UUID = UUID(),
     at: Date = .now
   ) async -> Bool {
+    // Signed in just now, the main thread does not have the key yet: read first, or the first photo was "Not Sent".
+    _ = try? await Hub.run { try ManifestSeal.key() }
     guard let client, client === accounts.client, load() else { return false }
     guard !items.contains(where: { $0.id == id }) else { return true }
     guard !adding.contains(id) else { return false }
