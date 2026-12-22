@@ -174,58 +174,69 @@ extension FriendList {
       guard !batch.isEmpty else { return }
       syncListFriends()
       cheers += 1
-      withAnimation(inbox.busy ? nil : .snappy(duration: 0.2)) {
-        for arrival in batch {
-          guard let friend = friends.shownBar(for: arrival) else { continue }
-          publish(listModel.received(now: listNow, id: friend.key.uuidString,
-            kind: arrival.video != nil ? .video : (arrival.photo != nil ? .photo : .yo), token: arrival.id,
-            sender: groupSender(arrival, friend: friend)))
-        }
+      var changes: [ListChange] = []
+      for arrival in batch {
+        guard let friend = friends.shownBar(for: arrival) else { continue }
+        let sender = groupSender(arrival, friend: friend)
+        if let sender, let name = sender.name { changes.append(.senderNamed(user: sender.user, name: name)) }
+        changes.append(.received(id: friend.key.uuidString,
+          kind: arrival.video != nil ? .video : (arrival.photo != nil ? .photo : .yo), token: arrival.id,
+          sender: sender?.user))
       }
+      withAnimation(inbox.busy ? nil : .snappy(duration: 0.2)) { publish(changes) }
       syncListMedia()
     }
   }
 
-  func groupSender(_ arrival: Arrival, friend: Friend) -> String? {
+  func groupSender(_ arrival: Arrival, friend: Friend) -> (user: String, name: String?)? {
     guard friend.group != nil else { return nil }
     // Plain group Yo ids are group/user/time; media ids start with group+user.
-    let user = Inbox.sender(of: arrival) ?? arrival.id.split(separator: "/").dropFirst().first.map(String.init)
-    if let user, let name = inbox.memberNames[user] ?? friends.all.first(where: { $0.user == user })?.name {
-      publish(listModel.senderNamed(now: listNow, user: user, name: name))
-    }
-    return user
+    guard let user = Inbox.sender(of: arrival) ?? arrival.id.split(separator: "/").dropFirst().first.map(String.init)
+    else { return nil }
+    return (user, inbox.memberNames[user] ?? friends.all.first(where: { $0.user == user })?.name)
   }
 
-  func syncSenderNames() {
+  /// Many changes at once: each snapshot is the whole list and `publish` goes through all of it, so one per contact or
+  /// Yo held the screen for seconds with thousands of them (#54).
+  func publish(_ changes: [ListChange]) {
+    if !changes.isEmpty { publish(listModel.all(now: listNow, changes: changes)) }
+  }
+
+  func syncSenderNames() { publish(senderNames()) }
+
+  func senderNames() -> [ListChange] {
     var names = Dictionary(friends.all.compactMap { friend in friend.user.map { ($0, friend.name) } },
       uniquingKeysWith: { first, _ in first })
     names.merge(inbox.memberNames) { _, known in known }
-    for (user, name) in names where name != "?" {
-      publish(listModel.senderNamed(now: listNow, user: user, name: name))
-    }
+    return names.compactMap { user, name in name == "?" ? nil : .senderNamed(user: user, name: name) }
   }
 
   func syncListFriends() {
     Perf.timed("list.syncFriends") {
-      syncSenderNames()
-      publish(listModel.friends(now: listNow, rows: listFriends))
-      syncListMedia()
+      // The names and media come with the rows: published once, below.
+      let rows = listModel.friends(now: listNow, rows: listFriends)
+      let changes = senderNames() + listMediaChanges()
+      if changes.isEmpty { publish(rows) } else { publish(changes) }
     }
   }
 
-  func syncListMedia() {
+  func syncListMedia() { publish(listMediaChanges()) }
+
+  func listMediaChanges() -> [ListChange] {
+    var changes: [ListChange] = []
     for friend in friends.shown {
       let id = friend.key.uuidString
       let waiting = inbox.media(for: friend) ?? []
       let videos = waiting.map(\.isVideo)
       guard (listMedia.each[id] ?? []) != videos else { continue }
       listMedia.each[id] = videos
-      publish(listModel.mediaChanged(now: listNow, id: id, kinds: videos.map { $0 ? .video : .photo }))
+      changes.append(.mediaChanged(id: id, kinds: videos.map { $0 ? .video : .photo }))
       // Kept from before a restart, no Yo told the model who sent it: the newest one's sender, from its id.
       if friend.group != nil, let user = waiting.last.flatMap(Inbox.sender(of:)) {
-        publish(listModel.mediaSender(now: listNow, id: id, user: user))
+        changes.append(.mediaSender(id: id, user: user))
       }
     }
+    return changes
   }
 
   /// Projects core state into per-row observable render slots; gestures and artwork stay here.
