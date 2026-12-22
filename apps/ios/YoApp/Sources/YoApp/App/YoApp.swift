@@ -704,6 +704,23 @@ enum Reconnect {
   /// connections from before the suspension.
   static var inFront: Bool { !away }
 
+  /// `inFront`, asked before a wait for it: with a window active before either scene phase said so (or another one gone
+  /// to the background), the return's reconnect now, never a wait for good.
+  static func isInFront() -> Bool {
+    if away, UIApplication.shared.connectedScenes.contains(where: {
+      $0 is UIWindowScene && $0.activationState == .foregroundActive
+    }) {
+      phase(active: true, background: false)
+    }
+    return inFront
+  }
+
+  /// Once in front. False: cancelled before it.
+  static func untilInFront() async -> Bool {
+    while !isInFront() { guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { return false } }
+    return !Task.isCancelled
+  }
+
   /// The list's window scene leaving and coming back, as UIKit tells it, beside SwiftUI's scene phase (the app's, over
   /// all its scenes): a return it does not report as one still reconnects. Either comes first; the other then changes
   /// nothing.

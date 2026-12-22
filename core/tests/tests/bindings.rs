@@ -2160,14 +2160,20 @@ fn a_sign_in_that_broke_off_goes_on_with_its_device() {
     old.vault_sync().unwrap();
     assert!(named(&old), "still there");
 
-    // Taken out at the hub meanwhile.
+    // Taken out at the hub meanwhile, also after a try that could not even ask for it: what is kept stays a registration
+    // the hub answered, which nothing else (a link from another device) takes for one to send again.
     let (http, disk) = (Http::new(hub.url()), Disk::new());
     let before = devices();
     broken_off(&http, &disk, Answer(503));
+    http.fault(oyip::net::api::LOOKUP, Answer(503));
+    assert!(through(&http, &disk).is_err());
+    assert!(http.faults.lock().unwrap().is_empty(), "it broke off as the device was looked for");
+    let answered = disk.db().registered().unwrap();
     let number = old.own_devices().unwrap().iter().map(|d| d.number).max().unwrap();
     old.remove_device(number).unwrap();
     assert_eq!(devices(), before);
-    through(&http, &disk).unwrap();
+    let again = through(&http, &disk).map(|_| ()).map_err(|e| e.to_string());
+    assert_eq!((answered, again), (true, Ok(())));
     assert_eq!(devices(), before + 1);
 }
 

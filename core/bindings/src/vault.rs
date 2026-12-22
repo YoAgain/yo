@@ -414,7 +414,8 @@ impl YoClient {
         if let Some(turn) = turn {
             turn.store = Some(shared.store.clone());
         }
-        client.persist_to(shared.store.clone(), *key)?;
+        // Not saved as it is here: on disk it stays one the hub answered, until its answer is in.
+        client.keep_in(shared.store.clone(), *key);
         match client.finish_registration() {
             // The hub has it no more (removed meanwhile), and there is no registration to send again: a new device.
             Err(yo_core::Error::Refused(400)) if answered => return Ok(None),

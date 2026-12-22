@@ -607,13 +607,7 @@ final class Inbox {
       // front rather than ask in vain. Pushes bring Yos meanwhile. Nor while a tapped notification opens Yo, before
       // the return's reconnect: that wait went on the connections from before the suspension (`Reconnect.inFront`).
       let state = UIApplication.shared.applicationState
-      // The list's window active before either scene phase said so: the return's reconnect now, never a wait for good.
-      if !Reconnect.inFront, UIApplication.shared.connectedScenes.contains(where: {
-        $0 is UIWindowScene && $0.activationState == .foregroundActive
-      }) {
-        Reconnect.phase(active: true, background: false)
-      }
-      if state == .background || !Reconnect.inFront {
+      if !Reconnect.isInFront() || state == .background {
         await nap(1)
         continue
       }

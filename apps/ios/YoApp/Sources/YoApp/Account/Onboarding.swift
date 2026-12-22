@@ -150,6 +150,18 @@ struct Onboarding: View {
     }
     .task {
       guard !looked else { return }
+      // A cold start signs in from the iCloud Keychain silently (also a fresh install after a Sign Out on the old one);
+      // right after a Sign Out in this run the card comes instead.
+      let fresh = !Self.signedOutThisRun
+      if fresh {
+        busy = true
+        // Not before Yo is in front, where every connection is dropped first (`Reconnect.phase`): a sign-in begun before
+        // broke off as that happened, and the person had to sign in by hand. Gone before that: the next one looks.
+        guard await Reconnect.untilInFront() else {
+          busy = false
+          return
+        }
+      }
       looked = true
       // Another phone took the account, or this device was removed as unused: said on the welcome and Sign In card.
       let moved = accounts.replacedHere
@@ -158,14 +170,7 @@ struct Onboarding: View {
       accounts.replacedHere = false
       accounts.removedInactiveHere = false
       problem = moved
-      // A cold start signs in from the iCloud Keychain silently (also a fresh install after a Sign Out on the old one);
-      // right after a Sign Out in this run the card comes instead.
-      let fresh = !Self.signedOutThisRun
       if fresh {
-        busy = true
-        // Not before Yo is in front, where every connection is dropped first (`Reconnect.phase`): a sign-in begun before
-        // broke off as that happened, and the person had to sign in by hand.
-        while !Reconnect.inFront { guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { break } }
         let back = await accounts.restoreFromKeychain(fresh: true)
         busy = false
         if back { return }
