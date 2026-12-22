@@ -243,6 +243,16 @@ impl Transport for Http {
     }
 
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
+        self.request_headers(method, path, headers, body).map(|(response, _)| response)
+    }
+
+    fn request_headers(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<(Response, Vec<(String, String)>), String> {
         if self.record && !headers.is_empty() {
             self.recorded.lock().unwrap_or_else(PoisonError::into_inner).push((
                 method.into(),
@@ -267,15 +277,15 @@ impl Transport for Http {
             faults.iter().position(|(pattern, _)| path.contains(pattern.as_str())).map(|i| faults.remove(i).1)
         };
         match fault {
-            Some(Fault::Answer(status)) => return Ok(Response { status, body: Vec::new() }),
-            Some(Fault::Body(status, body)) => return Ok(Response { status, body: body.to_vec() }),
+            Some(Fault::Answer(status)) => return Ok((Response { status, body: Vec::new() }, Vec::new())),
+            Some(Fault::Body(status, body)) => return Ok((Response { status, body: body.to_vec() }, Vec::new())),
             _ => {}
         }
         let answer = match wrapped(path) {
-            true => self.ohttp.request(method, path, headers, body),
-            false => self.line.request(method, path, headers, body),
+            true => self.ohttp.request_headers(method, path, headers, body),
+            false => self.line.request_headers(method, path, headers, body),
         };
-        let Response { status, body } = answer?;
+        let (Response { status, body }, said) = answer?;
         let limited = status == 429;
         if limited && std::env::var_os("YO_SEND_LIMITS").is_some() {
             eprintln!("429 {method} {path}: {}", String::from_utf8_lossy(&body));
@@ -283,7 +293,7 @@ impl Transport for Http {
         if fault == Some(Fault::LoseAnswer) {
             return Err("answer lost (injected)".into());
         }
-        Ok(Response { status, body })
+        Ok((Response { status, body }, said))
     }
 }
 

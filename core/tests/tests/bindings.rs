@@ -12,8 +12,11 @@ impl HttpTransport for App {
 
     fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
         let headers: Vec<(String, String)> = headers.into_iter().map(|h| (h.name, h.value)).collect();
-        match yo_core::Transport::request(self.0.as_ref(), &method, &path, &headers, &body) {
-            Ok(r) => HttpResult { status: r.status, body: r.body, error: None, headers: Vec::new() },
+        match yo_core::Transport::request_headers(self.0.as_ref(), &method, &path, &headers, &body) {
+            Ok((r, said)) => {
+                let headers = said.into_iter().map(|(name, value)| yo::Header { name, value }).collect();
+                HttpResult { status: r.status, body: r.body, error: None, headers }
+            }
             Err(e) => HttpResult { status: 0, body: Vec::new(), error: Some(e), headers: Vec::new() },
         }
     }
@@ -105,15 +108,15 @@ fn a_first_backup_replaces_none_and_a_hub_that_does_not_know_it_changes_nothing(
         |content: &[u8], key: &str| client.put_first_backup(content.to_vec(), key.to_owned(), yo::YoPasskeyDoor::None);
     http.fault(oyip::net::api::BACKUP, yo_tests::Fault::Answer(405));
     assert!(matches!(first(b"one", &one), Err(yo::YoError::Refused { status: 405 })));
-    assert_eq!(opens(&one), None, "nothing written");
+    assert_eq!((client.has_backup().unwrap(), opens(&one)), (Some(false), None), "nothing written");
     first(b"one", &one).unwrap();
     first(b"one", &one).expect("sent again, its answer lost: done");
-    assert_eq!(opens(&one), Some(b"one".to_vec()));
+    assert_eq!((client.has_backup().unwrap(), opens(&one)), (Some(true), Some(b"one".to_vec())));
     assert!(matches!(first(b"two", &two), Err(yo::YoError::Refused { status: 409 })));
     assert_eq!((opens(&one), opens(&two)), (Some(b"one".to_vec()), None), "the first one stays");
 }
 
-/// The app's transport to a hub that says this of the account's backup on every answer.
+/// The app's transport to a hub that says this of the account's backup on every answer (none: a hub of before).
 struct Saying(App, Mutex<Option<&'static str>>);
 
 impl HttpTransport for Saying {
@@ -122,6 +125,7 @@ impl HttpTransport for Saying {
     fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
         let mut answer = self.0.request(method, path, headers, body);
         let said = self.1.lock().unwrap().map(|value| yo::Header { name: "yo-backup".into(), value: value.into() });
+        answer.headers.retain(|h| !h.name.eq_ignore_ascii_case("yo-backup"));
         answer.headers.extend(said);
         answer
     }
