@@ -118,8 +118,7 @@ final class StandaloneSession {
         guard let key = try StandaloneKey.load(), StandaloneState.exists else { return nil }
         let db = try StandaloneState.open(key: key)
         // A registration saved but not answered (a lost answer, the app killed) resumes in openDb.
-        guard try db.hasState() else { return nil }
-        let opened = try YoClient.openDb(transport: transport, db: db, stateKey: key, guest: false, lock: nil)
+        guard let opened = try Self.reopened(db, key: key, transport: transport) else { return nil }
         try hub.pin(opened)
         return opened
       }
@@ -141,9 +140,35 @@ final class StandaloneSession {
         StandaloneKey.delete()
       }
       startLink()
+    } catch YoError.DeviceLimit(let devices) {
+      full(devices.count)
     } catch {
       screen = .error(Self.errorText(error))
     }
+  }
+
+  /// The saved state's client; nil when there is none, also when a registration waiting there never reached the hub
+  /// (the core lets it go: `openDb`).
+  nonisolated private static func reopened(
+    _ db: StateDb, key: Data, transport: StandaloneTransport
+  ) throws -> YoClient? {
+    guard try db.hasState() else { return nil }
+    do { return try YoClient.openDb(transport: transport, db: db, stateKey: key, guest: false, lock: nil) }
+    catch YoError.State where (try? db.hasState()) == false { return nil }
+  }
+
+  /// The account is full, and the watch lets none be chosen to go: its code may be good no longer once a place is
+  /// free, so Try Again shows a new one.
+  private func full(_ devices: Int) {
+    pendingBundle = nil
+    screen = .link(.error(message: Self.limitText(devices), retryRegister: false))
+  }
+
+  /// Fewer than 16 listed: the hub gives the place of a removed one again only after ten minutes (as the phones say).
+  private static func limitText(_ devices: Int) -> String {
+    devices < 16
+      ? "The place of a device you removed is free after 10 minutes. Try again then."
+      : "Your account has 16 devices. Remove one on your iPhone, then try again."
   }
 
   /// The iPhone's keychain door (Oy spec 2.6), when iCloud Keychain brought exactly one for this hub: the watch comes
@@ -203,6 +228,14 @@ final class StandaloneSession {
     if let initial { apply(initial) }
     screen = .friends
     startSyncIfReady()
+    // Not in the vault, or not yet: linked with the answer lost, or the account got one since. One request a start, once
+    // the friends are shown; the key is there after one of the account's devices let this one in.
+    let joined: Absorbed? = try? await StandaloneCore.run {
+      guard !opened.hasVault() else { return nil }
+      do { try opened.vaultSync() } catch { doorLog.warning("vault sync: \(String(describing: error), privacy: .public)") }
+      return opened.hasVault() ? Absorbed(friends: try Self.loadFriends(opened), receivedFrom: nil) : nil
+    }
+    if let joined, client === opened { apply(joined) }
   }
 
   func startLink() {
@@ -280,10 +313,9 @@ final class StandaloneSession {
         let key = try StandaloneKey.loadOrCreate()
         let db = try StandaloneState.open(key: key)
         let client: YoClient
-        if try db.hasState() {
-          // A retry after a registration that was saved but not answered resumes it: v2's admit token is good once.
-          client = try YoClient.openDb(transport: transport, db: db, stateKey: key, guest: false, lock: nil)
-        } else if linked.vault != nil {
+        // A retry after a registration that was saved but not answered goes on with it (the core): v2's admit token is
+        // good once, and the vault key comes only to a device that offered its mailbox.
+        if linked.vault != nil {
           // Link v2 into an account with a vault: no keychain door on the watch. The watch holds the vault key like
           // any linked device, so its state has the vault's contents, the recovery key among them: a watch that may
           // not have them needs another kind of device (owner decision, #31).
@@ -306,6 +338,8 @@ final class StandaloneSession {
       await attach(registered)
     } catch is CancellationError {
       return
+    } catch YoError.DeviceLimit(let devices) {
+      full(devices.count)
     } catch {
       screen = .link(.error(message: Self.errorText(error), retryRegister: true))
     }
@@ -577,6 +611,7 @@ final class StandaloneSession {
   private static func errorText(_ error: Error) -> String {
     switch error {
     case YoError.Network: "Can't reach Yo"
+    case YoError.Refused(let status) where status == 429 || status >= 500: "Can't reach Yo"
     case YoError.Refused(let status): "Refused (\(status))"
     case YoError.Clock: "Check Watch Date & Time"
     case YoError.State: "Account unavailable"

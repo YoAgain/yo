@@ -37,6 +37,10 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
     private var bundle: YoLinked? = null
 
     fun close() {
+        // What is under way at the hub cannot be taken back (a tap before the page without Cancel is drawn).
+        if (screen is LinkScreen.Registering) return
+        // Its registration, saved as its answer was lost: not finished by itself later.
+        if (screen is LinkScreen.Retry) repo.cancelRegistration()
         job?.cancel()
         screen = null
         bundle = null
@@ -85,7 +89,8 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
         val linked = checkNotNull(bundle)
         screen = LinkScreen.Registering
         try {
-            withContext(Dispatchers.IO) { repo.link(linked, null) }
+            // To its end, also with the activity gone meanwhile: never half signed in.
+            withContext(Dispatchers.IO + NonCancellable) { repo.link(linked, null) }
             bundle = null
             screen = null
         } catch (e: CancellationException) {

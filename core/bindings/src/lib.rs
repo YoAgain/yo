@@ -307,7 +307,47 @@ pub trait StateDiagnostics: Send + Sync {
 
 /// The account's state, one SQLite database (WAL) the app and its extensions share, opened by each process.
 #[derive(uniffi::Object)]
-pub struct StateDb(Arc<yo_core::statedb::StateDb>);
+pub struct StateDb(Arc<yo_core::statedb::StateDb>, Mutex<Option<Client>>);
+
+impl StateDb {
+    /// A registration the hub answered (`registration::answered`). One refused for good goes from the database;
+    /// `register_replacing_db` still has it, in memory only.
+    fn answered(&self, key: &[u8; 32], http: &Arc<dyn yo_core::Transport>, error: yo_core::Error) -> YoError {
+        if let yo_core::Error::DeviceLimit(_) = &error {
+            *self.aside() = self.unanswered(key, http).unwrap_or_default();
+        }
+        yo_core::registration::answered(&self.0, error).into()
+    }
+
+    /// The registration the hub has not answered yet, none if there is no state or it signed in. It saves nothing.
+    fn unanswered(&self, key: &[u8; 32], http: &Arc<dyn yo_core::Transport>) -> yo_core::Result<Option<Client>> {
+        let Loaded::Newer { state, records, .. } = self.0.load(None, key)? else { return Ok(None) };
+        let (client, _) = Client::from_snapshot(http.clone(), *state, records, false)?;
+        Ok(client.is_registering().then_some(client))
+    }
+
+    fn aside(&self) -> MutexGuard<'_, Option<Client>> {
+        self.1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A registration given up (`StateDb::give_up_registration`), gone from the database.
+#[derive(uniffi::Object)]
+pub struct YoGivenUp(Mutex<Client>);
+
+#[uniffi::export]
+impl YoGivenUp {
+    /// The hub may have taken the device though its answer was lost: it leaves the account, asked once. Only ever this
+    /// registration's own device, whose keys were nowhere else. True: gone there. False: the hub has none, or keeps it
+    /// (an account's only device; with the vault in force, where Devices removes it).
+    pub fn leave(&self) -> Result<bool, YoError> {
+        let mut client = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match client.leave() {
+            Err(yo_core::Error::Refused(401)) => Ok(false),
+            left => Ok(left?),
+        }
+    }
+}
 
 #[uniffi::export]
 impl StateDb {
@@ -320,7 +360,7 @@ impl StateDb {
     ) -> Result<Arc<Self>, YoError> {
         let report: yo_core::statedb::Report = Arc::new(move |kind| diagnostics.failure(kind));
         let db = yo_core::statedb::StateDb::open_fresh(path, key_of(state_key)?, report)?;
-        Ok(Arc::new(Self(Arc::new(db))))
+        Ok(Arc::new(Self(Arc::new(db), Mutex::new(None))))
     }
 
     /// Every later access to this database runs within `access`.
@@ -338,8 +378,23 @@ impl StateDb {
         Ok(self.0.registered::<Content>()?)
     }
 
+    /// Given up by the person (Cancel): a registration the hub has not answered yet goes, so no later start finishes it.
+    /// None if there was none; a state that signed in stays. Its `leave` is for after, off the person's way.
+    pub fn give_up_registration(
+        &self,
+        transport: Arc<dyn HttpTransport>,
+        state_key: Vec<u8>,
+    ) -> Result<Option<Arc<YoGivenUp>>, YoError> {
+        *self.aside() = None;
+        let http: Arc<dyn yo_core::Transport> = wire(transport);
+        let Some(client) = self.unanswered(&key_of(state_key)?, &http)? else { return Ok(None) };
+        self.0.clear()?;
+        Ok(Some(Arc::new(YoGivenUp(Mutex::new(client)))))
+    }
+
     /// Signed out: the state goes. Every client on it is closed at its next step.
     pub fn clear(&self) -> Result<(), YoError> {
+        *self.aside() = None;
         Ok(self.0.clear()?)
     }
 }
@@ -366,6 +421,34 @@ impl Shared {
         self.store.took(db.0.word()?);
         client.keep_in(self.store.clone(), key);
         Ok(())
+    }
+}
+
+impl YoClient {
+    /// This account's registration saved and not answered yet (a lost answer, a kill): finished as it is. A new device
+    /// would replace the one the hub may have taken already, and what came for it since. None: none waits.
+    fn resumed(
+        http: &Arc<dyn yo_core::Transport>,
+        db: &Arc<StateDb>,
+        key: &[u8; 32],
+        lock: &Option<Arc<dyn StateLock>>,
+        turn: &mut Option<Turn<'_>>,
+        secret: [u8; 32],
+    ) -> Result<Option<Arc<Self>>, YoError> {
+        let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(key) else { return Ok(None) };
+        let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
+        vault::pin_vault(&mut client);
+        if !client.is_registering() || client.account_secret() != secret {
+            return Ok(None);
+        }
+        let shared = Shared::new(db, Some(word), lock.clone());
+        if let Some(turn) = turn {
+            turn.store = Some(shared.store.clone());
+        }
+        client.persist_to(shared.store.clone(), *key)?;
+        client.finish_registration().map_err(|e| db.answered(key, http, e))?;
+        drop(turn.take());
+        Ok(Some(Self::on(client, shared)))
     }
 }
 
@@ -1599,7 +1682,7 @@ impl YoClient {
 
     /// Opens the state in `db` without the turn. `lock`: the turn writing steps take (none: one process). `guest`: an
     /// extension that leaves received events for the app. Only when opening changes the state does it take the turn and
-    /// open again. `State`: no state, or not with this key.
+    /// open again. `State`: no state, or not with this key. A registration that waited there: `registration`.
     #[uniffi::constructor]
     pub fn open_db(
         transport: Arc<dyn HttpTransport>,
@@ -1635,13 +1718,13 @@ impl YoClient {
             turn.store = Some(shared.store.clone());
         }
         client.persist_to(shared.store.clone(), key)?;
-        client.finish_registration()?;
+        yo_core::registration::finish_at_opening(&mut client, http.as_ref(), &db.0)?;
         drop(turn);
         Ok(Self::on(client, shared))
     }
 
-    /// After `DeviceLimit` (multi-device): finishes the account's registration saved in `db` in place of its device
-    /// `replace`, the owner's choice. `State` when no registration of `account_secret` waits there. Its own
+    /// After `DeviceLimit` (multi-device): finishes the account's registration refused on this `db` (kept in memory) in
+    /// place of its device `replace`, the owner's choice. `State` when none of `account_secret` waits. Its own
     /// constructor: one more argument on `register_username_db` breaks the call on Android (JNA, past 13).
     #[uniffi::constructor]
     pub fn register_replacing_db(
@@ -1654,11 +1737,16 @@ impl YoClient {
     ) -> Result<Arc<Self>, YoError> {
         let key = key_of(state_key)?;
         let secret = key_of(account_secret)?;
+        let http: Arc<dyn yo_core::Transport> = wire(transport);
         let mut turn = first_turn(&lock)?;
+        let aside = db.aside().take_if(|refused| refused.account_secret() == secret);
+        if let Some(mut refused) = aside.filter(|_| matches!(db.0.word(), Ok(None))) {
+            refused.persist_to(Shared::new(&db, None, lock.clone()).store, key)?;
+        }
         let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(&key) else {
             return Err(YoError::State);
         };
-        let (mut client, _) = Client::from_backed_snapshot(wire(transport), *state, records, backing)?;
+        let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
         vault::pin_vault(&mut client);
         if !client.is_registering() || client.account_secret() != secret {
             return Err(YoError::State);
@@ -1669,7 +1757,7 @@ impl YoClient {
         }
         client.persist_to(shared.store.clone(), key)?;
         client.replace_on_register(replace)?;
-        client.finish_registration()?;
+        client.finish_registration().map_err(|e| db.answered(&key, &http, e))?;
         drop(turn);
         Ok(Self::on(client, shared))
     }
@@ -1702,21 +1790,9 @@ impl YoClient {
         let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
         let mut turn = first_turn(&lock)?;
         let http: Arc<dyn yo_core::Transport> = wire(transport);
-        // This account's registration saved and not answered yet (a lost answer, a kill): finished as it is. A new
-        // device would replace the one the hub may have taken already, and what came for it since.
-        if let (Some(secret), Ok((Loaded::Newer { word, state, records }, backing))) = (account, db.0.load_backed(&key))
-        {
-            let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
-            vault::pin_vault(&mut client);
-            if client.is_registering() && client.account_secret() == secret {
-                let shared = Shared::new(&db, Some(word), lock.clone());
-                if let Some(turn) = &mut turn {
-                    turn.store = Some(shared.store.clone());
-                }
-                client.persist_to(shared.store.clone(), key)?;
-                client.finish_registration()?;
-                drop(turn);
-                return Ok(Self::on(client, shared));
+        if let Some(secret) = account {
+            if let Some(resumed) = Self::resumed(&http, &db, &key, &lock, &mut turn, secret)? {
+                return Ok(resumed);
             }
         }
         let shared = Shared::new(&db, db.0.word()?, lock.clone());
@@ -1725,7 +1801,8 @@ impl YoClient {
         }
         let store = shared.store.clone();
         let mut client =
-            Client::register_username_saved(http, store, key, &username, account, legacy, name, push, attest)?;
+            Client::register_username_saved(http.clone(), store, key, &username, account, legacy, name, push, attest)
+                .map_err(|e| db.answered(&key, &http, e))?;
         shared.keep(&mut client, &db, key)?;
         drop(turn);
         Ok(Self::on(client, shared))

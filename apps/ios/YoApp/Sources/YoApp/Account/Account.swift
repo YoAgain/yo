@@ -1047,6 +1047,28 @@ final class AccountStore {
     await refreshVault()
   }
 
+  /// Given up: a registration saved but not answered goes, then its device at the hub if it got there (asked once, in
+  /// the background). An account signed in stays.
+  func cancelRegistration() {
+    guard client == nil, account == nil, !registering else { return }
+    // As a sign-out's cleanup: the next registration waits for it.
+    let before = deleting
+    deleting = Task.detached(priority: .userInitiated) {
+      await before?.value
+      let transport = Hub.transport
+      let givenUp = Diagnostics.attempt { () throws -> YoGivenUp? in
+        if SharedStateFile.app {
+          guard let key = try StateKey.shared() else { return nil }
+          return try SharedStateFile.database().giveUpRegistration(transport: transport, stateKey: key)
+        }
+        guard StateFile.exists, let key = try StateKey.load() else { return nil }
+        return try StateFile.database().giveUpRegistration(transport: transport, stateKey: key)
+      } ?? nil
+      // Not waited for: a new link may start at once.
+      if let givenUp { Task { try? await Hub.run(reportErrors: false) { _ = try givenUp.leave() } } }
+    }
+  }
+
   func restoreWithPasskey() async throws {
     let answer = try await passkeys.ask(salt: BackupRecord.prfSalt)
     guard let prf = answer.prf else { throw Diagnostics.expected(AccountError.noPRF) }

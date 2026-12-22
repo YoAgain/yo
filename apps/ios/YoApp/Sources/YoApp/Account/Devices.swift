@@ -554,6 +554,8 @@ struct LinkThisDevicePage: View {
   @State private var pick: UInt8?
   @State private var busy = false
   @State private var problem: String?
+  /// Counted by Try Again: the page's one task, so closing it ends the try under way whichever it is.
+  @State private var attempt = 0
 
   var body: some View {
     NavigationStack {
@@ -568,12 +570,15 @@ struct LinkThisDevicePage: View {
       .scrollBounceBehavior(.basedOnSize)
       .background(Color.amethyst.ignoresSafeArea())
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) { Button(role: .close) { close() } }
+        // Not while it registers (as Android): what is under way at the hub cannot be taken back.
+        if phase != .linking, !busy {
+          ToolbarItem(placement: .topBarLeading) { Button(role: .close) { cancel() } }
+        }
       }
     }
     .foregroundStyle(.white)
     .preferredColorScheme(.dark)
-    .task { await run() }
+    .task(id: attempt) { await run() }
   }
 
   @ViewBuilder private var content: some View {
@@ -648,11 +653,16 @@ struct LinkThisDevicePage: View {
     case .failed(let text):
       Text("Link This Device").font(.yo(28))
       Note(text)
-      PrimaryButton("Try Again") { Task { await run() } }
+      PrimaryButton("Try Again") { attempt += 1 }
     }
   }
 
   private func run() async {
+    // Try Again after a lost answer: the same registration goes on (as Android), no second device.
+    if let linked {
+      phase = .linking
+      return await register(linked, replace: nil)
+    }
     phase = .starting
     showCode = false
     let transport = Hub.transport
@@ -669,6 +679,7 @@ struct LinkThisDevicePage: View {
     while !Task.isCancelled, Date.now < until {
       do {
         if let got = try await Hub.run(reportErrors: false, { try linkWait(transport: transport, request: opened, waitS: 25) }) {
+          guard !Task.isCancelled else { return }  // closed meanwhile
           linked = got
           phase = .linking
           await register(got, replace: nil)
@@ -681,6 +692,12 @@ struct LinkThisDevicePage: View {
       }
     }
     if !Task.isCancelled { phase = .failed("The code expired. Make a new one.") }
+  }
+
+  /// Its registration, saved if its answer was lost, goes too, and its device at the hub if it got there.
+  private func cancel() {
+    if linked != nil { accounts.cancelRegistration() }
+    close()
   }
 
   // settings-l10n: on

@@ -9,6 +9,7 @@ pub mod brake;
 pub mod connect;
 pub mod content;
 pub mod own_device;
+pub mod registration;
 
 pub use bots::Bots;
 pub use connect::Connections;

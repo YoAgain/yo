@@ -129,6 +129,10 @@ import uniffi.yo.usernameValid
                 BrandText("Yo",96); Spacer(Modifier.height(24.dp)); LoadingIndicator()
                 Text(stringResource(R.string.yo_is_updating),textAlign=TextAlign.Center,modifier=Modifier.padding(top=20.dp))
             }
+            state.waiting != null && state.username == null -> Column(Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
+                BrandText("Yo",96); Spacer(Modifier.height(24.dp)); LoadingIndicator()
+                Text(state.waiting.orEmpty(),textAlign=TextAlign.Center,modifier=Modifier.padding(top=20.dp))
+            }
             state.broken -> RecoveryRequired(model)
             state.username==null -> Onboarding(model,state)
             else -> CompositionLocalProvider(LocalBarMeasure provides rememberBarMeasure()) { FriendList(model,state) }

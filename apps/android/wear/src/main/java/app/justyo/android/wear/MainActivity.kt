@@ -89,6 +89,7 @@ import kotlinx.coroutines.withContext
 import uniffi.yo.MessageKind
 import uniffi.yo.ProductLanguage
 import uniffi.yo.ProductText
+import uniffi.yo.StateDb
 import uniffi.yo.StateDiagnostics
 import uniffi.yo.YoClient
 import uniffi.yo.YoContact
@@ -221,7 +222,7 @@ internal class WatchSession(private val context: Context) {
                 if (!coreState.exists()) return@withContext null
                 val db = coreState.database(key)
                 // A registration saved but not finished (a lost answer, the app killed) resumes in openDb.
-                if (db.hasState()) YoClient.openDb(transport, db, key, false, null).also(::pin) else null
+                reopened(db, key)?.also(::pin)
             }
             if (restored != null) {
                 attach(restored)
@@ -230,9 +231,26 @@ internal class WatchSession(private val context: Context) {
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: YoException.DeviceLimit) {
+            full(e)
         } catch (e: Exception) {
             mutable.update { it.copy(screen = WatchScreen.Error(errorText(e))) }
         }
+    }
+
+    /** The saved state's client; null when there is none, also when a registration waiting there never reached the hub
+     *  (the core lets it go: `openDb`). */
+    private fun reopened(db: StateDb, key: ByteArray): YoClient? {
+        if (!db.hasState()) return null
+        return try { YoClient.openDb(transport, db, key, false, null) }
+        catch (e: YoException.State) { if (db.hasState()) throw e else null }
+    }
+
+    /** The account is full, and the watch lets none be chosen to go: its code may be good no longer once a place is
+     *  free, so Try Again shows a new one. */
+    private fun full(e: YoException.DeviceLimit) {
+        pendingBundle = null
+        mutable.update { it.copy(screen = WatchScreen.Link(LinkStep.Error(errorText(e), retryRegister = false))) }
     }
 
     private suspend fun attach(c: YoClient) {
@@ -248,6 +266,12 @@ internal class WatchSession(private val context: Context) {
         mutable.update { it.copy(screen = WatchScreen.Friends, friends = initialFriends ?: it.friends) }
         askNames(c)
         startSyncIfReady()
+        // Not in the vault, or not yet: linked with the answer lost, or the account got one since. One request a start,
+        // once the friends are shown; the key is there after one of the account's devices let this one in.
+        if (!runCatching { c.hasVault() }.getOrDefault(true)) scope.launch(Dispatchers.IO) {
+            runCatching { c.vaultSync() }.onFailure { Log.w(TAG, "vault sync: $it") }
+            if (c === client && c.hasVault()) runCatching { loadFriends(c) }.onSuccess { friends -> mutable.update { it.copy(friends = friends) } }
+        }
     }
 
     fun startLink() {
@@ -312,11 +336,9 @@ internal class WatchSession(private val context: Context) {
             val c = withContext(Dispatchers.IO) {
                 val key = vault.secret("state-key")
                 val db = coreState.database(key)
-                // A retry after a registration that was saved but not answered resumes it: v2's admit token is
-                // good once.
-                val registered = if (db.hasState()) {
-                    YoClient.openDb(transport, db, key, false, null)
-                } else if (linked.vault != null) {
+                // A retry after a registration that was saved but not answered goes on with it (the core): v2's admit
+                // token is good once, and the vault key comes only to a device that offered its mailbox.
+                val registered = if (linked.vault != null) {
                     // Link v2 into an account with a vault: no keychain door on the watch. The watch holds the vault
                     // key like any linked device, so its state has the vault's contents, the recovery key among
                     // them: a watch that may not have them needs another kind of device (owner decision, #31).
@@ -335,6 +357,8 @@ internal class WatchSession(private val context: Context) {
             attach(c)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: YoException.DeviceLimit) {
+            full(e)
         } catch (e: Exception) {
             mutable.update { it.copy(screen = WatchScreen.Link(LinkStep.Error(errorText(e), retryRegister = true))) }
         }
@@ -583,7 +607,7 @@ internal class WatchSession(private val context: Context) {
 
     private fun errorText(e: Exception): String = when (e) {
         is YoException.Network -> "Can't reach Yo"
-        is YoException.Refused -> "Refused (${e.status})"
+        is YoException.Refused -> if (e.status.toInt().let { it == 429 || it >= 500 }) "Can't reach Yo" else "Refused (${e.status})"
         is YoException.State -> "Account unavailable"
         else -> e.message?.takeIf { it.isNotBlank() } ?: "Something went wrong"
     }

@@ -295,13 +295,21 @@ impl YoClient {
             mailbox_seed: Some(seed),
         };
         let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
+        let http: Arc<dyn yo_core::Transport> = wire(transport);
         let mut turn = first_turn(&lock)?;
+        // Its admit token is good once: the hub may have it from the try whose answer was lost.
+        if let Some(resumed) = Self::resumed(&http, &db, &key, &lock, &mut turn, linked.account_secret)? {
+            // The vault key comes from a device that holds it, once this one's mailbox is offered.
+            let _ = resumed.vault_sync();
+            return Ok(resumed);
+        }
         let shared = Shared::new(&db, db.0.word()?, lock.clone());
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
         }
-        let mut client =
-            Client::register_linked(wire(transport), shared.store.clone(), key, &linked, None, push, vault_scope())?;
+        let store = shared.store.clone();
+        let mut client = Client::register_linked(http.clone(), store, key, &linked, None, push, vault_scope())
+            .map_err(|e| db.answered(&key, &http, e))?;
         shared.keep(&mut client, &db, key)?;
         drop(turn);
         Ok(Self::on(client, shared))
@@ -321,7 +329,7 @@ impl YoClient {
     ) -> Result<Arc<Self>, YoError> {
         let key = key_of(state_key)?;
         let door = door_of(door)?;
-        let http = wire(transport);
+        let http: Arc<dyn yo_core::Transport> = wire(transport);
         // An identity bound for this network and app only: none pinned, no vault to come back to.
         let scope = vault_scope().ok_or(YoError::State)?;
         let opened = Client::open_door(http.as_ref(), &scope, &door)?;
@@ -331,7 +339,9 @@ impl YoClient {
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
         }
-        let mut client = Client::register_through_door(http, shared.store.clone(), key, opened, &door, None, push)?;
+        let store = shared.store.clone();
+        let mut client = Client::register_through_door(http.clone(), store, key, opened, &door, None, push)
+            .map_err(|e| db.answered(&key, &http, e))?;
         shared.keep(&mut client, &db, key)?;
         drop(turn);
         Ok(Self::on(client, shared))

@@ -1616,10 +1616,11 @@ fn the_app_layer_registers_past_the_device_limit_in_place_of_a_chosen_device() {
             .unwrap();
     }
     let disk = Disk::new();
+    let db = disk.db();
     let register = || {
         YoClient::register_username_db(
             app(),
-            disk.db(),
+            db.clone(),
             vec![7; 32],
             Some(Process::new(&disk)),
             name.clone(),
@@ -1637,9 +1638,11 @@ fn the_app_layer_registers_past_the_device_limit_in_place_of_a_chosen_device() {
         other => panic!("{:?}", other.map(|_| ())),
     };
     assert_eq!(devices.len(), 16);
-    let last =
-        YoClient::register_replacing_db(app(), disk.db(), vec![7; 32], Some(Process::new(&disk)), secret.clone(), 1)
-            .unwrap();
+    assert!(!db.has_state().unwrap(), "refused: nothing of it is left for a later start");
+    let turn = || Some(Process::new(&disk) as Arc<dyn yo::StateLock>);
+    let replacing = |db, n| YoClient::register_replacing_db(app(), db, vec![7; 32], turn(), secret.clone(), n);
+    assert!(matches!(replacing(disk.db(), 1), Err(yo::YoError::State)), "not after a restart: the page is gone too");
+    let last = replacing(db.clone(), 1).unwrap();
     assert_eq!(last.user_id(), first.user_id());
     assert!(matches!(first.sync(0), Err(yo::YoError::Replaced)));
     assert_eq!(last.own_devices().unwrap().len(), 16);
@@ -1737,6 +1740,263 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
 }
 
 
+/// The connection goes with the registration: before it reached the hub, or after (its answer is lost).
+struct Cut {
+    app: App,
+    arrives: bool,
+    cut: std::sync::atomic::AtomicBool,
+}
+
+impl HttpTransport for Cut {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        use std::sync::atomic::Ordering::Relaxed;
+        let lost = || HttpResult { status: 0, body: Vec::new(), error: Some("cut".into()), headers: Vec::new() };
+        if self.cut.load(Relaxed) {
+            return lost();
+        }
+        if method == "POST" && path.starts_with("/v1/register") {
+            self.cut.store(true, Relaxed);
+            if self.arrives {
+                assert_eq!(self.app.request(method, path, headers, body).status, 200);
+            }
+            return lost();
+        }
+        self.app.request(method, path, headers, body)
+    }
+}
+
+/// What a registration that did not come through leaves, and what the next start and Cancel make of it. A link or a
+/// sign-in the hub never took goes at the next start, whoever left it (a build of before too: nothing marks it); one it
+/// took is finished; a new account's is finished either way, or its name would be lost. Cancel takes the device out at
+/// the hub if it got there, and never one that is signed in.
+#[test]
+fn a_registration_without_its_answer_is_finished_or_goes() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let cut = |arrives, disk: &Arc<Disk>, name: &str, secret: &Option<Vec<u8>>| {
+        let line = Arc::new(Cut { app: App(Http::new(hub.url())), arrives, cut: Default::default() });
+        let made = register_on(line, disk.clone(), vec![7; 32], name.into(), secret.clone(), None, None, 0, "".into());
+        assert!(matches!(made, Err(yo::YoError::Network { .. })), "{:?}", made.map(|_| ()));
+        assert!(disk.db().has_state().unwrap(), "saved before it left");
+    };
+    let n = random_u64() % 1_000_000_000;
+    // A new account, its name kept by the app under a secret of its own (`NewAccountKey`) or not.
+    for (i, arrives) in [(0, false), (1, true)] {
+        for secret in [None, Some(vec![i as u8 + 1; 32])] {
+            let (disk, name) = (Disk::new(), username(n + 2 * i + u64::from(secret.is_some())));
+            cut(arrives, &disk, &name, &secret);
+            let offline = reopen(Arc::new(App(Http::new("http://127.0.0.1:9".into()))), disk.clone(), vec![7; 32]);
+            assert!(matches!(offline, Err(yo::YoError::Network { .. })), "offline nothing is decided");
+            let mine = reopen(app(), disk, vec![7; 32]).unwrap();
+            assert_eq!(mine.username().as_deref(), Some(name.as_str()), "the name is not lost");
+            assert_eq!(mine.own_devices().unwrap().len(), 1);
+        }
+    }
+    let name = username(n + 9);
+    let first = Disk::new();
+    let old = client(&hub, &name, "OLD", first.clone());
+    let secret = Some(old.account_secret());
+    let devices = || old.own_devices().unwrap().len();
+    // A link the hub never took: it goes.
+    let lost = Disk::new();
+    cut(false, &lost, &name, &secret);
+    assert!(matches!(reopen(app(), lost.clone(), vec![7; 32]), Err(yo::YoError::State)));
+    assert!(!lost.db().has_state().unwrap());
+    assert_eq!(devices(), 1, "no start links a device by itself");
+    // One it took: the device is there and is this one.
+    let taken = Disk::new();
+    cut(true, &taken, &name, &secret);
+    assert_eq!(devices(), 2);
+    let second = reopen(app(), taken.clone(), vec![7; 32]).unwrap();
+    assert_eq!((second.user_id(), devices()), (old.user_id(), 2));
+    // Cancelled instead: gone here at once, and at the hub.
+    let given_up = Disk::new();
+    cut(true, &given_up, &name, &secret);
+    assert_eq!(devices(), 3);
+    let give_up = |disk: &Arc<Disk>| disk.db().give_up_registration(app(), vec![7; 32]).unwrap();
+    let left = give_up(&given_up).expect("a registration to give up");
+    assert!(!given_up.db().has_state().unwrap(), "before the hub is asked");
+    assert!(left.leave().unwrap());
+    assert_eq!(devices(), 2, "no empty device stays");
+    // Cancelled before the hub had it: nothing to take out.
+    cut(false, &given_up, &name, &secret);
+    assert!(!give_up(&given_up).unwrap().leave().unwrap());
+    // Signed in: never touched.
+    for disk in [&first, &taken] {
+        assert!(give_up(disk).is_none() && disk.db().has_state().unwrap());
+    }
+    assert_eq!(devices(), 2);
+}
+
+/// The same bundle again after a lost answer, into the vault: the registration goes on. The hub took its admit token
+/// already, so another one with it would be refused for good, and leave a device nobody has.
+#[test]
+fn a_v2_link_goes_on_after_a_lost_answer() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c.yo_mut().vault = true;
+        c.yo_mut().vault_enforce = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    old.migrate_to_vault(None).unwrap();
+    for (arrives, devices) in [(true, 2), (false, 3)] {
+        let request = yo::link_start(app()).unwrap();
+        old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+        let linked = yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
+        let vault = linked.vault.as_ref().unwrap();
+        let bundle = || yo::YoLinked {
+            username: linked.username.clone(),
+            account_secret: linked.account_secret.clone(),
+            legacy_storage_key: linked.legacy_storage_key.clone(),
+            vault: Some(yo::YoLinkedVault {
+                user_id: vault.user_id.clone(),
+                vault_key: vault.vault_key.clone(),
+                admit: vault.admit.clone(),
+                mailbox_seed: vault.mailbox_seed.clone(),
+            }),
+        };
+        let disk = Disk::new();
+        let db = disk.db();
+        let link = |line: Arc<dyn HttpTransport>| {
+            YoClient::register_linked_db(line, db.clone(), vec![7; 32], None, bundle(), 0, String::new())
+        };
+        let lost = link(Arc::new(Cut { app: App(Http::new(hub.url())), arrives, cut: Default::default() }));
+        assert!(matches!(lost, Err(yo::YoError::Network { .. })), "{:?}", lost.map(|_| ()));
+        let new = link(app()).unwrap();
+        for _ in 0..2 {
+            new.vault_sync().unwrap();
+            old.vault_sync().unwrap();
+        }
+        assert_eq!(new.user_id(), old.user_id());
+        assert!(new.has_vault(), "arrives: {arrives}");
+        assert_eq!(old.own_devices().unwrap().len(), devices, "one device a link");
+    }
+}
+
+/// The app killed after the lost answer (a watch): its next start finishes the link without the bundle's vault key. It
+/// comes into the vault by the `vault_sync` of each start, which must not ask first whether it has one.
+#[test]
+fn a_v2_link_finished_at_a_start_comes_into_the_vault_later() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c.yo_mut().vault = true;
+        c.yo_mut().vault_enforce = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    old.migrate_to_vault(None).unwrap();
+    let request = yo::link_start(app()).unwrap();
+    old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+    let linked = yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
+    let disk = Disk::new();
+    let line = Arc::new(Cut { app: App(Http::new(hub.url())), arrives: true, cut: Default::default() });
+    assert!(YoClient::register_linked_db(line, disk.db(), vec![7; 32], None, linked, 0, String::new()).is_err());
+    let start = || reopen(app(), disk.clone(), vec![7; 32]).unwrap();
+    let watch = start();
+    assert!(!watch.has_vault(), "the bundle is gone, the vault key with it");
+    watch.vault_sync().unwrap();
+    assert!(!watch.has_vault(), "offered, nobody let it in yet");
+    drop(watch);
+    old.vault_sync().unwrap();
+    let watch = start();
+    watch.vault_sync().unwrap();
+    assert!(watch.has_vault());
+}
+
+/// An opening that cannot ask decides nothing: offline, or a hub that answers `429` or `5xx` to either question, leaves
+/// a link and a new account alike as they are, sends no registration, and says so; the next one goes on.
+#[test]
+fn an_opening_without_the_hubs_answer_leaves_a_registration_as_it_is() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let n = random_u64() % 1_000_000_000;
+    let (name, fresh) = (username(n), username(n + 1));
+    let old = client(&hub, &name, "OLD", Disk::new());
+    for (name, secret) in [(&name, Some(old.account_secret())), (&fresh, None)] {
+        let disk = Disk::new();
+        let line = Arc::new(Cut { app: App(Http::new(hub.url())), arrives: false, cut: Default::default() });
+        let made = register_on(line, disk.clone(), vec![7; 32], name.clone(), secret, None, None, 0, "".into());
+        assert!(matches!(made, Err(yo::YoError::Network { .. })));
+        let offline = reopen(Arc::new(App(Http::new("http://127.0.0.1:9".into()))), disk.clone(), vec![7; 32]);
+        let offline = offline.map(|_| ()).unwrap_err();
+        assert!(matches!(offline, yo::YoError::Network { .. }) && yo::retry_later(&offline), "{offline:?}");
+        for question in ["/v1/devices", "/v1/username"] {
+            for status in [429, 500, 503] {
+                let http = Http::new(hub.url());
+                http.fault(question, yo_tests::Fault::Answer(status));
+                let error = reopen(Arc::new(App(http.clone())), disk.clone(), vec![7; 32]).map(|_| ()).unwrap_err();
+                assert!(matches!(error, yo::YoError::Refused { status: s } if s == status), "{question}: {error:?}");
+                assert!(yo::retry_later(&error));
+                let sent = http.sent.lock().unwrap();
+                assert!(!sent.iter().any(|(_, path, _)| path.starts_with("/v1/register")), "{question} {status}");
+                assert!(disk.db().has_state().unwrap(), "{question} {status}: nothing is discarded");
+            }
+        }
+        let later = reopen(Arc::new(App(Http::new(hub.url()))), disk.clone(), vec![7; 32]);
+        match name == &fresh {
+            true => assert_eq!(later.unwrap().username().as_deref(), Some(fresh.as_str())),
+            false => assert!(matches!(later, Err(yo::YoError::State)) && !disk.db().has_state().unwrap()),
+        }
+    }
+    assert_eq!(old.own_devices().unwrap().len(), 1);
+}
+
+/// A full account (`DeviceLimit`) leaves nothing a later start could finish, however the device came: the page that can
+/// choose a device to go has it in memory (`register_replacing_db`).
+#[test]
+fn a_refused_link_is_not_finished_by_the_next_start() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let name = username(random_u64() % 1_000_000_000);
+    let old = client(&hub, &name, "OLD", Disk::new());
+    let secret = old.account_secret();
+    let join = |disk: &Arc<Disk>| {
+        register_on(app(), disk.clone(), vec![7; 32], name.clone(), Some(secret.clone()), None, None, 0, "".into())
+    };
+    // Its request lost, and by the next start the account is full.
+    let late = Disk::new();
+    let line = Arc::new(Cut { app: App(Http::new(hub.url())), arrives: false, cut: Default::default() });
+    let made =
+        register_on(line, late.clone(), vec![7; 32], name.clone(), Some(secret.clone()), None, None, 0, "".into());
+    assert!(matches!(made, Err(yo::YoError::Network { .. })));
+    for _ in 2..=16 {
+        join(&Disk::new()).unwrap();
+    }
+    let refused = Disk::new();
+    assert!(matches!(join(&refused), Err(yo::YoError::DeviceLimit { .. })));
+    assert!(matches!(join(&late), Err(yo::YoError::DeviceLimit { .. })), "tried again by the person");
+    for disk in [&refused, &late] {
+        assert!(!disk.db().has_state().unwrap(), "nothing for the next start to finish");
+        assert!(matches!(reopen(app(), disk.clone(), vec![7; 32]), Err(yo::YoError::State)));
+    }
+    assert_eq!(old.own_devices().unwrap().len(), 16, "nothing of them at the hub");
+}
+
 /// A linked device shows the account's services as the old one does: "/" and the name, without asking the hub about
 /// every friend. A friend added by its id alone has the name its connection keeps.
 #[test]
@@ -1800,6 +2060,7 @@ fn a_linked_device_knows_the_services_among_its_friends() {
     let page = new.contacts_page(None, 9).unwrap().contacts;
     assert!(page.iter().find(|c| c.user == ben).expect("a contact").bot, "a page");
 }
+
 /// Sign-out's "stop waking this phone" (`YoClient::push_off`, `push_off_parked`): unconfirmed offline, the state kept
 /// aside asks again until the hub confirms; then no push comes for the signed-out device.
 #[test]

@@ -139,7 +139,10 @@ data class AppState(
     val hasVault: Boolean = false,
     /** `updating`: an old install signs in again ("Yo is updating…"). `googleBackup`: wanted in Google's cloud;
      *  `backedUp`: it is there, end-to-end encrypted (else the red dot on the menu). */
-    val updating: Boolean = false, val googleBackup: Boolean = !BuildConfig.FLOSS, val backedUp: Boolean = !BuildConfig.FLOSS,
+    val updating: Boolean = false,
+    /** An unfinished registration waits for the hub (no network, or it is busy): why, for the page. */
+    val waiting: String? = null,
+    val googleBackup: Boolean = !BuildConfig.FLOSS, val backedUp: Boolean = !BuildConfig.FLOSS,
     /** Why it is not there: no screen lock, or Google's device backup is off (Block Store's cloud copy rides on it). */
     val backupMissingReason: CloudMissing? = null,
     val media: List<Received> = emptyList(),
@@ -164,6 +167,8 @@ data class AppState(
     /** Counts a service's answers (connected, ended): Settings › Devices › Services reads them again. */
     val connectionsChanged: Int = 0,
 ) {
+    /** The account cannot be opened, for good: also after waiting for the hub, whose page would else stay for ever. */
+    fun cannotOpen(why: String) = copy(loading = false, waiting = null, broken = true, error = why)
     /** What the list and the screens over it draw: without the counters and clocks every Yo and every sync change
      *  (stats, last sync). A Yo then recomposes the list once, not three or four times (each 4-16 ms on the A34). */
     fun forScreen() = copy(sent = 0, received = 0, byFriend = emptyMap(), lastSent = emptyMap(), lastReceived = emptyMap(), lastSync = null)

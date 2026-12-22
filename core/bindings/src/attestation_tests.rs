@@ -39,7 +39,12 @@ fn attestation_schedule_survives_reopen() {
     let key = [7; 32];
     // Direct, whatever another test set the global hub to meanwhile (`HUB_TEST`).
     let _one = HUB_TEST.lock().unwrap_or_else(PoisonError::into_inner);
-    let open = || StateDb(Arc::new(yo_core::statedb::StateDb::open_fresh(&path, key, Arc::new(|_| {})).unwrap()));
+    let open = || {
+        StateDb(
+            Arc::new(yo_core::statedb::StateDb::open_fresh(&path, key, Arc::new(|_| {})).unwrap()),
+            Default::default(),
+        )
+    };
     let shared = Shared::new(&open(), None, None);
     let state = yo_core::state::State::default();
     let transport = Arc::new(Http(Arc::new(Hub(204, vec![]))));

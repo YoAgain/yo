@@ -478,8 +478,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 val db = file.database(key)
                 // A kept sign-in of `migrate` saved before the hub answered is finished by `finishMigration`.
                 if (db.hasState() && (vault.read("migration") == null || db.registered())) {
-                    try { YoClient.openDb(transport, db, key, false, null).also { stuck.trail.note("account opened") } }
-                    catch (_: YoException.DeviceLimit) { null } // Pending registration. Sign In can resume it with a choice.
+                    openOrWait(db, key)?.also { stuck.trail.note("account opened") }
                 } else null
             } else null
             if (restored != null) {
@@ -513,7 +512,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (restored == null && !finishMigration()) {
                 val unmarked = !settleSynced()
                 val item = runCatching { synced.read() }.getOrNull()
-                if (SyncedAccountRules.signsIn(item, vault.read("left"), unmarked)) runCatching { signIn(item!!) }
+                if (SyncedAccountRules.signsIn(item, vault.read("left"), unmarked)) runCatching { signIn(item!!) }.onFailure {
+                    // Cancelled on the page of a full account: not tried by itself again. The Sign In card still has it.
+                    if (it is ReplacementCancelled) vault.write("left", item!!.userId)
+                }
             }
             if (client == null && vault.read(OwnDeviceCleanup.REMOVED_INACTIVE_KEY) != null) {
                 vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
@@ -528,7 +530,25 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             readInstallReferrer()
             consumeInvite()
         } catch (e: Exception) {
-            mutable.update { it.copy(loading = false, broken = true, error = friendlyError(context,e)) }
+            mutable.update { it.cannotOpen(friendlyError(context,e)) }
+        }
+    }
+    /**
+     * The saved account. A registration the hub has not answered yet waits for the hub, which the page says
+     * (`AppState.waiting`): "Can't open your account" would have a new account signed out and its name lost. Null: a link
+     * or a sign-in that never came through; the core let it go, and nobody is signed in here.
+     */
+    private suspend fun openOrWait(db: StateDb, key: ByteArray): YoClient? {
+        var pause = 2_000L
+        while (true) {
+            try { return YoClient.openDb(transport, db, key, false, null).also { mutable.update { it.copy(loading = true, waiting = null) } } }
+            catch (e: YoException) {
+                if (!db.hasState()) { mutable.update { it.copy(loading = true, waiting = null) }; return null }
+                if (!uniffi.yo.retryLater(e) || db.registered()) throw e
+                val why = if (e is YoException.Network || e is YoException.Refused && e.status.toInt() != 426) context.getString(R.string.waiting_for_hub) else friendlyError(context, e)
+                mutable.update { it.copy(loading = false, waiting = why) }
+            }
+            delay(pause); pause = (pause * 2).coerceAtMost(15_000L)
         }
     }
     /**
@@ -747,9 +767,23 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             } catch (limit: YoException.DeviceLimit) {
                 val request = Replacement(limit.devices, CompletableDeferred())
                 pendingReplacement.value = request
-                try { number = request.choice.await() ?: throw ReplacementCancelled() }
+                try {
+                    number = request.choice.await() ?: throw ReplacementCancelled()
+                }
                 finally { pendingReplacement.value = null }
             }
+        }
+    }
+
+    /** Cancel: a registration saved but not answered goes, then its device at the hub if it got there (asked once). An
+     *  account signed in stays. */
+    fun cancelRegistration() {
+        scope.launch(Dispatchers.IO) {
+            val givenUp = accountTurn.withLock {
+                val key = vault.read("state-key").takeIf { client == null && file.exists() } ?: return@withLock null
+                runCatching { file.database(key).giveUpRegistration(transport, key) }.getOrNull()
+            }
+            runCatching { givenUp?.use { it.leave() } }
         }
     }
 
@@ -781,7 +815,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
         recordRegistration(c)
         pin(c); sessions.begin(c); vault.delete("left"); vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
-        vault.write("keychain-door", c.renewKeychainDoor())
+        // Gone on with after a lost answer, it has the vault only later: the door is made then (`vaultStepOnline`).
+        if (c.hasVault()) vault.write("keychain-door", c.renewKeychainDoor()) else vault.delete("keychain-door")
         // The recovery key is the person's alone with the vault, on no phone (issue #20): its door says there is one.
         val doors = c.vaultDoors()
         passkeyBackup = doors.any { it.kind.toInt() == 2 }
@@ -894,6 +929,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
             c.vaultSync()
             if (c === client && c.hasVault()) {
+                if (vault.read("keychain-door") == null) { vault.write("keychain-door", c.renewKeychainDoor()); syncItem() }
                 val doors = c.vaultDoors()
                 val hasPasskey = doors.any { it.kind.toInt() == 2 }
                 passkeyBackup = hasPasskey
