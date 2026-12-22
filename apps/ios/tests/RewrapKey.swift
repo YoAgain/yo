@@ -67,8 +67,23 @@ final class YoClient: @unchecked Sendable {
 @MainActor enum RecoveryWords {
   static var staged: String?
   static var saved: String?
-  static func load() -> String? { saved }
-  static func pending() -> String? { staged }
+  static func load() -> String? { locked ? nil : saved }
+  static func pending() -> String? { locked ? nil : staged }
+  /// The phone is locked: every read fails, a deletion does not. `markFails`: only the note's read does.
+  static var locked = false
+  static var markFails = false
+  struct Locked: Error {}
+  struct Kept {
+    var saved: String?
+    var staged: String?
+    var unseen: Bool
+    var mayBeHeld: Bool { staged != nil && saved == nil && !unseen }
+  }
+  static func read() throws -> Kept {
+    if locked || markFails { throw Locked() }
+    return Kept(saved: saved, staged: staged, unseen: unseen)
+  }
+  static func unstage(_ key: String) { if !locked, staged == key { unstage() } }
   static var unseen = false
   static func stage(_ key: String) throws {
     if staged != key { unseen = true }
@@ -182,5 +197,17 @@ check((error as? RecoveryReplaces)?.sure == true && !kept && theHub.key == "K2",
 check(error != nil && !kept && theHub.key == nil, "its vault not here yet: no key kept or sent the way of before")
 (error, kept) = await firstSave(.none) { $0.client?.waiting = true; $0.account?.byPasskey = true }
 check(error == nil && theHub.key == "new", "only a passkey, and no vault before a key is saved: it can be")
+
+// The key here not read: none is written in its place, here or at the hub.
+do {
+  theHub = TheHub()
+  let store = Store(Account(), here: nil)
+  (RecoveryWords.staged, RecoveryWords.locked) = ("shared", true)
+  let error = await end {
+    try await store.put(Account(byCode: true), code: "new", passkey: .none, by: store.client!, first: true)
+  }
+  RecoveryWords.locked = false
+  check(error != nil && RecoveryWords.staged == "shared" && theHub.key == nil, "the key someone holds stays")
+}
 
 print("rewrap key: ok")

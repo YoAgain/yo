@@ -615,7 +615,9 @@ final class AccountStore {
     // A vault let in since the start (a sibling sealed it the key): the recovery key kept here before goes now, from
     // the iCloud Keychain item too (issue #20).
     if state.hasVault, let account {
-      if !RecoveryWords.unsaved, RecoveryWords.load() != nil || RecoveryWords.pending() != nil { RecoveryWords.delete() }
+      if let kept = try? RecoveryWords.read(), !kept.mayBeHeld, kept.saved != nil || kept.staged != nil {
+        RecoveryWords.delete()
+      }
       SyncedAccount.dropRecoveryKey(account.userID, inVault: inVault)
     }
   }
@@ -708,7 +710,7 @@ final class AccountStore {
     // shown once when made; a lost one is replaced by a new one.
     if try await ask(client, { $0.hasVault() }) == true {
       // One the hub never had stays until it is saved (`rescueWords`, its screen): someone may hold it.
-      if !RecoveryWords.unsaved { RecoveryWords.delete() }
+      if let kept = try? RecoveryWords.read(), !kept.mayBeHeld { RecoveryWords.delete() }
       SyncedAccount.dropRecoveryKey(account.userID, inVault: inVault)
     }
     await refreshVault()
@@ -885,6 +887,7 @@ final class AccountStore {
         } else if account?.secured == true {
           try await rewrap(.set(prf), replace: replace)
         } else {
+          _ = secureWords()
           try await saveBackup(prf: prf, replace: replace)
         }
       }
@@ -920,8 +923,11 @@ final class AccountStore {
 
   /// The key to write down, the same until it is saved. One made here is only in memory until its save begins (`put`):
   /// it leaves its screen only once saved, so before that nobody can hold it. One staged already may be with someone.
+  /// Empty while the keychain cannot be read: one may be there, and no other is made in its place.
   func secureWords() -> String {
-    if securing == nil { securing = (BackupRecord.newKey(), RecoveryWords.pending() ?? RecoveryCode.make()) }
+    if securing == nil, let kept = try? RecoveryWords.read() {
+      securing = (BackupRecord.newKey(), kept.staged ?? RecoveryCode.make())
+    }
     return securing?.code ?? ""
   }
 
@@ -950,17 +956,18 @@ final class AccountStore {
   private func rescueWords() async {
     guard let client else { return }
     try? await backupTurn {
-      guard client === self.client, account?.secured == false, RecoveryWords.pending() != nil,
-        RecoveryWords.load() == nil
-      else { return }
+      guard client === self.client, account?.secured == false else { return }
+      // Read once, before the hub is asked, and only this counts after it: the phone may be locked meanwhile.
+      let kept = try RecoveryWords.read()
+      guard let key = kept.staged, kept.saved == nil else { return }
       guard try await hub({ try $0.ownDevices().count }) == 1 else { return }
       try still(client)
-      _ = secureWords()
-      let unseen = !RecoveryWords.unsaved
+      if securing == nil { securing = (BackupRecord.newKey(), key) }
+      guard securing?.code == key else { return }
       do {
-        try await saveBackup(prf: nil, replace: false, onlyIfThere: unseen)
-      } catch is RecoveryReplaces where unseen {
-        RecoveryWords.unstage()
+        try await saveBackup(prf: nil, replace: false, onlyIfThere: !kept.mayBeHeld)
+      } catch is RecoveryReplaces where !kept.mayBeHeld {
+        RecoveryWords.unstage(key)
       }
     }
   }
@@ -969,7 +976,7 @@ final class AccountStore {
   private func saveBackup(prf: Data?, replace: Bool, onlyIfThere: Bool = false) async throws {
     guard var account, let securing, let client else { throw Diagnostics.failure(AccountError.noBackup) }
     let place = try await place(for: securing.code, of: account, by: client, replace: replace)
-    if onlyIfThere, place != .done, place != .vaultDone { return RecoveryWords.unstage() }
+    if onlyIfThere, place != .done, place != .vaultDone { return RecoveryWords.unstage(securing.code) }
     let inVault = place == .vault || place == .vaultDone
     account.byPasskey = inVault ? prf != nil || !vaultPasskeys.isEmpty : prf != nil
     // A passkey for a vault is a door of its own: no recovery key nobody has seen goes in with it.
@@ -1015,14 +1022,14 @@ final class AccountStore {
     }
     // The vault is there or about to be, not on this phone yet: no key is kept or sent the way of before. But where only
     // the passkey opens the backup, no vault is made until a key was saved that way (`vaultStep`).
-    let passkeyOnly = self.account?.secured == true && RecoveryWords.load() == nil
+    guard let kept = try? RecoveryWords.read() else { throw AccountError.keychain }
+    let passkeyOnly = self.account?.secured == true && kept.saved == nil
     if !passkeyOnly, (try? await Hub.run { client.inVault() }) != false { throw AccountError.hub(.State) }
     try still(client)
     // Beneath an account's first passkey the key goes in unseen: not staged, or the next start would save it by itself.
     let unseen = if case .new = passkey { self.account?.secured != true } else { false }
-    let before = RecoveryWords.pending()
     do {
-      if !unseen, code != RecoveryWords.load() { try RecoveryWords.stage(code) }
+      if !unseen, code != kept.saved { try RecoveryWords.stage(code) }
     } catch {
       throw AccountError.keychain
     }
@@ -1039,7 +1046,7 @@ final class AccountStore {
       }
     } catch let error as YoError {
       if case .Refused(let status) = error {
-        if before == nil, RecoveryRules.surelyNotThere(status) { RecoveryWords.unstage() }
+        if kept.staged == nil, RecoveryRules.surelyNotThere(status) { RecoveryWords.unstage(code) }
         if first, let asks = RecoveryRules.refused(status) { throw asks }
       }
       throw AccountError.hub(error)
@@ -1164,7 +1171,8 @@ final class AccountStore {
 
   /// Tries staged-but-unsettled words first (the hub's answer may have been lost), then the saved ones.
   private func ownBackup(_ account: Account, by client: YoClient) async throws -> (YoOpenedBackup, String) {
-    var tries = [RecoveryWords.pending(), RecoveryWords.load()].compactMap { $0 }
+    guard let kept = try? RecoveryWords.read() else { throw AccountError.keychain }
+    var tries = [kept.staged, kept.saved].compactMap { $0 }
     if tries.count == 2 && tries[0] == tries[1] { tries.removeLast() }
     for (index, words) in tries.enumerated() {
       do {
@@ -1788,16 +1796,31 @@ enum RecoveryWords {
     try Keychain.write(query, Data(key.utf8), accessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
   }
 
+  /// Nil also where the keychain cannot be read (the phone locked): nothing is deleted or replaced for it (`read`).
   static func load() -> String? { (try? Keychain.read(query)).flatMap(key) }
+
+  struct Kept {
+    let saved: String?
+    let staged: String?
+    /// The staged one leaves its screen only once saved: nobody has seen it.
+    let unseen: Bool
+    /// The hub does not have it yet, and an app before this one may have shared it.
+    var mayBeHeld: Bool { staged != nil && saved == nil && !unseen }
+  }
+
+  /// All that is kept, or an error: a nil here is surely none.
+  static func read() throws -> Kept {
+    try Kept(
+      saved: Keychain.read(query).flatMap(key), staged: Keychain.read(staged).flatMap(key),
+      unseen: Keychain.read(unseen) != nil)
+  }
 
   /// Kept beside the current key until the hub has it (`settle`), so whichever the backup opens with is here. One not
   /// staged before is noted as unseen: it leaves its screen only once saved.
   static func stage(_ key: String) throws {
-    if pending() != key { try Keychain.write(unseen, Data([1]), accessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly) }
+    if try read().staged != key { try Keychain.write(unseen, Data([1]), accessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly) }
     try Keychain.write(staged, Data(key.utf8), accessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
   }
-
-  static func pending() -> String? { (try? Keychain.read(staged)).flatMap(key) }
 
   static func settle(_ key: String) throws {
     if load() != key { try save(key) }
@@ -1809,8 +1832,11 @@ enum RecoveryWords {
     Keychain.delete(unseen)
   }
 
-  /// A key made here that the hub does not have yet and someone may hold: an app before this one shared it unsaved.
-  static var unsaved: Bool { pending() != nil && load() == nil && (try? Keychain.read(unseen)) == nil }
+  /// Only while it is surely still this key.
+  static func unstage(_ key: String) { if (try? read())?.staged == key { unstage() } }
+
+  /// A key someone may hold and the hub does not have, for the words at Sign Out.
+  static var unsaved: Bool { (try? read())?.mayBeHeld == true }
 
   static func delete() {
     Keychain.delete(query)

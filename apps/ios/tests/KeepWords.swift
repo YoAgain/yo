@@ -8,7 +8,12 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) {
 final class YoClient: @unchecked Sendable {
   var closed = false
   func isClosed() -> Bool { closed }
-  func ownDevices() throws -> [Int] { Array(0..<devices) }
+  func ownDevices() throws -> [Int] {
+    asked()
+    return Array(0..<devices)
+  }
+  /// Run while the hub is asked for the devices.
+  var asked: () -> Void = {}
   var devices = 1
   var vault = false
   var doors: [Data] = []
@@ -19,17 +24,33 @@ final class YoClient: @unchecked Sendable {
   }
 }
 enum YoError: Error { case Save(message: String), Network, Closed }
-enum AccountError: Error { case noBackup, noPRF, hub(YoError) }
+enum AccountError: Error { case noBackup, noPRF, keychain, hub(YoError) }
 @MainActor enum RecoveryWords {
   static var staged: String?
   static var saved: String?
-  static func load() -> String? { saved }
+  static func load() -> String? { locked ? nil : saved }
   /// Staged by this app, whose keys leave their screen only once saved: nobody holds it.
   static var unseen = false
-  static var unsaved: Bool { staged != nil && saved == nil && !unseen }
+  static var unsaved: Bool { pending() != nil && load() == nil && (markFails || !unseen) }
+  /// The phone is locked: every read fails, a deletion does not. `markFails`: only the note's read does.
+  static var locked = false
+  static var markFails = false
+  struct Locked: Error {}
+  struct Kept {
+    var saved: String?
+    var staged: String?
+    var unseen: Bool
+    var mayBeHeld: Bool { staged != nil && saved == nil && !unseen }
+  }
+  static func read() throws -> Kept {
+    if locked || markFails { throw Locked() }
+    return Kept(saved: saved, staged: staged, unseen: unseen)
+  }
+  static func unstage(_ key: String) { if !locked, staged == key { unstage() } }
   static func unstage() { (staged, unseen) = (nil, false) }
   static func delete() { (staged, saved, unseen) = (nil, nil, false) }
-  static func pending() -> String? { staged }
+  static func works() { (locked, markFails) = (false, false) }
+  static func pending() -> String? { locked ? nil : staged }
   static func stage(_ key: String) throws { staged = key }
 }
 enum YoPasskeyDoor { case none, new(prf: Data) }
@@ -80,7 +101,10 @@ struct Account {
   var reopens: YoClient?
 
   var wordsSaved = true
-  init() { RecoveryWords.delete() }
+  init() {
+    RecoveryWords.delete()
+    RecoveryWords.works()
+  }
 
   enum Door { case set(Data) }
   func rewrap(_ door: Door, replace: Bool = false) async throws {}
@@ -115,6 +139,7 @@ struct Account {
     try await Task.sleep(for: .milliseconds(20))
     meanwhile()
     if client.closed { throw AccountError.hub(.Closed) }
+    if RecoveryWords.locked { throw AccountError.keychain }
     if !answers.isEmpty { throw AccountError.hub(answers.removeFirst()) }
     if !done { put.append(code) }
     (RecoveryWords.staged, RecoveryWords.saved) = (nil, code)
@@ -275,6 +300,37 @@ for sure in [true, false] {
   $0.client?.closed = true
 }
 check(store.put.isEmpty && RecoveryWords.staged == key, "not known now: the next start asks again")
+
+// The phone locked while the hub is asked: nothing it holds is taken for gone, whoever has the key and whether the hub does.
+for unseen in [false, true] {
+  for there in [false, true] {
+    (store, key) = await startedAgain {
+      RecoveryWords.unseen = unseen
+      if there { $0.put = [RecoveryWords.staged!] }
+      $0.client?.asked = { MainActor.assumeIsolated { RecoveryWords.locked = true } }
+    }
+    check(RecoveryWords.staged == key && RecoveryWords.unseen == unseen, "deleted for a read that failed (\(unseen), \(there))")
+    check(store.put == (there ? [key] : []) && store.account?.secured == false, "nor anything saved")
+  }
+}
+// The note alone not read: the key is not taken for one someone holds.
+(store, key) = await startedAgain { _ in
+  RecoveryWords.unseen = true
+  RecoveryWords.markFails = true
+}
+check(store.put.isEmpty && RecoveryWords.staged == key, "a key nobody saw is saved for a read that failed")
+// Another key staged meanwhile is not the one the hub was asked about.
+(store, key) = await startedAgain {
+  RecoveryWords.unseen = true
+  $0.client?.asked = { MainActor.assumeIsolated { RecoveryWords.staged = "other" } }
+}
+check(RecoveryWords.staged == "other", "only the key asked about goes")
+// Opened while a read fails: no other key is made in place of one that may be there.
+store = Store()
+(RecoveryWords.staged, RecoveryWords.locked) = ("shared", true)
+_ = store.secureWords()
+RecoveryWords.works()
+check(store.secureWords() == "shared", "the key someone holds is still the one")
 
 // A key made for its screen or beneath a passkey, never handed over: not kept as one to save at the next start.
 store = Store()
