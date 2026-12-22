@@ -2115,6 +2115,7 @@ fun friendlyError(context: Context, error: Exception, removedAsInactive: Boolean
         400 -> context.getString(R.string.ui_check_the_name_or_choose_a_longer_one)
         else -> context.getString(R.string.hub_refused,error.status.toInt())
     }
+    is YoException.DeviceLimit -> context.getString(deviceLimitText(error.devices.size))
     is YoException.State, is YoException.Closed -> context.getString(R.string.account_unavailable)
     // The core's own words (a save "Busy", an internal step) are for the error log, never the screen.
     is YoException -> { android.util.Log.w("Yo", "core error: ${error::class.simpleName}"); context.getString(R.string.generic_failure) }

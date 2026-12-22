@@ -609,6 +609,12 @@ internal class WatchSession(private val context: Context) {
         is YoException.Network -> "Can't reach Yo"
         is YoException.Refused -> if (e.status.toInt().let { it == 429 || it >= 500 }) "Can't reach Yo" else "Refused (${e.status})"
         is YoException.State -> "Account unavailable"
+        // Fewer than 16 listed: the hub gives the place of a removed one again only after ten minutes (as the phones say).
+        is YoException.DeviceLimit -> if (e.devices.size < 16) {
+            "The place of a device you removed is free after 10 minutes. Try again then."
+        } else {
+            "Your account has 16 devices. Remove one on your phone, then try again."
+        }
         else -> e.message?.takeIf { it.isNotBlank() } ?: "Something went wrong"
     }
 

@@ -36,7 +36,7 @@ CORE_UI = ROOT / "core/ui/src"
 IOS_DEV_ONLY = {"Hitches.swift", "PerfProbe.swift"}
 IOS_SCOPE = [p for p in sorted((IOS / "Sources/YoApp/Settings").glob("*.swift")) if p.name not in IOS_DEV_ONLY] + [
     IOS / f"Sources/YoApp/Account/{name}.swift"
-    for name in ["AccountPage", "AccountRecovery", "AccountSync", "Blocked", "Contacts", "Devices", "PasskeysPage", "SecureName",
+    for name in ["AccountPage", "AccountRecovery", "AccountSync", "Blocked", "Contacts", "DeviceLimit", "Devices", "PasskeysPage", "SecureName",
                  "Services"]
 ]
 ANDROID_SCOPE = [ANDROID / f"java/app/justyo/android/{name}.kt" for name in ["Profile", "Devices", "PasskeysPage", "Services", "SettingsLanguage", "QrScanner"]]

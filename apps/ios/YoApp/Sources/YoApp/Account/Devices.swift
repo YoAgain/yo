@@ -618,8 +618,8 @@ struct LinkThisDevicePage: View {
       Text("Linking…").font(.yo(28))
       Text("Getting your account from your other device.").font(.subheadline).opacity(0.85)
     case .replace(let devices):
-      Text("16 Devices").font(.yo(28))
-      Text("Your account has the most devices it can have. Choose one to remove; it gets signed out.")
+      Text("\(devices.count) Devices").font(.yo(28))
+      Text(DeviceLimit.choose(devices.count))
         .font(.subheadline)
         .multilineTextAlignment(.center)
         .opacity(0.85)
@@ -700,15 +700,6 @@ struct LinkThisDevicePage: View {
     close()
   }
 
-  // settings-l10n: on
-  /// Full with fewer than 16 devices: the hub gives the place of a removed one again only after ten minutes.
-  private func limitText(_ devices: Int) -> String {
-    devices < 16
-      ? tr("The place of a device you removed is free after 10 minutes. Try again then.")
-      : tr("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.")
-  }
-  // settings-l10n: off
-
   private func register(_ got: YoLinked, replace: UInt8?) async {
     do {
       try await accounts.link(got, replace: replace)
@@ -717,7 +708,7 @@ struct LinkThisDevicePage: View {
       if got.vault != nil {
         // Vault linking cannot pass a replacement slot; free one on the other device first.
         linked = nil
-        phase = .failed(limitText(devices.count))
+        phase = .failed(tr(DeviceLimit.text(devices.count)))
       } else {
         pick = nil
         phase = .replace(devices.map(OwnDevice.init))

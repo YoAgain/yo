@@ -615,6 +615,7 @@ final class StandaloneSession {
     case YoError.Refused(let status): "Refused (\(status))"
     case YoError.Clock: "Check Watch Date & Time"
     case YoError.State: "Account unavailable"
+    case YoError.DeviceLimit(let devices): limitText(devices.count)
     default:
       error.localizedDescription.isEmpty ? "Something went wrong" : error.localizedDescription
     }

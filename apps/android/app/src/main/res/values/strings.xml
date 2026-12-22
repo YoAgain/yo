@@ -213,8 +213,12 @@
     <string name="md_copy_code">Copy Code</string>
     <string name="md_linking">Linking…</string>
     <string name="md_getting_account">Getting your account from your other device.</string>
-    <string name="md_limit">16 Devices</string>
+    <plurals name="md_limit">
+        <item quantity="one">%1$d Device</item>
+        <item quantity="other">%1$d Devices</item>
+    </plurals>
     <string name="md_limit_message">Your account has the most devices it can have. Choose one to remove; it gets signed out.</string>
+    <string name="md_limit_wait_or_choose">The place of a device you removed is free after 10 minutes. Try again then, or choose one to remove now; it gets signed out.</string>
     <string name="md_replace">Remove and Link</string>
     <string name="md_expired">The code expired. Make a new one.</string>
     <string name="md_try_again">Try Again</string>

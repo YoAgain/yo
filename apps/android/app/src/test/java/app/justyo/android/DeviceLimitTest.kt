@@ -9,4 +9,12 @@ class DeviceLimitTest {
         assertEquals(R.string.md_limit_wait, deviceLimitText(15))
         assertEquals(R.string.md_limit_remove_other, deviceLimitText(16))
     }
+
+    /** Also where one can be chosen to go: 13 listed and full is a place just freed, never "the most devices". */
+    @Test fun theChoosingPageSaysItToo() {
+        assertEquals(R.string.md_limit_wait_or_choose, replaceDeviceText(13))
+        assertEquals(R.string.md_limit_wait_or_choose, replaceDeviceText(15))
+        assertEquals(R.string.md_limit_message, replaceDeviceText(16))
+    }
+
 }

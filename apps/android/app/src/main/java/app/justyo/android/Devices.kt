@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -289,8 +290,8 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Amethyst, contentColor = Color.White) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.md_limit), style = MaterialTheme.typography.headlineMedium)
-                Text(stringResource(R.string.md_limit_message))
+                Text(pluralStringResource(R.plurals.md_limit, request.devices.size, request.devices.size), style = MaterialTheme.typography.headlineMedium)
+                Text(stringResource(replaceDeviceText(request.devices.size)))
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).selectableGroup()) {
                     request.devices.forEach { device ->
                         val selected = picked == device.number

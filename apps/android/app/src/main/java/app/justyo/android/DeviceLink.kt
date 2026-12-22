@@ -122,6 +122,9 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
 /** Full with fewer than 16 devices: the hub gives the place of a removed one again only after ten minutes. */
 internal fun deviceLimitText(devices: Int) = if (devices < 16) R.string.md_limit_wait else R.string.md_limit_remove_other
 
+/** The same on the page where one can be chosen to go. */
+internal fun replaceDeviceText(devices: Int) = if (devices < 16) R.string.md_limit_wait_or_choose else R.string.md_limit_message
+
 @Composable internal fun LinkDevicePage(flow: DeviceLink, page: LinkScreen) {
     val context = LocalContext.current
     val colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)

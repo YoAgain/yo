@@ -1534,6 +1534,7 @@ enum AccountError: LocalizedError {
     case .removedInactive: replacedDeviceMessage(inactive: true)
     case .hub(.Network): "Yo can’t reach its server. Check your connection and try again."
     case .hub(.Replaced): replacedDeviceMessage(inactive: false)
+    case .hub(.DeviceLimit(let devices)): DeviceLimit.text(devices.count)
     case .hub(.Clock): productProblemText(problem: .wrongClock, lang: .english)
     // The raw error goes to the error log (Hub.run records it), never on screen.
     case .hub: "Something went wrong. Try again."

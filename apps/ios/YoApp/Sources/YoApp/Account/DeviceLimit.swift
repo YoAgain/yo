@@ -1,0 +1,21 @@
+import Foundation
+
+/// The account is full. With fewer than 16 devices listed, the hub gives the place of a removed one again only after ten
+/// minutes. Said the same wherever a device comes in.
+enum DeviceLimit {
+  /// The English; `tr` has it in Settings' language.
+  static func text(_ devices: Int) -> String {
+    devices < 16
+      ? trKey("The place of a device you removed is free after 10 minutes. Try again then.")
+      : trKey("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.")
+  }
+
+  // settings-l10n: off (the new device's linking page is the core: English)
+  /// On the page where one can be chosen to go.
+  static func choose(_ devices: Int) -> String {
+    devices < 16
+      ? "The place of a device you removed is free after 10 minutes. Try again then, or choose one to remove now; it gets signed out."
+      : "Your account has the most devices it can have. Choose one to remove; it gets signed out."
+  }
+  // settings-l10n: on
+}
