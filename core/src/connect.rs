@@ -75,6 +75,13 @@ fn all(field: Option<&Value>) -> BTreeMap<String, (Connection, u64)> {
         .collect()
 }
 
+/// Every service a connection is kept of (user id), with its name where one is.
+pub(crate) fn names(client: &Client) -> impl Iterator<Item = (String, Option<String>)> {
+    all(client.app_storage(FIELD))
+        .into_iter()
+        .map(|(user, (c, _))| (user, Some(c.name).filter(|name| !name.is_empty())))
+}
+
 /// `user`'s connection changed, timed after the one there whatever the clock says (so it wins the merge).
 fn set(storage: &mut AppStorage, user: &str, change: impl FnOnce(&mut Connection)) {
     let mut users = match storage.get(FIELD) {

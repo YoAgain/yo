@@ -1736,6 +1736,70 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
     assert_eq!(old.own_devices().unwrap().len(), 2);
 }
 
+
+/// A linked device shows the account's services as the old one does: "/" and the name, without asking the hub about
+/// every friend. A friend added by its id alone has the name its connection keeps.
+#[test]
+fn a_linked_device_knows_the_services_among_its_friends() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let n = random_u64() % 1_000_000_000;
+    let service = |name: &str| {
+        let push = yo_core::Push { platform: 0, token: Vec::new().into() };
+        let mut bot = yo_core::Client::register_username(Http::new(hub.url()), name, None, None, push).unwrap();
+        bot.set_bot(true).unwrap();
+        bot
+    };
+    let (lights, gpt, anna) = (format!("Lights{n}"), format!("GPT{n}"), format!("Anna{n}"));
+    let (a, b, c) = (service(&lights), service(&gpt), client(&hub, &anna, "ANNA", Disk::new()));
+    let (a, b) = (a.user_id().to_string(), b.user_id().to_string());
+    let old = client(&hub, &username(n), "OLD", Disk::new());
+    for name in [&lights, &anna] {
+        let who = old.whois(name.clone()).unwrap().expect("on Yo");
+        old.set_friend(who.user, Some(name.clone()), None).unwrap();
+    }
+    // Connected with another service: the connection alone says that it is one, and its name.
+    old.connect_service(gpt.clone(), oyip::b64(&[9; 32])).unwrap();
+    old.set_friend(b.clone(), None, None).unwrap();
+    old.write_storage().unwrap();
+    old.maintenance().unwrap();
+
+    let secret = Some(old.account_secret());
+    let new = register_on(app(), Disk::new(), vec![7; 32], username(n), secret, None, None, 0, "".into()).unwrap();
+    new.maintenance().unwrap();
+    for (device, friends) in
+        [("old", old.friends()), ("new", new.friends()), ("page", new.friends_page(None, 9).unwrap().friends)]
+    {
+        let of = |user: String| friends.iter().find(|f| f.user == user).unwrap_or_else(|| panic!("{device}"));
+        assert!(of(a.clone()).bot, "{device}: a service by its lookup");
+        assert!(of(b.clone()).bot, "{device}: a service by its connection");
+        assert_eq!(of(b.clone()).name.as_deref(), Some(gpt.as_str()), "{device}");
+        assert!(!of(c.user_id()).bot, "{device}: a person");
+    }
+    // A contact this device could not look up: only the storage says that it is a service.
+    let mut bot = service(&format!("Ben{n}"));
+    let ben = bot.user_id().to_string();
+    old.whois(format!("Ben{n}")).unwrap().expect("on Yo");
+    old.set_friend(ben.clone(), None, None).unwrap();
+    old.write_storage().unwrap();
+    old.maintenance().unwrap();
+    let http = Http::new(hub.url());
+    (0..99).for_each(|_| http.fault("/v1/lookup", yo_tests::Fault::Answer(503)));
+    let (line, secret) = (Arc::new(App(http)), Some(old.account_secret()));
+    let new = register_on(line, Disk::new(), vec![7; 32], username(n), secret, None, None, 0, "".into()).unwrap();
+    bot.send_yo(&new.user_id()).unwrap();
+    new.sync(0).unwrap();
+    let _ = new.maintenance(); // ends at a lookup, the storage read before it
+    assert!(new.contacts().iter().find(|c| c.user == ben).expect("a contact").bot, "the list");
+    assert!(new.contact(ben.clone()).unwrap().expect("a contact").bot, "one");
+    let page = new.contacts_page(None, 9).unwrap().contacts;
+    assert!(page.iter().find(|c| c.user == ben).expect("a contact").bot, "a page");
+}
 /// Sign-out's "stop waking this phone" (`YoClient::push_off`, `push_off_parked`): unconfirmed offline, the state kept
 /// aside asks again until the hub confirms; then no push comes for the signed-out device.
 #[test]

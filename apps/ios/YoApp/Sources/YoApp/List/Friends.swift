@@ -423,12 +423,14 @@ final class Friends {
         }) {
           list[index].user = friend.user
           list[index].blocked = friend.blocked
+          list[index].bot = friend.bot
           if let stored { list[index].name = stored }
           if let color = friend.color, list[index].color % Color.rows.count != Int(color) { list[index].color = Int(color) }
         } else {
           let name = stored ?? names[friend.user].flatMap(Self.storedName) ?? productText(text: .yoUser, lang: .english)
           var new = Friend(name: name, color: friend.color.map(Int.init) ?? list.count, user: friend.user)
           new.blocked = friend.blocked
+          new.bot = friend.bot
           list.append(new)
         }
       }
@@ -464,7 +466,7 @@ final class Friends {
   }
 
   private static func mirrored(_ friend: Friend) -> [String] {
-    [friend.key.uuidString, friend.name, "\(friend.color)", friend.user ?? "", "\(friend.blocked)"]
+    [friend.key.uuidString, friend.name, "\(friend.color)", friend.user ?? "", "\(friend.blocked)", "\(friend.bot)"]
   }
 
   func keyChangeSeen(_ friend: Friend) {

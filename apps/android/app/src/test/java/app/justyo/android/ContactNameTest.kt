@@ -27,7 +27,7 @@ class ContactNameTest {
     /** Whoever the core made a contact by itself (a yes, a connect link, a first Yo) is kept without a name: it gets the
      *  bar's. A name kept already stays, a request and the placeholder are never kept. */
     @Test fun aContactKeptWithoutANameGetsTheBars() {
-        fun kept(name: String?, color: Int?) = uniffi.yo.YoFriend("u", name, color?.toUByte(), false)
+        fun kept(name: String?, color: Int?) = uniffi.yo.YoFriend("u", name, color?.toUByte(), false, false)
         val row = Friend(name = "HOME_LIGHTS", color = 3, user = "u")
         fun due(kept: uniffi.yo.YoFriend, row: Friend) = nameDue(kept, row, "Yo User")
         assertEquals(true, due(kept(null, null), row))

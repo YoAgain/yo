@@ -1582,8 +1582,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             val old = friends.firstOrNull { it.user == kept.user }
             val contact = contactsByUser[kept.user]
             val name = kept.name ?: contact?.handles?.firstOrNull() ?: old?.name ?: yoUser
-            val row = old?.copy(name = name, blocked = kept.blocked, color = kept.color?.toInt() ?: old.color)
-                ?: Friend(name = name, color = kept.color?.toInt() ?: nextColor(friends), user = kept.user, blocked = kept.blocked)
+            val row = old?.copy(name = name, blocked = kept.blocked, color = kept.color?.toInt() ?: old.color, bot = kept.bot)
+                ?: Friend(name = name, color = kept.color?.toInt() ?: nextColor(friends), user = kept.user, blocked = kept.blocked, bot = kept.bot)
             friends = if (old == null) friends + row else friends.map { if (it.key == row.key) row else it }
         }
         for (contact in contacts) if (listed(contact, friends, asking)) friends = mergeContact(friends, contact)

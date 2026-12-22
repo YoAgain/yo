@@ -16,6 +16,11 @@ struct StandaloneFriend: Identifiable, Equatable, Sendable {
   let user: String
   let name: String
   let color: Int?
+  /// A service: "/" before its name, as on the phones.
+  var bot = false
+  var title: String { listBarTitle(name: name, group: false, bot: bot) }
+  /// No name known here: asked of the hub (`askNames`).
+  static let unnamed = productText(text: .yoUser, lang: .english)
   var id: String { user }
 }
 
@@ -54,6 +59,7 @@ final class StandaloneSession {
   @ObservationIgnored private var sendTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var statusTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var pendingBundle: YoLinked?
+  @ObservationIgnored private var askedNames: Set<String> = []
 
   private struct Absorbed: Sendable {
     let friends: [StandaloneFriend]
@@ -396,9 +402,32 @@ final class StandaloneSession {
     if friends != absorbed.friends {
       friends = absorbed.friends
     }
+    askNames()
     if let from = absorbed.receivedFrom {
       lastYoFrom = from
       WKInterfaceDevice.current().play(.notification)
+    }
+  }
+
+  /// Kept without a name by a device of before, and nothing here knows it: the hub is asked, once a start (as the
+  /// phones), and the name kept for every device.
+  private func askNames() {
+    guard let c = client else { return }
+    let due = friends.filter { $0.name == StandaloneFriend.unnamed && askedNames.insert($0.user).inserted }
+    guard !due.isEmpty else { return }
+    Task {
+      let named: [StandaloneFriend]? = try? await StandaloneCore.run {
+        var found = false
+        for friend in due {
+          guard let name = Self.nonBlank((try? c.whois(name: friend.user))?.username) else { continue }
+          try c.setFriend(user: friend.user, name: name, color: friend.color.map { UInt8(clamping: $0) })
+          found = true
+        }
+        guard found else { return nil }
+        try? c.writeStorage()
+        return try Self.loadFriends(c)
+      }
+      if let named, client === c { apply(Absorbed(friends: named, receivedFrom: nil)) }
     }
   }
 
@@ -471,7 +500,7 @@ final class StandaloneSession {
         ?? nonBlank(byUser[sender]?.name)
         ?? nonBlank(contact?.name)
         ?? nonBlank(contact?.handles.first)
-        ?? String(sender.prefix(8))
+        ?? StandaloneFriend.unnamed
     }
     client.acknowledge(events: events)
     // Photos and videos: this watch never shows them, so its fetch of each is done at once at the hub, else every one
@@ -526,13 +555,14 @@ final class StandaloneSession {
       let name = nonBlank(kept?.name)
         ?? nonBlank(contact.name)
         ?? nonBlank(contact.handles.first)
-        ?? String(contact.user.prefix(8))
-      result[contact.user] = StandaloneFriend(user: contact.user, name: name, color: kept?.color.map(Int.init))
+        ?? StandaloneFriend.unnamed
+      result[contact.user] = StandaloneFriend(
+        user: contact.user, name: name, color: kept?.color.map(Int.init), bot: contact.bot)
     }
     for kept in stored.values {
       if kept.blocked || result[kept.user] != nil { continue }
-      let name = nonBlank(kept.name) ?? String(kept.user.prefix(8))
-      result[kept.user] = StandaloneFriend(user: kept.user, name: name, color: kept.color.map(Int.init))
+      let name = nonBlank(kept.name) ?? StandaloneFriend.unnamed
+      result[kept.user] = StandaloneFriend(user: kept.user, name: name, color: kept.color.map(Int.init), bot: kept.bot)
     }
     return result.values.sorted {
       ($0.name.lowercased(), $0.user) < ($1.name.lowercased(), $1.user)

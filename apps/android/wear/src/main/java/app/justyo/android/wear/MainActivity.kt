@@ -88,6 +88,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.yo.MessageKind
 import uniffi.yo.ProductLanguage
+import uniffi.yo.ProductText
 import uniffi.yo.StateDiagnostics
 import uniffi.yo.YoClient
 import uniffi.yo.YoContact
@@ -96,6 +97,7 @@ import uniffi.yo.YoException
 import uniffi.yo.YoLinked
 import uniffi.yo.linkStart
 import uniffi.yo.linkWait
+import uniffi.yo.listBarTitle
 import uniffi.yo.productText
 import uniffi.yo.productWaitOf
 import uniffi.yo.sendTarget
@@ -107,7 +109,13 @@ private val RowColors = listOf(
     0xFF16A085, 0xFFF1C40F, 0xFF2980B9, 0xFF8E44AD,
 ).map { Color(it) }
 
-internal data class WatchFriend(val user: String, val name: String, val color: Int?)
+/** [bot]: a service, "/" before its name, as on the phones. */
+internal data class WatchFriend(val user: String, val name: String, val color: Int?, val bot: Boolean = false) {
+    val title get() = listBarTitle(name, false, bot)
+}
+
+/** No name known here: asked of the hub (`askNames`). */
+private val UNNAMED by lazy { productText(ProductText.YO_USER, ProductLanguage.ENGLISH) }
 
 internal sealed interface LinkStep {
     data object Starting : LinkStep
@@ -238,6 +246,7 @@ internal class WatchSession(private val context: Context) {
             runCatching { loadFriends(c) }.getOrNull()
         }
         mutable.update { it.copy(screen = WatchScreen.Friends, friends = initialFriends ?: it.friends) }
+        askNames(c)
         startSyncIfReady()
     }
 
@@ -441,7 +450,7 @@ internal class WatchSession(private val context: Context) {
                 ?: byUser[sender]?.name?.takeIf { it.isNotBlank() }
                 ?: contact?.name?.takeIf { it.isNotBlank() }
                 ?: contact?.handles?.firstOrNull()?.takeIf { it.isNotBlank() }
-                ?: sender.take(8)
+                ?: UNNAMED
         }
         c.acknowledge(events)
         // Photos and videos: this watch never shows them, so its fetch of each is done at once at the hub, else every
@@ -466,12 +475,36 @@ internal class WatchSession(private val context: Context) {
                 lastYoFrom = receivedFrom ?: state.lastYoFrom,
             )
         }
+        askNames(c)
         if (receivedFrom != null) vibrate()
+    }
+
+    private val askedNames = mutableSetOf<String>()
+
+    /** Kept without a name by a device of before, and nothing here knows it: the hub is asked, once a start (as the
+     *  phones), and the name kept for every device. */
+    private fun askNames(c: YoClient) {
+        val due = synchronized(askedNames) {
+            state.value.friends.filter { it.name == UNNAMED && askedNames.add(it.user) }
+        }
+        if (due.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            var found = false
+            for (friend in due) runCatching {
+                val name = c.whois(friend.user)?.username?.takeIf { it.isNotBlank() } ?: return@runCatching
+                c.setFriend(friend.user, name, friend.color?.toUByte())
+                found = true
+            }
+            if (!found) return@launch
+            runCatching { c.writeStorage() }
+            if (c === client) runCatching { refreshFriends(c) }
+        }
     }
 
     private fun refreshFriends(c: YoClient) {
         val refreshed = loadFriends(c)
         mutable.update { if (it.friends == refreshed) it else it.copy(friends = refreshed) }
+        askNames(c)
     }
 
     private fun loadFriends(c: YoClient): List<WatchFriend> {
@@ -486,13 +519,13 @@ internal class WatchSession(private val context: Context) {
             val name = kept?.name?.takeIf { it.isNotBlank() }
                 ?: contact.name?.takeIf { it.isNotBlank() }
                 ?: contact.handles.firstOrNull()?.takeIf { it.isNotBlank() }
-                ?: contact.user.take(8)
-            result[contact.user] = WatchFriend(contact.user, name, kept?.color?.toInt())
+                ?: UNNAMED
+            result[contact.user] = WatchFriend(contact.user, name, kept?.color?.toInt(), contact.bot)
         }
         for (kept in stored.values) {
             if (kept.blocked || kept.user in result) continue
-            val name = kept.name?.takeIf { it.isNotBlank() } ?: kept.user.take(8)
-            result[kept.user] = WatchFriend(kept.user, name, kept.color?.toInt())
+            val name = kept.name?.takeIf { it.isNotBlank() } ?: UNNAMED
+            result[kept.user] = WatchFriend(kept.user, name, kept.color?.toInt(), kept.bot)
         }
         return result.values.sortedBy { it.name.lowercase() }
     }
@@ -795,7 +828,7 @@ private fun FriendsScreen(
                             ),
                             label = {
                                 Text(
-                                    text = friend.name,
+                                    text = friend.title,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )

@@ -240,7 +240,7 @@ private struct StandaloneFriendsView: View {
                 let status = rowStatus[friend.user]
                 Button { onSend(friend) } label: {
                   VStack(spacing: 1) {
-                    Text(friend.name)
+                    Text(friend.title)
                       .font(.yo(18))
                       .lineLimit(1)
                       .minimumScaleFactor(0.6)

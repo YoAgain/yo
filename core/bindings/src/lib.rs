@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 use yo_core::backup::{Door, PasskeyDoor};
+use yo_core::bots::Friend as FriendInfo;
 use yo_core::connect::ConnectionInfo;
 use yo_core::groups::GroupView;
 use yo_core::security::SecurityStatus;
 use yo_core::shared;
 use yo_core::statedb::{DbStore, Loaded};
-use yo_core::storage::FriendInfo;
-use yo_core::Connections;
+use yo_core::{Bots, Connections};
 use yo_core::{Client, ContactInfo, Content, Event, SessionInfo};
 
 uniffi::setup_scaffolding!();
@@ -878,6 +878,8 @@ pub struct FriendInfo {
     pub name: Option<String>,
     pub color: Option<u8>,
     pub blocked: bool,
+    /// A service ("/" before its name), as any device of the account found.
+    pub bot: bool,
 }
 
 /// Who a name is (`YoClient::whois`).
@@ -888,6 +890,13 @@ pub struct YoWhois {
     pub username: Option<String>,
     /// The account declares itself a bot.
     pub bot: bool,
+}
+
+/// `contacts` with the services another device of the account found (`Bots`).
+fn services_marked(client: &Client, mut contacts: Vec<ContactInfo>) -> Vec<ContactInfo> {
+    let services = client.services();
+    contacts.iter_mut().for_each(|contact| contact.bot |= services.contains_key(&contact.user));
+    contacts
 }
 
 fn events(result: yo_core::Result<Vec<Event>>) -> Result<Vec<YoEvent>, YoError> {
@@ -2022,7 +2031,7 @@ impl YoClient {
 
     /// Writes a change of the friends, blocks or settings to the hub now, not with the inbox's next answer.
     pub fn write_storage(&self) -> Result<(), YoError> {
-        Ok(self.with(|c| c.write_storage())??)
+        Ok(self.with(|c| c.keep_bots().and_then(|()| c.write_storage()))??)
     }
 
     /// When the app comes to the foreground. The outbox goes before and after as `deliver` does, without the turn: under
@@ -2031,7 +2040,7 @@ impl YoClient {
     pub fn maintenance(&self) -> Result<Vec<YoEvent>, YoError> {
         self.brake.pass();
         let mut received = self.deliver_waiting();
-        match self.with(|c| c.maintenance_shared()).and_then(|events| Ok(events?)) {
+        match self.with(|c| c.keep_bots().and_then(|()| c.maintenance_shared())).and_then(|events| Ok(events?)) {
             Ok(events) => received.extend(events),
             Err(error) => {
                 // What the delivery handed out is not lost with the rest: the next call hands it out again.
@@ -2075,13 +2084,16 @@ impl YoClient {
     }
 
     pub fn contacts(&self) -> Vec<ContactInfo> {
-        self.look(|c| c.contacts()).unwrap_or_default()
+        self.look(|c| services_marked(c, c.contacts())).unwrap_or_default()
     }
 
     /// A page of the contacts (by user, after `after`): the contacts screen asks page by page, read on demand.
     /// `State` when the database could not be read now (the page may be short): shown nothing of, asked again later.
     pub fn contacts_page(&self, after: Option<String>, limit: u32) -> Result<YoContactPage, YoError> {
-        let (contacts, next) = self.read_whole(|c| c.contacts_page(after.as_deref(), limit as usize))?;
+        let (contacts, next) = self.read_whole(|c| {
+            let (contacts, next) = c.contacts_page(after.as_deref(), limit as usize);
+            (services_marked(c, contacts), next)
+        })?;
         Ok(YoContactPage { contacts, next })
     }
 
@@ -2093,7 +2105,7 @@ impl YoClient {
 
     /// One contact (by user id), read on demand; none if not a contact. `State` as `contacts_page`.
     pub fn contact(&self, user: String) -> Result<Option<ContactInfo>, YoError> {
-        self.read_whole(|c| c.contact_info(&user))
+        self.read_whole(|c| c.contact_info(&user).map(|contact| ContactInfo { bot: c.knows_bot(&user), ..contact }))
     }
 
     /// The groups the account's storage holds that this device has not fetched (after a link): fetched when used, or
@@ -2226,12 +2238,15 @@ impl YoClient {
 
     /// The friends the account's storage keeps (spec 4.3): after a restore, the list to show.
     pub fn friends(&self) -> Vec<FriendInfo> {
-        self.look(|c| c.friends()).unwrap_or_default()
+        self.look(|c| c.with_bots(c.friends())).unwrap_or_default()
     }
 
     /// A page of the friends (by user, after `after`): the list asks page by page. `State` as `contacts_page`.
     pub fn friends_page(&self, after: Option<String>, limit: u32) -> Result<YoFriendPage, YoError> {
-        let (friends, next) = self.read_whole(|c| c.friends_page(after.as_deref(), limit as usize))?;
+        let (friends, next) = self.read_whole(|c| {
+            let (friends, next) = c.friends_page(after.as_deref(), limit as usize);
+            (c.with_bots(friends), next)
+        })?;
         Ok(YoFriendPage { friends, next })
     }
 
