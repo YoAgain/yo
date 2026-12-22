@@ -48,10 +48,9 @@ extension FriendList {
       .onChange(of: outbox.unsentTo, initial: true) { syncUnsent() }
       .onChange(of: inbox.unsentBars) { syncUnsent() }
       .onChange(of: inbox.undelivered.users, initial: true) { syncUndelivered() }
-      .onChange(of: friends.all.count { !$0.blocked }) { _, _ in
+      .onChange(of: Set(friends.all.filter { !$0.blocked }.compactMap(\.user))) { before, now in
         // Removed or blocked, here or on another device: nothing of theirs is kept.
-        let listed = Set(friends.all.filter { !$0.blocked }.compactMap(\.user))
-        if !listed.isEmpty { for user in inbox.undelivered.users.subtracting(listed) { inbox.undelivered.forget(user) } }
+        for user in before.subtracting(now) { inbox.undelivered.forget(user) }
         syncUndelivered()
       }
       .task { await inbox.undelivered.load() }

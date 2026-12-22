@@ -532,6 +532,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         recoveryPasskey = restoredPasskey ?: (it.recoveryPasskey || passkeyOnly),
                     )
                 }
+                // What was going again as Yo ended is settled before anything of the outbox goes.
+                noteUndelivered(emptyList(), restored)
                 absorb(restored.savedEvents(), restored)
                 refresh(); showUndelivered()
                 refreshMedia()
@@ -1696,36 +1698,36 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         present { unsent(it, friend.key, on) }
     }
     private fun undelivered() = synchronized(undeliveredLock) { undelivered
-        ?: uniffi.yo.YoUndelivered(vault.read("undelivered"), System.currentTimeMillis().toULong()).also { undelivered = it } }
-    /** Only while [c] is the one signed in: nothing of an account signed out meanwhile stays for the next one. */
-    private fun changeUndelivered(c: YoClient, change: (uniffi.yo.YoUndelivered) -> Boolean): Unit = synchronized(undeliveredLock) {
-        if (c !== client) return
-        val kept = undelivered()
-        if (!change(kept)) return
-        val saved = kept.save()
-        if (sessions.ifNow(c) { vault.write("undelivered", saved) } == null) { undelivered = null; return }
-        kept.saved(saved)
-        showUndelivered()
+        ?: uniffi.yo.YoUndelivered(vault.read("undelivered"), UndeliveredPaper().also { undeliveredPaper = it },
+            System.currentTimeMillis().toULong()).also { undelivered = it } }
+    private var undeliveredPaper: UndeliveredPaper? = null
+    /** Its file: the core writes it with every change. Nothing of an account signed out meanwhile stays for the next one. */
+    private inner class UndeliveredPaper : uniffi.yo.UndeliveredFile {
+        override fun write(kept: ByteArray): Boolean = try {
+            sessions.clearing { (undeliveredPaper === this).also { if (it) vault.write("undelivered", kept) } }
+        } catch (e: Exception) {
+            if (!StorageFull.failed(e)) android.util.Log.w("Yo", "undelivered not saved: ${e::class.simpleName}")
+            false
+        }
     }
     /** Every batch of events, before the core may forget them; also none: what waited may have gone. False: a Yo that
      *  went nowhere could not be noted (no room), its event is to come again. */
-    private fun noteUndelivered(events: List<YoEvent>, c: YoClient): Boolean = try {
-        if (events.isNotEmpty() || undelivered().users().isNotEmpty())
-            changeUndelivered(c) { it.took(events, c, System.currentTimeMillis().toULong()) }
-        true
-    } catch (e: Exception) {
-        if (!StorageFull.failed(e)) android.util.Log.w("Yo", "undelivered not saved: ${e::class.simpleName}")
-        false
+    private fun noteUndelivered(events: List<YoEvent>, c: YoClient): Boolean {
+        val kept = undelivered()
+        if (events.isEmpty() && !kept.due()) return true
+        return kept.took(events, c, System.currentTimeMillis().toULong()).also { showUndelivered() }
     }
     /** Something else went to `target` (at least into the core's outbox): once the hub has it, the line goes. */
     private fun sentLater(target: String, c: YoClient) {
-        if (target !in undelivered().users()) return
-        changeUndelivered(c) { it.sent(target) }
+        val kept = undelivered()
+        if (target !in kept.users()) return
+        kept.sent(target)
         noteUndelivered(emptyList(), c)
     }
-    private fun forgetUndelivered(friend: Friend) {
-        val user = friend.user ?: return
-        client?.let { c -> changeUndelivered(c) { it.forget(user) } }
+    private fun forgetUndelivered(user: String?) {
+        val kept = undelivered()
+        if (user == null || user !in kept.users()) return
+        kept.forget(user); showUndelivered()
     }
     /** Also after the list's refresh: a bar that came with it. */
     private fun showUndelivered(): Unit = synchronized(undeliveredLock) {
@@ -1749,8 +1751,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             // None: nothing was left to send (a tap before this one, another device).
             val again = undelivered().queueAgain(user, c) ?: return
             if (c !== client) return
-            // In the outbox, and saved as off here before anything goes to the hub: cut off there, it is not sent twice.
-            try { changeUndelivered(c) { true } } catch (e: Exception) { if (!StorageFull.failed(e)) throw e }
+            showUndelivered()
             val events = again.events.toMutableList()
             // What fails here goes later from the outbox. Should it end again, it comes back with its event.
             if (again.queued) try { events += if (asRequest) c.sendAsRequest(user) else c.deliver() }
@@ -1879,6 +1880,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         for (contact in contacts) if (listed(contact, friends, asking)) friends = mergeContact(friends, contact)
         keepNames(c, keptFriends, friends)
         friends = mergeGroups(friends, groups); forgetLeft(groups)
+        // Removed or blocked on another device: nothing of theirs is kept.
+        val listed = friends.filter { !it.blocked }.mapNotNull { it.user }.toSet()
+        state.value.friends.filter { !it.blocked && it.user !in listed }.forEach { forgetUndelivered(it.user) }
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
     /** Whoever the core made a contact by itself (a request said yes to, a service connected, someone written to) is in
@@ -2121,19 +2125,20 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         else if (friend.group != null) absorb(c.leaveGroup(friend.group), c)
         else if (block) c.setBlocked(friend.target, true) else c.decline(friend.target)
         if (!yes && !block) remove(friend)
+        if (block) forgetUndelivered(friend.user)
         if (friend.group != null) refreshGroups()
         else if (yes) refreshLocal() // a contact now: kept with its name (`keepNames`)
         else refreshContact(friend, blocked = true.takeIf { block })
     }
     suspend fun remove(friend: Friend) {
-        forgetUndelivered(friend)
+        forgetUndelivered(friend.user)
         if (synchronized(unsentYos) { unsentYos.remove(friend.target) } != null) saveUnsent()
         // Out of the core under the list's lock: a refresh running with the storage read before would put them back
         // (`keepNames`). Their Yos nobody saw go with the bar (`listFriends`).
         changes.withLock { friend.user?.let { client?.removeFriend(it); removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
         client?.let(::store)
     }
-    suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); if (blocked) forgetUndelivered(friend); refreshContact(friend, blocked = blocked); client?.let(::store); media.wake() }
+    suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); if (blocked) forgetUndelivered(friend.user); refreshContact(friend, blocked = blocked); client?.let(::store); media.wake() }
     suspend fun report(friend: Friend, reason: ReportReason) { if (TestLab.isRunning(context)) return; client?.report(friend.target, reason, InstallId.current(context)) }
     suspend fun createGroup(name: String, members: List<String>) {
         val c = client ?: return
@@ -2306,7 +2311,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }
             media.clear(); file.delete(vault.read("state-key"))
             synchronized(undeliveredLock) { sessions.clearing {
-                vault.clear(); passkeyBackup = false; undelivered = null; undeliveredShown = emptySet()
+                vault.clear(); passkeyBackup = false; undelivered = null; undeliveredPaper = null; undeliveredShown = emptySet()
                 seen.clear(); unseen.clear(); removedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
                 synchronized(listLock) {
                     listJob?.cancel();unseenJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()

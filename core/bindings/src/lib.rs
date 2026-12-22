@@ -218,6 +218,25 @@ pub trait OneSend: Send + Sync {
     fn queued(&self);
 }
 
+/// `OneSend` within the core: `take` is told how much waits for the target, in the same step.
+trait OneTry {
+    fn take(&self, waiting: usize) -> bool;
+    fn put_back(&self);
+    fn queued(&self);
+}
+
+impl OneTry for Arc<dyn OneSend> {
+    fn take(&self, _waiting: usize) -> bool {
+        OneSend::take(&**self)
+    }
+    fn put_back(&self) {
+        OneSend::put_back(&**self);
+    }
+    fn queued(&self) {
+        OneSend::queued(&**self);
+    }
+}
+
 /// A send's steps, noting whether a step after its Yo was queued found no turn (`Locked::forget`).
 struct Sending<'a> {
     client: &'a YoClient,
@@ -1942,7 +1961,7 @@ impl YoClient {
         kind: MessageKind,
         once: Arc<dyn OneSend>,
     ) -> Result<Option<Vec<YoEvent>>, YoError> {
-        self.once(target, Content::try_from(kind)?, &*once, true)
+        self.once(target, Content::try_from(kind)?, &once, true)
     }
 }
 
@@ -1952,7 +1971,7 @@ impl YoClient {
         &self,
         target: SendTarget,
         content: Content,
-        once: &dyn OneSend,
+        once: &dyn OneTry,
         deliver: bool,
     ) -> Result<Option<Vec<YoEvent>>, YoError> {
         self.brake.pass();
@@ -1961,7 +1980,7 @@ impl YoClient {
             group => group,
         };
         let begin = |c: &mut Client| {
-            if !once.take() {
+            if !once.take(waits_for(c, &target)) {
                 return Once::NotOurs;
             }
             let begun = match &target {
@@ -2013,8 +2032,8 @@ impl YoClient {
             //   delivery): left taken, told, never sent again.
             Once::NoSession => {
                 let sent = self.with(|c| {
-                    once.take().then(|| {
-                        let before = waits_for(c, &target);
+                    let before = waits_for(c, &target);
+                    once.take(before).then(|| {
                         let sent = match &target {
                             shared::Target::User(user) => c.send(user, content.clone()),
                             shared::Target::Group(id) => c.send_group(id, content.clone()),

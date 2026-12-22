@@ -2748,7 +2748,8 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
     b.set_blocked(x.user_id(), true).unwrap();
     a.send(to_b(), MessageKind::Yo).unwrap();
     a.send(to_b(), MessageKind::Yo).unwrap();
-    let kept = YoUndelivered::new(None, 0);
+    let paper = Paper::new();
+    let kept = YoUndelivered::new(None, paper.clone(), 0);
     let skew = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let clock = skew.clone();
     let now = move || {
@@ -2769,7 +2770,7 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
     assert_eq!(told, 2);
     assert!(a.send_waits(to_b()).is_none());
     assert_eq!(kept.users(), [b.user_id()]);
-    let kept = YoUndelivered::new(Some(kept.save()), now());
+    let kept = YoUndelivered::new(Some(paper.has()), paper, now());
     assert!(kept.contents(b.user_id()) == [MessageKind::Yo], "one for both, over a restart");
 
     // Another one that waits too ends nothing.
@@ -2803,14 +2804,17 @@ fn what_nobody_got_goes_again_once_or_stays() {
     drain(&a);
     drain(&b);
     let ended = |kind| YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind };
-    let photo = MessageKind::Photo {
-        media: yo::YoMedia { id: vec![1; 16], key: vec![2; 32], sha256: vec![3; 32], size: 9, width: 1, height: 1 },
-    };
-    let kept = YoUndelivered::new(None, 0);
-    assert!(kept.took(vec![ended(MessageKind::Yo), ended(photo)], a.clone(), 1));
-    assert!(kept.took(Vec::new(), a.clone(), 1), "not written: the next round says so again");
-    kept.saved(kept.save());
-    assert!(!kept.took(Vec::new(), a.clone(), 1));
+    let paper = Paper::new();
+    let kept = YoUndelivered::new(None, paper.clone(), 0);
+    paper.room(0);
+    assert!(!kept.took(vec![ended(MessageKind::Yo), ended(a_photo(1))], a.clone(), 1), "its event is to come again");
+    assert!(!kept.took(Vec::new(), a.clone(), 1), "not written: the next round tries again");
+    // No room: nothing goes that the file could not say is going.
+    let again = kept.queue_again(b.user_id(), a.clone()).unwrap();
+    assert!(!again.queued && matches!(again.error, Some(yo::YoError::Save { .. })));
+    assert!(a.waiting() == 0 && kept.contents(b.user_id()).len() == 2);
+    paper.room(usize::MAX);
+    assert!(kept.took(Vec::new(), a.clone(), 1) && YoUndelivered::new(Some(paper.has()), paper.clone(), 1).due());
 
     a.set_blocked(b.user_id(), true).unwrap();
     let again = kept.queue_again(b.user_id(), a.clone()).unwrap();
@@ -2830,4 +2834,167 @@ fn what_nobody_got_goes_again_once_or_stays() {
     a.deliver().unwrap();
     let got = drain(&b).into_iter().filter(|e| matches!(e, YoEvent::Message { .. })).count();
     assert_eq!(got, 2, "the photo and the Yo, once each");
+}
+
+/// The app's file of what nobody got, with room for so many writes.
+struct Paper(Mutex<(Vec<u8>, usize)>);
+
+impl Paper {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new((Vec::new(), usize::MAX))))
+    }
+    fn has(&self) -> Vec<u8> {
+        self.0.lock().unwrap().0.clone()
+    }
+    fn room(&self, writes: usize) {
+        self.0.lock().unwrap().1 = writes;
+    }
+}
+
+impl yo::UndeliveredFile for Paper {
+    fn write(&self, kept: Vec<u8>) -> bool {
+        let mut paper = self.0.lock().unwrap();
+        if paper.1 == 0 {
+            return false;
+        }
+        *paper = (kept, paper.1 - 1);
+        true
+    }
+}
+
+/// A and B, friends, and nothing A sends reaches B, whose new key is lost on the way; A's clock goes ahead by the last.
+fn apart(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomic::AtomicU64>) {
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb, px) = (username(n), username(n + 1), username(n + 2));
+    let hb = Http::new(hub.url());
+    let a = shared_client(Arc::new(App(Http::new(hub.url()))), &Disk::new(), &pa, Some("ALICE"));
+    let b = shared_client(Arc::new(App(hb.clone())), &Disk::new(), &pb, Some("BOB"));
+    let x = client(hub, &px, "MALLORY", Disk::new());
+    for other in [&a, &x] {
+        other.send(yo::SendTarget::Contact { id: pb.clone() }, MessageKind::Yo).unwrap();
+        drain(&b);
+        b.accept(other.user_id()).unwrap();
+        drain(other);
+        drain(&b);
+    }
+    for _ in 0..40 {
+        hb.fault(&oyip::net::api::deliver_path(&yo_tests::user_id(&a.user_id())), yo_tests::Fault::Answer(507));
+    }
+    b.set_blocked(x.user_id(), true).unwrap();
+    let skew = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let clock = skew.clone();
+    a.core_for_tests(|c| {
+        c.set_clock(Arc::new(move || {
+            let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+            since.as_millis() as u64 + clock.load(std::sync::atomic::Ordering::Relaxed)
+        }))
+    });
+    (a, b, skew)
+}
+
+fn a_photo(n: u8) -> MessageKind {
+    let (id, key, sha256) = (vec![n; 16], vec![n; 32], vec![n; 32]);
+    MessageKind::Photo { media: yo::YoMedia { id, key, sha256, size: 9, width: 1, height: 1 } }
+}
+
+/// A later Yo that ended too, its event not with the app yet, ends nothing: the photo before it stays.
+#[test]
+fn a_later_yo_that_ended_unheard_keeps_the_photo() {
+    use yo::{SendTarget, YoUndelivered};
+    let hub = TestHub::start();
+    let (a, b, skew) = apart(&hub);
+    let to_b = || SendTarget::Contact { id: b.user_id() };
+    let kept = YoUndelivered::new(None, Paper::new(), 0);
+    let ended = YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind: a_photo(1) };
+    kept.took(vec![ended], a.clone(), 1);
+    a.send(to_b(), MessageKind::Yo).unwrap();
+    kept.sent(b.user_id());
+    a.sync(0).unwrap(); // it waits for their key from here on
+    kept.took(Vec::new(), a.clone(), 1);
+    assert_eq!(kept.users(), [b.user_id()], "it waits");
+    skew.store(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
+    let told: Vec<_> =
+        (0..3).flat_map(|_| a.sync(0).unwrap()).filter(|e| matches!(e, YoEvent::NotSent { .. })).collect();
+    assert!(told.len() == 1 && a.send_waits(to_b()).is_none());
+    // Handed out, on its way to the bars; a round of another thread comes first.
+    kept.took(Vec::new(), a.clone(), 1);
+    assert!(kept.contents(b.user_id()) == [a_photo(1)], "handed out, not taken yet");
+    // Or kept for the app by another process.
+    a.core_for_tests(|c| {
+        let mut handed = Vec::new();
+        c.acknowledge_only(|e| {
+            handed.push(e.clone());
+            false
+        });
+        c.hand_back(&handed);
+    });
+    kept.took(Vec::new(), a.clone(), 1);
+    assert!(kept.contents(b.user_id()) == [a_photo(1)], "not handed out yet");
+    kept.took(a.saved_events().unwrap(), a.clone(), 1);
+    assert!(kept.contents(b.user_id()) == [a_photo(1), MessageKind::Yo]);
+}
+
+/// Another device's Yo of before what nobody got, heard of after it, is no later one.
+#[test]
+fn an_older_yo_heard_of_late_ends_nothing() {
+    use yo::YoUndelivered;
+    let hub = TestHub::start();
+    let (a, b, _) = apart(&hub);
+    let kept = YoUndelivered::new(None, Paper::new(), 0);
+    kept.took(
+        vec![YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 20, kind: a_photo(1) }],
+        a.clone(),
+        20,
+    );
+    let sent = |sent_at_ms| vec![YoEvent::Sent { user: b.user_id(), sent_at_ms, kind: MessageKind::Yo }];
+    kept.took(sent(10), a.clone(), 20);
+    assert_eq!(kept.users(), [b.user_id()], "sent before it");
+    kept.took(sent(30), a.clone(), 30);
+    assert!(kept.users().is_empty(), "sent after it");
+}
+
+/// Yo ends as a photo is on its way into the outbox again: after it got there it goes from there, once; before, it is
+/// kept as it was.
+#[test]
+fn cut_off_on_its_way_again_it_goes_once_or_stays() {
+    use yo::{SendTarget, YoUndelivered};
+    let hub = TestHub::start();
+    let (a, b, _) = apart(&hub);
+    let to_b = || SendTarget::Contact { id: b.user_id() };
+    a.send(to_b(), MessageKind::Yo).unwrap();
+    let paper = Paper::new();
+    let kept = YoUndelivered::new(None, paper.clone(), 0);
+    kept.took(vec![YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind: a_photo(1) }], a.clone(), 1);
+    // The file says it goes, and never that it went.
+    paper.room(1);
+    let before = a.waiting();
+    assert!(kept.queue_again(b.user_id(), a.clone()).unwrap().queued && a.waiting() > before);
+    let after = || YoUndelivered::new(Some(paper.has()), Paper::new(), 1);
+    let again = after();
+    assert!(again.queue_again(b.user_id(), a.clone()).is_none() && again.users().is_empty(), "no second photo");
+    let again = after();
+    assert!(again.took(Vec::new(), a.clone(), 1) && again.users().is_empty(), "nor asked about");
+    // The outbox never got it.
+    let empty = client(&hub, &username(random_u64() % 1_000_000_000), "ALICE", Disk::new());
+    let again = after();
+    again.took(Vec::new(), empty, 1);
+    assert!(again.contents(b.user_id()) == [a_photo(1)], "kept");
+}
+
+/// Older than the hub's file while Yo runs: gone here too, from the file as well.
+#[test]
+fn too_old_it_goes_without_another_one() {
+    use yo::YoUndelivered;
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let a = client(&hub, &username(n), "ALICE", Disk::new());
+    let paper = Paper::new();
+    let kept = YoUndelivered::new(None, paper.clone(), 0);
+    let user = "ab".repeat(16);
+    kept.took(vec![YoEvent::NotSent { user, group: None, sent_at_ms: 1, kind: a_photo(1) }], a.clone(), 1);
+    let late = 29 * 24 * 60 * 60 * 1000;
+    let read = YoUndelivered::new(Some(paper.has()), paper.clone(), late);
+    assert!(read.users().is_empty() && read.due(), "the file still has it");
+    assert!(kept.took(Vec::new(), a, late) && kept.users().is_empty() && !kept.due());
+    assert_eq!(paper.has(), b"{}");
 }

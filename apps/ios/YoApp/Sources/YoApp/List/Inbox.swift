@@ -634,6 +634,7 @@ final class Inbox {
     var failed = false
     var failures = 0
     var limited = 0  // `429`s in a row: the hub's limit, never asked again at once
+    var settledFor: YoClient?
     while !Task.isCancelled {
       // This build too old (426): waits, asked again once `reconnect` lets requests go (in front, another network).
       if HubTransport.unsupported {
@@ -663,6 +664,11 @@ final class Inbox {
         unsentSeen = []
       }
       do {
+        // What was going again as Yo ended is settled before anything of the outbox goes.
+        if settledFor !== client {
+          settledFor = client
+          _ = await undelivered.took([], client: client)
+        }
         // What the notification service saved: on the bars before the hub is asked.
         // Best effort: a turn not given now (the notification service at work) never keeps the hub from being asked.
         if let (saved, known) = try? await Hub.run(reportErrors: false, {

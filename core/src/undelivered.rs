@@ -27,6 +27,38 @@ struct Kept {
     /// A later Yo to them is on its way: once the hub has it, this is over.
     #[serde(default)]
     later: bool,
+    /// On its way into the outbox again. Written before it goes there and taken out after: cut off in between, the
+    /// outbox says whether it got there (`resolve`).
+    #[serde(default)]
+    going: Option<Going>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Going {
+    at: u64,
+    content: Content,
+    /// How much waited for them before it.
+    waiting: usize,
+    /// By this process, which knows how it ends.
+    #[serde(skip)]
+    here: bool,
+}
+
+impl Kept {
+    fn put(&mut self, at: u64, content: Content) {
+        if !matches!(content, Content::Photo(_) | Content::Video { .. }) {
+            self.yo = true;
+        } else if !self.media.iter().any(|(_, media)| *media == content) {
+            self.media.push((at, content));
+            self.media.sort_by_key(|(at, _)| *at);
+            let over = self.media.len().saturating_sub(MOST_MEDIA);
+            self.media.drain(..over);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.yo && self.media.is_empty() && self.going.is_none()
+    }
 }
 
 /// By user id.
@@ -48,16 +80,7 @@ impl Undelivered {
         let kept = self.0.entry(user.to_owned()).or_default();
         kept.at = kept.at.max(sent_at_ms);
         kept.later = false;
-        if matches!(content, Content::Photo(_) | Content::Video { .. }) {
-            if !kept.media.iter().any(|(_, media)| *media == content) {
-                kept.media.push((sent_at_ms, content));
-                kept.media.sort_by_key(|(at, _)| *at);
-                let over = kept.media.len().saturating_sub(MOST_MEDIA);
-                kept.media.drain(..over);
-            }
-        } else {
-            kept.yo = true;
-        }
+        kept.put(sent_at_ms, content);
         self.expire(now);
         while self.0.len() > MOST_USERS {
             let Some(oldest) = self.0.iter().min_by_key(|(_, kept)| kept.at).map(|(user, _)| user.clone()) else {
@@ -83,6 +106,13 @@ impl Undelivered {
         }
     }
 
+    /// `sent` from another device at `at`, heard of only now: a later one only if it is.
+    pub fn sent_at(&mut self, user: &str, at: u64) {
+        if self.0.get(user).is_some_and(|kept| at > kept.at) {
+            self.sent(user);
+        }
+    }
+
     /// The contacts a later Yo was sent to.
     pub fn later(&self) -> Vec<String> {
         self.0.iter().filter(|(_, kept)| kept.later).map(|(user, _)| user.clone()).collect()
@@ -93,22 +123,54 @@ impl Undelivered {
         self.0.retain(|user, kept| !kept.later || waits(user));
     }
 
-    /// `content` is about to go to `user` again: out of what is kept, once. When it was sent (`add` puts it back); none:
-    /// it is not kept, so it does not go.
-    pub fn take(&mut self, user: &str, content: &Content) -> Option<u64> {
-        let kept = self.0.get_mut(user)?;
+    /// `content` is about to go to `user` again, for whom `waiting` wait: no more of what goes, only noted as on its way
+    /// until `went` or `put_back`. False: it is not kept, so it does not go.
+    pub fn take(&mut self, user: &str, content: &Content, waiting: usize) -> bool {
+        let Some(kept) = self.0.get_mut(user).filter(|kept| kept.going.is_none()) else { return false };
         let at = if let Some(n) = kept.media.iter().position(|(_, media)| media == content) {
             kept.media.remove(n).0
         } else if *content == Content::Yo && (kept.yo || kept.media.is_empty()) {
             kept.yo = false;
             kept.at
         } else {
-            return None;
+            return false;
         };
-        if !kept.yo && kept.media.is_empty() {
-            self.0.remove(user);
+        kept.going = Some(Going { at, content: content.clone(), waiting, here: true });
+        true
+    }
+
+    /// What was on its way to `user` is in the outbox.
+    pub fn went(&mut self, user: &str) {
+        if let Some(kept) = self.0.get_mut(user) {
+            kept.going = None;
+            if kept.is_empty() {
+                self.0.remove(user);
+            }
         }
-        Some(at)
+    }
+
+    /// What was on its way to `user` did not get there: kept as before.
+    pub fn put_back(&mut self, user: &str) {
+        if let Some(kept) = self.0.get_mut(user) {
+            if let Some(Going { at, content, .. }) = kept.going.take() {
+                kept.put(at, content);
+            }
+        }
+    }
+
+    /// The contacts something was on its way to as Yo ended.
+    pub fn cut_off(&self) -> Vec<String> {
+        let cut = |kept: &Kept| kept.going.as_ref().is_some_and(|going| !going.here);
+        self.0.iter().filter(|(_, kept)| cut(kept)).map(|(user, _)| user.clone()).collect()
+    }
+
+    /// Before anything of the outbox goes: with more waiting for `user` than before it, it got there.
+    pub fn resolve(&mut self, user: &str, waiting: usize) {
+        match self.0.get(user).and_then(|kept| kept.going.as_ref()).filter(|going| !going.here) {
+            Some(going) if waiting > going.waiting => self.went(user),
+            Some(_) => self.put_back(user),
+            None => {}
+        }
     }
 
     /// Removed or blocked.
@@ -125,7 +187,7 @@ impl Undelivered {
         let Some(kept) = self.0.get(user) else { return Vec::new() };
         let media = kept.media.iter().map(|(_, content)| content.clone());
         // Its photos too old by now: still something to say Yo with.
-        let yo = (kept.yo || kept.media.is_empty()).then_some(Content::Yo);
+        let yo = (kept.yo || kept.media.is_empty() && kept.going.is_none()).then_some(Content::Yo);
         media.chain(yo).collect()
     }
 }
@@ -181,14 +243,51 @@ mod tests {
         let mut kept = Undelivered::default();
         kept.add("a", T, photo(1), T);
         kept.add("a", T + 1, Content::Yo, T + 1);
-        assert_eq!(kept.take("a", &photo(1)), Some(T));
-        assert_eq!(kept.take("a", &photo(1)), None, "not twice");
+        assert!(kept.take("a", &photo(1), 0));
+        assert!(!kept.take("a", &photo(1), 0) && !kept.take("a", &Content::Yo, 0), "not twice, one at a time");
         assert_eq!(kept.contents("a"), [Content::Yo]);
-        assert_eq!(kept.take("a", &Content::Yo), Some(T + 1));
-        assert!(kept.users().is_empty() && kept.take("a", &Content::Yo).is_none());
+        kept.went("a");
+        assert!(kept.take("a", &Content::Yo, 0) && kept.contents("a").is_empty());
+        kept.went("a");
+        assert!(kept.users().is_empty() && !kept.take("a", &Content::Yo, 0));
         kept.add("a", T, photo(1), T);
-        assert_eq!(kept.contents("a"), [photo(1)], "put back");
-        assert_eq!(kept.take("a", &Content::Yo), None, "only a photo is there");
+        assert!(!kept.take("a", &Content::Yo, 0), "only a photo is there");
+        assert!(kept.take("a", &photo(1), 0));
+        kept.put_back("a");
+        assert_eq!(kept.contents("a"), [photo(1)]);
+        assert!(kept.take("a", &photo(1), 0));
+        kept.forget("a");
+        kept.put_back("a");
+        assert!(kept.users().is_empty(), "blocked meanwhile");
+    }
+
+    #[test]
+    fn cut_off_on_its_way_the_outbox_says_whether_it_went() {
+        let mut kept = Undelivered::default();
+        kept.add("a", T, photo(1), T);
+        assert!(kept.take("a", &photo(1), 2));
+        kept.resolve("a", 9);
+        assert!(kept.cut_off().is_empty() && kept.users() == ["a"], "still going here");
+        let saved = kept.save();
+        let after = |waiting| {
+            let mut kept = Undelivered::read(&saved);
+            assert_eq!((kept.cut_off(), kept.contents("a").len()), (vec!["a".to_owned()], 0));
+            kept.resolve("a", waiting);
+            (kept.contents("a"), kept.users().len())
+        };
+        assert_eq!(after(2), (vec![photo(1)], 1), "it never got there");
+        assert_eq!(after(3), (Vec::new(), 0), "it did");
+    }
+
+    #[test]
+    fn only_a_later_yo_of_another_device_ends_it() {
+        let mut kept = Undelivered::default();
+        kept.add("a", T, photo(1), T);
+        kept.sent_at("a", T - 1);
+        kept.sent_at("a", T);
+        assert!(kept.later().is_empty());
+        kept.sent_at("a", T + 1);
+        assert_eq!(kept.later(), ["a"]);
     }
 
     #[test]
