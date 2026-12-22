@@ -9,9 +9,13 @@ import android.hardware.camera2.CameraManager
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -81,6 +85,9 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 "inbox" -> syncWithRetries(repo)
                 "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
                     unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
+                // floss: fetches as a wake would. A Yo that waited here shows that the push app wakes Yo no more.
+                "check" -> repo.syncPush()
+                "late" -> Push.checkWakes(applicationContext)
                 "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
                 "shade" -> repo.notificationsSettled()
                 else -> return@withContext Result.failure()
@@ -154,6 +161,24 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         /** A tap's work that ran before (stopped, or Yo ended in it), so long ago that the core may have forgotten its number (it
          *  keeps one for an hour at least): without one there, nobody knows whether its Yo went. */
         internal fun mayHaveGone(attempt: Int, at: Long, now: Long) = attempt > 0 && now - at !in 0..55 * 60_000L
+
+        /** floss, with a push app: the inbox is looked at once an hour, for a push app that went quiet. */
+        fun enqueueCheck(context: Context) {
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("yo-check", ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<YoWork>(1, TimeUnit.HOURS)
+                    .setInitialDelay(1, TimeUnit.HOURS)
+                    .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+                    .setInputData(workDataOf("action" to "check")).build())
+        }
+
+        fun cancelCheck(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("yo-check") }
+
+        /** Whether a Yo's wake came after all, [delayMs] from now. */
+        fun enqueueLate(context: Context, delayMs: Long) {
+            WorkManager.getInstance(context).enqueueUniqueWork("yo-late", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<YoWork>().setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                    .setInputData(workDataOf("action" to "late")).build())
+        }
 
         /** How a push's inbox pass joins the ones there ([states], null if unknown): after one running, else instead. */
         internal fun inboxPolicy(states: List<WorkInfo.State>?): ExistingWorkPolicy =

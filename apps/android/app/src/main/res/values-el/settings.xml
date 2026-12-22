@@ -271,4 +271,5 @@
     <string name="recovery_replace_go">Αντικατάσταση</string>
     <string name="sign_out_unsaved_key">Το κλειδί ανάκτησης δεν αποθηκεύτηκε. Αν το κοινοποίησες, δεν θα επαναφέρει τον λογαριασμό σου.</string>
     <string name="sign_out_check_key">Έλεγξε αν έχεις ακόμα το κλειδί ανάκτησης.</string>
+    <string name="status_push_unproven">Το %1$s αναλαμβάνει μόλις έρθει ένα Yo μέσω αυτού. Μέχρι τότε το Yo κρατά τη δική του σύνδεση. Αν δεν αλλάξει, άνοιξε το %1$s μία φορά.</string>
 </resources>

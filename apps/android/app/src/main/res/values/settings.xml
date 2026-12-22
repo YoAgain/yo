@@ -272,4 +272,5 @@
     <string name="recovery_replace_go">Replace</string>
     <string name="sign_out_unsaved_key">Your recovery key was not saved. If you shared it, it won’t bring your account back.</string>
     <string name="sign_out_check_key">Check that you still have your recovery key.</string>
+    <string name="status_push_unproven">%1$s takes over once a Yo has come through it. Until then Yo keeps its own connection. If it stays that way, open %1$s once.</string>
 </resources>

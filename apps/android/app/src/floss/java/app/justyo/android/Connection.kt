@@ -32,14 +32,17 @@ import org.unifiedpush.android.connector.data.ResolvedDistributor
 
 /**
  * How the floss build (F-Droid, no Google) is woken: UnifiedPush when a distributor (ntfy, …) is installed, else the
- * kept connection (`YoConnectionService`). The connection runs until the hub took the current endpoint (`accepted`):
- * a hub without UnifiedPush refuses it, and the phone is never left with neither. Its steps take turns (one lock):
- * an endpoint arriving while another is accepted cannot have its connection stopped.
+ * kept connection (`YoConnectionService`). The connection runs until a wake came through the endpoint the hub took,
+ * and again once a Yo comes without its wake (`WakeProof`): the phone is never left with neither. Its steps take turns
+ * (one lock): an endpoint arriving while another is proven cannot have its connection stopped.
  */
 internal object Push {
     val PLATFORM: UByte = 4u
     private const val ENDPOINT = "endpoint"
     private const val ACCEPTED = "accepted"
+    private const val PROVEN = "proven"
+    private const val WOKEN_AT = "wokenAt"
+    private const val OWED_AT = "owedAt"
 
     @Suppress("UNUSED_PARAMETER")
     fun init(app: Application) {}
@@ -58,16 +61,52 @@ internal object Push {
             return
         }
         UnifiedPush.register(context)
-        val endpoint = token(context)
-        if (endpoint != null && endpoint == prefs(context).getString(ACCEPTED, null)) stopService(context)
-        else startService(context)
-        if (endpoint != null) YoWork.enqueue(context, "token")
+        if (proof(context).carries) stopService(context) else startService(context)
+        if (token(context) != null) {
+            YoWork.enqueue(context, "token")
+            YoWork.enqueueCheck(context)
+        }
     }
 
-    /** The hub took `token`: the connection is no longer needed for it. */
+    /** The hub took `token`: from here on a wake proves it. */
     @Synchronized fun accepted(context: Context, token: String) {
         prefs(context).edit { putString(ACCEPTED, token) }
-        if (token == token(context)) stopService(context)
+    }
+
+    /** The hub's wake came through the push app: the connection is no longer needed. */
+    @Synchronized internal fun woken(context: Context) {
+        val proof = proof(context).woken(System.currentTimeMillis())
+        save(context, proof)
+        if (!proof.carries) return
+        context.getSystemService(NotificationManager::class.java).cancel(HINT)
+        stopService(context)
+    }
+
+    /** A Yo was taken in: without its wake (and with Yo in front, where the connection may start) it is looked into at
+     *  once if it was sent a while ago, else a minute later. */
+    @Synchronized fun arrived(context: Context, sentAt: Long, inFront: Boolean) {
+        val before = proof(context)
+        val proof = before.arrived(sentAt, System.currentTimeMillis())
+        if (proof == before) return
+        save(context, proof)
+        if (inFront && proof.late(System.currentTimeMillis())) checkWakes(context)
+        else YoWork.enqueueLate(context, WakeProof.GRACE)
+    }
+
+    /** Yo's own connection takes over if a Yo's wake never came. */
+    @Synchronized fun checkWakes(context: Context) {
+        val proof = proof(context)
+        if (!proof.late(System.currentTimeMillis())) return
+        save(context, proof.doubted())
+        if (!startService(context)) showHint(context)
+    }
+
+    private fun proof(context: Context): WakeProof = prefs(context).run {
+        WakeProof(getString(ENDPOINT, null), getString(ACCEPTED, null), getString(PROVEN, null), getLong(WOKEN_AT, 0), getLong(OWED_AT, 0))
+    }
+
+    private fun save(context: Context, proof: WakeProof) = prefs(context).edit {
+        putString(PROVEN, proof.proven); putLong(WOKEN_AT, proof.wokenAt); putLong(OWED_AT, proof.owedAt)
     }
 
     /** Signing out: no endpoint, no connection. Whether there was an endpoint the hub may still have. */
@@ -86,7 +125,7 @@ internal object Push {
         UnifiedPush.getDistributors(context).filter { it != context.packageName }.map { it to (label(context, it) ?: it) }
 
     /** The user's choice in Status › Push Via: Yo registers there and the old one lets go; the connection runs until
-     *  the hub took the new endpoint. Our own list, not the library's `tryPickDistributor`: picking in Android's
+     *  the new one woke it. Our own list, not the library's `tryPickDistributor`: picking in Android's
      *  chooser for `unifiedpush://link` took the whole system down on Android 16 (seen on the emulator). */
     fun use(context: Context, distributor: String) {
         forget(context)
@@ -110,14 +149,16 @@ internal object Push {
     /** Endpoint gone (distributor uninstalled, registration refused or ended): true if there was one. */
     @Synchronized internal fun forget(context: Context): Boolean {
         val had = token(context) != null
-        prefs(context).edit { remove(ENDPOINT); remove(ACCEPTED) }
+        prefs(context).edit { remove(ENDPOINT); remove(ACCEPTED); remove(PROVEN); remove(WOKEN_AT); remove(OWED_AT) }
+        YoWork.cancelCheck(context)
         return had
     }
 
     @Synchronized internal fun newEndpoint(context: Context, token: String) {
         prefs(context).edit { putString(ENDPOINT, token) }
-        if (token != prefs(context).getString(ACCEPTED, null)) startService(context)
+        if (!proof(context).carries) startService(context)
         YoWork.enqueue(context, "token")
+        YoWork.enqueueCheck(context)
     }
 
     /** False when Android refuses it (a foreground service started from the background): the next foreground does. */
@@ -199,6 +240,7 @@ class YoUnifiedPushService : PushService() {
     }
 
     override fun onMessage(message: PushMessage, instance: String) {
+        if (message.decrypted) Push.woken(this) // only the hub has the keys
         YoWork.enqueue(this, "inbox", urgent = unifiedPushUrgent(message.content, message.decrypted), expedited = true)
     }
 

@@ -368,15 +368,18 @@ hub prekeys and several hubs (the split fetch) are OyIP's.
   carries no content; its text is the server's configuration for Yo: alert "You may have received a Yo", sound `yo.caf`,
   category `yo`, data key `yo`, APNs topic `app.justyo.ios`; the APNs key and FCM service account are the operator's
   files. UnifiedPush (platform 4, OyIP §4.2) is off by default (`unifiedpush`, not set in Yo's section), on at Yo's hub:
-  a hub without it answers its `PUT /v1/push` `400` and the floss build keeps its connection. The floss build's Status ›
-  Push Via shows and chooses the distributor.
+  a hub without it answers its `PUT /v1/push` `400` and the floss build keeps its connection. The hub taking the address is
+  no proof that the distributor wakes Yo, and the hub does not tell the app of a push that failed: the floss build lets
+  its connection go only once a wake came through the current address, and takes it back when a Yo is there a minute
+  without its wake (it looks into the inbox once an hour for that; where Android lets no connection start, a
+  notification asks to open Yo). Its Status › Push Via shows and chooses the distributor, by name only while it carries.
 
   | Client | Push platform |
   |---|---|
   | iOS, App Store and TestFlight | 1 APNs |
   | iOS, Yo Dev | 2 APNs sandbox |
   | Android, Play build | 3 FCM |
-  | Android, floss build (F-Droid, the GitHub release APK) | 4 UnifiedPush when a distributor is installed and the hub takes it; else 0 none: a kept connection (foreground service) waits on the inbox |
+  | Android, floss build (F-Droid, the GitHub release APK) | 4 UnifiedPush when a distributor is installed and the hub takes it, else 0 none; until a wake came through it, a kept connection (foreground service) waits on the inbox |
   | CLI | 0 none |
 
 ### 4.3 Storage

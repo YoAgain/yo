@@ -1194,9 +1194,9 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val pushSession by repo.pushSession.collectAsStateWithLifecycle()
     val relay by HubTransport.viaOhttp.collectAsStateWithLifecycle()
     val pushReady = pushSession == repo.sessionId
-    // floss: the kept connection, or UnifiedPush once the hub took its endpoint.
+    // floss: the kept connection, or UnifiedPush once it woke Yo.
     val ready = if (BuildConfig.FLOSS) pushReady || s.keepConnection else pushReady
-    // floss, Push Via: the distributor ("ntfy") once the hub has its endpoint, else the kept connection. A tap lists
+    // floss, Push Via: the distributor ("ntfy") once it woke Yo, else the kept connection. A tap lists
     // the distributors installed (several and none the default: the user picks); `picks` reads them again after.
     var picks by remember { mutableIntStateOf(0) }
     var choosing by remember { mutableStateOf(false) }
@@ -1214,8 +1214,8 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         text = {
             Column {
                 distributors.forEach { (name, label) ->
-                    ListItem(headlineContent = { Text(label) }, trailingContent = { RadioButton(viaDistributor && label == distributor, onClick = null) },
-                        modifier = Modifier.selectable(viaDistributor && label == distributor) {
+                    ListItem(headlineContent = { Text(label) }, trailingContent = { RadioButton(label == distributor, onClick = null) },
+                        modifier = Modifier.selectable(label == distributor) {
                             choosing = false; repo.pushRefused.value = false; Push.use(context, name); picks++
                         })
                 }
@@ -1252,6 +1252,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             supporting = when {
                 unopened != null -> stringResource(R.string.status_push_unopened, unopened)
                 pushRefused -> stringResource(R.string.status_push_refused, distributor ?: "UnifiedPush")
+                distributor != null && !viaDistributor -> stringResource(R.string.status_push_unproven, distributor)
                 else -> null
             },
             onClick = if (distributors.isEmpty()) null else { { picks++; choosing = true } }),

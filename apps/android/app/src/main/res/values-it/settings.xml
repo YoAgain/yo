@@ -271,4 +271,5 @@
     <string name="recovery_replace_go">Sostituisci</string>
     <string name="sign_out_unsaved_key">La chiave di recupero non è stata salvata. Se l’hai condivisa, non recupererà il tuo account.</string>
     <string name="sign_out_check_key">Controlla di avere ancora la tua chiave di recupero.</string>
+    <string name="status_push_unproven">%1$s subentra appena arriva un Yo tramite questa app. Fino ad allora Yo mantiene la propria connessione. Se resta così, apri %1$s una volta.</string>
 </resources>

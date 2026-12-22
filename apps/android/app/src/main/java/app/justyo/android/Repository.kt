@@ -1923,6 +1923,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val noted = source == null || source !== client || noteUndelivered(events, source)
         if (events.isEmpty() || source == null || source !== client) { shown?.invoke(); return }
         val c = source
+        for (event in events) when (event) {
+            is YoEvent.Message -> Push.arrived(context, event.sentAtMs.toLong(), inFront)
+            is YoEvent.GroupMessage -> Push.arrived(context, event.sentAtMs.toLong(), inFront)
+            else -> Unit
+        }
         val profiles = events.filterIsInstance<YoEvent.Profile>().associate { it.user to it.name }
         val cachedContacts = HashMap<String, YoContact?>()
         fun readContacts(users: List<String>): Map<String, YoContact> {

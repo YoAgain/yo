@@ -271,4 +271,5 @@
     <string name="recovery_replace_go">바꾸기</string>
     <string name="sign_out_unsaved_key">복구 키가 저장되지 않았어요. 공유한 키로는 계정을 복구할 수 없어요.</string>
     <string name="sign_out_check_key">복구 키를 아직 가지고 있는지 확인하세요.</string>
+    <string name="status_push_unproven">%1$s을(를) 통해 Yo가 도착하면 %1$s(으)로 전환돼요. 그때까지 Yo가 자체 연결을 유지해요. 계속 그대로면 %1$s을(를) 한 번 여세요.</string>
 </resources>

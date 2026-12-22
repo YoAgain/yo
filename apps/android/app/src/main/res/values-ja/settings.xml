@@ -271,4 +271,5 @@
     <string name="recovery_replace_go">置き換える</string>
     <string name="sign_out_unsaved_key">復旧キーは保存されていません。共有したキーではアカウントを復旧できません。</string>
     <string name="sign_out_check_key">復旧キーがまだ手元にあるか確認してください。</string>
+    <string name="status_push_unproven">%1$s経由でYoが届くと、%1$sに切り替わります。それまでYoは独自の接続を維持します。切り替わらない場合は、%1$sを一度開いてください。</string>
 </resources>

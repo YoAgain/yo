@@ -271,4 +271,5 @@
     <string name="recovery_replace_go">Reemplazar</string>
     <string name="sign_out_unsaved_key">Tu clave de respaldo no se guardó. Si la compartiste, no recuperará tu cuenta.</string>
     <string name="sign_out_check_key">Comprueba que aún tienes tu clave de respaldo.</string>
+    <string name="status_push_unproven">%1$s toma el relevo en cuanto llegue un Yo a través de él. Hasta entonces, Yo mantiene su propia conexión. Si sigue así, abre %1$s una vez.</string>
 </resources>
