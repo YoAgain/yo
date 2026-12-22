@@ -950,17 +950,26 @@ final class AccountStore {
   private func rescueWords() async {
     guard let client else { return }
     try? await backupTurn {
-      guard client === self.client, account?.secured == false, RecoveryWords.unsaved else { return }
+      guard client === self.client, account?.secured == false, RecoveryWords.pending() != nil,
+        RecoveryWords.load() == nil
+      else { return }
       guard try await hub({ try $0.ownDevices().count }) == 1 else { return }
       try still(client)
       _ = secureWords()
-      try await saveBackup(prf: nil, replace: false)
+      let unseen = !RecoveryWords.unsaved
+      do {
+        try await saveBackup(prf: nil, replace: false, onlyIfThere: unseen)
+      } catch is RecoveryReplaces where unseen {
+        RecoveryWords.unstage()
+      }
     }
   }
 
-  private func saveBackup(prf: Data?, replace: Bool) async throws {
+  /// `onlyIfThere`: nobody has seen the key, so it is taken over only if the hub has it already, and else dropped.
+  private func saveBackup(prf: Data?, replace: Bool, onlyIfThere: Bool = false) async throws {
     guard var account, let securing, let client else { throw Diagnostics.failure(AccountError.noBackup) }
     let place = try await place(for: securing.code, of: account, by: client, replace: replace)
+    if onlyIfThere, place != .done, place != .vaultDone { return RecoveryWords.unstage() }
     let inVault = place == .vault || place == .vaultDone
     account.byPasskey = inVault ? prf != nil || !vaultPasskeys.isEmpty : prf != nil
     // A passkey for a vault is a door of its own: no recovery key nobody has seen goes in with it.
@@ -1029,9 +1038,9 @@ final class AccountStore {
         }
       }
     } catch let error as YoError {
-      if first, case .Refused(let status) = error, let asks = RecoveryRules.refused(status) {
-        if before == nil { RecoveryWords.unstage() }  // surely not there
-        throw asks
+      if case .Refused(let status) = error {
+        if before == nil, RecoveryRules.surelyNotThere(status) { RecoveryWords.unstage() }
+        if first, let asks = RecoveryRules.refused(status) { throw asks }
       }
       throw AccountError.hub(error)
     }
@@ -1781,8 +1790,10 @@ enum RecoveryWords {
 
   static func load() -> String? { (try? Keychain.read(query)).flatMap(key) }
 
-  /// Kept beside the current key until the hub has it (`settle`), so whichever the backup opens with is here.
+  /// Kept beside the current key until the hub has it (`settle`), so whichever the backup opens with is here. One not
+  /// staged before is noted as unseen: it leaves its screen only once saved.
   static func stage(_ key: String) throws {
+    if pending() != key { try Keychain.write(unseen, Data([1]), accessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly) }
     try Keychain.write(staged, Data(key.utf8), accessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
   }
 
@@ -1793,20 +1804,24 @@ enum RecoveryWords {
     unstage()
   }
 
-  static func unstage() { Keychain.delete(staged) }
+  static func unstage() {
+    Keychain.delete(staged)
+    Keychain.delete(unseen)
+  }
 
-  /// A key made here that the hub does not have yet.
-  static var unsaved: Bool { pending() != nil && load() == nil }
+  /// A key made here that the hub does not have yet and someone may hold: an app before this one shared it unsaved.
+  static var unsaved: Bool { pending() != nil && load() == nil && (try? Keychain.read(unseen)) == nil }
 
   static func delete() {
     Keychain.delete(query)
-    Keychain.delete(staged)
+    unstage()
     for old in ["words", "words.new"] {
       Keychain.delete(query.merging([kSecAttrAccount as String: old]) { $1 })
     }
   }
 
   private static var staged: [String: Any] { query.merging([kSecAttrAccount as String: "recovery-key.new"]) { $1 } }
+  private static var unseen: [String: Any] { query.merging([kSecAttrAccount as String: "recovery-key.unseen"]) { $1 } }
 
   private static func key(_ data: Data) -> String? { RecoveryCode.parse(String(decoding: data, as: UTF8.self)) }
 }

@@ -24,8 +24,11 @@ enum AccountError: Error { case noBackup, noPRF, hub(YoError) }
   static var staged: String?
   static var saved: String?
   static func load() -> String? { saved }
-  static var unsaved: Bool { staged != nil && saved == nil }
-  static func delete() { (staged, saved) = (nil, nil) }
+  /// Staged by this app, whose keys leave their screen only once saved: nobody holds it.
+  static var unseen = false
+  static var unsaved: Bool { staged != nil && saved == nil && !unseen }
+  static func unstage() { (staged, unseen) = (nil, false) }
+  static func delete() { (staged, saved, unseen) = (nil, nil, false) }
   static func pending() -> String? { staged }
   static func stage(_ key: String) throws { staged = key }
 }
@@ -251,6 +254,27 @@ check(store.put.isEmpty && RecoveryWords.unsaved, "in doubt nothing")
 check(store.put.isEmpty && RecoveryWords.unsaved, "nor with another device")
 (store, key) = await startedAgain { $0.account?.byCode = true }
 check(store.put.isEmpty, "nor on a secured account")
+
+// One this app staged, its save's end unknown: taken over only if the hub has it, else gone. Nobody has seen it.
+(store, key) = await startedAgain { _ in RecoveryWords.unseen = true }
+check(store.put.isEmpty && RecoveryWords.staged == nil && store.account?.secured == false, "a key nobody saw is not saved")
+(store, key) = await startedAgain {
+  RecoveryWords.unseen = true
+  $0.put = [RecoveryWords.staged!]
+}
+check(store.put == [key] && store.account?.secured == true && !store.wordsSaved, "the hub has it: taken over, not called saved")
+for sure in [true, false] {
+  (store, key) = await startedAgain {
+    RecoveryWords.unseen = true
+    $0.asks = RecoveryReplaces(sure: sure)
+  }
+  check(store.put.isEmpty && RecoveryWords.staged == nil, "nor where another is, or may be")
+}
+(store, key) = await startedAgain {
+  RecoveryWords.unseen = true
+  $0.client?.closed = true
+}
+check(store.put.isEmpty && RecoveryWords.staged == key, "not known now: the next start asks again")
 
 // A key made for its screen or beneath a passkey, never handed over: not kept as one to save at the next start.
 store = Store()

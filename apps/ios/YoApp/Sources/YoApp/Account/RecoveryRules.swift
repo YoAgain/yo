@@ -19,4 +19,7 @@ enum RecoveryRules {
     default: nil
     }
   }
+
+  /// Refused by the hub itself: nothing was stored. Anything else (no answer, 5xx, 408) leaves it unknown.
+  static func surelyNotThere(_ status: UInt16) -> Bool { (400..<500).contains(status) && status != 408 }
 }

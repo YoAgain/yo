@@ -20,6 +20,8 @@ final class TheHub: @unchecked Sendable {
   var says = true
   /// Its answer to the next save is lost.
   var loses = false
+  /// It refuses the next save so.
+  var refuses: UInt16?
   func open(_ door: YoDoor) -> YoOpenedBackup? {
     guard case .recoveryKey(let asked) = door, asked == key else { return nil }
     return YoOpenedBackup(record: record)
@@ -56,6 +58,7 @@ final class YoClient: @unchecked Sendable {
     if theHub.loses { throw YoError.Network }
   }
   func putFirstBackup(sealed: Data, recoveryKey: String, passkey: YoPasskeyDoor) throws {
+    if let status = theHub.refuses { throw YoError.Refused(status: status) }
     guard theHub.says else { throw YoError.Refused(status: 405) }
     guard theHub.key == nil else { throw YoError.Refused(status: 409) }
     try putBackup(sealed: sealed, recoveryKey: recoveryKey, passkey: passkey)
@@ -66,11 +69,15 @@ final class YoClient: @unchecked Sendable {
   static var saved: String?
   static func load() -> String? { saved }
   static func pending() -> String? { staged }
-  static func stage(_ key: String) throws { staged = key }
-  static func unstage() { staged = nil }
+  static var unseen = false
+  static func stage(_ key: String) throws {
+    if staged != key { unseen = true }
+    staged = key
+  }
+  static func unstage() { (staged, unseen) = (nil, false) }
   static func settle(_ key: String) throws { (staged, saved) = (nil, key) }
   static func delete() { (staged, saved) = (nil, nil) }
-  static var unsaved: Bool { staged != nil && saved == nil }
+  static var unsaved: Bool { staged != nil && saved == nil && !unseen }
 }
 enum Diagnostics {
   static func failure(_ error: AccountError) -> AccountError { error }
@@ -98,7 +105,7 @@ struct Account: Codable {
   let passkeys = Passkeys()
   init(_ account: Account, here: String?) {
     self.account = account
-    (RecoveryWords.staged, RecoveryWords.saved) = (nil, here)
+    (RecoveryWords.staged, RecoveryWords.saved, RecoveryWords.unseen) = (nil, here, false)
   }
   func still(_ client: YoClient) throws { guard client === self.client else { throw CancellationError() } }
   func backupTurn<T>(_ work: @MainActor () async throws -> T) async rethrows -> T { try await work() }
@@ -149,24 +156,31 @@ for there in ["K1", nil] {
 }
 
 /// A first save under "new", and what is left here of it to be saved at the next start.
-@MainActor func firstSave(_ passkey: YoPasskeyDoor, _ change: (Store) -> Void) async -> (Error?, unsaved: Bool) {
+@MainActor func firstSave(_ passkey: YoPasskeyDoor, _ change: (Store) -> Void) async -> (Error?, kept: Bool) {
   theHub = TheHub()
   let store = Store(Account(), here: nil)
   change(store)
   let error = await end {
     try await store.put(Account(byCode: true), code: "new", passkey: passkey, by: store.client!, first: true)
   }
-  return (error, RecoveryWords.unsaved)
+  check(!RecoveryWords.unsaved, "nobody has seen it")
+  return (error, RecoveryWords.staged != nil)
 }
-var (error, unsaved) = await firstSave(.none) { _ in theHub.loses = true }
-check(error != nil && unsaved, "the answer lost: found again at the next start")
-(error, unsaved) = await firstSave(.new(prf: Data([7]))) { _ in theHub.loses = true }
-check(error != nil && !unsaved, "beneath a passkey nobody saw it: not saved by itself later")
-(error, unsaved) = await firstSave(.none) { _ in theHub.key = "K2" }
-check((error as? RecoveryReplaces)?.sure == true && !unsaved && theHub.key == "K2", "refused: surely not there")
-(error, unsaved) = await firstSave(.none) { $0.client?.waiting = true }
-check(error != nil && !unsaved && theHub.key == nil, "its vault not here yet: no key kept or sent the way of before")
-(error, unsaved) = await firstSave(.none) { $0.client?.waiting = true; $0.account?.byPasskey = true }
+var (error, kept) = await firstSave(.none) { _ in theHub.loses = true }
+check(error != nil && kept, "the answer lost: looked for at the next start")
+for status in [UInt16(400), 429] {
+  (error, kept) = await firstSave(.none) { _ in theHub.refuses = status }
+  check(error != nil && !kept, "refused with \(status): surely not there")
+}
+(error, kept) = await firstSave(.none) { _ in theHub.refuses = 503 }
+check(error != nil && kept, "503 may be in front of a hub that has it")
+(error, kept) = await firstSave(.new(prf: Data([7]))) { _ in theHub.loses = true }
+check(error != nil && !kept, "beneath a passkey nobody saw it: not saved by itself later")
+(error, kept) = await firstSave(.none) { _ in theHub.key = "K2" }
+check((error as? RecoveryReplaces)?.sure == true && !kept && theHub.key == "K2", "refused: surely not there")
+(error, kept) = await firstSave(.none) { $0.client?.waiting = true }
+check(error != nil && !kept && theHub.key == nil, "its vault not here yet: no key kept or sent the way of before")
+(error, kept) = await firstSave(.none) { $0.client?.waiting = true; $0.account?.byPasskey = true }
 check(error == nil && theHub.key == "new", "only a passkey, and no vault before a key is saved: it can be")
 
 print("rewrap key: ok")
