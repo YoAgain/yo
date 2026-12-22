@@ -276,13 +276,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private fun present(work: YoList.(ULong) -> ListSnapshot): Unit = synchronized(listLock) {
         val snapshot = list.work(now())
         val order=snapshot.rows.map { it.id }
-        val orderChanged=order!=displayedOrder && snapshot.deletion==null && snapshot.committedDeletes.isEmpty()
+        val orderChanged=order!=displayedOrder
         if(orderChanged) displayedOrder=order
         mutable.update { state ->
             // Merge by key with the latest source, retaining contacts added concurrently with this tick.
             val byKey=state.friends.associateBy { it.key }
             val ordered=if(orderChanged) state.friends.filter { it.key !in order }+order.mapNotNull(byKey::get) else state.friends
-            state.copy(friends=ordered,listRows = steadyRows(state.listRows, snapshot.rows), lockedRow = snapshot.lockedRow,deletion=snapshot.deletion,banner=snapshot.banner)
+            state.copy(friends=ordered,listRows = steadyRows(state.listRows, snapshot.rows), lockedRow = snapshot.lockedRow,banner=snapshot.banner)
         }
         if(orderChanged) {
             orderSave?.cancel()
@@ -291,9 +291,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 delay(150)
                 changes.withLock { if(session==sessionId && client!=null && !state.value.loading) persist() }
             }
-        }
-        snapshot.committedDeletes.forEach { id ->
-            state.value.friends.firstOrNull { it.key==id }?.let { friend -> command { remove(friend) } }
         }
         listJob?.cancel()
         listJob = snapshot.nextTick?.let { at -> scope.launch(Dispatchers.IO) {
@@ -367,8 +364,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** A video with no data: the bar says "Canceled", as an undo, and nothing is reported. */
     fun videoCanceled(friend: Friend) = present { notice(it, friend.key, copy(ProductText.CANCELED), false) }
     suspend fun cancelMedia(friend: Friend) { media.cancel(friend.target);present { sendUndone(it,friend.key) } }
-    fun requestRemove(friend: Friend) = present { delete(it,friend.key) }
-    fun undoRemove() = present { undoDelete(it) }
     /** The bars on screen: none under Settings, a menu or the viewer. */
     @Volatile private var viewed = emptySet<String>()
     @Volatile private var cameraOn = false

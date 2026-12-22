@@ -115,9 +115,10 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
 /**
  * A long press on a bar, as iOS's menu: what waits to be sent and the last Yo (greyed), then a friend's Block, Report
  * (Spam, Abuse, Something Else) and Remove; a group's Members, Rename and Leave (Delete Group with nobody else in it). A report asks to block too.
- * [leaving]: a group's swipe, straight to the menu's own Leave question without the sheet.
+ * [leaving]: a group's swipe, straight to the menu's own Leave question without the sheet. [onRemove]: the list asks
+ * ([RemoveFriendDialog]).
  */
-@Composable fun FriendMenu(model: YoViewModel, friend: Friend, leaving: Boolean = false, onClose: () -> Unit) = YoSystemTheme {
+@Composable fun FriendMenu(model: YoViewModel, friend: Friend, leaving: Boolean = false, onRemove: () -> Unit = {}, onClose: () -> Unit) = YoSystemTheme {
     val s by model.repository.state.collectAsStateWithLifecycle()
     val repo = model.repository
     val res = LocalResources.current
@@ -165,7 +166,7 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
                     }.toTypedArray(),
                 )
                 Section(null, null,
-                    Setting(stringResource(R.string.ui_remove), Icons.Default.Delete, danger = true, onClick = { repo.requestRemove(friend); onClose() }))
+                    Setting(stringResource(R.string.ui_remove), Icons.Default.Delete, danger = true, onClick = { onClose(); onRemove() }))
             } else {
                 Section(null, null,
                     Setting(stringResource(R.string.ui_members), Icons.Default.Groups, onClick = { members = true }),
@@ -224,6 +225,15 @@ private enum class FriendAction { BLOCK, RENAME, LEAVE }
                 Text(stringResource(if (reported && pending == FriendAction.BLOCK) R.string.not_now else R.string.ui_cancel)) } },
         )
     }
+}
+
+/** "Remove NAME?", before a friend goes off the list: from the swipe, the menu and TalkBack's action alike. */
+@Composable internal fun RemoveFriendDialog(friend: Friend, onCancel: () -> Unit, onRemove: () -> Unit) = YoSystemTheme {
+    AlertDialog(onDismissRequest = onCancel,
+        title = { Text(stringResource(R.string.md_remove_title, friend.title)) },
+        confirmButton = { TextButton(onClick = onRemove) {
+            Text(stringResource(R.string.settings_remove), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.settings_cancel)) } })
 }
 
 /** A group's members, as iOS's sheet: this account ticked, each member removable (asked first), friends not in it to

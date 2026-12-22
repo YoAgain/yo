@@ -140,11 +140,6 @@ import uniffi.yo.usernameValid
             else -> CompositionLocalProvider(LocalBarMeasure provides rememberBarMeasure()) { FriendList(model,state) }
         }
     }
-    state.deletion?.let { deletion ->
-        Snackbar(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp),action={TextButton(onClick=repo::undoRemove){Text(stringResource(R.string.undo_remove))}}) {
-            Text(stringResource(R.string.removed_name,deletion.name))
-        }
-    }
     SnackbarHost(snackbar,Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp))
     }
     // As iOS: without notifications it offers them, a Yo back would otherwise go unnoticed.
@@ -819,6 +814,8 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
 
     var menu by remember { mutableStateOf<Friend?>(null) }
     var leaving by remember { mutableStateOf<Friend?>(null) }
+    // The key of the friend "Remove NAME?" asks about; the question stays over a turn of the phone.
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
     // Kept over a configuration change (rotation, dark mode, split screen, a font size), which recreates the
     // activity: camera mode and what was picked closed with each turn of the phone.
     var cameraOn by rememberSaveable { mutableStateOf(false) }
@@ -854,7 +851,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
         val me = s.username?.let { uniffi.yo.usernameSkeleton(it) }
         val visible = codes.filter { parseLinkOffer(it) != null || uniffi.yo.usernameSkeleton(it) != me }
         fun canAsk() = cameraOn && !profile && !group && picked == null && recording == null && viewing == null && menu == null
-            && leaving == null && linking == null && repo.state.value.invitation == null && repo.state.value.pendingInvite == null
+            && leaving == null && removing == null && linking == null && repo.state.value.invitation == null && repo.state.value.pendingInvite == null
         sightings.sighted(visible, android.os.SystemClock.elapsedRealtime(), canAsk())?.let { code ->
             val offer = parseLinkOffer(code)
             if (offer == null) repo.command { invite(code) }
@@ -881,7 +878,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     val thumbnails by repo.media.thumbnails.collectAsStateWithLifecycle()
     val friendsByKey = s.friends.associateBy { it.key }
     val friends = (s.listRows.keys.mapNotNull(friendsByKey::get) +
-        s.friends.filter { it.key !in s.listRows && it.key != s.deletion?.id }).filterNot { it.blocked }
+        s.friends.filter { it.key !in s.listRows }).filterNot { it.blocked }
     val mediaByTarget = s.media.groupBy { it.target }
     // Two core calls a friend: asked when the friends change, not on each composition of the list.
     val realFriends = remember(friends) { friends.any {
@@ -1097,8 +1094,8 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
         if(recording==friend.key && camera.recordZoom(y,top,bottom,height))
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
-    // A group's swipe leaves it, asked first as from its menu (Yo has no group blocking); a friend's removes them.
-    rowActions.remove = { friend -> if(friend.group!=null) leaving=friend else repo.requestRemove(friend) }
+    // A group's swipe leaves it (Yo has no group blocking), a friend's removes them: both asked first, as from the menu.
+    rowActions.remove = { friend -> if(friend.group!=null) leaving=friend else removing=friend.key }
     rowActions.inControls = { y -> cameraOn && controlsStrip.let { y >= it.top && y <= it.bottom } }
     Box(Modifier.fillMaxSize()) {
         if (cameraOn) key(cameraVersion) {
@@ -1234,7 +1231,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
         ) {
             // "Offline" or a failed send (tap: again) floats over the bars at the bottom edge (iOS's NoticeBar): no row
             // moves as it comes and goes.
-            androidx.compose.animation.AnimatedVisibility(s.banner != null && s.deletion == null,
+            androidx.compose.animation.AnimatedVisibility(s.banner != null,
                 enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
                 // "Check Your Phone's Date & Time": the system's date settings, in Yo's task (Back comes back here).
                 val clockText = remember { productProblemText(ProductProblem.WRONG_CLOCK, Words) }
@@ -1358,8 +1355,17 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
         onAddFriends = { profile = false; openDevices = false; cameraOn = false; add = true })
     if(group) GroupSheet(model,s,onClose={group=false})
     if(invite) YourCodeSheet(s.username.orEmpty(), shareOnOpen = true) { invite = false }
-    menu?.let { friend -> FriendMenu(model,friend,onClose={menu=null}) }
+    menu?.let { friend -> FriendMenu(model,friend,onRemove={removing=friend.key},onClose={menu=null}) }
     leaving?.let { friend -> FriendMenu(model,friend,leaving=true,onClose={leaving=null}) }
+    removing?.let { key ->
+        val friend = friends.firstOrNull { it.key == key }
+        // Gone from the list meanwhile (blocked or removed elsewhere): the question goes with them.
+        if (friend == null) LaunchedEffect(key) { removing = null }
+        else RemoveFriendDialog(friend, onCancel = { removing = null }) {
+            // Once, however often it is tapped.
+            if (removing == key) { removing = null; repo.command { remove(friend) } }
+        }
+    }
     viewing?.let { queue -> MediaViewer(repo,queue,heldFinger,onClose={viewing=null}) }
     linking?.let { pending ->
         YoSystemTheme {

@@ -127,7 +127,6 @@ data class Received(val id: String, val target: String, val sender: String, val 
     val video: Boolean, val duration: Int, val at: Long, val ready: Boolean = false, val consumed: Boolean = false)
 data class AppState(
     val byFriend: Map<String,Long> = emptyMap(), val lastSent: Map<String,Long> = emptyMap(),val lastReceived: Map<String,Long> = emptyMap(),
-    val deletion: uniffi.yo.ListDeletion? = null,
     val listRows: Map<String, uniffi.yo.ListRow> = emptyMap(), val lockedRow: String? = null,
     val loading: Boolean = true, val username: String? = null, val friends: List<Friend> = emptyList(),
     val busy: Boolean = false, val error: String? = null, val update: Boolean = false,
