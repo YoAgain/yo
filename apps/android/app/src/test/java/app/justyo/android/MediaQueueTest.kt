@@ -36,6 +36,10 @@ class MediaQueueTest {
         val asked = CopyOnWriteArrayList<Int>()
         /** The queue's looks at the account: it is running. */
         @Volatile var looks = 0
+        /** What it took is in its outbox only. */
+        @Volatile var waits = false
+        override fun sendWaits(target: SendTarget) =
+            if (waits) ProductWait(ProductText.WAITING_TO_SEND, ProductText.WAITING_TO_SEND, true) else null
         override fun userId() = user.also { looks++ }
         override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
             upload(media.id.first().toInt()); return emptyList()
@@ -123,6 +127,16 @@ class MediaQueueTest {
         until("went") { queue.went("1") == true }
         assertEquals(listOf("WAITING_TO_SEND", "sent"), said)
         assertEquals(listOf(1, 1), uploads)
+    }
+
+    /** The core took it, the hub did not yet (no network, a limit): whoever shared it is not told that it went. */
+    @Test fun oneInTheOutboxOnlyHasNotGone() = runBlocking {
+        val core = Core("A") { }.also { it.waits = true }
+        sessions.begin(core)
+        line("A", 1)
+        queue.wake()
+        until("taken") { said == listOf("sent") }
+        assertEquals(false, queue.went("1"))
     }
 
     /** Confirmed on another device: found at a wake after a while. */

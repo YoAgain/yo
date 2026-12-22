@@ -262,6 +262,10 @@ impl shared::Locked for Sending<'_> {
 
 /// How much waits in the outbox for `target`: more after a send that failed, and its message is there.
 fn waits_for(c: &Client, target: &shared::Target) -> usize {
+    waiting_entries(c, target).iter().map(|e| e.count).sum()
+}
+
+fn waiting_entries(c: &Client, target: &shared::Target) -> Vec<yo_core::OutboxEntry> {
     let (user, group) = match target {
         shared::Target::User(to) if Client::is_user_id(to) => (Some(to.to_lowercase()), None),
         shared::Target::User(name) => (c.pinned_contact(name), None),
@@ -271,7 +275,17 @@ fn waits_for(c: &Client, target: &shared::Target) -> usize {
         Some(id) => e.group.as_ref() == Some(id),
         None => e.group.is_none() && user.as_ref() == Some(&e.user),
     };
-    c.outbox_view().iter().filter(|e| ours(e)).map(|e| e.count).sum()
+    c.outbox_view().into_iter().filter(ours).collect()
+}
+
+/// Whether the hub has nothing yet of what was sent to `target`: a group's reached someone once it took one member's.
+fn all_waits(c: &Client, target: &shared::Target) -> bool {
+    let waiting = waiting_entries(c, target);
+    let shared::Target::Group(id) = target else { return !waiting.is_empty() };
+    let groups = c.groups();
+    let Some(group) = groups.iter().find(|g| g.id == *id) else { return !waiting.is_empty() };
+    let mut others = group.members.iter().filter(|m| *m != c.user_id()).peekable();
+    others.peek().is_some() && others.all(|m| waiting.iter().any(|e| e.user == *m))
 }
 
 /// A step of `send_once`.
@@ -2049,6 +2063,14 @@ impl YoClient {
     /// (`group:ID`): whether a Yo to it waits so for any member, its bar says the same.
     pub fn request_held(&self, user: String) -> bool {
         self.look(|c| c.request_held(user.strip_prefix("group:").unwrap_or(&user))).unwrap_or(false)
+    }
+
+    /// After a `send` that succeeded: what it waits for in the outbox (no network, a limit, their key), none once the
+    /// hub has it. The bar, the watch, the widget and Siri then say "Waiting to Send", never "Sent". A group's waits
+    /// while no other member's went. Also when the outbox cannot be read (iOS took the turn back): nobody knows then.
+    pub fn send_waits(&self, target: SendTarget) -> Option<product::ProductWait> {
+        let target = target.into();
+        self.look(|c| all_waits(c, &target)).unwrap_or(true).then(product::product_wait_to_send)
     }
 
     /// Yos received since the app last showed them, by the app or the notification service: the badge.

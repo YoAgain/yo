@@ -412,11 +412,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         queue.sent = { target, last, video ->
             state.value.friends.firstOrNull { it.target == target }?.let {
                 // As a photo or video: sent while the camera is open, the bar keeps saying so until it closes (core).
-                // A request past the hub's bucket (spec 3.3) is not sent yet: it waits by itself, at once with
-                // their yes, and the bar says "Waiting to Send", as for a Yo.
-                if (last && client?.requestHeld(it.user ?: it.target) == true) {
+                // The hub does not have it yet: it waits by itself, and the bar says "Waiting to Send", as for a Yo.
+                val waits = if (last) client?.sendWaits(sendTarget(target)) else null
+                if (waits != null) {
                     listFriends()
-                    present { time -> notice(time, it.key, copy(ProductText.WAITING_TO_SEND), false) }
+                    present { time -> notice(time, it.key, copy(waits.text), false) }
+                    client?.let(::noteWaiting)
                 } else if (last) showSent(it, kind = if (video) ListKind.VIDEO else ListKind.PHOTO)
                 recordStat(it, true)
             }
@@ -1456,16 +1457,24 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
     }
 
-    suspend fun sendWidgetYo(key: String?, account: String?, latest: Boolean) {
-        val began = sessions.now ?: return
-        if (!latest && account != began.client.userId()) return
+    /** [tap]: the work's id, by which the widget knows its own Yo's end (null: nothing to say). */
+    suspend fun sendWidgetYo(tap: java.util.UUID, key: String?, account: String?, latest: Boolean) {
+        var said: String? = null
+        try { said = sendWidgetYo(key, account, latest) } finally { widgetEnds.tryEmit(tap to said) }
+    }
+    suspend fun sendWidgetYo(key: String?, account: String?, latest: Boolean): String? {
+        val began = sessions.now ?: return null
+        if (!latest && account != began.client.userId()) return null
         val snapshot = state.value
         val friend = if (latest) snapshot.widgetSender() else snapshot.friends.firstOrNull {
             it.key == key && productWidgetEligible(it.blocked, it.request, it.gone)
         }
-        friend ?: return
-        sendNow(friend, began)
+        friend ?: return null
+        return sendNow(friend, began)
     }
+    /** How the last widget Yos ended, by their taps: the widget says it, also where the end came before it asked. */
+    internal val widgetEnds = kotlinx.coroutines.flow.MutableSharedFlow<Pair<java.util.UUID, String?>>(replay = 16,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
 
     /** A notification's "Mark as read" or "Yo Back" dealt with `thread` here: tell this account's other devices. */
     suspend fun markSeenFromNotification(thread: String, account: String?) = withContext(Dispatchers.IO) {
@@ -1582,10 +1591,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (friend.undo) { media.holdYo(friend); return }
         sendNow(friend, began)
     }
-    suspend fun sendNow(friend: Friend, began: Session<YoClient>) {
+    /** What its bar said of it ("Sent Yo", "Waiting to Send", why it did not go), for the widget; null: nothing. */
+    suspend fun sendNow(friend: Friend, began: Session<YoClient>): String? {
         val lock = synchronized(sending) { sending.getOrPut(friend.target) { Mutex() } }
+        var said: String? = null
         lock.withLock {
-            val c = clientOf(began.id) ?: return
+            val c = clientOf(began.id) ?: return null
             sendOnce(send = {
                 Lat.mark("send.begin")
                 c.send(sendTarget(friend.target), MessageKind.Yo)
@@ -1598,7 +1609,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     is YoException.Blocked -> ProductText.BLOCKED
                     else -> null
                 }
-                showSent(friend, copy(reason ?: ProductText.NOT_SENT))
+                said = copy(reason ?: ProductText.NOT_SENT)
+                showSent(friend, said)
                 if (e is YoException.Replaced) throw e
                 if (e is YoException.GroupEmpty) mutable.update { it.foundEmpty(friend, leaving) }
                 else {
@@ -1613,18 +1625,17 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (!sessions.isNow(began)) return@sendOnce
                 val went = System.currentTimeMillis()
                 Lat.mark("send.end")
-                // The hub has it: the bar says so now; what the send brought along and the bookkeeping follow. A
-                // request past the hub's bucket (spec 3.3) waits by itself, at once with their yes: the bar says
-                // "Waiting to Send", no banner. A group's bar too, while strangers in it still wait for theirs.
-                if (c.requestHeld(friend.user ?: friend.target)) {
+                // The bar says at once whether the hub has it; what the send brought along and the bookkeeping follow.
+                // Still in the outbox (no connection, a limit, their key) it goes by itself: "Waiting to Send".
+                val waits = c.sendWaits(sendTarget(friend.target))
+                said = copy(waits?.text ?: ProductText.SENT_YO)
+                if (waits != null) {
                     listFriends()
-                    present { notice(it, friend.key, copy(ProductText.WAITING_TO_SEND), false) }
+                    present { notice(it, friend.key, copy(waits.text), false) }
                 } else showSent(friend)
                 Lat.mark("sent.shown"); Lat.frame("sent")
                 reportShortcutUsed(context, friend)
-                // Taken by the core, not by the hub yet (offline after sealing): "Waiting to Send" until it went.
-                if (c.waitingUnheld() > 0u) Problems.report(ProductProblem.WAITING, ::retryNow)
-                deliverLater(c)
+                noteWaiting(c)
                 recordStat(friend, true, went)
                 absorb(events, c)
                 saveList(c)
@@ -1636,6 +1647,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (!StorageFull.failed(e)) failed(e, began.id)
             })
         }
+        return said
     }
     /** The banner tapped: its problem's own retry, else everything that waits goes again now, not after its backoff. */
     fun bannerTapped() { if (!Problems.retry()) retryNow() }
@@ -1674,6 +1686,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val friend = state.value.friends.firstOrNull { it.target == target } ?: return
         val on = synchronized(unsentYos) { (unsentYos[target] ?: 0) > 0 || target in mediaUnsent }
         present { unsent(it, friend.key, on) }
+    }
+    /** Taken by the core, not by the hub yet (offline after sealing): "Waiting to Send" until it went. */
+    private fun noteWaiting(c: YoClient) {
+        if (c.waitingUnheld() > 0u) Problems.report(ProductProblem.WAITING, ::retryNow)
+        deliverLater(c)
     }
     private fun deliverLater(c: YoClient) {
         if (retrying?.isActive == true) return

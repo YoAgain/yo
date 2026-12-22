@@ -62,6 +62,10 @@ final class YoClient: @unchecked Sendable {
   func sendOnce(target: String, kind: Kind, once: OneSend) throws -> [YoEvent]? { try Self.once(once) }
   nonisolated(unsafe) static var plain: () throws -> Void = {}
   func send(target: String, kind: Kind) throws -> [YoEvent] { try Self.plain(); return [] }
+  nonisolated(unsafe) static var waits = false
+  func sendWaits(target: String) -> ProductWait? {
+    Self.waits ? ProductWait(text: .waitingToSend, short: .waitingToSend, queued: true) : nil
+  }
   func groups() throws -> [(id: String, name: String)] { [] }
 }
 enum Hub { static func bytes(_ id: String) -> Data? { Data(id.utf8) } }
@@ -93,8 +97,14 @@ enum ShareBridge {
   static func noteLast(_: [Yos], client: YoClient) {}
   static func post(_: [Yos]) async {}
 }
-enum IntentSent { static func note(to: String, back: Bool, at: Date = .now) {} }
-enum WidgetSent { static func note(to: String, back: Bool) {} }
+enum IntentSent {
+  nonisolated(unsafe) static var notes: [Bool] = []
+  static func note(to: String, back: Bool, at: Date = .now, waits: Bool = false) { notes.append(waits) }
+}
+enum WidgetSent {
+  nonisolated(unsafe) static var notes: [Bool] = []
+  static func note(to: String, back: Bool, waits: Bool = false) { notes.append(waits) }
+}
 enum CountedErrors { static func record(domain: String, place: String, code: String, expected: Bool) {} }
 enum Diagnostics { static func record(_: Error) {} }
 enum YoSentAttributes { enum ContentState { enum Outcome { case sending, sent, failed } } }
@@ -128,10 +138,11 @@ struct LocalizedStringResource: ExpressibleByStringInterpolation {
 }
 extension String { struct LocalizationValue { init(_: String) {} } }
 protocol CustomLocalizedStringResourceConvertible { var localizedStringResource: LocalizedStringResource { get } }
-enum ProductText { case noAnswerYet, notSent, confirmNewKey, confirmKey, needsUpdate }
+enum ProductText { case noAnswerYet, notSent, confirmNewKey, confirmKey, needsUpdate, waitingToSend }
 enum ProductLanguage { case english }
 func productText(text: ProductText, lang: ProductLanguage) -> String { "\(text)" }
 struct ProductWait: Equatable { let text: ProductText, short: ProductText, queued: Bool }
+func productWaitToSend() -> ProductWait { ProductWait(text: .waitingToSend, short: .waitingToSend, queued: true) }
 /// As the core's (core/bindings/src/product.rs).
 func productMediaWaitOf(error: YoError) -> ProductWait? { productWaitOf(error: error) }
 func productWaitOf(error: YoError) -> ProductWait? {

@@ -390,8 +390,8 @@ final class Inbox {
   }
 
   static let groupEmpty = productText(text: .groupEmpty, lang: .english)
-  /// The bar's words for Yos a stranger's request bucket holds (spec 3.3): they go at the hub's time, or at once
-  /// with their yes.
+  /// The bar's words for a Yo the hub does not have yet (`sendWaits`): no connection, a limit, their key. It goes by
+  /// itself.
   static let requestWaiting = productText(text: .waitingToSend, lang: .english)
 
   /// It waits in the outbox until their new key is confirmed (`Held`), or was not queued beside one that does.
@@ -438,20 +438,26 @@ final class Inbox {
 
   /// What its bar says though it went.
   private func sendToGroup(_ group: String, _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends) async throws -> String? {
-    let (events, contacts, waiting, unheld, held) = try await Hub.run {
+    let (events, contacts, waits, waiting, unheld) = try await Hub.run {
       let events = try client.send(target: .group(id: group), kind: .yo)
       return (
-        events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld(),
-        client.requestHeld(user: "group:" + group)
-      )
+        events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.sendWaits(target: .group(id: group)),
+        client.waiting(), client.waitingUnheld())
     }
     let went = Date.now
     guard client === accounts.client else { return nil }
     noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
-    // Strangers in it past the hub's bucket still wait for theirs: its bar says so, as a friend's.
-    return held ? Self.requestWaiting : nil
+    return waits?.words
+  }
+
+  /// The core keeps what the hub did not take and sends it; until the hub took it the banner says so. Not a request past
+  /// its bucket: that one waits quietly (its bar says so) and goes by itself, at once with their yes.
+  func noteWaiting(_ waiting: UInt32, unheld: UInt32, accounts: AccountStore, friends: Friends) {
+    guard waiting > 0 else { return }
+    if unheld > 0 { Problems.shared.report(.waiting, retry: { self.resume(accounts: accounts, friends: friends) }) }
+    deliverLater(accounts: accounts, friends: friends)
   }
 
   /// What its bar says though it went.
@@ -459,7 +465,7 @@ final class Inbox {
     let target = friend.user ?? friend.name
     let friendUser = friend.user
     let friendSkeleton = friendUser == nil ? Username.skeleton(friend.name) : nil
-    let (events, contacts, targetContact, waiting, unheld) = try await Hub.run {
+    let (events, contacts, targetContact, waiting, unheld, waits) = try await Hub.run {
       try Perf.timed("send.core") {
         let events = try client.send(target: .contact(id: target), kind: .yo)
         let targetContact: YoContact? =
@@ -475,28 +481,20 @@ final class Inbox {
         var contacts = (try? ContactPages.forEvents(
           events, excluding: targetContact.map { [$0.user] } ?? [], client: client)) ?? []
         if let targetContact { contacts.append(targetContact) }
-        return (events, contacts, targetContact, client.waiting(), client.waitingUnheld())
+        return (
+          events, contacts, targetContact, client.waiting(), client.waitingUnheld(),
+          client.sendWaits(target: .contact(id: targetContact?.user ?? target)))
       }
     }
     let went = Date.now
     guard client === accounts.client else { return nil }  // signed out meanwhile: nothing of it stays
     noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
-    let user = friend.user ?? targetContact?.user
     if friend.user == nil, let targetContact {
       _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
     }
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
-    if waiting > 0, let user, (try? await Hub.run({ client.requestHeld(user: user) })) == true { return Self.requestWaiting }
-    return nil
-  }
-
-  /// The core keeps what the hub did not take yet and sends it; until then the banner says so. Not a request past its
-  /// bucket: that one waits quietly (its bar says so) and goes by itself, at once with their yes.
-  private func noteWaiting(_ waiting: UInt32, unheld: UInt32, accounts: AccountStore, friends: Friends) {
-    guard waiting > 0 else { return }
-    if unheld > 0 { Problems.shared.report(.waiting, retry: { self.resume(accounts: accounts, friends: friends) }) }
-    deliverLater(accounts: accounts, friends: friends)
+    return waits?.words
   }
 
   /// Yos that met "not now" before the core could keep them, by friend.

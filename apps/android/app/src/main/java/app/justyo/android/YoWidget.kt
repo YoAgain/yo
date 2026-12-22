@@ -54,7 +54,11 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import uniffi.yo.ProductText
 import uniffi.yo.productWidgetEligible
@@ -153,7 +157,7 @@ class YoWidget : GlanceAppWidget() {
                                 .clickable(actionRunCallback<WidgetSend>(actionParametersOf(
                                     WidgetSend.friend to friend.key, WidgetSend.account to account.orEmpty()))),
                                 contentAlignment = WidgetAlignment.Center) {
-                                WidgetWords(context, if (friend.key in sent) copy(ProductText.SENT_YO) else friend.widgetName(),
+                                WidgetWords(context, sent[friend.key]?.words ?: friend.widgetName(),
                                     if (single) 28f else font, size.width, rowHeight)
                             }
                         }
@@ -198,20 +202,42 @@ class YoWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget = YoWidget()
 }
 
-/** Bars a widget tap just sent a Yo to: they say "Sent Yo!" for the core's moment, as iOS's widget. */
+/** What a widget says of a tap; a later tap on the same bar has its own. */
+internal class WidgetSaid(val words: String)
+
+/** Bars a widget tap sent a Yo to: "Sending", then how it ended ("Sent Yo", "Waiting to Send"), as the app's bar. */
 internal object WidgetSent {
-    val bars = kotlinx.coroutines.flow.MutableStateFlow(emptySet<String>())
+    val bars = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, WidgetSaid>())
+
+    /** Longest wait for the end: a broadcast's time is 10 s, the end shown among them. */
+    private const val END_MS = 6_000L
+
+    /** Sends with [send], which gives this tap's own id, and tells [say] what to show: "Sending" until that Yo ended,
+     *  then its end's words for the core's moment. Never "Sent" before the hub has it, nor for another tap's Yo. */
+    suspend fun follow(ends: kotlinx.coroutines.flow.Flow<Pair<java.util.UUID, String?>>, send: () -> java.util.UUID,
+                       say: suspend (String) -> Unit) = kotlinx.coroutines.coroutineScope {
+        val tap = send()
+        val end = async { kotlinx.coroutines.withTimeoutOrNull(END_MS) { ends.first { it.first == tap }.second } }
+        say(copy(ProductText.SENDING))
+        end.await()?.let { say(it); kotlinx.coroutines.delay(uniffi.yo.productDisplayTiming().widgetSentSecs.toLong() * 1000) }
+    }
 }
 
 class WidgetSend : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val key = parameters[friend] ?: return
-        YoWork.enqueue(context, "send", key, parameters[account])
-        WidgetSent.bars.value += key
-        YoWidget().update(context, glanceId)
-        kotlinx.coroutines.delay(uniffi.yo.productDisplayTiming().widgetSentSecs.toLong() * 1000)
-        WidgetSent.bars.value -= key
-        YoWidget().update(context, glanceId)
+        var mine: WidgetSaid? = null
+        try {
+            WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", key, parameters[account]) }) { words ->
+                val said = WidgetSaid(words).also { mine = it }
+                WidgetSent.bars.update { it + (key to said) }
+                YoWidget().update(context, glanceId)
+            }
+        } finally {
+            WidgetSent.bars.update { if (it[key] === mine) it - key else it }
+            // Also where its time ran out: else the words would stay there.
+            withContext(NonCancellable) { YoWidget().update(context, glanceId) }
+        }
     }
 
     companion object {

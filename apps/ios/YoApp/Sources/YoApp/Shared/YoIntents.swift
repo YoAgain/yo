@@ -121,6 +121,9 @@ enum YoIntentError: Error, Equatable, CustomLocalizedStringResourceConvertible {
   /// It goes by itself, once what it waits for is done.
   var queued: Bool { if case .waits(let wait) = self { wait.queued } else { false } }
 
+  /// It only waits its turn (no connection, a limit): said where the tap shows, never a notification.
+  var waitsToSend: Bool { if case .waits(let wait) = self { wait.text == .waitingToSend } else { false } }
+
   /// On a bar.
   static func words(for error: Error) -> String {
     if case .waits(let wait) = error as? YoIntentError { wait.words } else { productText(text: .notSent, lang: .english) }
@@ -259,18 +262,21 @@ struct YoBackNowIntent: LiveActivityIntent {
   func perform() async throws -> some IntentResult & ProvidesDialog { try await IntentYo.back(wait: false) }
 }
 
-/// The widgets' "Sent Yo!" on a friend's bar for a moment (YoWidgets.swift).
+/// The widgets' "Sent Yo!" on a friend's bar for a moment (YoWidgets.swift); `waits`: "Waiting to Send" instead.
 struct WidgetSent: Codable, Sendable {
   let to: String
   var back = false
+  var waits: Bool?
   let until: Date
 
   static let shown: TimeInterval = Double(productDisplayTiming().widgetSentSecs)
 
   private static var file: URL? { ShareBridge.container?.appending(path: "widget-sent.json") }
 
-  static func note(to: String, back: Bool = false) {
-    guard let file, let data = try? JSONEncoder().encode(WidgetSent(to: to, back: back, until: .now + shown)) else { return }
+  static func note(to: String, back: Bool = false, waits: Bool = false) {
+    guard let file,
+      let data = try? JSONEncoder().encode(WidgetSent(to: to, back: back, waits: waits, until: .now + shown))
+    else { return }
     try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     WidgetCenter.shared.reloadAllTimelines()
   }
@@ -315,16 +321,23 @@ struct OpenYoIntent: AppIntent {
 enum YoSend {
   /// What became of a try.
   private enum Sent {
-    /// It went, or the core's outbox has it. `cut`: the time ended before the hub's answer could be noted.
+    /// It went. `cut`: the outbox has it, the time ended before the hub's answer could be noted; it waits for all
+    /// anyone knows.
     case went(cut: Bool)
     /// Another try of the same Yo has it.
     case elsewhere
     case not(YoIntentError)
 
-    var failed: YoIntentError? { if case .not(let error) = self { error } else { nil } }
+    var failed: YoIntentError? {
+      switch self {
+      case .not(let error): error
+      case .went(cut: true): .waits(productWaitToSend())
+      case .went(cut: false), .elsewhere: nil
+      }
+    }
     var outcome: YoSentAttributes.ContentState.Outcome {
       switch failed {
-      case nil: .sent
+      case nil: if case .elsewhere = self { .sending } else { .sent }
       case .later, .unsure: .sending
       case .some(let failed): failed.queued ? .sending : .failed
       }
@@ -344,7 +357,10 @@ enum YoSend {
     let lifetime = SharedAccess.Lifetime()
     let sent = await CoreThreads.run { lifetime.run { sendNow(to: target, owner: owner) } }
     lifetime.stop()
-    if let failed = sent.failed { throw failed }
+    if let failed = sent.failed {
+      if failed.waitsToSend { IntentSent.note(to: target, back: true, waits: true) }
+      throw failed
+    }
     IntentSent.note(to: target, back: true)
   }
 
@@ -369,26 +385,32 @@ enum YoSend {
     /// Whether it is still to be told: a notification for what nobody sees otherwise.
     @Sendable func ended(_ sent: Sent) -> Bool {
       timing.mark(sent.failed == nil ? "sent" : "not sent")
-      if sent.failed == nil {
-        WidgetSent.note(to: target, back: shown.back)
-        self.sent?()
-      }
       switch sent {
       case .went(cut: false):
+        WidgetSent.note(to: target, back: shown.back)
+        self.sent?()
         IntentSent.note(to: target, back: shown.back)
         late?.settle()
         return false
       // The app notes it as it opens (`sendLate`).
-      case .went(cut: true): return true
+      case .went(cut: true):
+        WidgetSent.note(to: target, back: shown.back, waits: true)
+        return true
       case .elsewhere: return false
       case .not(let failed) where failed.open: return true
-      case .not:
+      case .not(let failed):
+        if failed.waitsToSend {
+          WidgetSent.note(to: target, back: shown.back, waits: true)
+          IntentSent.note(to: target, back: shown.back, waits: true)
+        }
         late?.settle()
         return false
       }
     }
     /// Whether a notification is to say it: no island, or one that has no room for what to do.
-    @Sendable func unseen(_ failed: YoIntentError) -> Bool { !failed.open && (box.activity == nil || failed.queued) }
+    @Sendable func unseen(_ failed: YoIntentError) -> Bool {
+      !failed.open && !failed.waitsToSend && (box.activity == nil || failed.queued)
+    }
     // The intent's own request keeps the process up while it runs; its end (or ours) revokes the turn.
     @Sendable func sendHere() async -> YoIntentError? {
       var sent = Sent.not(.later)
@@ -421,8 +443,7 @@ enum YoSend {
           let outcome: YoSentAttributes.ContentState.Outcome =
             if let real = begun.outcome { real } else {
               switch step {
-              case .due, .going: .sending
-              case .queued: .sent
+              case .due, .going, .queued: .sending
               // Could not be kept; or another process is done with it, and tells it if it did not go.
               case nil: late == nil ? .failed : .sending
               }
@@ -470,6 +491,9 @@ enum YoSend {
           late.settle()
         case .elsewhere: break
         case .went(cut: true), .not(.later), .not(.unsure), .not(.notNow): await late.tell()
+        case .not(let failed) where failed.waitsToSend:
+          IntentSent.note(to: tap.to, back: tap.back, waits: true)
+          late.settle()
         // Another account now: nobody here waits for it.
         case .not(.signedOut): late.settle()
         case .not(let failed):
@@ -542,7 +566,9 @@ enum YoSend {
         events = try client.send(target: sendTarget(to: target), kind: .yo)
       }
       notify(events, client: client)
-      return .went(cut: SharedAccess.requestEnded)
+      if SharedAccess.requestEnded { return .went(cut: true) }
+      if let wait = client.sendWaits(target: sendTarget(to: target)) { return .not(.waits(wait)) }
+      return .went(cut: false)
     } catch let error as YoError where ProductWait.of(error) != nil {
       let reason = switch error {
       case .Outdated: "outdated"

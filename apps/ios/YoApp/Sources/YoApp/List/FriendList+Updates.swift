@@ -58,7 +58,7 @@ extension FriendList {
         outbox.wentLater = { to, kind in
           guard let friend = friends.all.first(where: { $0.target == to }) else { return }
           Stats.sent(to: friend.name, at: .now)  // its time; counts stay as they were
-          showSent(to: friend, kind == .video ? BarSendText.sentVideo : BarSendText.sentPhoto, thenOnTop: true)
+          Task { await showGone(to: friend, kind == .video ? BarSendText.sentVideo : BarSendText.sentPhoto) }
         }
         outbox.waits = { to, words in
           guard let friend = friends.all.first(where: { $0.target == to }) else { return }

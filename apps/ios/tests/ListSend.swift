@@ -29,16 +29,18 @@ struct YoEvent: Sendable {}
 struct YoContact: Sendable { var user = "", handles: [String] = [] }
 final class YoClient: Sendable {
   let error: YoError?
-  /// Taken by the core, the hub's limit on: it waits in the outbox.
-  let queued: Bool
-  init(_ error: YoError?, queued: Bool = false) { (self.error, self.queued) = (error, queued) }
+  /// Taken by the core, the hub's limit on: it waits in the outbox. `waits`: the same with no banner asked for.
+  let queued: Bool, waits: Bool
+  init(_ error: YoError?, queued: Bool = false, waits: Bool = false) {
+    (self.error, self.queued, self.waits) = (error, queued, waits)
+  }
   func send(target: SendTarget, kind: MessageKind) throws -> [YoEvent] { if let error { throw error }; return [] }
   func contact(user: String) throws -> YoContact { YoContact(user: user) }
-  func waiting() -> UInt32 { queued ? 1 : 0 }
-  func waitingUnheld() -> UInt32 { queued ? 1 : 0 }
-  /// Whom the hub's bucket for requests holds.
-  nonisolated(unsafe) static var held: Set<String> = []
-  func requestHeld(user: String) -> Bool { Self.held.contains(user) }
+  func waiting() -> UInt32 { queued || waits ? 1 : 0 }
+  func waitingUnheld() -> UInt32 { queued || waits ? 1 : 0 }
+  func sendWaits(target: SendTarget) -> ProductWait? {
+    waits || queued ? ProductWait(text: .waitingToSend, short: .waitingToSend, queued: true) : nil
+  }
 }
 enum Hub { static func run<T: Sendable>(_ work: @Sendable () throws -> T) async throws -> T { try work() } }
 enum Perf {
@@ -53,8 +55,11 @@ enum Username { static func skeleton(_ name: String) -> String { name } }
 @MainActor enum Stats { static var sent = 0; static func sentYo(to name: String, at: Date) { sent += 1 } }
 @MainActor final class Problems {
   static let shared = Problems()
-  var told: [ProductProblem] = []
-  func report(_ problem: ProductProblem, retry: @escaping () -> Void) { told.append(problem) }
+  var told: [ProductProblem] = [], waiting = 0
+  func report(_ problem: ProductProblem, retry: @escaping () -> Void) {
+    told.append(problem)
+    if problem == .waiting { waiting += 1 }
+  }
   static func problem(of error: Error) -> ProductProblem { if case YoError.Network = error { .noConnection } else { .failed } }
 }
 struct Friend { let name: String, user: String?, group: String? }
@@ -84,8 +89,8 @@ struct Friend { let name: String, user: String?, group: String? }
   static var failed = false
 
   static func check(_ to: Friend, _ error: YoError?, _ bar: ProductText?, problem: ProductProblem? = nil, kept: Int = 0,
-    delivers: Int = 0, line: Int = #line) async {
-    let inbox = Inbox(), client = YoClient(error), accounts = AccountStore(client), friends = Friends()
+    delivers: Int = 0, waits: Bool = false, line: Int = #line) async {
+    let inbox = Inbox(), client = YoClient(error, waits: waits), accounts = AccountStore(client), friends = Friends()
     let said = await inbox.sendNow(to: to, client: client, accounts: accounts, friends: friends)
     let replaced = if case .Replaced? = error { true } else { false }
     guard said == bar.map({ "\($0)" }), inbox.lastProblem == problem, inbox.kept == kept, inbox.delivers == delivers,
@@ -100,6 +105,10 @@ struct Friend { let name: String, user: String?, group: String? }
   static func main() async {
     for to in [ann, family] {
       await check(to, nil, nil)
+      // Taken by the core, not by the hub yet: never "Sent", told in the banner and sent again soon.
+      let told = Problems.shared.waiting
+      await check(to, nil, .waitingToSend, delivers: 1, waits: true)
+      if Problems.shared.waiting != told + 1 { print("FAILED: no banner for \(to.name)"); failed = true }
       // In the outbox, or their new key first: said so, no banner (`lastProblem`), no second Yo kept.
       await check(to, .Held, .confirmNewKey)
       await check(to, .Unconfirmed, .confirmNewKey)
@@ -111,15 +120,10 @@ struct Friend { let name: String, user: String?, group: String? }
       let inbox = Inbox(), client = YoClient(nil, queued: true), accounts = AccountStore(client)
       Problems.shared.told = []
       let said = await inbox.sendNow(to: to, client: client, accounts: accounts, friends: Friends())
-      if said != nil || Problems.shared.told != [.waiting] || inbox.delivers != 1 || inbox.kept != 0 {
+      if said != Inbox.requestWaiting || Problems.shared.told != [.waiting] || inbox.delivers != 1 || inbox.kept != 0 {
         print("FAILED \(to.name) past the limit: \(said ?? "nil") \(Problems.shared.told) \(inbox.delivers) \(inbox.kept)")
         failed = true
       }
-      // A stranger past the hub's bucket, or some in the group: the bar says so, also the group's.
-      YoClient.held = ["a1", "group:ab"]
-      let strange = await Inbox().sendNow(to: to, client: client, accounts: accounts, friends: Friends())
-      YoClient.held = []
-      if strange != Inbox.requestWaiting { print("FAILED \(to.name) held: \(strange ?? "nil")"); failed = true }
       // Not queued (a name only): not called waiting.
       await check(to, .Refused(status: 429), .notSent, problem: .failed, kept: 1)
     }

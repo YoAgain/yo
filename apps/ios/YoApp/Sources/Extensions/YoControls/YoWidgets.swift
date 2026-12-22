@@ -47,9 +47,10 @@ struct YoEntry: TimelineEntry {
 
   func justSent(_ friend: ShareBridge.Friend) -> Bool { sent?.to == friend.to }
 
-  /// "Sent Yo!" for a moment after a Yo, else the name.
+  /// "Sent Yo!" for a moment after a Yo ("Waiting to Send" while the hub does not have it), else the name.
   func barText(_ friend: ShareBridge.Friend) -> String {
-    justSent(friend) ? productSendWords(mark: productCounted(count: 1), sending: false, lang: .english) : friend.title
+    if justSent(friend), sent?.waits == true { return productText(text: .waitingToSend, lang: .english) }
+    return justSent(friend) ? productSendWords(mark: productCounted(count: 1), sending: false, lang: .english) : friend.title
   }
 
   /// `ageing`: an entry at each change of the last Yo's age ("2m", "3m", … "1h"), the next 60 of them, then a reload.
@@ -136,7 +137,7 @@ struct YoFriendView: View {
       if let friend = entry.friend {
         Button(intent: SendYoNowIntent(friend: FriendEntity(friend))) {
           if entry.justSent(friend) {
-            SentLabel(wide: family == .accessoryRectangular)
+            SentLabel(wide: family == .accessoryRectangular, waits: entry.sent?.waits == true)
           } else if family == .accessoryRectangular {
             // "Yo Sora": the wordmark, then the name in the brand's font.
             HStack(spacing: 6) {
@@ -305,7 +306,7 @@ struct YoBackView: View {
   var body: some View {
     Button(intent: YoBackNowIntent()) {
       if entry.sent?.back == true {
-        SentLabel(wide: family == .accessoryRectangular)
+        SentLabel(wide: family == .accessoryRectangular, waits: entry.sent?.waits == true)
       } else if family == .accessoryRectangular {
         // The Yo-back symbol says what it does; beside it just who Yo'd you last ("Sora").
         HStack(spacing: 8) {
@@ -438,12 +439,17 @@ private struct Wordmark: View {
 /// "Sent Yo!" for a moment after a tap: stacked in a circle, one line in a rectangle.
 private struct SentLabel: View {
   let wide: Bool
+  let waits: Bool
 
   var body: some View {
     let sent = productText(text: .sent, lang: .english)
     let yo = productText(text: .yoBang, lang: .english)
     Group {
-      if wide {
+      if waits {
+        Text(verbatim: productText(text: .waitingToSend, lang: .english))
+          .font(.yo(wide ? 22 : 14, relativeTo: wide ? .title2 : .headline))
+          .lineLimit(wide ? 1 : 3).multilineTextAlignment(.center)
+      } else if wide {
         Text(verbatim: "\(sent) \(yo)").font(.yo(22, relativeTo: .title2))
       } else {
         VStack(spacing: 0) {

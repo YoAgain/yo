@@ -90,12 +90,7 @@ struct FriendList: View {
     WKInterfaceDevice.current().play(.click)
     Task {
       let outcome = await link.send(to: to, back: back)
-      let haptic: WKHapticType = switch outcome {
-      case .sent: .success
-      case .waits: .notification
-      case .notSent, .noPhone: .failure
-      }
-      WKInterfaceDevice.current().play(haptic)
+      WKInterfaceDevice.current().play(outcome.haptic)
       let result = Feedback(text: outcome.text)
       feedback[to] = result
       if back { overlayTarget = to }
@@ -104,6 +99,17 @@ struct FriendList: View {
         feedback[to] = nil
         if overlayTarget == to { overlayTarget = nil }
       }
+    }
+  }
+}
+
+extension WatchSendOutcome {
+  /// What waits goes by itself: no failure.
+  var haptic: WKHapticType {
+    switch self {
+    case .sent: .success
+    case .waits: .notification
+    case .notSent, .noPhone: .failure
     }
   }
 }

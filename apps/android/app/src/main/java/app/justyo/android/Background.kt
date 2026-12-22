@@ -79,7 +79,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                     else -> if (repo.registerPush(token)) Push.accepted(applicationContext, token)
                 }
                 "inbox" -> syncWithRetries(repo)
-                "send" -> repo.sendWidgetYo(inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false))
+                "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false))
                 "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
                 else -> return@withContext Result.failure()
             }
@@ -125,25 +125,27 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         }
 
         fun enqueue(context: Context, action: String, friend: String? = null, account: String? = null,
-                    urgent: Boolean = false, expedited: Boolean = false, latest: Boolean = false) {
+                    urgent: Boolean = false, expedited: Boolean = false, latest: Boolean = false): java.util.UUID {
             val builder = OneTimeWorkRequestBuilder<YoWork>()
                 .setInputData(workDataOf("action" to action, "friend" to friend, "account" to account, "urgent" to urgent, "latest" to latest))
             if (expedited) builder.setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             val manager = WorkManager.getInstance(context)
+            val work = builder.build()
             when (action) {
-                "send" -> manager.enqueue(builder.build())
+                "send" -> manager.enqueue(work)
                 // The newest token request replaces one still waiting: appended, it waited behind a retry that
                 // WorkManager timed by the wall clock, and after the clock was set back (hours ahead before) the hub
                 // got no token, so no push, for those hours. Asking for the token again is harmless.
-                "token" -> manager.enqueueUniqueWork("yo-token", ExistingWorkPolicy.REPLACE, builder.build())
+                "token" -> manager.enqueueUniqueWork("yo-token", ExistingWorkPolicy.REPLACE, work)
                 // The same for a push's inbox pass: one waiting (a retry WorkManager times by the wall clock, and
                 // after the clock was set back and a restart, for hours: no Yo was notified meanwhile) is replaced
                 // and the new one runs now; one running is followed, not cut (what it took in would go unnotified).
                 "inbox" -> manager.enqueueUniqueWork("yo-inbox", inboxPolicy(runCatching {
                     manager.getWorkInfosForUniqueWork("yo-inbox").get(2, TimeUnit.SECONDS).map { it.state }
-                }.getOrNull()), builder.build())
-                else -> manager.enqueueUniqueWork("yo-$action", ExistingWorkPolicy.APPEND_OR_REPLACE, builder.build())
+                }.getOrNull()), work)
+                else -> manager.enqueueUniqueWork("yo-$action", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
             }
+            return work.id
         }
 
         /** How a push's inbox pass joins the ones there ([states], null if unknown): after one running, else instead. */

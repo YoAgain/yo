@@ -170,17 +170,59 @@ do { try await YoSend.send(to: "a", owner: owner) } catch {
 let unconfirmed = await tap(wait: true) { _ in throw YoError.Unconfirmed }
 check(unconfirmed?.why == "Confirm their new key in Yo first." && unconfirmed?.queued == false && files().isEmpty, "refused: \(String(describing: unconfirmed))")
 
+// In the outbox, the hub does not have it yet: never "sent" on the island, the widget or by Siri, no notification.
+YoClient.waits = true
+for island in [true, false] {
+  (WidgetSent.notes, IntentSent.notes) = ([], [])
+  let waiting = await tap(wait: true, island: island) { once in queues(once); return [] }
+  check(waiting?.waitsToSend == true && waiting?.why == "waitingToSend. It goes by itself.", "said: \(String(describing: waiting))")
+  await tap(island: island) { once in queues(once); return [] }
+  check(YoSentActivity.shown == [.sending], "never sent: \(YoSentActivity.shown)")
+  check(WidgetSent.notes == [true, true] && IntentSent.notes == [true, true], "the widget and the list say so too")
+  check(notices().isEmpty && files().isEmpty, "nothing told, nothing kept: \(notices())")
+}
+YoClient.plain = {}
+do {
+  try await YoSend.send(to: "a", owner: owner)
+  check(false, "not sent yet")
+} catch {
+  check(YoIntentError.words(for: error) == "waitingToSend", "the watch, CarPlay: \(error)")
+  await LateYo.tell(error, name: "lina", back: true)
+  check(notices().isEmpty, "no notification")
+}
+_ = kept()
+await YoSend.sendLate(settled: true)
+check(files().isEmpty && notices().isEmpty && IntentSent.notes.last == true, "sent late into the outbox")
+YoClient.waits = false
+
 // Any other error once it is queued: refused for good is told so, what the outbox still has is not.
 for error in [YoError.Refused(status: 400), .NotOnYo, .Blocked, .Replaced] {
   await tap { once in queues(once); throw error }
   check(YoSentActivity.shown == [.failed] && files().isEmpty, "refused: \(error)")
 }
 for error in [YoError.State, .Network(message: "")] {
+  (WidgetSent.notes, IntentSent.notes) = ([], [])
   await tap { once in queues(once); throw error }
-  check(YoSentActivity.shown == [.sent] && notices().first?.body == "Open Yo to make sure it goes.", "waits: \(error)")
+  check(YoSentActivity.shown == [.sending] && notices().first?.body == "Open Yo to make sure it goes.", "waits: \(error)")
+  check(WidgetSent.notes == [true] && IntentSent.notes.isEmpty, "never sent on the widget either: \(WidgetSent.notes)")
   await YoSend.sendLate(settled: true)
   check(files().isEmpty && notices().isEmpty, "and went: \(error)")
 }
+
+// The time ends with it in the outbox: nobody knows whether the hub has it, so nobody says "sent".
+await tap { once in queues(once); ProcessInfo.expire(); return [] }
+check(YoSentActivity.shown == [.sending, .sending], "cut off: \(YoSentActivity.shown)")
+await YoSend.sendLate(settled: true)
+reset()
+YoClient.plain = { SharedAccess.requestEnded = true }
+IntentSent.notes = []
+do {
+  try await YoSend.send(to: "a", owner: owner)
+  check(false, "cut off, not sent")
+} catch {
+  check(YoIntentError.words(for: error) == "waitingToSend" && IntentSent.notes == [true], "cut off: \(error)")
+}
+YoClient.plain = {}
 
 // No island: a refusal is told at once, and no file stays for it.
 for wait in [false, true] {

@@ -28,7 +28,7 @@ import WatchKit
         return
       }
       let outcome = await link.send(to: to, back: true)
-      WKInterfaceDevice.current().play(outcome == .sent ? .success : .failure)
+      WKInterfaceDevice.current().play(outcome.haptic)
     }
   }
 

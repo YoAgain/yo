@@ -56,7 +56,7 @@ struct LiveBar: View, @MainActor Equatable {
       outgoing: bar.outgoing.isEmpty ? (bar.sendingBatch?.items ?? bar.sentStack).last?.started
         : (bar.countdownStarted ?? .distantFuture),
       outgoingItems: bar.outgoing.isEmpty ? (bar.sendingBatch?.items ?? bar.sentStack) : bar.outgoing,
-      undoAvailable: !bar.outgoing.isEmpty, sendSeconds: bar.seconds, stop: stop,
+      undoAvailable: !bar.outgoing.isEmpty, sending: bar.sendingBatch != nil, sendSeconds: bar.seconds, stop: stop,
       media: friend.request ? [] : media, mediaMarkCount: bar.modelMarkCount, mediaSign: bar.modelMediaSign, yo: friend.request ? nil : yo, hint: hint, hold: hold, cancelHold: cancelHold, holdDrag: holdDrag, press: press, flyBegan: flyBegan, view: view, faded: friend.gone && !bar.hasNotice,
       // A request's line brings its own "#" ("Yo Request: #FAMILIE") and is shown whole, smaller where it must be.
       icon: friend.group != nil && isName ? "person.3.fill" : nil,
@@ -160,6 +160,8 @@ struct RowButton: View {
   var outgoing: Date?
   var outgoingItems: [FriendList.Outgoing] = []
   var undoAvailable = true
+  /// What is on its way out is not at the hub yet, its undo time over or not.
+  var sending = false
   var sendSeconds = FriendList.sendDelay
   var stop: () -> Void = {}
   var mediaMarkCount = 0
@@ -199,7 +201,7 @@ struct RowButton: View {
 
   init(
     _ title: String, count: Int = 1, color: Color, cameraOn: Bool = false, recording: Bool = false, outgoing: Date? = nil,
-    outgoingItems: [FriendList.Outgoing] = [], undoAvailable: Bool = true,
+    outgoingItems: [FriendList.Outgoing] = [], undoAvailable: Bool = true, sending: Bool = false,
     sendSeconds: Double = FriendList.sendDelay, stop: @escaping () -> Void = {},
     media: [Arrival] = [], mediaMarkCount: Int = 0, mediaSign: String = "", yo: FriendList.Landing? = nil, hint: String? = nil, hold: ((Bool, CGPoint?) -> Void)? = nil, cancelHold: @escaping () -> Void = {}, holdDrag: @escaping (CGFloat, CGRect, CGFloat) -> Void = { _, _, _ in }, press: @escaping (Bool) -> Void = { _ in }, flyBegan: @escaping (UUID) -> Void = { _ in },
     view: @escaping (ThumbnailTouch) -> Void = { _ in }, faded: Bool = false, icon: String? = nil,
@@ -216,6 +218,7 @@ struct RowButton: View {
     self.outgoing = outgoing
     self.outgoingItems = outgoingItems
     self.undoAvailable = undoAvailable
+    self.sending = sending
     self.sendSeconds = sendSeconds
     self.stop = stop
     self.media = media
@@ -340,10 +343,6 @@ struct RowButton: View {
     if case .arrival(_, let name) = line { return name }
     return ""
   }
-  /// Photos still in their countdown (undo possible): "Sending", not yet "Sent".
-  private var sendingMedia: Bool {
-    undoAvailable && outgoingItems.contains { productMediaKind(label: $0.text) != .yo }
-  }
   /// The core counts them (photos waiting count as Yos).
   private var receivedCount: Int {
     if case .arrival(let count, _) = line { return max(1, Int(count), media.count) }
@@ -367,7 +366,7 @@ struct RowButton: View {
         let groupSign = title == BarSendText.sentYo ? nil : icon
         // A group: one "#" as part of its name ("#Hey"), in the name's own font (usernames can't hold "#" or "@").
         TitleWords(text: title == BarSendText.sentYo
-          ? productSendWords(mark: productCounted(count: Int64(count)), sending: sendingMedia, lang: .english)
+          ? productSendWords(mark: productCounted(count: Int64(count)), sending: sending, lang: .english)
           : listBarTitle(name: title, group: groupSign != nil, bot: bot), lead: room.lead, trail: room.trail)
       }
     }

@@ -203,6 +203,8 @@ learn nothing of it.
 | 11 Probe, 12 ProbeReply | Adopted; the apps' round-trip check in Settings probes the service `PING` (§3.5). |
 | 13 Sync | Adopted: Read (Seen, above) and StorageChanged. |
 
+- What the hub has not taken yet says "Waiting to Send" everywhere (list, watches, widgets, Siri), never "Sent".
+
 ### 3.3 Contacts
 
 **Extended** ([OyIP §3.3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#33-contacts)). Admission, access

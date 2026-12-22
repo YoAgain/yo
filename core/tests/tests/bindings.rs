@@ -2628,3 +2628,87 @@ fn nse_memory_with_many_contacts() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+/// A Yo the core took and the hub did not: `send` succeeds, `send_waits` says it waits, to a friend however named and to
+/// a group nobody of got it yet; none once the hub has it.
+#[test]
+fn a_yo_the_hub_does_not_have_yet_waits_and_is_not_sent() {
+    use yo::SendTarget;
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
+    let http = Http::new(hub.url());
+    let a = shared_client(Arc::new(App(http.clone())), &Disk::new(), &pa, Some("ALICE"));
+    let b = client(&hub, &pb, "BOB", Disk::new());
+    let c = client(&hub, &pc, "CAROL", Disk::new());
+    let to = |id: &str| SendTarget::Contact { id: id.to_owned() };
+    for (other, name) in [(&b, &pb), (&c, &pc)] {
+        a.send(to(name), MessageKind::Yo).unwrap();
+        assert!(a.send_waits(to(&other.user_id())).is_none(), "the hub has it");
+        drain(other);
+        other.accept(a.user_id()).unwrap();
+    }
+    let id = a.create_group("FAMILY".into(), vec![b.user_id(), c.user_id()]).unwrap().id;
+    let group = || SendTarget::Group { id: id.clone() };
+    drain(&a);
+    a.send(group(), MessageKind::Yo).unwrap();
+    a.deliver().unwrap();
+    assert!(a.send_waits(group()).is_none());
+
+    *http.base.write().unwrap() = "http://127.0.0.1:9".into();
+    a.send(to(&b.user_id()), MessageKind::Yo).expect("the core has it");
+    let wait = a.send_waits(to(&b.user_id())).expect("the hub does not");
+    assert!(wait.queued && wait.text == yo_ui::Text::WaitingToSend);
+    assert!(a.send_waits(to(&pb)).is_some(), "by its name too");
+    assert!(a.send_waits(to(&c.user_id())).is_none(), "nothing to C");
+    assert!(a.send_waits(group()).is_none(), "nor to the group");
+    a.send(group(), MessageKind::Yo).unwrap();
+    assert!(a.send_waits(group()).is_some(), "nobody in it has it");
+
+    *http.base.write().unwrap() = hub.url();
+    // B's inbox takes nothing yet, C's does: the group's reached someone.
+    let deliver = |user: &str| oyip::net::api::deliver_path(&yo_tests::user_id(user));
+    for _ in 0..4 {
+        http.fault(&deliver(&b.user_id()), yo_tests::Fault::Answer(507));
+    }
+    a.deliver().unwrap();
+    assert!(a.send_waits(to(&b.user_id())).is_some());
+    assert!(a.send_waits(group()).is_none(), "C has it");
+}
+
+/// Where the outbox cannot be read (iOS took the access back just after a send), nobody says "Sent".
+#[test]
+fn a_send_waits_where_nobody_can_know() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Door(AtomicBool);
+    impl yo::StateAccess for Door {
+        fn begin(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+        fn end(&self) {}
+    }
+    let hub = TestHub::start();
+    let (disk, open) = (Disk::new(), Arc::new(Door(AtomicBool::new(true))));
+    let b = client(&hub, &username(random_u64() % 1_000_000_000), "BOB", Disk::new());
+    let db = disk.db();
+    db.set_access(open.clone());
+    let a = YoClient::register_username_db(
+        Arc::new(App(Http::new(hub.url()))),
+        db,
+        vec![7; 32],
+        Some(Process::new(&disk)),
+        username(random_u64() % 1_000_000_000),
+        None,
+        None,
+        None,
+        None,
+        0,
+        String::new(),
+        None,
+    )
+    .unwrap();
+    let to_b = || yo::SendTarget::Contact { id: b.user_id() };
+    assert!(a.send_waits(to_b()).is_none());
+    open.0.store(false, Ordering::Relaxed);
+    assert!(a.send_waits(to_b()).is_some());
+}

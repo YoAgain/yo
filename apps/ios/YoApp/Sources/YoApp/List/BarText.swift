@@ -137,6 +137,7 @@ extension ProductText {
 }
 
 enum BarSendText {
+  static let sending = productText(text: .sending, lang: .english)
   static let sentYo = productText(text: .sentYo, lang: .english)
   static let sentPhoto = productText(text: .sentPhoto, lang: .english)
   static let sentVideo = productText(text: .sentVideo, lang: .english)

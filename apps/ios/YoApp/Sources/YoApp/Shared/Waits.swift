@@ -14,6 +14,7 @@ extension ProductWait {
 
   /// In a notice, and as Siri says it.
   var sentence: String {
+    if text == .waitingToSend { return "\(words). It goes by itself." }
     guard queued else { return "Confirm their new key in Yo first." }
     return text == .needsUpdate ? "It goes once they update Yo." : "It goes once you confirm their new key in Yo."
   }

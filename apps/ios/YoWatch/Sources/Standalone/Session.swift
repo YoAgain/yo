@@ -354,17 +354,16 @@ final class StandaloneSession {
       await previous?.value
       guard client === c else { return }
       do {
-        // Past the hub's limit, or a request past its bucket: the core keeps it and `sync` sends it, also after a
-        // restart.
-        let (absorbed, waits): (Absorbed?, Bool) = try await StandaloneCore.run {
+        let (absorbed, waits): (Absorbed?, ProductWait?) = try await StandaloneCore.run {
           let events = try c.send(target: sendTarget(to: user), kind: .yo)
-          let waits = c.waitingUnheld() > 0 || c.requestHeld(user: user)
+          let waits = c.sendWaits(target: sendTarget(to: user))
           return (events.isEmpty ? nil : try? Self.absorbOnWorker(c, events: events), waits)
         }
         guard client === c else { return }
         if let absorbed { apply(absorbed) }
-        WKInterfaceDevice.current().play(.success)
-        flashStatus(for: user, text: waits ? productText(text: .waitingToSend, lang: .english) : "Sent Yo!")
+        // Not at the hub yet: said so, as on the iPhone.
+        WKInterfaceDevice.current().play(waits == nil ? .success : .notification)
+        flashStatus(for: user, text: waits.map { productText(text: $0.short, lang: .english) } ?? "Sent Yo!")
       } catch is CancellationError {
         return
       } catch YoError.Replaced {

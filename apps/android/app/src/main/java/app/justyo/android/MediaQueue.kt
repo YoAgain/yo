@@ -112,7 +112,7 @@ class MediaQueue(
     /** A photo or video waits ([waitOf]), in the core's outbox or in line here: its bar says for what. */
     var waiting: ((String, ProductText) -> Unit)? = null
     /** The newest ones the hub has ([went]). Not saved. */
-    private val gone = ArrayDeque<String>()
+    private val arrived = ArrayDeque<String>()
     /** A photo or video was dropped, its group has nobody else in it. */
     var groupEmpty: ((String) -> Unit)? = null
     private var unsentTargets = emptySet<String>()
@@ -233,7 +233,7 @@ class MediaQueue(
     /** How a staged one ended: the hub has it, or not (it was dropped, or it waits for someone, or behind one that does);
      *  null: still on its way. */
     suspend fun went(id: String): Boolean? = gate.withLock {
-        val item = outgoing.firstOrNull { it.id == id } ?: return@withLock id in gone
+        val item = outgoing.firstOrNull { it.id == id } ?: return@withLock id in arrived
         val upTo = outgoing.filter { it.target == item.target && it.owner == item.owner }.takeWhile { it.id != id } + item
         if (upTo.any { it.stands is Stands.Waits || it.stands is Stands.Limited || it.stands == Stands.Failed }) false else null
     }
@@ -417,10 +417,12 @@ class MediaQueue(
                                 } catch (e: YoException) { emptyList<YoEvent>() to (waitOf(e)?.takeIf { it.queued } ?: throw e) }
                             }, failed = { throw it }, went = { (events, wait) ->
                                 progress = true
+                                // In the outbox only: not gone, no "Yo 📷" for who shared it.
+                                val gone = wait == null && c.sendWaits(sendTarget(item.target)) == null
                                 val last = gate.withLock {
                                     if (generation != version) return@withLock null
                                     outgoing = outgoing.filterNot { it.id == item.id }
-                                    if (wait == null) { gone += item.id; if (gone.size > 100) gone.removeFirst() }
+                                    if (gone) { arrived += item.id; if (arrived.size > 100) arrived.removeFirst() }
                                     publishPreviews(); publishUnsent()
                                     outgoing.none { it.target == item.target }
                                 }

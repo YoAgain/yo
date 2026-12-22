@@ -191,6 +191,12 @@ pub fn product_media_wait_of(error: &crate::YoError) -> Option<ProductWait> {
     limited.then_some(ProductWait { text, short: text, queued: false }).or_else(|| product_wait_of(error))
 }
 
+/// In the outbox and gone by itself, nothing for anyone to do (`YoClient::send_waits`).
+#[uniffi::export]
+pub fn product_wait_to_send() -> ProductWait {
+    ProductWait { text: Text::WaitingToSend, short: Text::WaitingToSend, queued: true }
+}
+
 /// The same for a transport's own failure (no `YoError`): no answer at all, or an HTTP status.
 #[uniffi::export]
 pub fn product_problem_of_status(status: Option<u16>) -> Option<Problem> {

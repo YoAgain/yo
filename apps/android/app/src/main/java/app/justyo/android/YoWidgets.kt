@@ -38,6 +38,7 @@ import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.size
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import uniffi.yo.ListKind
 import uniffi.yo.ProductText
 import uniffi.yo.productDisplayTiming
@@ -103,22 +105,22 @@ class YoBackWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideSender(context) { name ->
-            val sent by remember(id) { WidgetBack.sent.map { id in it }.distinctUntilChanged() }.collectAsState(false)
+            val sent by remember(id) { WidgetBack.sent.map { it[id]?.words }.distinctUntilChanged() }.collectAsState(null)
             BackFace(context, name, sent, if (name == null) null else actionRunCallback<WidgetBack>())
         }
     }
 
     override suspend fun providePreview(context: Context, widgetCategory: Int) {
-        provideContent { BackFace(context, context.resources.getStringArray(R.array.widget_sample_names).first(), false, null) }
+        provideContent { BackFace(context, context.resources.getStringArray(R.array.widget_sample_names).first(), null, null) }
     }
 }
 
 @Composable
-private fun BackFace(context: Context, name: String?, sent: Boolean, action: Action?) {
+private fun BackFace(context: Context, name: String?, sent: String?, action: Action?) {
     val size = LocalSize.current
-    val captionHeight = if (name != null && !sent) minOf(19.dp, size.height / 3) else 0.dp
+    val captionHeight = if (name != null && sent == null) minOf(19.dp, size.height / 3) else 0.dp
     val title = when {
-        sent -> copy(ProductText.SENT_YO)
+        sent != null -> sent
         name == null -> copy(ProductText.NO_YO_BACK)
         else -> name
     }
@@ -132,21 +134,22 @@ private fun BackFace(context: Context, name: String?, sent: Boolean, action: Act
 /** Each widget keeps its own feedback until the most recent tap's timer expires. */
 class WidgetBack : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        if (context.repository.state.first { !it.loading }.widgetSender() == null) return
-        YoWork.enqueue(context, "send", latest = true)
-        val tap = Any()
-        sent.update { it + (glanceId to tap) }
+        context.repository.state.first { !it.loading }.widgetSender() ?: return
+        var mine: WidgetSaid? = null
         try {
-            YoBackWidget().update(context, glanceId)
-            delay(productDisplayTiming().widgetSentSecs.toLong() * 1000)
+            WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", latest = true) }) { words ->
+                val said = WidgetSaid(words).also { mine = it }
+                sent.update { it + (glanceId to said) }
+                YoBackWidget().update(context, glanceId)
+            }
         } finally {
-            sent.update { if (it[glanceId] === tap) it - glanceId else it }
-            YoBackWidget().update(context, glanceId)
+            sent.update { if (it[glanceId] === mine) it - glanceId else it }
+            withContext(NonCancellable) { YoBackWidget().update(context, glanceId) }
         }
     }
 
     companion object {
-        internal val sent = MutableStateFlow(emptyMap<GlanceId, Any>())
+        internal val sent = MutableStateFlow(emptyMap<GlanceId, WidgetSaid>())
     }
 }
 

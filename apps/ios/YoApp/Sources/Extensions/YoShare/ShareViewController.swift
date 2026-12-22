@@ -269,8 +269,8 @@ final class ShareModel {
         case .video: .video(media: ready.media, durationMs: ready.file.durationMs)
         }
         received += try client.send(target: target, kind: kind)
-        // A request past the hub's bucket (spec 3.3) waits in the core's outbox, sent later: not "Sent".
-        return !client.requestHeld(user: friend.to)
+        // Still in the core's outbox, sent later: not "Sent".
+        return client.sendWaits(target: target) == nil
       },
       later: { hand($0, to: friend, of: owner) }, failed: { Diagnostics.record($0) })
   }

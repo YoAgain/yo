@@ -48,7 +48,7 @@ extension LateYo {
 
   /// For a Yo sent where nothing shows how it ended (a notification's Yo Back, Siri): what it waits for, told now.
   static func tell(_ error: Error, name: String, back: Bool) async {
-    guard let failed = error as? YoIntentError, case .waits(let wait) = failed else { return }
+    guard let failed = error as? YoIntentError, !failed.waitsToSend, case .waits(let wait) = failed else { return }
     try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: noticePrefix + UUID().uuidString,
       content: content(name, back: back, unsure: wait.queued, wait.sentence), trigger: nil))
   }

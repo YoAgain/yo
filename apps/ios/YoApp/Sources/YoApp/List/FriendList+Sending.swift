@@ -133,15 +133,7 @@ extension FriendList {
       return
     }
     guard cameraOn || !library.isEmpty else {
-      showSent(to: friend, BarSendText.sentYo, thenOnTop: true)
-      Task {
-        if let problem = await inbox.send(to: friend, accounts: accounts, friends: friends) {
-          if problem == Inbox.groupEmpty { emptyGroup.found(friend) }
-          showSent(to: friend, problem)
-        } else {
-          await sentYo()
-        }
-      }
+      Task { await sendYo(to: friend) }
       return
     }
     let client = accounts.client  // a photo waiting its undo time never goes from the next account
@@ -207,13 +199,20 @@ extension FriendList {
   /// stands, then it rises (`yo_ui::list`); if it does not go, the bar says why instead and stays.
   func yoNow(_ bar: Friend) async {
     syncListFriends()  // the list model has the bar before its Yo is told
-    showSent(to: bar, BarSendText.sentYo, thenOnTop: true)
-    if let problem = await inbox.send(to: bar, accounts: accounts, friends: friends) {
-      if problem == Inbox.groupEmpty { emptyGroup.found(bar) }
-      showSent(to: bar, problem)
-    } else {
-      await sentYo()
+    await sendYo(to: bar)
+  }
+
+  /// "Sent Yo" once the hub has it, never before; "Sending" where that takes a moment.
+  private func sendYo(to friend: Friend) async {
+    let slow = Task {
+      guard (try? await Task.sleep(for: .milliseconds(500))) != nil, !bars.of(friend).hasNotice else { return }
+      showSent(to: friend, BarSendText.sending)
     }
+    let problem = await inbox.send(to: friend, accounts: accounts, friends: friends)
+    slow.cancel()
+    if problem == Inbox.groupEmpty { emptyGroup.found(friend) }
+    showSent(to: friend, problem ?? BarSendText.sentYo, thenOnTop: problem == nil)
+    if problem == nil { await sentYo() }
   }
 
   /// The first Yo ever sent from this phone: what the friend gets, and how to get a Yo back with notifications off.
@@ -445,12 +444,8 @@ extension FriendList {
           showSent(to: friend, BarSendText.canceled)
           return
         }
-        // A request past the hub's bucket (spec 3.3) is not sent yet: it waits by itself, at once with their yes, and
-        // the bar says so, as for a Yo sent at once. A group's too, while strangers in it still wait for theirs.
-        let target = friend.user ?? friend.target
-        if !failed, let client = accounts.client,
-          (try? await Hub.run({ client.requestHeld(user: target) })) == true
-        {
+        // The hub does not have it yet: it waits by itself, and the bar says so, as for a Yo sent at once.
+        if !failed, says == nil, await waitsToSend(friend) {
           showSent(to: friend, Inbox.requestWaiting)
           return
         }
@@ -530,9 +525,29 @@ extension FriendList {
     showSent(to: friend, BarSendText.canceled)
   }
 
+  /// Whether what was sent to `friend` is still in the outbox, by the core's word (`else`: no client to ask); what waits
+  /// is sent again as a Yo's.
+  func waitsToSend(_ friend: Friend, else unknown: Bool = false) async -> Bool {
+    guard let client = await accounts.clientSoon(seconds: 5) else { return unknown }
+    let target = sendTarget(to: friend.target)
+    guard let (waits, waiting, unheld) = try? await Hub.run({
+      (client.sendWaits(target: target) != nil, client.waiting(), client.waitingUnheld())
+    }) else { return unknown }
+    if waits, client === accounts.client {
+      inbox.noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
+    }
+    return waits
+  }
+
+  /// Something that went from elsewhere or later: "Sent", unless it only reached the outbox.
+  func showGone(to friend: Friend, _ text: String, waits: Bool = false) async {
+    showSent(to: friend, await waitsToSend(friend, else: waits) ? Inbox.requestWaiting : text, thenOnTop: true)
+  }
+
   /// Yos sent from outside the list (IntentSent), oldest first: the newest ends on top.
   func takeIntentSent() {
     guard scenePhase == .active else { return }
+    var gone: [(Friend, waits: Bool)] = []
     for sent in IntentSent.take() {
       let skeleton = Username.skeleton(sent.to)
       let bar = friends.all.first { $0.target == sent.to }
@@ -541,8 +556,10 @@ extension FriendList {
       // Its last Yo is when the extension sent it, not when the list heard of it; on top only if that was today.
       Stats.sent(to: bar.name, at: sent.at)
       guard sent.at > .now - IntentSent.kept else { continue }
-      showSent(to: bar, BarSendText.sentYo, thenOnTop: true)
+      gone.append((bar, sent.waits == true))
     }
+    let bars = gone
+    if !bars.isEmpty { Task { for (bar, waits) in bars { await showGone(to: bar, BarSendText.sentYo, waits: waits) } } }
   }
 
   func showSent(to friend: Friend, _ text: String, thenOnTop: Bool = false) {
