@@ -1023,3 +1023,61 @@ fn hub_keys_from_before_are_ignored() {
     assert_eq!(run(&["--direct", "whoami"]).status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&yo.state);
 }
+
+/// A link into a full account is refused for good: no later command finishes it once a place is free, and `signin`
+/// starts afresh. An unfinished registration waits while the hub is out of reach.
+#[test]
+fn a_refused_link_is_not_finished_by_a_later_command() {
+    let mut cfg = oy_hub::config::Config::for_tests();
+    cfg.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(cfg, "127.0.0.1:0");
+    let name = format!("Full{}", random_u64() % 1_000_000);
+    let mut old = Client::register_username(Http::new(hub.url()), &name, None, None, Push::none()).unwrap();
+    let secret = old.account_secret();
+    let join = || Client::register_username(Http::new(hub.url()), &name, Some(secret), None, Push::none());
+    for _ in 2..=16 {
+        join().unwrap();
+    }
+    let yo = Yo::new(&hub);
+    // `signin --link` until the other device approved it.
+    let mut link = yo.command();
+    link.args(["signin", "--link"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = link.spawn().unwrap();
+    let mut line = String::new();
+    let mut said = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut said, &mut line).unwrap();
+    let text = serde_json::from_str::<serde_json::Value>(&line).unwrap()["link"].as_str().unwrap().to_owned();
+    old.link_approve(&yo_core::link::offer(&text).unwrap()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{error}");
+    assert!(error.contains("16 devices"), "{error}");
+    assert!(!yo.state.join("account").exists(), "nothing of it is left");
+    assert_eq!(yo.run(&["friends"]).0, 4, "no account here");
+    assert_eq!(old.own_devices().unwrap().len(), 16);
+
+    // A sign-in whose request never got there, as a build of before left it: kept while the hub is out of reach, gone
+    // once it answers; the secret stays, for all this command knows the only copy.
+    std::fs::create_dir_all(&yo.state).unwrap();
+    std::fs::write(yo.state.join("account"), secret).unwrap();
+    let offline = |args: &[&str]| yo.command().env("YO_HUB", "http://127.0.0.1:9").args(args).output().unwrap();
+    assert!(!offline(&["register", &name]).status.success());
+    let out = offline(&["friends"]);
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!((out.status.code(), &error["retryable"]), (Some(1), &serde_json::json!(true)), "{error}");
+    let (code, error) = yo.run(&["friends"]);
+    assert_eq!(code, 4, "{error}");
+    assert!(error["error"].as_str().unwrap().contains("did not go through"), "{error}");
+    assert!(yo.state.join("account").exists());
+    assert_eq!(old.own_devices().unwrap().len(), 16);
+
+    // A new account's, the same way: its name is not lost.
+    let new = Yo::new(&hub);
+    let fresh = format!("Fresh{}", random_u64() % 1_000_000);
+    let out = new.command().env("YO_HUB", "http://127.0.0.1:9").args(["register", &fresh]).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(new.ok(&["whoami"])["username"], fresh.as_str());
+    for yo in [&yo, &new] {
+        let _ = std::fs::remove_dir_all(&yo.state);
+    }
+}

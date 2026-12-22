@@ -630,13 +630,14 @@ pub fn open(config: &Config) -> Result<Open, Failure> {
     match loaded {
         Loaded::Newer { word, state, records } => {
             note("open: loaded");
-            let (mut client, _) = Client::from_backed_snapshot(transport, *state, records, backing)?;
+            let (mut client, _) = Client::from_backed_snapshot(transport.clone(), *state, records, backing)?;
             note("open: client");
-            client.persist_to(Arc::new(DbStore::new(db, Some(word), None)), key)?;
+            client.persist_to(Arc::new(DbStore::new(db.clone(), Some(word), None)), key)?;
             note("open: persist_to");
             configure(&mut client, config)?;
             let was_registering = client.is_registering();
-            client.finish_registration()?;
+            yo_core::registration::finish_at_opening(&mut client, transport.as_ref(), &db)
+                .map_err(|error| not_come_through(config, &db, error))?;
             if was_registering {
                 record_registration(config, &mut client);
             } else {
@@ -676,7 +677,45 @@ pub fn put_account_secret(config: &Config, secret: &[u8; 32]) -> Result<(), Fail
         return Err(Failure::new("there is an account here already: use --profile NAME or --state DIR"));
     }
     private_dir(dir).map_err(io)?;
+    write_private(&dir.join(SIGNING_IN), b"").map_err(io)?;
     write_private(&dir.join("account"), secret).map_err(io)
+}
+
+/// The hub's answer to a registration just made.
+fn refused_here(config: &Config, db: &StateDb, error: Error) -> Failure {
+    not_come_through(config, db, yo_core::registration::answered(db, error))
+}
+
+/// Beside an account secret `signin` brought here, until the hub took this device.
+const SIGNING_IN: &str = "signing-in";
+
+/// A registration here failed with `error`. Its state gone with it (`registration`): no later command finishes it, and
+/// the secret a `signin` brought goes too, so the next one starts afresh. One that was here before stays, since it may be
+/// the only copy.
+fn not_come_through(config: &Config, db: &StateDb, error: Error) -> Failure {
+    if !matches!(db.word(), Ok(None)) {
+        return error.into();
+    }
+    if config.state.join(SIGNING_IN).exists() {
+        for name in ["account", "recovery", SIGNING_IN] {
+            let _ = std::fs::remove_file(config.state.join(name));
+        }
+    }
+    let again = if has_account(config) { "yo signup with its name" } else { "yo signin" };
+    let why = match &error {
+        Error::DeviceLimit(devices) if devices.len() < 16 => {
+            "the place of a device you removed is free after 10 minutes".to_owned()
+        }
+        Error::DeviceLimit(_) => "your account has 16 devices: remove one on another device".to_owned(),
+        Error::State => {
+            return Failure {
+                error: format!("the sign-in here did not go through: {again}"),
+                ..Failure::not_registered()
+            };
+        }
+        _ => return error.into(),
+    };
+    Failure::new(format!("{why}, then {again} again"))
 }
 
 /// A file of the directory, private (the recovery key).
@@ -738,13 +777,13 @@ pub fn register_with(config: &Config, username: &str, force: bool, legacy: Optio
     match loaded {
         Loaded::Newer { word, state, records } => {
             let (mut client, _) = Client::from_snapshot(transport, *state, records, false)?;
-            client.persist_to(Arc::new(DbStore::new(db, Some(word), None)), key)?;
+            client.persist_to(Arc::new(DbStore::new(db.clone(), Some(word), None)), key)?;
             configure(&mut client, config)?;
             if !client.is_registering() {
                 let name = client.username().unwrap_or("?").to_owned();
                 return Err(Failure::new(format!("already signed up as {name}")));
             }
-            client.finish_registration()?;
+            client.finish_registration().map_err(|error| refused_here(config, &db, error))?;
             record_registration(config, &mut client);
             Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
         }
@@ -764,8 +803,8 @@ pub fn register_into(
     let db = database(config, key)?;
     // Read on demand from the start (Oy 0.7.0): a device linked to an account of thousands of friends keeps them in its
     // database, not in memory, as `open` does after a restart.
-    let store = Arc::new(DbStore::new(db, None, None).read_on_demand());
-    let mut client = make(transport(config)?, store, key)?;
+    let store = Arc::new(DbStore::new(db.clone(), None, None).read_on_demand());
+    let mut client = make(transport(config)?, store, key).map_err(|error| refused_here(config, &db, error))?;
     configure(&mut client, config)?;
     record_registration(config, &mut client);
     Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
@@ -783,9 +822,10 @@ fn register_new(
     legacy: Option<[u8; 32]>,
 ) -> Result<Open, Failure> {
     // Read on demand from the start, as `register_into` and `open`.
-    let store = Arc::new(DbStore::new(db, None, None).read_on_demand());
+    let store = Arc::new(DbStore::new(db.clone(), None, None).read_on_demand());
     let mut client =
-        Client::register_username_saved(transport, store, key, username, account, legacy, None, Push::none(), None)?;
+        Client::register_username_saved(transport, store, key, username, account, legacy, None, Push::none(), None)
+            .map_err(|error| refused_here(config, &db, error))?;
     configure(&mut client, config)?;
     record_registration(config, &mut client);
     Ok(Open::Opened(Box::new(Opened { client, _lock: lock })))
@@ -798,6 +838,7 @@ fn own_device_path(config: &Config) -> std::path::PathBuf {
 /// Records this install's registration and best-effort removes its own previous never-fetched device of the same
 /// account. Failures stay queued for the next start and are never shown.
 fn record_registration(config: &Config, client: &mut Client) {
+    let _ = std::fs::remove_file(config.state.join(SIGNING_IN));
     let path = own_device_path(config);
     let prev = yo_core::own_device::OwnDeviceRecord::load(&path);
     let id = yo_core::own_device::device_key_hex(&client.device_key());
