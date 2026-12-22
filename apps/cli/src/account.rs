@@ -639,7 +639,10 @@ pub fn open(config: &Config) -> Result<Open, Failure> {
             note("open: loaded");
             let (mut client, _) = Client::from_backed_snapshot(transport.clone(), *state, records, backing)?;
             note("open: client");
-            client.persist_to(Arc::new(DbStore::new(db.clone(), Some(word), None)), key)?;
+            let store = DbStore::new(db.clone(), Some(word), None);
+            #[cfg(debug_assertions)]
+            let store = crate::once::Dying(store);
+            client.persist_to(Arc::new(store), key)?;
             note("open: persist_to");
             configure(&mut client, config)?;
             let was_registering = client.is_registering();

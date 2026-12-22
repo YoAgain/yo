@@ -14,6 +14,7 @@ mod commands;
 mod human;
 mod jpeg;
 mod listen;
+mod once;
 mod pins;
 mod quic;
 mod serve;
@@ -30,12 +31,15 @@ use std::time::{Duration, Instant};
 
 /// Exit codes: 0 done; 1 failed (`retryable` says whether later may work); 2 usage; 3 this device is gone for good
 /// (`410`: replaced by another, or the name released): stop; 4 nothing registered in the directory; 5 the hub did
-/// not accept this device's signature (`401`: a clock still off after a reboot, or a hub reset): try again later.
+/// not accept this device's signature (`401`: a clock still off after a reboot, or a hub reset): try again later; 6 a
+/// command that changes something gave no answer, and whether it was carried out cannot be told (`"outcome":
+/// "unknown"`): never run again by itself.
 pub const FAILED: i32 = 1;
 pub const USAGE: i32 = 2;
 pub const GONE: i32 = 3;
 pub const NOT_REGISTERED: i32 = 4;
 pub const UNAUTHORIZED: i32 = 5;
+pub const UNKNOWN: i32 = 6;
 
 /// How long a command waits for a directory another command has (a listener answers at once).
 const BUSY_WAIT: Duration = Duration::from_secs(30);
@@ -229,7 +233,8 @@ friends: [{user,name,handles,blocked}]  send: {sent, waiting, retry_at_ms}  add:
 
 const HELP_EXIT: &str =
     "Exit codes: 0 done · 1 failed (see retryable) · 2 wrong usage · 3 device removed for good: stop ·
-4 no account · 5 hub refused the signature: try again later · 130 stopped (Ctrl-C)";
+4 no account · 5 hub refused the signature: try again later ·
+6 no answer, it may have been done or not (\"outcome\": \"unknown\"): look before you run it again · 130 stopped (Ctrl-C)";
 
 const HELP_ENV: &str = "Environment (a flag wins over its variable):
   YO_PROFILE, YO_STATE  The account, as --profile and --state
@@ -327,7 +332,20 @@ impl Failure {
     }
 
     pub fn json(&self) -> Value {
-        json!({ "error": self.error, "retryable": self.retryable })
+        let mut out = json!({ "error": self.error, "retryable": self.retryable });
+        if self.code == UNKNOWN {
+            out["outcome"] = json!("unknown");
+        }
+        out
+    }
+
+    /// As `json` gave it.
+    pub fn from_json(code: i32, out: &Value) -> Failure {
+        Failure {
+            code,
+            error: out["error"].as_str().unwrap_or("failed").to_owned(),
+            retryable: out["retryable"].as_bool().unwrap_or(false),
+        }
     }
 }
 
@@ -657,19 +675,39 @@ fn listen_or_print(config: &Config, command: &[String]) -> i32 {
 /// A command on the account: here, or in the listener that has the directory.
 pub fn execute(config: &Config, command: &[String]) -> Result<Value, Failure> {
     command.first().ok_or_else(|| Failure::usage(HELP))?;
-    let started = Instant::now();
+    let mut started = Instant::now();
+    let id = once::needs_id(command).then(once::new_id).transpose()?;
+    // Whether a listener had it and gave no answer.
+    let mut handed = false;
+    let answered = |outcome, handed| if handed { once::already_so(command, outcome) } else { outcome };
     loop {
         match account::open(config)? {
             Open::Opened(opened) => {
                 let client = std::sync::Mutex::new(opened.client);
-                let context = commands::Context { client: &client, config, listening: false, emit: &|_| {} };
-                return commands::run(&context, command);
+                let id = id.as_deref();
+                let context = commands::Context { client: &client, config, listening: false, id, emit: &|_| {} };
+                return answered(once::run(&context, command), handed);
             }
-            Open::Busy => {
-                if let Some(outcome) = forward(config, command) {
-                    return outcome;
+            Open::Busy => match forward(config, id.as_deref(), command) {
+                Forwarded::Answer(outcome) => return answered(outcome, handed),
+                Forwarded::NotTaken => {}
+                // Again, under its id if it needs one: with its time to wait anew, however long the listener had it.
+                Forwarded::NoAnswer => {
+                    if !std::mem::replace(&mut handed, true) {
+                        started = Instant::now();
+                    }
                 }
-            }
+                // A listener of before ids. What went to one that knows them already is not given to it.
+                Forwarded::NoIds if handed => return Err(once::unknown()),
+                Forwarded::NoIds => match forward(config, None, command) {
+                    Forwarded::Answer(outcome) => return outcome,
+                    Forwarded::NotTaken => {}
+                    Forwarded::NoAnswer | Forwarded::NoIds => return Err(once::unknown()),
+                },
+            },
+        }
+        if started.elapsed() > BUSY_WAIT && handed && id.is_some() {
+            return Err(once::unknown());
         }
         if started.elapsed() > BUSY_WAIT {
             return Err(Failure { retryable: true, ..Failure::new("busy: another yo command is using this account") });
@@ -737,7 +775,7 @@ pub fn signup_run(config: &Config, username: &str, human: bool, force: bool, bac
         match account::register(config, username, force)? {
             Open::Opened(opened) => {
                 let client = std::sync::Mutex::new(opened.client);
-                let context = commands::Context { client: &client, config, listening: false, emit: &|_| {} };
+                let context = commands::Context { client: &client, config, listening: false, id: None, emit: &|_| {} };
                 if !human {
                     // Registered already: say so, so the marker is set again rather than the name lost.
                     if let Err(failure) = commands::run(&context, &["bot".into(), "on".into()]) {
@@ -808,24 +846,37 @@ fn doctor(config: &Config) -> Value {
     json!({ "checks": checks })
 }
 
-/// Runs the command in the listener that has the directory, if one answers.
-pub fn forward(config: &Config, command: &[String]) -> Option<Result<Value, Failure>> {
-    let mut stream = UnixStream::connect(config.control()).ok()?;
-    let request = json!(command).to_string() + "\n";
-    stream.write_all(request.as_bytes()).ok()?;
+/// What became of a command given to a listener.
+pub enum Forwarded {
+    Answer(Result<Value, Failure>),
+    /// No listener took it.
+    NotTaken,
+    /// One took it and ended, or its answer cannot be read: it may have been carried out.
+    NoAnswer,
+    /// The listener knows no ids (one of before): it did nothing.
+    NoIds,
+}
+
+/// Runs the command in the listener that has the directory, if one answers: with its id, or its words alone.
+pub fn forward(config: &Config, id: Option<&str>, command: &[String]) -> Forwarded {
+    let Ok(stream) = UnixStream::connect(config.control()) else { return Forwarded::NotTaken };
+    let request = match id {
+        Some(id) => json!({ "id": id, "command": command }),
+        None => json!(command),
+    };
+    let _ = (&stream).write_all(format!("{request}\n").as_bytes());
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
-    let answer: Value = serde_json::from_str(&line).ok()?;
+    let read = BufReader::new(&stream).read_line(&mut line);
+    let Some(answer) = read.ok().and_then(|_| serde_json::from_str::<Value>(&line).ok()) else {
+        return Forwarded::NoAnswer;
+    };
     let code = answer["code"].as_i64().unwrap_or(FAILED as i64) as i32;
     let out = answer["out"].clone();
-    Some(match code {
-        0 => Ok(out),
-        _ => Err(Failure {
-            code,
-            error: out["error"].as_str().unwrap_or("failed").to_owned(),
-            retryable: out["retryable"].as_bool().unwrap_or(false),
-        }),
-    })
+    // A listener of before reads a request with an id as none of its commands.
+    if id.is_some() && code == USAGE && out["error"].as_str().is_some_and(|e| e.starts_with("not here: ")) {
+        return Forwarded::NoIds;
+    }
+    Forwarded::Answer(if code == 0 { Ok(out) } else { Err(Failure::from_json(code, &out)) })
 }
 
 #[cfg(test)]

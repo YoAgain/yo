@@ -8,6 +8,9 @@
 //! and `{"exit": CODE}` when the device is gone for good (3). A second listener of an account takes over from the
 //! first. DIR is an account's directory inside `--root`; `env` gives its hub and pins (YO_HUB, YO_TRUST_ROOTS, …), never
 //! anything else of the process's.
+//!
+//! A command may have an `"id"`, a random one of the caller's, which the answer gives back: asked again under it when no
+//! answer came, what must not go twice goes once (`once`).
 
 use crate::account::{self, Config, Open};
 use crate::listen::{self, Listener, Out};
@@ -49,7 +52,8 @@ const ENV: [&str; 7] = [
 
 /// What a connection asks of an account.
 enum Job {
-    Command(Vec<String>, UnixStream),
+    /// Its id, if it came with one (`once`).
+    Command(Vec<String>, Option<String>, UnixStream),
     Listen(UnixStream),
 }
 
@@ -163,7 +167,8 @@ fn parse_request(request: &Value, root: &Path, stream: &UnixStream) -> Result<Re
         (Value::Null, true) => Job::Listen(stream),
         (Value::Array(words), false) => {
             let words: Option<Vec<String>> = words.iter().map(|w| w.as_str().map(str::to_owned)).collect();
-            Job::Command(words.ok_or_else(|| Failure::usage("command: words"))?, stream)
+            let id = crate::once::id_of(request)?;
+            Job::Command(words.ok_or_else(|| Failure::usage("command: words"))?, id, stream)
         }
         _ => return Err(Failure::usage("a command, or listen")),
     };
@@ -228,7 +233,7 @@ impl Table {
         let job = match open.get(&state) {
             // Opened to drain media or not: every request of it says the same (its host's `SERVICES_DRAIN`).
             Some((_, opened, _)) if *opened != drain => {
-                let (Job::Command(_, stream) | Job::Listen(stream)) = job;
+                let (Job::Command(_, _, stream) | Job::Listen(stream)) = job;
                 return answer(&stream, Err(Failure::usage("drain: not as the account was opened")));
             }
             Some((jobs, _, _)) => match jobs.send(job) {
@@ -269,7 +274,7 @@ impl Table {
                     Job::Listen(stream) if why.code == GONE => {
                         let _ = (&stream).write_all(format!("{}\n", json!({ "exit": GONE })).as_bytes());
                     }
-                    Job::Command(_, stream) | Job::Listen(stream) => answer(&stream, Err(why.clone_failure())),
+                    Job::Command(_, _, stream) | Job::Listen(stream) => answer(&stream, Err(why.clone_failure())),
                 }
             }
         });
@@ -325,6 +330,7 @@ impl Table {
             brake: Default::default(),
             claims,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
         // Which listener is the one now (a second takes over), whether the long poll runs, and whether it closes.
         let generation = AtomicU64::new(0);
@@ -382,12 +388,15 @@ impl Table {
                 last = Instant::now();
                 match job {
                     // Bounded, as a listener's control socket: one service cannot take every thread of all.
-                    Job::Command(_, stream) if listener.running.load(Ordering::SeqCst) >= MAX_COMMANDS => {
+                    Job::Command(_, _, stream) if listener.running.load(Ordering::SeqCst) >= MAX_COMMANDS => {
                         answer(&stream, Err(Failure { retryable: true, ..Failure::new("busy") }));
                     }
-                    Job::Command(command, stream) => {
+                    Job::Command(command, id, stream) => {
                         spawn_in(scope, move || {
-                            let line = listener.run(Some(command));
+                            let mut line = listener.run(Some(command), id.as_deref());
+                            if let Some(id) = id {
+                                line["id"] = json!(id);
+                            }
                             let _ = stream.set_write_timeout(Some(REQUEST_TIME));
                             let _ = (&stream).write_all(format!("{line}\n").as_bytes());
                         });
@@ -523,7 +532,7 @@ mod tests {
         let ok = json!({ "state": state, "env": { "YO_HUB": "http://127.0.0.1:1" }, "command": ["whoami"] });
         let request = parse_request(&ok, &root, &a).unwrap();
         assert_eq!(request.env.get("YO_HUB").map(String::as_str), Some("http://127.0.0.1:1"));
-        assert!(matches!(request.job, Job::Command(ref c, _) if c == &["whoami"]));
+        assert!(matches!(request.job, Job::Command(ref c, None, _) if c == &["whoami"]));
         let listen = json!({ "state": state, "listen": true, "drain": true });
         let request = parse_request(&listen, &root, &a).unwrap();
         assert!(matches!(request.job, Job::Listen(_)) && request.drain);

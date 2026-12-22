@@ -6,16 +6,29 @@ use std::sync::{Mutex, MutexGuard};
 use yo_core::connect::ConnectRequest;
 use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 use yo_core::media::{self, Media};
+use yo_core::once::Became;
 use yo_core::shared::{self, Locked, Target, GROUP_PREFIX as GROUP};
 use yo_core::{Client, Connections, Content, Event, OutboxEntry, OutboxReason};
 
 /// The largest photo read for `send --photo`, as a reply picture may be.
 const MAX_PHOTO: usize = 512 * 1024;
 
+// What a command says when things are as asked already (`once::already_so`).
+pub const NO_FRIEND: &str = "no such friend";
+pub const NOT_CONNECTED: &str = "not connected";
+pub const LINK_GONE: &str = "this link expired or was used: start again on the new device";
+pub const LINK_USED: &str = "this link was already used: start again on the new device";
+
+pub fn no_device(number: u8) -> String {
+    format!("no device {number}; see yo devices")
+}
+
 pub struct Context<'a> {
     pub client: &'a Mutex<Client>,
     pub config: &'a crate::Config,
     pub listening: bool,
+    /// The command's id (`once`).
+    pub id: Option<&'a str>,
     /// Events a command received on the way: a listener prints them as it prints its own.
     pub emit: &'a (dyn Fn(Vec<Event>) + Sync),
 }
@@ -44,7 +57,11 @@ impl Locked for Sending<'_> {
     type Error = yo_core::Error;
 
     fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> yo_core::Result<T> {
-        Ok(step(&mut self.0.client()))
+        let mut client = self.0.client();
+        if self.0.id.is_some_and(|id| client.command(id).is_some()) {
+            crate::once::die_at("the hub has it");
+        }
+        Ok(client.for_command(self.0.id, step))
     }
 }
 
@@ -206,7 +223,7 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
                 .connections()
                 .into_iter()
                 .find(|c| c.user == *service || c.name.eq_ignore_ascii_case(service));
-            let user = user.ok_or_else(|| Failure::new("not connected"))?.user;
+            let user = user.ok_or_else(|| Failure::new(NOT_CONNECTED))?.user;
             done(context, |c| c.disconnect_service(&user))
         }
         ["service-answer", user, kind, code] => {
@@ -237,7 +254,7 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
             Ok(view(&context.client()))
         }
         ["remove", name] => {
-            let user = friend_user(&context.client(), name).ok_or_else(|| Failure::new("no such friend"))?;
+            let user = friend_user(&context.client(), name).ok_or_else(|| Failure::new(NO_FRIEND))?;
             let mut client = context.client();
             client.remove_friend(&user)?;
             client.write_storage()?;
@@ -279,7 +296,7 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         ["devices", "remove", number] => {
             let number: u8 = number.parse().map_err(|_| Failure::usage("usage: yo devices remove N"))?;
             context.client().remove_device(number).map_err(|e| match e {
-                yo_core::Error::Refused(404) => Failure::new(format!("no device {number}; see yo devices")),
+                yo_core::Error::Refused(404) => Failure::new(no_device(number)),
                 other => other.into(),
             })?;
             Ok(json!({ "removed": number }))
@@ -334,12 +351,8 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         ["link-approve", text] => {
             let offer = yo_core::link::offer(text).map_err(|_| Failure::usage("not a Yo link"))?;
             context.client().link_approve(&offer).map_err(|e| match e {
-                yo_core::Error::Refused(404) => {
-                    Failure::new("this link expired or was used: start again on the new device")
-                }
-                yo_core::Error::Refused(409) => {
-                    Failure::new("this link was already used: start again on the new device")
-                }
+                yo_core::Error::Refused(404) => Failure::new(LINK_GONE),
+                yo_core::Error::Refused(409) => Failure::new(LINK_USED),
                 other => other.into(),
             })?;
             Ok(json!({ "linked": true }))
@@ -359,7 +372,7 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
 
 /// An operation that gives events and nothing else.
 fn done(context: &Context, f: impl FnOnce(&mut Client) -> yo_core::Result<Vec<Event>>) -> Outcome {
-    let events = f(&mut context.client())?;
+    let events = context.client().for_command(context.id, f)?;
     (context.emit)(events);
     Ok(json!({ "done": true }))
 }
@@ -572,7 +585,7 @@ fn fetch_stored_groups(context: &Context) {
 /// A group made or grown: past the limit known here, or refused by the hub (its limit may be the lower one), the hub is
 /// asked for its own (Oy spec 3.4), then once more by it.
 fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result<T>) -> Result<T, Failure> {
-    let first = change(&mut context.client());
+    let first = context.client().for_command(context.id, &change);
     if !matches!(first, Err(yo_core::Error::GroupFull(_) | yo_core::Error::Refused(400))) {
         return Ok(first?);
     }
@@ -580,7 +593,7 @@ fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result
     match crate::account::group_size(context.config) {
         Some(size) if size != known => {
             context.client().set_group_size(size);
-            Ok(change(&mut context.client())?)
+            Ok(context.client().for_command(context.id, &change)?)
         }
         _ => Ok(first?),
     }
@@ -826,6 +839,46 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         Err(error) => return Err(error.into()),
     }
     sent(context, to, &target)
+}
+
+/// A command whose id was saved by a run before, which gave no answer: never carried out again. What waits goes now, and
+/// the answer is how it stands.
+pub fn done_before(context: &Context, command: &[String], became: Became) -> Outcome {
+    let to = command.get(1).map_or("", |to| to);
+    let target = Target::parse(to);
+    let mut became = Some(became);
+    if !matches!(became, Some(Became::Taken | Became::Dropped)) {
+        deliver_waiting(context)?;
+        // On its way with the listener's own round.
+        let under_way = |e: &OutboxEntry| matches!(e.reason, OutboxReason::Sending | OutboxReason::Next);
+        let started = std::time::Instant::now();
+        loop {
+            became = context.id.and_then(|id| context.client().command(id));
+            let going = became == Some(Became::Waits) && waits(&context.client(), to, &target).iter().any(under_way);
+            if !going || started.elapsed().as_secs() >= 10 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    match became {
+        Some(Became::Group(id)) => Ok(json!({ "group": id })),
+        Some(Became::Dropped) => Err(Failure::new("refused")),
+        Some(Became::Waits) if command[0] == "send" => sent(context, to, &target),
+        _ if command[0] == "send" => Ok(json!({ "sent": true })),
+        _ => Ok(json!({ "done": true })),
+    }
+}
+
+/// The outbox once. What the hub does not take now waits on: only a device gone for good is an error.
+fn deliver_waiting(context: &Context) -> Result<(), Failure> {
+    let begun = context.client().deliver_begin();
+    match begun.map_err(Failure::from).and_then(|deliveries| shared::deliver(context, deliveries)) {
+        Ok(events) => (context.emit)(events),
+        Err(failure) if failure.code == crate::GONE => return Err(failure),
+        Err(_) => {}
+    }
+    Ok(())
 }
 
 /// What a send says: `sent` once the hub took it. What still waits for its target says `sent: false`, why, and until

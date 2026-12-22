@@ -111,7 +111,7 @@ fn signed_in(config: &Config, username: &str, open: account::Open) -> Result<Val
                 client.set_bot(true)?;
             }
             let client = std::sync::Mutex::new(client);
-            let context = commands::Context { client: &client, config, listening: false, emit: &|_| {} };
+            let context = commands::Context { client: &client, config, listening: false, id: None, emit: &|_| {} };
             commands::whoami(&context, false)
         }
         account::Open::Busy => {

@@ -52,6 +52,8 @@ pub(crate) struct Listener<'a> {
     /// `yo serve`: the lines nobody took (its listener went), for the next one, and the events of them, acknowledged
     /// once they went out.
     pub(crate) held: Mutex<(Vec<Value>, Vec<Event>)>,
+    /// The ids of commands under way (`once`).
+    pub(crate) under_way: crate::once::UnderWay,
 }
 
 impl yo_core::shared::Locked for Listener<'_> {
@@ -278,28 +280,35 @@ impl Listener<'_> {
     fn serve(&self, stream: UnixStream) {
         let mut line = String::new();
         let read = BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line);
-        let command: Option<Vec<String>> = read.ok().and_then(|_| serde_json::from_str(&line).ok());
-        let answer = self.run_now(command);
+        let request = read.ok().and_then(|_| serde_json::from_str::<Value>(&line).ok()).unwrap_or_default();
+        // `{"id", "command"}`, or the words alone.
+        let words = if request.is_object() { &request["command"] } else { &request };
+        let command: Option<Vec<String>> = serde_json::from_value(words.clone()).ok();
+        let answer = match crate::once::id_of(&request) {
+            Ok(id) => self.run_now(command, id.as_deref()),
+            Err(failure) => json!({ "code": failure.code, "out": failure.json() }),
+        };
         let _ = (&stream).write_all(format!("{answer}\n").as_bytes());
     }
 
     /// A command on this listener's client (its control socket, or `yo serve`'s), as `{code, out}`.
-    pub(crate) fn run(&self, command: Option<Vec<String>>) -> Value {
+    pub(crate) fn run(&self, command: Option<Vec<String>>, id: Option<&str>) -> Value {
         self.running.fetch_add(1, Ordering::SeqCst);
         self.begun.fetch_add(1, Ordering::SeqCst);
-        let answer = self.run_now(command);
+        let answer = self.run_now(command, id);
         self.running.fetch_sub(1, Ordering::SeqCst);
         answer
     }
 
-    fn run_now(&self, command: Option<Vec<String>>) -> Value {
+    fn run_now(&self, command: Option<Vec<String>>, id: Option<&str>) -> Value {
         self.brake.pass();
         let outcome = match command {
             Some(command) if !matches!(command.first().map(String::as_str), Some("register" | "listen") | None) => {
                 yo_core::timing::note(&format!("socket: {} begins", command[0]));
                 let emit = |events| self.emit(events);
-                let context = Context { client: self.client, config: self.config, listening: true, emit: &emit };
-                commands::run(&context, &command)
+                let context = Context { client: self.client, config: self.config, listening: true, id, emit: &emit };
+                let turn = id.map(|id| self.under_way.turn(id)).transpose();
+                turn.and_then(|_turn| crate::once::run(&context, &command))
             }
             _ => Err(Failure::usage("not here: register and listen run on their own")),
         };
@@ -358,6 +367,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         out: &out,
         exit_on_close: true,
         held: Mutex::default(),
+        under_way: Default::default(),
         manual_ack,
         drain: drain_media.then_some(drain),
         running: AtomicUsize::new(0),
@@ -743,6 +753,7 @@ mod tests {
             brake: Default::default(),
             claims: None,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
 
         // Round 1: receive Alice's Yo and persist it so its inbox id is queued for POST /v1/inbox/ack in round 2.
@@ -758,7 +769,7 @@ mod tests {
             let syncing = scope.spawn(|| sync_round(&listener, 0, &|| false));
             entered_rx.recv_timeout(Duration::from_secs(5)).expect("POST /v1/inbox/ack started");
             let start = Instant::now();
-            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]));
+            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]), None);
             let elapsed = start.elapsed();
             let in_flight = transport.in_flight.load(Ordering::SeqCst);
             let _ = release_tx.send(());
@@ -842,6 +853,7 @@ mod tests {
             brake: Default::default(),
             claims: None,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
 
         // Alice sends a fresh Yo; round 1 receives and saves it, queueing a delivery receipt for Alice in round 2.
@@ -857,7 +869,7 @@ mod tests {
             let syncing = scope.spawn(|| sync_round(&listener, 0, &|| false));
             entered_rx.recv_timeout(Duration::from_secs(5)).expect("outbox delivery started");
             let start = Instant::now();
-            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]));
+            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]), None);
             let elapsed = start.elapsed();
             let in_flight = transport.in_flight.load(Ordering::SeqCst);
             let _ = release_tx.send(());
@@ -941,6 +953,7 @@ mod tests {
             brake: Default::default(),
             claims: None,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
 
         // Alice sends a Yo; maintenance_shared receives it and queues a receipt delivered outside the lock.
@@ -950,7 +963,7 @@ mod tests {
             let maintaining = scope.spawn(|| maintain_round(&listener, &|| false));
             entered_rx.recv_timeout(Duration::from_secs(5)).expect("maintenance outbox delivery started");
             let start = Instant::now();
-            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]));
+            let answer = listener.run(Some(vec!["send".to_owned(), bob.user_id().to_owned()]), None);
             let elapsed = start.elapsed();
             let in_flight = transport.in_flight.load(Ordering::SeqCst);
             let _ = release_tx.send(());
@@ -1026,6 +1039,7 @@ mod tests {
             brake: Default::default(),
             claims: None,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
 
         alice.send_yo(&bot_user).unwrap();
@@ -1095,6 +1109,7 @@ mod tests {
             brake: Default::default(),
             claims: None,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
 
         // 1) 401 on POST /v1/inbox/ack: ack_waiting retries once with a fresh signature and drains the ack.
@@ -1185,6 +1200,7 @@ mod tests {
             brake: Default::default(),
             claims: None,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
 
         http.fault("/v1/inbox", yo_tests::Fault::Answer(410));
@@ -1216,6 +1232,7 @@ mod tests {
             brake: Default::default(),
             claims: None,
             held: Mutex::default(),
+            under_way: Default::default(),
         };
 
         let begun = listener.begun.load(Ordering::SeqCst);
