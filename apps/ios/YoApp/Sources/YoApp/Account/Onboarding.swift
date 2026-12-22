@@ -134,19 +134,27 @@ struct Onboarding: View {
     .padding(.bottom, 16)
     .disabled(busy || pending)
     .task {
-      guard nameField == nil else { return }
+      // A new field each time the welcome comes (back from Link Device over it, too): what still runs for the one
+      // before reaches only that.
       let field = YoNameField(transport: Hub.transport)
       nameField = field
+      if !name.isEmpty {
+        sequence = field.typed(text: name, ownKey: NewAccountKey.has(name))
+        nameState = field.state()
+      }
       await Attestation.forSignUp(field)
+      // While a check runs, it looks itself once its answer is shown.
+      if !Task.isCancelled, nameState?.phase == .tooShort { checkAgain() }
     }
-    .task(id: sequence) {
+    .task(id: NameCheck(field: nameField.map(ObjectIdentifier.init), sequence: sequence)) {
       guard let seq = sequence, let field = nameField else { return }
       let checked = name
       guard (try? await Task.sleep(for: .milliseconds(300))) != nil, sequence == seq, name == checked else { return }
       let result = await Task.detached { field.check(seq: seq) }.value
-      guard !Task.isCancelled, sequence == seq, name == checked else { return }
+      guard !Task.isCancelled, nameField === field, sequence == seq, name == checked else { return }
       nameState = result
       if let decision = result.decided { finish(decision) }
+      checkAgain()
     }
     .task {
       guard !looked else { return }
@@ -216,6 +224,12 @@ struct Onboarding: View {
     }
   }
 
+  /// A name check to run: a new field counts from the start again.
+  private struct NameCheck: Equatable {
+    let field: ObjectIdentifier?
+    let sequence: UInt64?
+  }
+
   private func typed(_ text: String) {
     let value = String(Username.latin(text).precomposedStringWithCanonicalMapping.prefix(16))
     guard value != name, !pending, !busy, let nameField else { return }
@@ -223,6 +237,13 @@ struct Onboarding: View {
     registrationRefusal = nil
     problem = nil
     sequence = nameField.typed(text: value, ownKey: NewAccountKey.has(value))
+    nameState = nameField.state()
+  }
+
+  /// App Attest often takes longer than the field waits: a name too short without it is checked once more with it.
+  private func checkAgain() {
+    guard let nameField, let again = nameField.checkAgain() else { return }
+    sequence = again
     nameState = nameField.state()
   }
 

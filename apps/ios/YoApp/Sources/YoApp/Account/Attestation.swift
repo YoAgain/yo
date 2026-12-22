@@ -39,13 +39,15 @@ enum Attestation {
     }
   }
 
+  /// Cancelled (the welcome is gone), what App Attest still says is dropped: it cannot be stopped itself.
   static func forSignUp(_ field: YoNameField) async {
-    await Task.detached(priority: .userInitiated) {
-      guard let challenge = field.startDeviceCheck() else { return }
+    let check = Task.detached(priority: .userInitiated) {
+      guard !Task.isCancelled, let challenge = field.startDeviceCheck(), !Task.isCancelled else { return }
       let service = DCAppAttestService.shared
       guard service.isSupported else { return field.deviceDone(platform: 0, payload: nil) }
       do {
         let key = try await service.generateKey()
+        guard !Task.isCancelled else { return }
         let query: [String: Any] = [
           kSecClass as String: kSecClassGenericPassword,
           kSecAttrService as String: "app.justyo.app-attest",
@@ -54,11 +56,14 @@ enum Attestation {
         guard Keychain.put(query, Data(key.utf8), accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) == errSecSuccess
         else { return field.deviceDone(platform: 0, payload: nil) }
         let object = try await service.attestKey(key, clientDataHash: Data(SHA256.hash(data: challenge)))
+        guard !Task.isCancelled else { return }
         field.deviceDone(platform: 1, payload: object)
       } catch {
+        guard !Task.isCancelled else { return }
         field.deviceDone(platform: 0, payload: nil)
       }
-    }.value
+    }
+    await withTaskCancellationHandler { await check.value } onCancel: { check.cancel() }
   }
 
   private static func now() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }

@@ -9,6 +9,9 @@ import com.google.firebase.FirebaseOptions
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import uniffi.yo.YoNameField
 import uniffi.yo.YoClient
 
@@ -17,18 +20,24 @@ internal object Attestation {
     private val started = AtomicReference<WeakReference<YoClient>?>(null)
     private fun now() = System.currentTimeMillis().toULong()
 
-    fun forSignUp(context: Context, field: YoNameField) {
+    /** Cancelled (the welcome is gone), nothing more is asked of Play Integrity or said to the field. */
+    suspend fun forSignUp(context: Context, field: YoNameField) {
         val challenge = field.startDeviceCheck() ?: return
+        currentCoroutineContext().ensureActive()
         val token = try {
             val project = FirebaseOptions.fromResource(context)?.gcmSenderId?.toLongOrNull()
                 ?: return field.deviceDone(0u, null)
             val hash = java.security.MessageDigest.getInstance("SHA-256").digest(challenge)
             val nonce = Base64.encodeToString(hash, Base64.URL_SAFE or Base64.NO_WRAP)
             val request = IntegrityTokenRequest.builder().setNonce(nonce).setCloudProjectNumber(project).build()
-            Tasks.await(IntegrityManagerFactory.create(context).requestIntegrityToken(request), 10, TimeUnit.SECONDS).token()
+            runInterruptible {
+                Tasks.await(IntegrityManagerFactory.create(context).requestIntegrityToken(request), 10, TimeUnit.SECONDS).token()
+            }
         } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
             return field.deviceDone(0u, null)
         }
+        currentCoroutineContext().ensureActive()
         field.deviceDone(2u, token.toByteArray(Charsets.UTF_8))
     }
 

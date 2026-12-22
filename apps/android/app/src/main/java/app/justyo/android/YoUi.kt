@@ -268,7 +268,16 @@ import uniffi.yo.usernameValid
     val register: () -> Unit = {
         if (!s.busy && !submitting && !state.signupPending) finish(if (registrationRefusal == null) field.signUp() else YoSignUp.SHAKE)
     }
-    LaunchedEffect(field) { withContext(Dispatchers.IO) { Attestation.forSignUp(context, field) } }
+    // Play Integrity can take longer than the field waits: a name too short without it is checked once more with it.
+    fun checkAgain() {
+        sequence = field.checkAgain() ?: return
+        state = field.state()
+    }
+    LaunchedEffect(field) {
+        withContext(Dispatchers.IO) { Attestation.forSignUp(context, field) }
+        // While a check runs, it looks itself once its answer is shown.
+        if (state.phase == YoNamePhase.TOO_SHORT) checkAgain()
+    }
     LaunchedEffect(field, sequence) {
         val seq = sequence ?: return@LaunchedEffect
         val checked = name
@@ -278,6 +287,7 @@ import uniffi.yo.usernameValid
         if (sequence == seq && name == checked) {
             state = result
             result.decided?.let { finish(it) }
+            checkAgain()
         }
     }
     val hint = when (phase) {

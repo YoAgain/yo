@@ -1363,7 +1363,8 @@ fn wall_ms() -> u64 {
 }
 
 /// The sign-up name field: one per welcome screen, made when it shows so the device check is usually back
-/// before the name is typed. Blocking calls (`start_device_check`, `check`) go off the main thread.
+/// before the name is typed. Blocking calls (`start_device_check`, `check`) go off the main thread. A screen that starts
+/// its tasks anew makes a new field: each check runs once.
 #[derive(uniffi::Object)]
 pub struct YoNameField {
     transport: Arc<dyn HttpTransport>,
@@ -1395,7 +1396,8 @@ impl YoNameField {
         challenge
     }
 
-    /// The platform's attestation over the challenge (1 App Attest, 2 Play Integrity); `None` for any failure.
+    /// The platform's attestation over the challenge (1 App Attest, 2 Play Integrity); `None` for any failure. One that
+    /// comes after `DEVICE_TIMEOUT_MS` still counts (`check_again`).
     pub fn device_done(&self, platform: u8, payload: Option<Vec<u8>>) {
         let challenge = self.challenge.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let attested = match (payload, challenge) {
@@ -1418,32 +1420,52 @@ impl YoNameField {
     }
 
     /// Runs check `seq` at the hub, waiting for the device check (at most `DEVICE_TIMEOUT_MS`); a newer text
-    /// drops it. Returns the state after.
-    pub fn check(&self, seq: u64) -> YoNameState {
+    /// drops it. Too short without an attestation that came while the hub was asked: asked once more with it, and a
+    /// waiting Sign Up goes by that answer. Returns the state after.
+    pub fn check(&self, mut seq: u64) -> YoNameState {
         let mut field = self.lock();
-        let query = loop {
-            if field.seq() != seq {
-                return Self::state_of(&field, None);
+        loop {
+            let query = loop {
+                if field.seq() != seq {
+                    return Self::state_of(&field, None);
+                }
+                if let Some(q) = field.tick(wall_ms()).or_else(|| field.due_query()) {
+                    break q;
+                }
+                if field.view().phase != yo_core::name_field::Phase::Checking {
+                    return Self::state_of(&field, None);
+                }
+                field = self
+                    .changed
+                    .wait_timeout(field, std::time::Duration::from_millis(100))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            };
+            drop(field);
+            let answer =
+                Client::username_check(&*wire(self.transport.clone()), &query.text, query.challenge.as_deref())
+                    .map(|c| (c.status, c.name_min))
+                    .map_err(drop);
+            field = self.lock();
+            if field.seq() != query.seq {
+                return Self::state_of(&field, None); // a newer text's: its own check, and the app's to ask again
             }
-            if let Some(q) = field.tick(wall_ms()).or_else(|| field.due_query()) {
-                break q;
+            let decided = field.answered(query.seq, answer);
+            match field.check_again() {
+                Some(again) => seq = again.seq,
+                None => return Self::state_of(&field, decided.map(sign_up_of)),
             }
-            if field.view().phase != yo_core::name_field::Phase::Checking {
-                return Self::state_of(&field, None);
+            if decided.is_some() {
+                field.sign_up(); // it waits on
             }
-            field = self
-                .changed
-                .wait_timeout(field, std::time::Duration::from_millis(100))
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        };
-        drop(field);
-        let answer = Client::username_check(&*wire(self.transport.clone()), &query.text, query.challenge.as_deref())
-            .map(|c| (c.status, c.name_min))
-            .map_err(drop);
-        let mut field = self.lock();
-        let decided = field.answered(query.seq, answer).map(sign_up_of);
-        Self::state_of(&field, decided)
+        }
+    }
+
+    /// The name shown is too short, and the device check has said since that the device is genuine, after its time: the
+    /// check to run for it once more (`check`); the state is then `Checking`. The app asks when the device check is
+    /// done and after every check it has shown. `None`: nothing to check.
+    pub fn check_again(&self) -> Option<u64> {
+        self.lock().check_again().map(|query| query.seq)
     }
 
     /// Sign Up tapped: `Wait` while checking, then `check`'s `decided` says.
