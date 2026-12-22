@@ -142,7 +142,7 @@ struct YoApp: App {
     }
     inbox.undelivered.signedIn = { [weak accounts] in accounts?.client }
     notifications = NotificationDelegate(inbox: inbox, friends: friends, accounts: accounts)
-    friends.stored = { [weak accounts] changed, removed in accounts?.store(changed, removed: removed) }
+    friends.stored = { [weak accounts] in accounts?.store($0, removed: $1, arrived: $2) }
     AppDelegate.silentSync = {
       let result = await inbox.syncOnce(accounts: accounts, friends: friends)
       var settled = false

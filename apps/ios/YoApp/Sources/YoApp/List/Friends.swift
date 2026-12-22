@@ -143,7 +143,14 @@ final class Friends {
   }
 
   /// The account's storage (`AccountStore.store`) for friends known by user id. Blocks go through `setBlocked`.
-  @ObservationIgnored var stored: (@MainActor (_ changed: [Friend], _ removed: [String]) -> Void)?
+  /// `arrived`: the change came with an event, not from this person.
+  @ObservationIgnored var stored: (@MainActor (_ changed: [Friend], _ removed: [String], _ arrived: Bool) -> Void)?
+  /// The list changes by what arrived (`reconcile`, `spell`, `markRequests`): written for the friends the storage has,
+  /// never adding or removing one.
+  @ObservationIgnored private var arriving = false
+  /// Who came on the list by what arrived since the start. The storage may have a friend made on another device only a
+  /// moment later: not pruned before it had them (`take`), and a Yo from someone removed there is seen here.
+  @ObservationIgnored private var arrivedUsers: Set<String> = []
   /// A change that is not this person's (signing out, the storage's list coming in): not written back.
   @ObservationIgnored private var quiet = false
 
@@ -316,7 +323,12 @@ final class Friends {
         }
         result[user] = list[index]
       }
-      if changed { all = list }
+      if changed {
+        arrivedUsers.formUnion(added.compactMap(\.user))
+        arriving = true
+        defer { arriving = false }
+        all = list
+      }
       return result
     }
   }
@@ -360,7 +372,10 @@ final class Friends {
   /// Friends already on the list take the core's spelling (never added here).
   func spell(_ contacts: [YoContact]) {
     Perf.timed("friends.spell") {
+      defer { arriving = false }
       for contact in contacts {
+        // One only typed so far is this person's own, kept with the user id it gets here.
+        arriving = userIndexes[contact.user] != nil
         let skeletons = Set(contact.handles.map(Username.skeleton))
         if all.contains(where: { $0.user == contact.user || (Self.typed($0) && skeletons.contains(Username.skeleton($0.name))) }) {
           _ = friend(user: contact.user, handles: contact.handles)
@@ -388,6 +403,8 @@ final class Friends {
         return friend.request != (!friend.blocked && users.contains(user))
       }
       guard changed else { return }
+      arriving = true
+      defer { arriving = false }
       all = all.map { friend in
         var friend = friend
         if friend.group == nil, let user = friend.user {
@@ -434,8 +451,9 @@ final class Friends {
           list.append(new)
         }
       }
+      arrivedUsers.subtract(kept.map(\.user))  // there now: missing later, they were removed
       if prune && !seed {
-        let users = Set(kept.map(\.user))
+        let users = Set(kept.map(\.user)).union(arrivedUsers)
         list.removeAll { !$0.request && ($0.user.map { !users.contains($0) } ?? false) }  // requests aren't kept there
       }
       if list.map(Self.mirrored) != all.map(Self.mirrored) { quietly { all = list } }
@@ -446,14 +464,14 @@ final class Friends {
         guard let user = friend.user, unnamed.contains(user), !friend.request else { return false }
         return friend.name != productText(text: .yoUser, lang: .english) && friend.name != "?" && Self.storedName(friend.name) != nil
       }
-      if !seed, !named.isEmpty { stored?(named, []) }
+      if !seed, !named.isEmpty { stored?(named, [], true) }
       guard seed else { return }
       let keptUsers = Dictionary(kept.map { ($0.user, $0) }, uniquingKeysWith: { a, _ in a })
       let missing = all.filter { friend in
         guard let user = friend.user, !friend.request else { return false }
         return keptUsers[user].map { $0.name != friend.name } ?? true
       }
-      if !missing.isEmpty { stored?(missing, []) }
+      if !missing.isEmpty { stored?(missing, [], false) }
     }
   }
 
@@ -501,6 +519,7 @@ final class Friends {
   /// Signed out (the account's storage keeps them).
   func reset() {
     quietly { all = [] }
+    arrivedUsers = []
     keyAlerts = []
   }
 
@@ -533,11 +552,11 @@ final class Friends {
         let now = mirrorCandidate(user)
         if let now {
           if before == nil || before?.name != now.name || before?.color != now.color { changed.append(now) }
-        } else if before != nil { removed.append(user) }
+        } else if before != nil, !arriving { removed.append(user) }
         mirroredUsers[user] = now
       }
       dirtyUsers.removeAll(keepingCapacity: true)
-      if !changed.isEmpty || !removed.isEmpty { stored?(changed, removed) }
+      if !changed.isEmpty || !removed.isEmpty { stored?(changed, removed, arriving) }
     }
   }
 

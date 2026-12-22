@@ -1519,13 +1519,18 @@ final class AccountStore {
 
   // MARK: The account's storage (spec 4.3)
 
-  func store(_ changed: [Friend], removed: [String]) {
+  /// `arrived`: the change came with an event. Then only friends the storage has are written: `setFriend` takes a
+  /// removal back, so a Yo from (or an older one to) someone removed on another device made them a friend everywhere.
+  func store(_ changed: [Friend], removed: [String], arrived: Bool) {
     // Names over 64 bytes are stored by user id alone.
     let set = changed.compactMap { friend in
       friend.user.map { ($0, friend.name.utf8.count <= 64 ? friend.name : nil, UInt8(friend.color % Color.rows.count)) }
     }
     toStorage { client in
-      for (user, name, color) in set { Diagnostics.attempt({ try client.setFriend(user: user, name: name, color: color) }) }
+      let kept = arrived && !set.isEmpty ? Set((Diagnostics.attempt({ try ContactPages.friends(client) }) ?? []).map(\.user)) : []
+      for (user, name, color) in set where !arrived || kept.contains(user) {
+        Diagnostics.attempt({ try client.setFriend(user: user, name: name, color: color) })
+      }
       for user in removed { Diagnostics.attempt({ try client.removeFriend(user: user) }) }
     }
   }
