@@ -1,17 +1,23 @@
 //! The listener of an app that just registered, signed in or was linked, once something came: it tells the hub, and asks
 //! once a long poll, never in a run.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use yo::{HttpResult, HttpTransport, YoClient};
 use yo_tests::{random_u64, username, Disk, Http, TestHub};
 
-struct App(Arc<Http>, Mutex<Vec<String>>);
+/// The requests asked, and, once set, the answer every long poll gets at once: a hub or a client at fault.
+struct App(Arc<Http>, Mutex<Vec<String>>, Mutex<Option<Vec<u8>>>);
 
 impl HttpTransport for App {
     fn opened(&self, _: String, _: String, _: u16) {}
 
     fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        if let Some(body) = self.2.lock().unwrap().clone().filter(|_| path == "/v1/inbox?wait=1") {
+            self.1.lock().unwrap().push(format!("{method} {path} at once"));
+            return HttpResult { status: 200, body, error: None, headers: Vec::new() };
+        }
         let headers: Vec<(String, String)> = headers.into_iter().map(|h| (h.name, h.value)).collect();
         let result = yo_core::Transport::request(self.0.as_ref(), &method, &path, &headers, &body);
         let (status, body, error) = match result {
@@ -24,7 +30,7 @@ impl HttpTransport for App {
 }
 
 fn phone(hub: &TestHub, name: &str) -> (Arc<YoClient>, Arc<App>, Arc<Disk>) {
-    let app = Arc::new(App(Http::new(hub.url()), Mutex::default()));
+    let app = Arc::new(App(Http::new(hub.url()), Mutex::default(), Mutex::default()));
     let file = Disk::new();
     let client = YoClient::register_username_db(
         app.clone(),
@@ -124,7 +130,7 @@ fn a_linked_device_asks_once_after_a_yo() {
     let request = yo::link_start(old_app.clone()).unwrap();
     old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
     let bundle = yo::link_wait(old_app, request, 5).unwrap().expect("the bundle");
-    let (app, file) = (Arc::new(App(Http::new(hub.url()), Mutex::default())), Disk::new());
+    let (app, file) = (Arc::new(App(Http::new(hub.url()), Mutex::default(), Mutex::default())), Disk::new());
     let linked =
         YoClient::register_linked_db(app.clone(), file.db(), vec![7; 32], None, bundle, 0, String::new()).unwrap();
     comes_once(&a, &username(n + 1), &linked, &app, listen, "linked");
@@ -139,7 +145,7 @@ fn a_restored_device_asks_once_after_a_yo() {
     let (old, _, _old) = phone(&hub, &username(n + 1));
     assert!(matches!(old.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
     let door = yo::YoDoorSecret::RecoveryKey { key: old.new_vault_recovery_key().unwrap() };
-    let (app, file) = (Arc::new(App(Http::new(hub.url()), Mutex::default())), Disk::new());
+    let (app, file) = (Arc::new(App(Http::new(hub.url()), Mutex::default(), Mutex::default())), Disk::new());
     let restored =
         YoClient::register_through_door_db(app.clone(), file.db(), vec![7; 32], None, door, 0, String::new()).unwrap();
     comes_once(&a, &username(n + 1), &restored, &app, listen, "restored");
@@ -149,7 +155,7 @@ fn a_restored_device_asks_once_after_a_yo() {
 /// door.
 #[test]
 fn a_standalone_watch_asks_once_after_a_yo() {
-    let new = |hub: &TestHub| (Arc::new(App(Http::new(hub.url()), Mutex::default())), Disk::new());
+    let new = |hub: &TestHub| (Arc::new(App(Http::new(hub.url()), Mutex::default(), Mutex::default())), Disk::new());
     let n = random_u64() % 1_000_000_000;
     let mut config = oy_hub::config::Config::for_tests();
     config.yo_mut().add_devices = true;
@@ -192,4 +198,55 @@ fn a_standalone_watch_asks_once_after_a_yo() {
     let watch =
         YoClient::register_linked_db(app.clone(), file.db(), vec![7; 32], None, bundle, 0, String::new()).unwrap();
     comes_once(&a, &username(n + 1), &watch, &app, watch_listen, "a linked watch");
+}
+
+/// Every long poll answered at once with nothing: the listener slows down, and a push, the app opened and a Yo sent
+/// each let it ask at once all the same.
+#[test]
+fn a_faulty_hub_is_not_flooded_and_nothing_a_person_waits_for_is_held_up() {
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (_a, _, _file) = phone(&hub, &username(n));
+    let (b, app, _b) = phone(&hub, &username(n + 1));
+    listen(&b, Duration::from_secs(2));
+    let empty = oyip::net::api::Inbox { prekeys_left: 100, items: Vec::new() };
+    *app.2.lock().unwrap() = Some(oyip::encode(&empty));
+    app.1.lock().unwrap().clear();
+    let polls = || app.1.lock().unwrap().iter().filter(|r| r.ends_with("at once")).count();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let listener = scope.spawn(|| {
+            while !stop.load(Ordering::SeqCst) {
+                listen(&b, Duration::from_millis(1));
+            }
+        });
+        std::thread::sleep(Duration::from_secs(4));
+        let braked = polls();
+        let to = || yo::send_target(username(n));
+        let steps: [(&str, &dyn Fn()); 3] = [
+            ("a push", &|| b.hurry()),
+            ("opened", &|| drop(b.maintenance().unwrap())),
+            ("a Yo sent", &|| drop(b.send(to(), yo::MessageKind::Yo).unwrap())),
+        ];
+        let mut passed = Vec::new();
+        for (what, step) in steps {
+            let (before, began) = (polls(), Instant::now());
+            for _ in 0..8 {
+                step();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            passed.push((what, polls() - before, began.elapsed().as_secs() as usize));
+        }
+        // Then the next one is no further off than before: those let past did not add up.
+        stop.store(true, Ordering::SeqCst);
+        let began = Instant::now();
+        listener.join().unwrap();
+        let left = began.elapsed();
+        assert!(left < Duration::from_secs(3), "held up for {left:?}");
+        assert!((20..=26).contains(&braked), "{braked} long polls in 4 s");
+        // On its own it would have asked once a second.
+        for (what, asked, seconds) in passed {
+            assert!(asked >= 6 + seconds, "{what}: {asked} long polls for 8 in {seconds} s");
+        }
+    });
 }

@@ -1219,6 +1219,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     suspend fun syncPush() {
+        client?.hurry()
         // The listener fetches for Yo in front. Leaving, it is stopped before it may have taken in what it fetched
         // (kept by the core, `savedEvents`): this pass takes it in.
         if (inFront && listening?.isActive == true) return

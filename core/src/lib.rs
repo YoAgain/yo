@@ -4,6 +4,7 @@
 //!
 //! The names of before stay: `Client`, `Event`, `Message`, `state::State`, … are oy-client's with Yo's content.
 
+pub mod brake;
 pub mod connect;
 pub mod content;
 pub mod own_device;

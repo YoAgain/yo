@@ -316,6 +316,7 @@ struct YoApp: App {
           // First, so what goes out on the return goes on fresh connections.
           Reconnect.phase(active: phase == .active, background: phase == .background)
           guard phase == .active else { return }
+          accounts.client?.hurry()
           WatchLink.shared.refresh()
           Perf.mark("app.active")
           accounts.openNow(wake: true)  // also resumes an unfinished old-install update
@@ -455,7 +456,12 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
       return DispatchQueue.main.async { completionHandler([.banner, .list, .sound]) }
     }
     // A push that names nobody: the app's own wait at the hub brings the Yo.
-    guard let sender = info["from"] as? String else { return DispatchQueue.main.async { completionHandler([]) } }
+    guard let sender = info["from"] as? String else {
+      return DispatchQueue.main.async { [accounts] in
+        accounts.client?.hurry()
+        completionHandler([])
+      }
+    }
     let senderName = info["sender"] as? String
     let id = info["id"] as? String ?? notification.request.identifier
     Task { @MainActor [inbox] in

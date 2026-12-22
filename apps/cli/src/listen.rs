@@ -45,6 +45,8 @@ pub(crate) struct Listener<'a> {
     /// Commands on the control socket under way, and begun so far.
     pub(crate) running: AtomicUsize,
     pub(crate) begun: AtomicUsize,
+    /// The long polls'; a command passes it.
+    pub(crate) brake: yo_core::brake::Brake,
     /// The account secret, when Oy runs this account as a service (`OY_SVC_SOCKET`): each message carries its claim id.
     pub(crate) claims: Option<[u8; 32]>,
     /// `yo serve`: the lines nobody took (its listener went), for the next one, and the events of them, acknowledged
@@ -291,6 +293,7 @@ impl Listener<'_> {
     }
 
     fn run_now(&self, command: Option<Vec<String>>) -> Value {
+        self.brake.pass();
         let outcome = match command {
             Some(command) if !matches!(command.first().map(String::as_str), Some("register" | "listen") | None) => {
                 yo_core::timing::note(&format!("socket: {} begins", command[0]));
@@ -359,6 +362,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         drain: drain_media.then_some(drain),
         running: AtomicUsize::new(0),
         begun: AtomicUsize::new(0),
+        brake: Default::default(),
         claims,
     };
     std::thread::scope(|scope| -> i32 {
@@ -419,6 +423,8 @@ pub(crate) fn receive(
         if stop() {
             return (0, maintained);
         }
+        listener.brake.wait();
+        let began = Instant::now();
         // A fresh account needs its profile key before the first event can trigger a reply on the socket.
         let result = if maintained.is_none_or(|at| at.elapsed() >= MAINTENANCE) {
             maintained = Some(Instant::now());
@@ -443,6 +449,8 @@ pub(crate) fn receive(
                 crate::account::mark_own_device_fetched(listener.config, &listener.client());
                 let probes = listener.client().take_probe_requests();
                 let connects = listener.client().take_connect_requests();
+                let progress = !(events.is_empty() && probes.is_empty() && connects.is_empty());
+                listener.brake.answered(began, progress);
                 let message = events.iter().any(|e| matches!(e, Event::Message { .. } | Event::GroupMessage { .. }));
                 let begun = listener.begun.load(Ordering::SeqCst);
                 let mut printed = listener.print_events(&events);
@@ -732,6 +740,7 @@ mod tests {
             drain: None,
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims: None,
             held: Mutex::default(),
         };
@@ -830,6 +839,7 @@ mod tests {
             drain: None,
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims: None,
             held: Mutex::default(),
         };
@@ -928,6 +938,7 @@ mod tests {
             drain: None,
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims: None,
             held: Mutex::default(),
         };
@@ -1012,6 +1023,7 @@ mod tests {
             drain: None,
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims: None,
             held: Mutex::default(),
         };
@@ -1080,6 +1092,7 @@ mod tests {
             drain: None,
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims: None,
             held: Mutex::default(),
         };
@@ -1169,6 +1182,7 @@ mod tests {
             drain: None,
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims: None,
             held: Mutex::default(),
         };
@@ -1199,6 +1213,7 @@ mod tests {
             drain: None,
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims: None,
             held: Mutex::default(),
         };

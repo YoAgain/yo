@@ -4,6 +4,7 @@
 pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 use yo_core::backup::{Door, PasskeyDoor};
 use yo_core::connect::ConnectionInfo;
 use yo_core::groups::GroupView;
@@ -1413,6 +1414,8 @@ pub struct YoClient {
     /// The state went away under this client (`client`).
     closed: AtomicBool,
     probe: Mutex<()>,
+    /// The long polls' (`sync`).
+    brake: yo_core::brake::Brake,
 }
 
 impl YoClient {
@@ -1424,6 +1427,7 @@ impl YoClient {
             shared,
             closed: AtomicBool::new(false),
             probe: Mutex::new(()),
+            brake: Default::default(),
         })
     }
 
@@ -1726,6 +1730,7 @@ impl YoClient {
 
     /// A Yo, with a photo or video or not. Its way to the hub does not hold the client where a session is in place.
     pub fn send(&self, target: SendTarget, kind: MessageKind) -> Result<Vec<YoEvent>, YoError> {
+        self.brake.pass();
         let content = Content::try_from(kind)?;
         let target = target.into();
         let sending = Sending::new(self, &target, false);
@@ -1740,6 +1745,7 @@ impl YoClient {
         kind: MessageKind,
         once: Arc<dyn OneSend>,
     ) -> Result<Option<Vec<YoEvent>>, YoError> {
+        self.brake.pass();
         let content = Content::try_from(kind)?;
         let target = match target.into() {
             shared::Target::User(to) => shared::Target::User(shared::user_for(self, &to)?),
@@ -1956,7 +1962,26 @@ impl YoClient {
         Ok(self.with(|c| c.save_handed())??)
     }
 
+    /// A push came: a long poll held up by the brake goes now, not in a moment.
+    pub fn hurry(&self) {
+        self.brake.pass();
+    }
+
     fn sync_with(&self, wait_s: u64, unsaved: bool) -> Result<Vec<YoEvent>, YoError> {
+        if wait_s == 0 {
+            return self.sync_round(wait_s, unsaved);
+        }
+        self.brake.wait();
+        let began = Instant::now();
+        let received = self.sync_round(wait_s, unsaved);
+        // A failure waits as its caller says.
+        if let Ok(events) = &received {
+            self.brake.answered(began, !events.is_empty());
+        }
+        received
+    }
+
+    fn sync_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<YoEvent>, YoError> {
         let (wait, deliveries) = self.with(|c| c.sync_begin_shared(wait_s))??;
         // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
         // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
@@ -2004,6 +2029,7 @@ impl YoClient {
     /// it, a slow network kept the notification service waiting past its 10 s (SharedAccess 35, the push shown
     /// unread) and the app's own steps with it.
     pub fn maintenance(&self) -> Result<Vec<YoEvent>, YoError> {
+        self.brake.pass();
         let mut received = self.deliver_waiting();
         match self.with(|c| c.maintenance_shared()).and_then(|events| Ok(events?)) {
             Ok(events) => received.extend(events),

@@ -322,6 +322,7 @@ impl Table {
             drain: drain.then_some(to_drain),
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
+            brake: Default::default(),
             claims,
             held: Mutex::default(),
         };
