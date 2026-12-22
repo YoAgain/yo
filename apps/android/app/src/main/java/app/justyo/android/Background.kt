@@ -82,6 +82,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
                     unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
                 "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
+                "shade" -> repo.notificationsSettled()
                 else -> return@withContext Result.failure()
             }
             Result.success()

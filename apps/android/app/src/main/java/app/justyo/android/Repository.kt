@@ -321,7 +321,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         saveList(c)
         if (c !== client) return
         val done = targets - unseen.targets()
-        done.forEach(notifications::clear)
+        notifications.clear(done)
         markSeen(c, done)
     }
     /** `target` answered, or its photo opened (`through`: when it was sent), before its bar had its second. Before there
@@ -330,6 +330,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = client ?: return
         if (unseen.seen(target, through)) done(c, setOf(target))
     }
+    /** From the notification itself: "Yo Back" or "Mark as read". */
+    fun clearNotification(thread: String): Job = scope.launch(Dispatchers.IO) { notifications.clear(listOf(thread)) }
+    suspend fun notificationsSettled() = notifications.settled()
     /** The list saved for [c], none any more once it is signed out. A full phone says so and stops nothing. */
     private suspend fun saveList(c: YoClient) = changes.withLock {
         if (c === client) try { persist() } catch (e: java.io.IOException) { StorageFull.failed(e) }
@@ -385,8 +388,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             state.first { !it.loading }
             val c = client ?: return@launch
             if (state.value.broken) return@launch
-            notifications.clear(FALLBACK)
-            (notifications.threads() - unseen.targets() - FALLBACK).toSet().takeIf { it.isNotEmpty() }?.let { done(c, it) }
+            notifications.clear(listOf(FALLBACK))
+            (notifications.threads() - unseen.targets() - FALLBACK).takeIf { it.isNotEmpty() }?.let { done(c, it) }
         }
     }
     /** One inbox pass at a time, per session: a sign-out leaves the old client's long poll running until it ends
@@ -492,6 +495,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 googleBackup = cached.optBoolean("googleBackup", true) && backupWanted(),
             ) }
             unseen.restore(cached?.optJSONArray("unseen")?.objects()?.map(UnseenYo::from).orEmpty())
+            notifications.restore(cached?.optJSONObject("notified"))
             // An opt-out of before only in `ui`: kept where it outlives a sign-out.
             if (cached?.optBoolean("googleBackup", true) == false) vault.write("google-backup", byteArrayOf(0))
             if (cached == null) mutable.update { it.copy(googleBackup = backupWanted()) }
@@ -684,6 +688,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .put("sent", s.sent).put("received", s.received).put("invite", s.pendingInvite).put("removed", JSONArray(removedUsers.toList()))
             .put("googleBackup", s.googleBackup)
             .put("unseen", s.friends.map { it.target }.toSet().let { on -> JSONArray(unseen.all().filter { it.target in on }.map { it.json() }) })
+            .put("notified", notifications.save())
             .toString().toByteArray())
     }
     /**
@@ -1430,7 +1435,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
         }
         // As Signal's "you may have new messages": gone once the inbox came through.
-        notifications.clear(FALLBACK)
+        notifications.clear(listOf(FALLBACK))
         // What the pass leaves (the hub's ack, receipts) goes now, after the notification: left for the next push, the
         // next Yo's fetch waited for it (an ack and a receipt, ~350 ms on the A34).
         try {
@@ -1452,9 +1457,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun pushFallback(code: String, began: Session<YoClient>? = null) = changes.withLock {
         if (!inFront && (began == null || sessions.isNow(began))) {
             crashes.countNotificationFallback(code)
-            try {
-                notifications.show(FALLBACK, "$FALLBACK:${java.util.UUID.randomUUID()}", MessageKind.Yo)
-            } catch (_: SecurityException) { }
+            notifications.show(listOf(YoNews(FALLBACK, "$FALLBACK:${java.util.UUID.randomUUID()}", ListKind.YO)))
         }
     }
 
@@ -1783,7 +1786,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             lastSent=if(sent) s.lastSent+(friend.key to uniffi.yo.productLastYoNoted(s.lastSent[friend.key], time, now)) else s.lastSent,
             lastReceived=if(sent) s.lastReceived else s.lastReceived+(friend.key to uniffi.yo.productLastYoNoted(s.lastReceived[friend.key], time, now))) }
     }
-    private val notifications = YoNotifications(context)
+    private val notifications = YoNotifications(context, scope)
     /** A Yo shown on a bar while Yo is in front: the list plays its haptic (one per frame at most, as iOS). */
     val arrivals = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
@@ -1951,7 +1954,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }.distinct()
             if (senders.isNotEmpty()) {
                 val contacts = try { readContacts(senders) } catch (_: YoException.State) { emptyMap() }
-                onBars { bars -> for (event in events) arrive(event, profiles, contacts, bars) }
+                onBars { bars, news -> for (event in events) arrive(event, profiles, contacts, bars, news) }
             }
         }
         shown?.invoke()
@@ -1984,7 +1987,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         changes.withLock {
             if (c !== client) return
             val resolved = contacts ?: try { readContacts(users) } catch (_: YoException.State) { emptyMap() }
-            onBars { bars -> for (event in events) {
+            onBars { bars, news -> for (event in events) {
                 if(event is YoEvent.Profile) bars += ListChange.SenderNamed(event.user, event.name)
                 // The hub lists a device more (this account's own: one of its devices, as Signal tells of a linked one).
                 if (event is YoEvent.DeviceAdded) scope.launch(Dispatchers.IO) {
@@ -2011,7 +2014,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     if (friend != null) mutable.update { s -> s.copy(friends = s.friends.map { if (it.key == friend.key) it.copy(keyChanged = true) else it },
                         keyChanged = KeyChange(friend, resolved[event.user]?.unconfirmed == true)) }
                 }
-                arrive(event, profiles, resolved, bars)
+                arrive(event, profiles, resolved, bars, news)
             } }
             persist(); c.acknowledge(if (noted) events else events.filter { it !is YoEvent.NotSent })
         }
@@ -2041,11 +2044,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         return true
     }
 
-    /** What `work` collects goes on the bars at its end, in one call: each hands back the whole list, and after many Yos
-     *  at once one per Yo took many seconds (#54). */
-    private inline fun onBars(work: (MutableList<ListChange>) -> Unit) {
-        val bars = mutableListOf<ListChange>()
-        try { work(bars) } finally { showBars(bars) }
+    /** What `work` collects is notified and goes on the bars at its end, in one call: each hands back the whole list, and
+     *  after many Yos at once one per Yo took many seconds (#54). */
+    private suspend inline fun onBars(work: (MutableList<ListChange>, MutableList<YoNews>) -> Unit) {
+        val bars = mutableListOf<ListChange>(); val news = mutableListOf<YoNews>()
+        try { work(bars, news) } finally { try { notifications.show(news) } finally { showBars(bars) } }
     }
     private fun showBars(bars: MutableList<ListChange>) {
         if (bars.isEmpty()) return
@@ -2053,7 +2056,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         present { all(it, changes) }
     }
     /** A message event's Yo for its bar (once: `seen`), its media expected, a notification in the background. */
-    private suspend fun arrive(event: YoEvent, profiles: Map<String, String>, contacts: Map<String, YoContact>, bars: MutableList<ListChange>) {
+    private suspend fun arrive(event: YoEvent, profiles: Map<String, String>, contacts: Map<String, YoContact>,
+                               bars: MutableList<ListChange>, news: MutableList<YoNews>) {
         val user = when (event) { is YoEvent.Message -> event.user; is YoEvent.GroupMessage -> event.user; else -> return }
         val group = (event as? YoEvent.GroupMessage)?.group
         val friends = state.value.friends
@@ -2078,12 +2082,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (name == null) {
             crashes.countNotificationFallback(if (group == null) "unknownSender" else "unknownGroupSender")
         }
-        try {
-            if (!inFront) notifications.show(friend.target, id, kind, friend, name, user, sender?.color,
-                client?.userId(), friends.asSequence().filter { it.shortcutEligible }.indexOf(friend))
-        } catch (_: SecurityException) {
-            // Notification permission may be revoked between checking and posting.
-        }
+        if (!inFront) news += YoNews(friend.target, id, listKind(kind), friend, name, user, sender?.color,
+            client?.userId(), friends.asSequence().filter { it.shortcutEligible }.indexOf(friend))
     }
     fun click() {
         val audio = context.getSystemService(android.media.AudioManager::class.java)
