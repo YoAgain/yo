@@ -1,0 +1,172 @@
+import Foundation
+
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+  guard ok else { print("FAILED line \(line): \(what)"); exit(1) }
+}
+
+// What the steps use of the app, as little as they need.
+struct YoRecord: Sendable { var byPasskey = Data(), authPasskey = Data() }
+struct YoOpenedBackup: Sendable { var record: YoRecord, sealed = Data() }
+enum YoDoor: Sendable { case recoveryKey(key: String) }
+enum YoPasskeyDoor: Sendable { case none, new(prf: Data), keep(record: YoRecord) }
+enum YoError: Error { case Refused(status: UInt16), State, Network }
+enum AccountError: Error { case noBackup, noPRF, keychain, hub(YoError) }
+struct YoVaultDoor: Sendable { var kind: UInt8 }
+
+/// The account's one record at the hub, and what it says of it (`says` false: today's hub, nothing).
+final class TheHub: @unchecked Sendable {
+  var key: String?
+  var record = YoRecord()
+  var says = true
+  /// Its answer to the next save is lost.
+  var loses = false
+  func open(_ door: YoDoor) -> YoOpenedBackup? {
+    guard case .recoveryKey(let asked) = door, asked == key else { return nil }
+    return YoOpenedBackup(record: record)
+  }
+}
+nonisolated(unsafe) var theHub = TheHub()
+func openBackup(transport: Int, userId: Data?, door: YoDoor) throws -> YoOpenedBackup? { theHub.open(door) }
+enum Hub {
+  static let transport = 0
+  static func run<T: Sendable>(reportErrors: Bool = true, _ work: @Sendable () throws -> T) async throws -> T {
+    try work()
+  }
+}
+
+final class YoClient: @unchecked Sendable {
+  var vault = false
+  var waiting = false
+  func hasVault() -> Bool { vault }
+  func inVault() -> Bool { vault || waiting }
+  func vaultSync() throws {}
+  func vaultDoors() -> [YoVaultDoor] { [] }
+  func recoveryKeyDoorCurrent(recoveryKey: String) -> Bool { false }
+  func setRecoveryKeyDoor(recoveryKey: String) throws {}
+  func addPasskeyDoor(prf: Data, credential: Data, name: String) throws -> Data { prf }
+  func accountSecret() -> Data { Data() }
+  func hasBackup() throws -> Bool? { theHub.says ? theHub.key != nil : nil }
+  func putBackup(sealed: Data, recoveryKey: String, passkey: YoPasskeyDoor) throws {
+    theHub.key = recoveryKey
+    switch passkey {
+    case .none: theHub.record = YoRecord()
+    case .new(let prf): theHub.record = YoRecord(byPasskey: prf, authPasskey: prf)
+    case .keep(let record): theHub.record = record
+    }
+    if theHub.loses { throw YoError.Network }
+  }
+  func putFirstBackup(sealed: Data, recoveryKey: String, passkey: YoPasskeyDoor) throws {
+    guard theHub.says else { throw YoError.Refused(status: 405) }
+    guard theHub.key == nil else { throw YoError.Refused(status: 409) }
+    try putBackup(sealed: sealed, recoveryKey: recoveryKey, passkey: passkey)
+  }
+}
+@MainActor enum RecoveryWords {
+  static var staged: String?
+  static var saved: String?
+  static func load() -> String? { saved }
+  static func pending() -> String? { staged }
+  static func stage(_ key: String) throws { staged = key }
+  static func unstage() { staged = nil }
+  static func settle(_ key: String) throws { (staged, saved) = (nil, key) }
+  static func delete() { (staged, saved) = (nil, nil) }
+  static var unsaved: Bool { staged != nil && saved == nil }
+}
+enum Diagnostics {
+  static func failure(_ error: AccountError) -> AccountError { error }
+  static func expected(_ error: AccountError) -> AccountError { error }
+  @discardableResult static func attempt<T>(_ work: () throws -> T) -> T? { try? work() }
+}
+enum BackupRecord {
+  static let prfSalt = Data()
+  struct Sealed: Codable { var account: Account, accountKey: Data, code: String? }
+}
+struct Passkeys { func ask(salt: Data) async throws -> (prf: Data?, userID: Data) { (Data([7]), Data([1])) } }
+struct Account: Codable {
+  var userID = Data([1])
+  var byPasskey = false
+  var byCode: Bool? = nil
+  var codeAuth: Bool? = nil
+  var passkeyAuth: Bool? = nil
+  var secured: Bool { byPasskey || byCode == true }
+}
+
+@MainActor final class Store {
+  var account: Account?
+  var client: YoClient? = YoClient()
+  var passkeyTurnedOff = false
+  let passkeys = Passkeys()
+  init(_ account: Account, here: String?) {
+    self.account = account
+    (RecoveryWords.staged, RecoveryWords.saved) = (nil, here)
+  }
+  func still(_ client: YoClient) throws { guard client === self.client else { throw CancellationError() } }
+  func backupTurn<T>(_ work: @MainActor () async throws -> T) async rethrows -> T { try await work() }
+  func fetchBackup(by door: YoDoor, userID: Data?) async throws -> YoOpenedBackup {
+    guard let opened = theHub.open(door) else { throw AccountError.noBackup }
+    return opened
+  }
+
+// STEPS
+}
+
+let secured = Account(byCode: true, codeAuth: true)
+@MainActor func end(_ work: () async throws -> Void) async -> Error? {
+  do { try await work(); return nil } catch { return error }
+}
+
+// Another device made K2 while this phone still has K1. Whatever this phone does under K1, K2 stays unless the person
+// said so.
+for says in [true, false] {
+  theHub = TheHub()
+  (theHub.key, theHub.says) = ("K2", says)
+
+  // The start, for a record from before the auth keys: nobody is there to be asked.
+  var store = Store(Account(byCode: true), here: "K1")
+  await store.addAuthKeys()
+  check(theHub.key == "K2", "the start replaces another device's key (says \(says))")
+
+  store = Store(secured, here: "K1")
+  var error = await end { try await store.rewrap(.set(Data([7]))) }
+  check(theHub.key == "K2", "a passkey added replaces another device's key (says \(says))")
+  check((error as? RecoveryReplaces)?.sure == says, "and asks first: \(String(describing: error))")
+
+  store = Store(Account(byPasskey: true, byCode: true, codeAuth: true, passkeyAuth: true), here: "K1")
+  error = await end { try await store.removePasskey() }
+  check(theHub.key == "K2" && error is AccountError, "a passkey removed replaces another device's key (says \(says))")
+  check(store.account?.byPasskey == true && !store.passkeyTurnedOff, "nor is it said to be off")
+}
+
+// Its own key there: as always. None at all, as the hub says: the key here is the first again.
+for there in ["K1", nil] {
+  theHub = TheHub()
+  theHub.key = there
+  let store = Store(secured, here: "K1")
+  check(await end { try await store.rewrap(.set(Data([7]))) } == nil, "a passkey added")
+  check(theHub.key == "K1" && theHub.record.byPasskey == Data([7]) && store.account?.byPasskey == true, "beside the key")
+  check(await end { try await store.removePasskey() } == nil, "a passkey removed")
+  check(theHub.key == "K1" && theHub.record.byPasskey.isEmpty && store.account?.byPasskey == false, "the key stays")
+}
+
+/// A first save under "new", and what is left here of it to be saved at the next start.
+@MainActor func firstSave(_ passkey: YoPasskeyDoor, _ change: (Store) -> Void) async -> (Error?, unsaved: Bool) {
+  theHub = TheHub()
+  let store = Store(Account(), here: nil)
+  change(store)
+  let error = await end {
+    try await store.put(Account(byCode: true), code: "new", passkey: passkey, by: store.client!, first: true)
+  }
+  return (error, RecoveryWords.unsaved)
+}
+var (error, unsaved) = await firstSave(.none) { _ in theHub.loses = true }
+check(error != nil && unsaved, "the answer lost: found again at the next start")
+(error, unsaved) = await firstSave(.new(prf: Data([7]))) { _ in theHub.loses = true }
+check(error != nil && !unsaved, "beneath a passkey nobody saw it: not saved by itself later")
+(error, unsaved) = await firstSave(.none) { _ in theHub.key = "K2" }
+check((error as? RecoveryReplaces)?.sure == true && !unsaved && theHub.key == "K2", "refused: surely not there")
+(error, unsaved) = await firstSave(.none) { $0.client?.waiting = true }
+check(error != nil && !unsaved && theHub.key == nil, "its vault not here yet: no key kept or sent the way of before")
+(error, unsaved) = await firstSave(.none) { $0.client?.waiting = true; $0.account?.byPasskey = true }
+check(error == nil && theHub.key == "new", "only a passkey, and no vault before a key is saved: it can be")
+
+print("rewrap key: ok")

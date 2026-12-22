@@ -10,6 +10,13 @@ final class YoClient: @unchecked Sendable {
   func isClosed() -> Bool { closed }
   func ownDevices() throws -> [Int] { Array(0..<devices) }
   var devices = 1
+  var vault = false
+  var doors: [Data] = []
+  func hasVault() -> Bool { vault }
+  func addPasskeyDoor(prf: Data, credential: Data, name: String) throws -> Data {
+    doors.append(prf)
+    return prf
+  }
 }
 enum YoError: Error { case Save(message: String), Network, Closed }
 enum AccountError: Error { case noBackup, noPRF, hub(YoError) }
@@ -51,7 +58,9 @@ struct Account {
   var securing: (k: Data, code: String)?
   var newPasskey: Data?
   var passkeyTurnedOff = false
-  let hasVault = false
+  var hasVault = false
+  var inVault = false
+  var vaultHasRecoveryKey = false
   let vaultPasskeys: [Data] = []
   let passkeys = Passkeys()
   /// The keys the hub was given, and what its next answers are (none left: taken).
@@ -71,7 +80,7 @@ struct Account {
   init() { RecoveryWords.delete() }
 
   enum Door { case set(Data) }
-  func rewrap(_ door: Door) async throws {}
+  func rewrap(_ door: Door, replace: Bool = false) async throws {}
   /// What the hub says of the place the key would take.
   enum Place { case first, anew, done, vault, vaultDone }
   var says = Place.first
@@ -226,9 +235,8 @@ for sure in [true, false] {
 @MainActor func startedAgain(_ change: (Store) -> Void) async -> (Store, String) {
   let before = Store()
   let key = before.secureWords()
-  let staged = RecoveryWords.staged
   let next = Store()
-  RecoveryWords.staged = staged
+  RecoveryWords.staged = key  // left so by the app before this one, or by a save whose answer was lost
   change(next)
   await next.rescueWords()
   return (next, key)
@@ -243,6 +251,24 @@ check(store.put.isEmpty && RecoveryWords.unsaved, "in doubt nothing")
 check(store.put.isEmpty && RecoveryWords.unsaved, "nor with another device")
 (store, key) = await startedAgain { $0.account?.byCode = true }
 check(store.put.isEmpty, "nor on a secured account")
+
+// A key made for its screen or beneath a passkey, never handed over: not kept as one to save at the next start.
+store = Store()
+_ = store.secureWords()
+check(!RecoveryWords.unsaved, "a key nobody has seen is not one to rescue")
+
+// A passkey for an account whose vault came meanwhile: a door of its own, whatever recovery key is there; not asked.
+for secured in [false, true] {
+  store = Store()
+  _ = store.secureWords()
+  store.account?.byCode = secured
+  store.newPasskey = Data([9])
+  store.client?.vault = true
+  store.asks = RecoveryReplaces(sure: true)
+  do { try await store.checkPasskey() } catch { check(false, "a passkey takes no key's place: \(error)") }
+  check(store.client?.doors == [Data([7])] && store.put.isEmpty && store.wordsSaved, "only the passkey's door")
+  check(store.account?.byPasskey == true && store.account?.passkeyAuth == true, "and it is on")
+}
 
 // A passkey for an account in a vault: no recovery key nobody has seen goes in with it.
 store = Store()

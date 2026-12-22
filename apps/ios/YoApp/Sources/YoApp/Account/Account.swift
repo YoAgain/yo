@@ -179,6 +179,7 @@ final class AccountStore {
     let userID: Data?
     let username: String?
     let inVault: Bool
+    let hasVault: Bool
     let doors: [YoVaultDoor]
 
     init(_ client: YoClient) {
@@ -187,6 +188,7 @@ final class AccountStore {
       userID = Hub.bytes(client.userId())
       username = client.username()
       inVault = client.inVault()
+      hasVault = client.hasVault()
       doors = client.vaultDoors()
     }
   }
@@ -195,6 +197,10 @@ final class AccountStore {
     client = opened.client
     secret = opened.secret
     inVault = opened.inVault
+    // Known at once: the recovery screens may open before the first `refreshVault`.
+    hasVault = opened.hasVault
+    vaultPasskeys = opened.doors.filter { $0.kind == 2 }.map(VaultPasskey.init)
+    vaultHasRecoveryKey = opened.doors.contains { $0.kind == 1 }
     Attestation.start(opened.client)
   }
 
@@ -874,14 +880,27 @@ final class AccountStore {
     try await retryingBusy {
       try await backupTurn {
         try await openClient(of: user)
-        if account?.secured == true {
-          try await rewrap(.set(prf))
+        if try await hub({ $0.hasVault() }) {
+          try await addPasskeyDoor(prf)
+        } else if account?.secured == true {
+          try await rewrap(.set(prf), replace: replace)
         } else {
           try await saveBackup(prf: prf, replace: replace)
         }
       }
     }
     newPasskey = nil
+  }
+
+  /// The vault came while the passkey's screen was open: a door of its own, the recovery key's stays as it is.
+  private func addPasskeyDoor(_ prf: Data) async throws {
+    guard let client else { throw Diagnostics.failure(AccountError.noBackup) }
+    _ = try await hub { try $0.addPasskeyDoor(prf: prf, credential: Data(), name: "") }
+    try still(client)
+    account?.byPasskey = true
+    account?.passkeyAuth = true
+    passkeyTurnedOff = false
+    await refreshVault()
   }
 
   /// A save the state database refused for a moment ("Busy") is tried again shortly instead of failing the step;
@@ -899,16 +918,15 @@ final class AccountStore {
     }
   }
 
-  /// The key to write down, the same until it is saved: kept on this phone at once, so that also after a restart the
-  /// one written down is the one saved. (With a vault only in memory, until it is its door.)
+  /// The key to write down, the same until it is saved. One made here is only in memory until its save begins (`put`):
+  /// it leaves its screen only once saved, so before that nobody can hold it. One staged already may be with someone.
   func secureWords() -> String {
-    if securing == nil {
-      let code = RecoveryWords.pending() ?? RecoveryCode.make()
-      securing = (BackupRecord.newKey(), code)
-      if !hasVault { try? RecoveryWords.stage(code) }
-    }
+    if securing == nil { securing = (BackupRecord.newKey(), RecoveryWords.pending() ?? RecoveryCode.make()) }
     return securing?.code ?? ""
   }
+
+  /// Whether this is the key made here that is still to be saved, whatever other key the account has.
+  func isUnsaved(_ key: String) -> Bool { securing?.code == key }
 
   /// The key saved at the hub, before it leaves its screen; throws `RecoveryReplaces` where the person is asked first
   /// (`replace`: said so). Called again while the first is under way (a second tap): waits its turn, and the key the
@@ -926,9 +944,9 @@ final class AccountStore {
     }
   }
 
-  /// At the start: a key made here that the hub does not have yet (shared, perhaps) is saved, if this is the account's
-  /// only device and none can be replaced. In any doubt nothing happens until the next start; the badge stays, the person
-  /// may never have seen it.
+  /// At the start: a key staged here that the hub does not have yet (shared by an app before this one, or its save's
+  /// answer lost) is saved, if this is the account's only device and none can be replaced. In any doubt nothing happens
+  /// until the next start; the badge stays, the person may never have seen it.
   private func rescueWords() async {
     guard let client else { return }
     try? await backupTurn {
@@ -956,6 +974,7 @@ final class AccountStore {
     self.account = account
     self.securing = nil
     if prf != nil { passkeyTurnedOff = false }
+    if inVault, prf == nil { vaultHasRecoveryKey = true }
     if inVault { await refreshVault() }
   }
 
@@ -985,8 +1004,16 @@ final class AccountStore {
       RecoveryWords.delete()
       return
     }
+    // The vault is there or about to be, not on this phone yet: no key is kept or sent the way of before. But where only
+    // the passkey opens the backup, no vault is made until a key was saved that way (`vaultStep`).
+    let passkeyOnly = self.account?.secured == true && RecoveryWords.load() == nil
+    if !passkeyOnly, (try? await Hub.run { client.inVault() }) != false { throw AccountError.hub(.State) }
+    try still(client)
+    // Beneath an account's first passkey the key goes in unseen: not staged, or the next start would save it by itself.
+    let unseen = if case .new = passkey { self.account?.secured != true } else { false }
+    let before = RecoveryWords.pending()
     do {
-      if code != RecoveryWords.load() { try RecoveryWords.stage(code) }
+      if !unseen, code != RecoveryWords.load() { try RecoveryWords.stage(code) }
     } catch {
       throw AccountError.keychain
     }
@@ -1002,7 +1029,10 @@ final class AccountStore {
         }
       }
     } catch let error as YoError {
-      if first, case .Refused(let status) = error, let asks = RecoveryRules.refused(status) { throw asks }
+      if first, case .Refused(let status) = error, let asks = RecoveryRules.refused(status) {
+        if before == nil { RecoveryWords.unstage() }  // surely not there
+        throw asks
+      }
       throw AccountError.hub(error)
     }
     try still(client)
@@ -1050,7 +1080,8 @@ final class AccountStore {
 
   private enum Door { case keep, set(Data), remove }
 
-  private func rewrap(_ passkey: Door, code new: String? = nil) async throws {
+  /// `replace`: the person said that the key here may take another's place.
+  private func rewrap(_ passkey: Door, code new: String? = nil, replace: Bool = false) async throws {
     guard var account, let client else { throw Diagnostics.failure(AccountError.noBackup) }
     let opened: YoOpenedBackup
     let code: String
@@ -1069,7 +1100,17 @@ final class AccountStore {
         try still(client)
         prf = value
       }
-      try await makeAnew(words: words, prf: prf, removingPasskey: removing)
+      // The key here opens no backup any more, perhaps as another device made a new one: that one stays unless the
+      // person says so. (`new`: its screen asked already.)
+      var first = false
+      if new == nil {
+        do {
+          first = try await place(for: words, of: account, by: client, replace: replace) == .first
+        } catch is RecoveryReplaces where removing {
+          throw Diagnostics.expected(AccountError.noBackup)
+        }
+      }
+      try await makeAnew(words: words, prf: prf, removingPasskey: removing, first: first)
       if case .set = passkey { passkeyTurnedOff = false }
       if case .remove = passkey { passkeyTurnedOff = true }
       return
@@ -1133,21 +1174,16 @@ final class AccountStore {
   /// Records from before the doors' auth keys (spec 2.4) are rewrapped once, silently; retried at each start until done.
   private func addAuthKeys() async {
     await backupTurn {
-      guard let account, account.secured, account.codeAuth != true, let words = RecoveryWords.load(),
-        let client
+      guard let account, account.secured, account.codeAuth != true, RecoveryWords.load() != nil, let client
       else { return }
       if (try? await Hub.run { client.hasVault() }) == true { return }
-      do {
-        try await rewrap(.keep)
-      } catch AccountError.noBackup {
-        guard client === self.client else { return }
-        try? await makeAnew(words: words, prf: nil)
-      } catch {}
+      // Nobody is there to be asked: where another key is, or may be, nothing is written.
+      try? await rewrap(.keep)
     }
   }
 
   /// A new K needs fresh wraps; keep the passkey available for replacement unless explicitly removed.
-  private func makeAnew(words: String, prf: Data?, removingPasskey: Bool = false) async throws {
+  private func makeAnew(words: String, prf: Data?, removingPasskey: Bool = false, first: Bool = false) async throws {
     guard var account, let client else { throw Diagnostics.failure(AccountError.noBackup) }
     account.byCode = true
     account.codeAuth = true
@@ -1155,7 +1191,7 @@ final class AccountStore {
     if removingPasskey { account.byPasskey = false }
     if prf != nil { account.byPasskey = true }
     let passkey: YoPasskeyDoor = prf.map { .new(prf: $0) } ?? .none
-    try await put(account, code: words, passkey: passkey, by: client)
+    try await put(account, code: words, passkey: passkey, by: client, first: first)
     self.account = account
   }
 
@@ -1175,6 +1211,7 @@ final class AccountStore {
         account.byCode = true
         account.codeAuth = true
         self.account = account
+        vaultHasRecoveryKey = true
         await refreshVault()
       } else {
         try await rewrap(.keep, code: code)

@@ -147,11 +147,16 @@ struct RecoveryKeySheet: View {
 
   @MainActor static var createNew: String { tr("Create New Recovery Key") }
 
-  private var secured: Bool { accounts.account?.secured == true }
-  private var saved: Bool { secured && accounts.wordsSaved && (accounts.hasVault || words.count == 64) }
+  /// The account has a recovery key, and the one on this screen is not a new one still to be saved. With the vault its
+  /// door says so: `secured` may be a passkey alone.
+  private var hasKey: Bool { !accounts.isUnsaved(words) && accountHasKey }
+  private var accountHasKey: Bool {
+    accounts.hasVault ? accounts.vaultHasRecoveryKey : accounts.account?.secured == true
+  }
+  private var saved: Bool { hasKey && accounts.wordsSaved && (accounts.hasVault || words.count == 64) }
   /// The vault keeps the key on no phone (issue #20), and a passkey may have brought the account back without it: it
   /// cannot be shown again, only replaced by a new one, shown once.
-  private var onlyNew: Bool { secured && words.count != 64 }
+  private var onlyNew: Bool { hasKey && words.count != 64 }
 
   var body: some View {
     RecoveryScreen(
@@ -210,17 +215,29 @@ struct RecoveryKeySheet: View {
     .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: showingKey)
     // Hidden again when Yo leaves the screen, so the app switcher's snapshot does not show it.
     .onChange(of: phase) { _, now in
-      if now != .active {
-        showingKey = false
-        turn += 1
-      }
+      if now != .active { showingKey = false }
+      // Not left yet while only inactive: the passkey's sheet, asked for a new key, makes it so too (`stillHere`).
+      if now == .background { turn += 1 }
     }
     .onDisappear { turn += 1 }
     .onAppear {
       guard !initialized else { return }
       initialized = true
-      words = fresh ?? (secured ? RecoveryWords.load() ?? "" : accounts.secureWords())
+      words = fresh ?? (accountHasKey ? RecoveryWords.load() ?? "" : accounts.secureWords())
     }
+    // The vault heard from meanwhile: it has no recovery key, so one is made here.
+    .onChange(of: accountHasKey) { _, has in
+      if !has, words.isEmpty { words = accounts.secureWords() }
+    }
+  }
+
+  /// The step's turn of the screen goes on; waits while Yo is only inactive (the passkey's sheet still closing, the app
+  /// switcher), where a key shown would be in the switcher's picture.
+  private func stillHere(_ began: Int) async -> Bool {
+    while turn == began, UIApplication.shared.applicationState != .active {
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    return turn == began
   }
 
   private func finish() {
@@ -245,8 +262,8 @@ struct RecoveryKeySheet: View {
     defer { busy = false }
     let began = turn
     do {
-      if !secured { try await accounts.keepWords(replace: replace) }
-      if turn == began { give() }
+      if !hasKey { try await accounts.keepWords(replace: replace) }
+      if await stillHere(began) { give() }
     } catch let asks as RecoveryReplaces {
       replacing = Replacing(sure: asks.sure) { Task { await keepThen(replace: true, give) } }
     } catch {
@@ -269,7 +286,7 @@ struct RecoveryKeySheet: View {
     let began = turn
     do {
       words = try await accounts.newRecoveryKey()
-      if turn == began { showingKey = true }
+      if await stillHere(began) { showingKey = true }
     } catch {
       if !Passkeys.isCancellation(error) { problem = Problems.words(for: error) }
     }
