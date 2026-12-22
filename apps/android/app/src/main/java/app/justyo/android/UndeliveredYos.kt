@@ -6,22 +6,27 @@ import uniffi.yo.YoEvent
 import uniffi.yo.YoUndelivered
 
 /** What nobody got (the core's rule), of the account signed in, sealed in the vault. It belongs to that account's client:
- *  work still running for one signed out meanwhile finds none and writes none, so nothing of it reaches the next one. */
+ *  work still running for one signed out meanwhile finds none and writes none, so nothing of it reaches the next one. The
+ *  entry says whose it is: one left behind as Yo ended in the middle of a sign-out counts for nothing. */
 class UndeliveredYos(
     private val sessions: Sessions<YoClient>,
     private val vault: Secrets,
-    private val open: (ByteArray?, UndeliveredFile) -> YoUndelivered = { saved, file ->
-        YoUndelivered(saved, file, System.currentTimeMillis().toULong())
+    private val open: (ByteArray?, String, UndeliveredFile) -> YoUndelivered = { saved, user, file ->
+        YoUndelivered(saved, user, file, System.currentTimeMillis().toULong())
     },
 ) {
-    private var owner: YoClient? = null
+    @Volatile private var owner: YoClient? = null
     private var kept: YoUndelivered? = null
 
     /** None: [c] is signed out. */
-    @Synchronized fun of(c: YoClient?): YoUndelivered? {
+    fun of(c: YoClient?): YoUndelivered? {
         if (c == null || sessions.now?.client !== c) return null
-        if (owner !== c) { kept = open(vault.read(NAME), Paper(c)); owner = c }
-        return kept
+        val user = if (owner === c) null else c.userId() // never asked under the lock
+        return synchronized(this) {
+            if (sessions.now?.client !== c) return null
+            if (owner !== c) { kept = open(vault.read(NAME), user ?: return null, Paper(c)); owner = c }
+            kept
+        }
     }
 
     /** Every batch of events, before the core may forget them; also none: what waited may have gone. False: a Yo that went

@@ -24,6 +24,8 @@ struct Kept {
 
 #[derive(uniffi::Object)]
 pub struct YoUndelivered {
+    /// The user id of the account it is of.
+    of: String,
     kept: Mutex<Kept>,
     file: Arc<dyn UndeliveredFile>,
 }
@@ -46,7 +48,7 @@ impl YoUndelivered {
     fn change(&self, change: impl FnOnce(&mut Undelivered)) -> bool {
         let mut kept = self.kept();
         change(&mut kept.now);
-        let now = kept.now.save();
+        let now = kept.now.save(&self.of);
         if now == kept.written {
             return true;
         }
@@ -127,19 +129,20 @@ fn ended_unheard(c: &mut Client) -> Option<HashSet<String>> {
 
 #[uniffi::export]
 impl YoUndelivered {
-    /// `saved`: the file as it is.
+    /// `saved`: the file as it is; one of another account than `of` (a user id) counts for nothing, and the next `took`
+    /// writes over it.
     #[uniffi::constructor]
-    pub fn new(saved: Option<Vec<u8>>, file: Arc<dyn UndeliveredFile>, now_ms: u64) -> Arc<Self> {
-        let mut now = saved.map(|saved| Undelivered::read(&saved)).unwrap_or_default();
-        let written = now.save();
+    pub fn new(saved: Option<Vec<u8>>, of: String, file: Arc<dyn UndeliveredFile>, now_ms: u64) -> Arc<Self> {
+        let mut now = saved.as_ref().map(|saved| Undelivered::read(saved, &of)).unwrap_or_default();
+        let written = saved.unwrap_or_else(|| now.save(&of));
         now.expire(now_ms);
-        Arc::new(Self { kept: Mutex::new(Kept { now, written }), file })
+        Arc::new(Self { of, kept: Mutex::new(Kept { now, written }), file })
     }
 
     /// Whether a round without events has anything to do here (`took`): something is kept, or not written yet.
     pub fn due(&self) -> bool {
         let kept = self.kept();
-        !kept.now.users().is_empty() || kept.now.save() != kept.written
+        !kept.now.users().is_empty() || kept.now.save(&self.of) != kept.written
     }
 
     /// Every batch of events, before they are acknowledged; then what went again, is over or too old goes, by the outbox

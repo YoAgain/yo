@@ -15,11 +15,12 @@ import YoCore
   @ObservationIgnored var signedIn: @MainActor () -> YoClient? = { nil }
 
   /// It belongs to one client, as on Android: work still running for an account signed out meanwhile finds none and
-  /// writes none. Never on the main thread: the core writes the file under its lock.
+  /// writes none, and the file says whose it is, so one left behind is never the next account's. Never on the main
+  /// thread: the core writes the file under its locks, so nothing here asks the core under one of its own.
   private final class Note: UndeliveredFile, Sendable {
     let client: YoClient
     private let kept = Mutex<YoUndelivered?>(nil)
-    private let looks = Mutex(0)
+    private let looks = Atomic(0)
     private let over = Atomic(false)
     private let wiped = Atomic(false)
     /// Held while the file is written. True: gone for good (`leave`).
@@ -36,25 +37,29 @@ import YoCore
 
     /// Throws while the file is there and does not read (before the first unlock).
     func opened() throws -> YoUndelivered {
-      try kept.withLock { kept in
-        if let kept { return kept }
-        before.withLock { $0?.leave(to: client); $0 = nil }
-        var saved: Data?
-        if FileManager.default.fileExists(atPath: Self.file.path) {
-          switch ManifestSeal.open(try Data(contentsOf: Self.file), of: Self.file) {
-          case .json(let json, _): saved = json
-          case .notNow: throw SharedAccess.unavailable
-          case .unreadable: break
-          }
+      if let kept = kept.withLock({ $0 }) { return kept }
+      before.withLock { $0?.leave(); $0 = nil }
+      var saved: Data?
+      if FileManager.default.fileExists(atPath: Self.file.path) {
+        switch ManifestSeal.open(try Data(contentsOf: Self.file), of: Self.file) {
+        case .json(let json, _): saved = json
+        case .notNow: throw SharedAccess.unavailable
+        case .unreadable: break
         }
-        let read = YoUndelivered(saved: saved, file: self, nowMs: UndeliveredYos.now)
-        kept = read
-        return read
+      }
+      let read = YoUndelivered(saved: saved, of: client.userId(), file: self, nowMs: UndeliveredYos.now)
+      // Two at once: the first one here is the one, nothing was written before it.
+      return kept.withLock { kept in
+        let one = kept ?? read
+        kept = one
+        return one
       }
     }
 
+    /// Its number first: the look of the highest one has all that was done before any other's.
     func users(_ kept: YoUndelivered) -> (Int, Set<String>) {
-      looks.withLock { $0 += 1; return ($0, Set(kept.users())) }
+      let look = looks.wrappingAdd(1, ordering: .sequentiallyConsistent).newValue
+      return (look, Set(kept.users()))
     }
 
     func write(kept: Data) -> Bool {
@@ -71,16 +76,13 @@ import YoCore
       over.store(true, ordering: .releasing)
     }
 
-    /// After `end`, and what was under way: the file goes, unless it is the same account's `next`. Once: it may be the
-    /// next one's after it.
-    func leave(to next: YoClient?) {
+    /// After `end`, and what was under way: signed out, the file goes. Once: it may be the next one's after it.
+    func leave() {
       gone.withLock { gone in
-        if !gone, wiped.load(ordering: .acquiring) || next?.userId() != client.userId() {
-          try? FileManager.default.removeItem(at: Self.file)
-        }
+        if !gone, wiped.load(ordering: .acquiring) { try? FileManager.default.removeItem(at: Self.file) }
         gone = true
       }
-      before.withLock { $0?.leave(to: next); $0 = nil }
+      before.withLock { $0?.leave(); $0 = nil }
     }
   }
   private nonisolated static var now: UInt64 { UInt64(Date.now.timeIntervalSince1970 * 1000) }
@@ -141,6 +143,6 @@ import YoCore
     guard let old = note, old.client !== signedIn() else { return }
     old.end(wiped: true)
     (look, users) = (0, [])
-    Task { try? await Hub.run(reportErrors: false) { old.leave(to: nil) } }
+    Task { try? await Hub.run(reportErrors: false) { old.leave() } }
   }
 }

@@ -2749,7 +2749,7 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
     a.send(to_b(), MessageKind::Yo).unwrap();
     a.send(to_b(), MessageKind::Yo).unwrap();
     let paper = Paper::new();
-    let kept = YoUndelivered::new(None, paper.clone(), 0);
+    let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
     let skew = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let clock = skew.clone();
     let now = move || {
@@ -2770,8 +2770,15 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
     assert_eq!(told, 2);
     assert!(a.send_waits(to_b()).is_none());
     assert_eq!(kept.users(), [b.user_id()]);
-    let kept = YoUndelivered::new(Some(paper.has()), paper, now());
+    let kept = YoUndelivered::new(Some(paper.has()), a.user_id(), paper.clone(), now());
     assert!(kept.contents(b.user_id()) == [MessageKind::Yo], "one for both, over a restart");
+    // Left behind as Yo ended in the middle of a sign-out: nothing of it for the next account, which writes over it.
+    let left = Paper::new();
+    left.0.lock().unwrap().0 = paper.has();
+    let next = YoUndelivered::new(Some(left.has()), b.user_id(), left.clone(), now());
+    assert!(next.users().is_empty() && next.contents(b.user_id()).is_empty(), "another account's");
+    assert!(next.due() && next.took(Vec::new(), b.clone(), now()) && !next.due());
+    assert!(YoUndelivered::new(Some(left.has()), a.user_id(), left, now()).users().is_empty(), "gone from the file");
 
     // Another one that waits too ends nothing.
     a.send(to_b(), MessageKind::Yo).unwrap();
@@ -2805,7 +2812,7 @@ fn what_nobody_got_goes_again_once_or_stays() {
     drain(&b);
     let ended = |kind| YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind };
     let paper = Paper::new();
-    let kept = YoUndelivered::new(None, paper.clone(), 0);
+    let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
     paper.room(0);
     assert!(!kept.took(vec![ended(MessageKind::Yo), ended(a_photo(1))], a.clone(), 1), "its event is to come again");
     assert!(!kept.took(Vec::new(), a.clone(), 1), "not written: the next round tries again");
@@ -2814,7 +2821,10 @@ fn what_nobody_got_goes_again_once_or_stays() {
     assert!(!again.queued && matches!(again.error, Some(yo::YoError::Save { .. })));
     assert!(a.waiting() == 0 && kept.contents(b.user_id()).len() == 2);
     paper.room(usize::MAX);
-    assert!(kept.took(Vec::new(), a.clone(), 1) && YoUndelivered::new(Some(paper.has()), paper.clone(), 1).due());
+    assert!(
+        kept.took(Vec::new(), a.clone(), 1)
+            && YoUndelivered::new(Some(paper.has()), a.user_id(), paper.clone(), 1).due()
+    );
 
     a.set_blocked(b.user_id(), true).unwrap();
     let again = kept.queue_again(b.user_id(), a.clone()).unwrap();
@@ -2917,7 +2927,7 @@ fn a_later_yo_that_ended_unheard_keeps_the_photo() {
     let hub = TestHub::start();
     let (a, b, skew) = apart(&hub);
     let to_b = || SendTarget::Contact { id: b.user_id() };
-    let kept = YoUndelivered::new(None, Paper::new(), 0);
+    let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
     let ended = YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind: a_photo(1) };
     kept.took(vec![ended], a.clone(), 1);
     a.send(to_b(), MessageKind::Yo).unwrap();
@@ -2953,7 +2963,7 @@ fn an_older_yo_heard_of_late_ends_nothing() {
     use yo::YoUndelivered;
     let hub = TestHub::start();
     let (a, b, _) = apart(&hub);
-    let kept = YoUndelivered::new(None, Paper::new(), 0);
+    let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
     kept.took(
         vec![YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 20, kind: a_photo(1) }],
         a.clone(),
@@ -2975,9 +2985,9 @@ fn cut_off_on_its_way_again_it_goes_once_or_stays() {
     let (a, b, _) = friends(&hub);
     let to_b = || SendTarget::Contact { id: b.user_id() };
     let paper = Paper::new();
-    let kept = YoUndelivered::new(None, paper.clone(), 0);
+    let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
     kept.took(vec![YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind: a_photo(1) }], a.clone(), 1);
-    let after = || YoUndelivered::new(Some(paper.has()), Paper::new(), 1);
+    let after = || YoUndelivered::new(Some(paper.has()), a.user_id(), Paper::new(), 1);
     // It never got there, though an extension sent something else to them since.
     a.send(to_b(), MessageKind::Yo).unwrap();
     let again = after();
@@ -3025,7 +3035,7 @@ fn a_photo_nobody_got_arrives_once_sent_again() {
     a.send(SendTarget::Contact { id: b.user_id() }, a_photo(1)).unwrap();
     a.sync(0).unwrap(); // it waits for their key from here on
     skew.store(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
-    let kept = YoUndelivered::new(None, Paper::new(), 0);
+    let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
     for _ in 0..3 {
         kept.took(a.sync(0).unwrap(), a.clone(), 1);
     }
@@ -3067,12 +3077,13 @@ fn too_old_it_goes_without_another_one() {
     let n = random_u64() % 1_000_000_000;
     let a = client(&hub, &username(n), "ALICE", Disk::new());
     let paper = Paper::new();
-    let kept = YoUndelivered::new(None, paper.clone(), 0);
+    let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
     let user = "ab".repeat(16);
-    kept.took(vec![YoEvent::NotSent { user, group: None, sent_at_ms: 1, kind: a_photo(1) }], a.clone(), 1);
+    let ended = YoEvent::NotSent { user: user.clone(), group: None, sent_at_ms: 1, kind: a_photo(1) };
+    kept.took(vec![ended], a.clone(), 1);
     let late = 29 * 24 * 60 * 60 * 1000;
-    let read = YoUndelivered::new(Some(paper.has()), paper.clone(), late);
+    let read = YoUndelivered::new(Some(paper.has()), a.user_id(), paper.clone(), late);
     assert!(read.users().is_empty() && read.due(), "the file still has it");
     assert!(kept.took(Vec::new(), a, late) && kept.users().is_empty() && !kept.due());
-    assert_eq!(paper.has(), b"{}");
+    assert!(!String::from_utf8(paper.has()).unwrap().contains(&user));
 }

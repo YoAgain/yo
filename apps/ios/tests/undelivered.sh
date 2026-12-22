@@ -11,32 +11,42 @@ import Foundation
 public enum YoEvent: Sendable { case notSent(user: String), other }
 public struct QueuedAgain: Sendable {}
 public protocol UndeliveredFile: AnyObject, Sendable { func write(kept: Data) -> Bool }
+/// Set on the main queue: on Linux the main actor need not be on the thread `Thread.isMainThread` means.
+public let onMain = DispatchSpecificKey<Bool>()
+func offMain() { precondition(DispatchQueue.getSpecific(key: onMain) == nil, "on the main thread") }
 public final class YoClient: Sendable {
   let user: String
+  /// Held through a step of the core.
+  public let step = NSLock()
   public init(_ user: String) { self.user = user }
-  public func userId() -> String { user }
+  public func userId() -> String {
+    offMain()
+    return step.withLock { user }
+  }
 }
-/// The core's: its file is the users. `midway` runs once in `took`, before it writes.
+/// The core's: its file is the account and the users. `midway` runs once in `took`, before it writes.
 public final class YoUndelivered: @unchecked Sendable {
   nonisolated(unsafe) public static var midway: (() -> Void)?
   private let lock = NSLock()
   private var kept: [String]
+  private let of: String
   private let file: UndeliveredFile
-  public init(saved: Data?, file: UndeliveredFile, nowMs: UInt64) {
-    precondition(!Thread.isMainThread)
-    kept = saved.map { String(decoding: $0, as: UTF8.self).split(separator: ",").map(String.init) } ?? []
-    self.file = file
+  public init(saved: Data?, of: String, file: UndeliveredFile, nowMs: UInt64) {
+    offMain()
+    let parts = String(decoding: saved ?? Data(), as: UTF8.self).split(separator: ":").map(String.init)
+    kept = parts.count == 2 && parts[0] == of ? parts[1].split(separator: ",").map(String.init) : []
+    (self.of, self.file) = (of, file)
   }
   private func change(_ step: (inout [String]) -> Void) -> Bool {
-    precondition(!Thread.isMainThread)
+    offMain()
     return lock.withLock {
       step(&kept)
-      return file.write(kept: Data(kept.joined(separator: ",").utf8))
+      return file.write(kept: Data((of + ":" + kept.joined(separator: ",")).utf8))
     }
   }
   public func due() -> Bool { !users().isEmpty }
   public func users() -> [String] {
-    precondition(!Thread.isMainThread)
+    offMain()
     return lock.withLock { kept }
   }
   public func took(events: [YoEvent], client: YoClient, nowMs: UInt64) -> Bool {
@@ -53,6 +63,7 @@ public final class YoUndelivered: @unchecked Sendable {
 SWIFT
 cat > "$tmp/stubs.swift" <<'SWIFT'
 import Foundation
+import YoCore
 
 extension URL { static var applicationSupportDirectory: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["YO_DATA"]!) } }
 enum Hub {
@@ -63,7 +74,7 @@ enum Hub {
 enum SharedAccess { struct Unavailable: Error {}; static let unavailable = Unavailable() }
 enum MediaStorage {
   static func directory(_ name: String) -> URL {
-    precondition(!Thread.isMainThread)
+    precondition(DispatchQueue.getSpecific(key: onMain) == nil, "on the main thread")
     let dir = URL.applicationSupportDirectory.appending(path: name)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir

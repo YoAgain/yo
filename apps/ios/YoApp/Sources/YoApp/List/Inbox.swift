@@ -534,8 +534,12 @@ final class Inbox {
 
   /// An extension sent `user` a Yo: a later one than what nobody got.
   func sentElsewhere(to user: String, accounts: AccountStore) {
-    guard let client = accounts.client else { return }
+    let account = accounts.account?.userID
     Task {
+      // Yo opened just now: its core comes in a moment.
+      guard let client = await accounts.clientSoon(seconds: 5, while: { accounts.account?.userID == account }),
+        accounts.account?.userID == account
+      else { return }
       await undelivered.sent(user, client: client)
       _ = await undelivered.took([], client: client)
     }

@@ -78,14 +78,23 @@ impl Kept {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Undelivered(BTreeMap<String, Kept>);
 
+/// The file: whose it is with it, so one left behind (Yo ended in the middle of a sign-out) is never the next account's.
+#[derive(Serialize, Deserialize)]
+struct File<User, Kept> {
+    of: User,
+    kept: Kept,
+}
+
 impl Undelivered {
-    /// As `save` left it; nothing from what it cannot read.
-    pub fn read(saved: &[u8]) -> Self {
-        serde_json::from_slice(saved).unwrap_or_default()
+    /// As `save` left it for the account `of`; nothing from another one's, one that does not say whose, or what it cannot
+    /// read.
+    pub fn read(saved: &[u8], of: &str) -> Self {
+        let file = serde_json::from_slice::<File<String, Self>>(saved).ok();
+        file.filter(|file| file.of == of).map(|file| file.kept).unwrap_or_default()
     }
 
-    pub fn save(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap_or_default()
+    pub fn save(&self, of: &str) -> Vec<u8> {
+        serde_json::to_vec(&File { of, kept: self }).unwrap_or_default()
     }
 
     /// `content` to `user` did not get there.
@@ -195,9 +204,12 @@ mod tests {
         kept.add("a", T + 2, photo(2), T + 3);
         assert_eq!(kept.users(), ["a"]);
         assert_eq!(contents(&kept, "a"), [photo(1), photo(2), Content::Yo]);
-        let again = Undelivered::read(&kept.save());
+        let again = Undelivered::read(&kept.save("me"), "me");
         assert_eq!(contents(&again, "a"), contents(&kept, "a"), "over a restart");
-        assert!(contents(&kept, "b").is_empty() && Undelivered::read(b"?").users().is_empty());
+        assert!(contents(&kept, "b").is_empty() && Undelivered::read(b"?", "me").users().is_empty());
+        assert!(Undelivered::read(&kept.save("me"), "other").users().is_empty(), "another account's");
+        let nobodys = serde_json::to_vec(&kept).unwrap();
+        assert!(Undelivered::read(&nobodys, "me").users().is_empty(), "it does not say whose");
     }
 
     #[test]
@@ -229,7 +241,11 @@ mod tests {
         let ids = kept.ids();
         assert_eq!(ids.iter().collect::<std::collections::BTreeSet<_>>().len(), 3, "one each");
         kept.add("a", T, photo(1), T);
-        assert_eq!((kept.ids(), Undelivered::read(&kept.save()).ids()), (ids.clone(), ids.clone()), "heard of again");
+        assert_eq!(
+            (kept.ids(), Undelivered::read(&kept.save("me"), "me").ids()),
+            (ids.clone(), ids.clone()),
+            "heard of again"
+        );
         // Only what is there by its number goes; a number of before does not hide what ended since.
         kept.add("a", T + 1, photo(1), T + 1);
         kept.queued(|id| ids.contains(&id.to_owned()));
