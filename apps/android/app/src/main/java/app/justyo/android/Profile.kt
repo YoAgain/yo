@@ -1639,16 +1639,16 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     // The key would take another's place: asked, then the step it was for goes on.
     var replacing by remember { mutableStateOf<Pair<Boolean, () -> Unit>?>(null) }
     // A step begun in one turn of the screen ends with it: paused or gone, nothing is shown or handed over any more.
-    val screen = remember { object { var turn = 0; var name: String? = null } }
+    val screen = remember { object { val turn = RecoveryScreenTurn(); var name: String? = null } }
     /** Every way the key leaves this screen: saved at the hub first, and only then `give`; not saved, it stays here. */
     fun keepThen(replace: Boolean = false, give: () -> Unit) {
         if (busy) return
         busy = true; problem = null
-        val turn = screen.turn
+        val step = screen.turn.Step()
         model.repository.command {
             try {
-                screen.name = keepRecovery(replace) { withContext(Dispatchers.Main) { Passkeys.assert(context) } }
-                withContext(Dispatchers.Main) { if (screen.turn == turn) give() }
+                screen.name = keepRecovery(replace) { withContext(Dispatchers.Main) { Passkeys.assert(context).also { step.asked() } } }
+                withContext(Dispatchers.Main) { if (step.goesOn) give() }
             } catch (e: CancellationException) { throw e } catch (e: RecoveryReplaces) {
                 replacing = e.sure to { keepThen(true, give) }
             } catch (_: androidx.credentials.exceptions.GetCredentialCancellationException) {
@@ -1691,9 +1691,12 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     // Gone from the screen however it went (closed, done, the activity made again): with the vault the key it showed
     // is forgotten (shown once, kept nowhere, issue #20).
-    DisposableEffect(Unit) { onDispose { screen.turn++; model.repository.forgetShownRecovery() } }
+    DisposableEffect(Unit) { onDispose { screen.turn.close(); model.repository.forgetShownRecovery() } }
     DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { shown = false; screen.turn++ } }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            // Stopped too: left from the passkey's sheet, with the screen paused already.
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) { shown = false; screen.turn.left() }
+        }
         lifecycle.lifecycle.addObserver(observer); onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
     val key = s.recovery

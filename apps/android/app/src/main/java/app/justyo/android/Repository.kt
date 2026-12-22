@@ -993,7 +993,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c = client ?: return
         // With the vault the recovery key is in no item (issue #20); the item still says there is one.
         val vaulted = c.hasVault()
-        val code = state.value.recovery.takeIf { state.value.secured && !vaulted }
+        // Not one still to be saved, made for its screen where only the passkey opens the backup.
+        val code = state.value.recovery.takeIf { state.value.secured && !vaulted && vault.has("recovery") }
         val byCode = code != null || (vaulted && state.value.secured)
         val item = SyncedItem(c.username() ?: state.value.username.orEmpty(), c.userId().hexBytes(), c.accountSecret(),
             passkeyBackup, byCode, byCode, passkeyBackup, code, null, syncedItemVersion(), null)
@@ -1048,17 +1049,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     internal suspend fun keepPasskey(answer: Passkeys.Answer, replace: Boolean = false) = saveRecovery(answer, replace = replace)
 
     /** One step under what is kept (`Sessions.ifNow`), which waits for no request: a key made here is cleared with its
-     *  account, or not made at all. */
+     *  account, or not made at all. Only in memory until its save begins (`saveRecovery`): it leaves its screen only once
+     *  saved, so before that nobody can hold it. */
     fun prepareRecovery() {
         val made = newRecoveryKey()
         sessions.ifNow(client ?: return) {
             val held = state.value.hasVault
             // The vault's door has its key with the person alone (issue #20): one is made (`newVaultRecoveryKey`), never
-            // shown again; a key for a first door is kept in memory only until it is set.
+            // shown again.
             if (held && state.value.secured) return@ifNow
-            val saved = vault.read("recovery")?.decodeToString()
-            val code = state.value.recovery ?: vault.read("recovery-pending")?.decodeToString() ?: saved ?: made
-            if (!held && saved == null) vault.write("recovery-pending", code.toByteArray())
+            val code = state.value.recovery ?: (vault.read("recovery-pending") ?: vault.read("recovery"))?.decodeToString() ?: made
             mutable.update { it.copy(recovery = code) }
         }
     }
@@ -1202,6 +1202,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             syncItem()
             return@withLock
         }
+        if (RecoveryRules.waitsForVault(c.inVault(), state.value.secured, old != null)) error(context.getString(R.string.recovery_save_failed))
         val code = if (removePasskey) checkNotNull(old) else shown ?: if (answer != null) newRecoveryKey()
             else error(context.getString(R.string.ui_recovery_key_missing))
         if (answer == null && !removePasskey && state.value.secured) {
@@ -1225,9 +1226,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .put("accountKey", encode(c.accountSecret())).put("byPasskey", byPasskey).put("byCode", true)
             .put("codeAuth", true).put("passkeyAuth", passkeyAuth).put("backupVersion", 3)
         val sealed = JSONObject().put("account", account).put("code", code).toString().toByteArray()
-        check(c === client)
+        val before = vault.has("recovery-pending")
+        checkNotNull(sessions.ifNow(c) {
+            if (code != old && RecoveryRules.staged(answer != null, state.value.secured)) vault.write("recovery-pending", code.toByteArray())
+        })
         if (first && !there) try { c.putFirstBackup(sealed, code, passkey) } catch (e: YoException.Refused) {
-            throw RecoveryRules.refused(e.status.toInt()) ?: e
+            val asks = RecoveryRules.refused(e.status.toInt()) ?: throw e
+            if (!before) sessions.ifNow(c) { vault.delete("recovery-pending") }  // surely not there
+            throw asks
         } else if (!there || answer != null) c.putBackup(sealed, code, passkey)
         checkNotNull(sessions.ifNow(c) {
             vault.write("recovery", code.toByteArray()); vault.delete("recovery-pending")

@@ -14,4 +14,29 @@ internal object RecoveryRules {
         404, 405 -> RecoveryReplaces(sure = false)
         else -> null
     }
+
+    /**
+     * The account is in a vault (or about to be) that is not on this phone yet: no key is kept or sent the way of before.
+     * But where only the passkey opens the backup, no vault is made until a key was saved that way (`vaultStepOnline`).
+     */
+    fun waitsForVault(inVault: Boolean, secured: Boolean, keyHere: Boolean): Boolean = inVault && !(secured && !keyHere)
+
+    /** Kept here before the save, to be found again if its answer is lost. Not a key that goes in unseen beneath an
+     *  account's first passkey: the next start would save it by itself. */
+    fun staged(passkey: Boolean, secured: Boolean): Boolean = !passkey || secured
+}
+
+/** The key's screen as its steps see it: left (paused) or gone, nothing is shown or handed over any more. */
+internal class RecoveryScreenTurn {
+    private var turn = 0
+    private var gone = false
+    fun left() { turn++ }
+    fun close() { gone = true }
+
+    inner class Step {
+        private var began = turn
+        /** The passkey was asked in between, whose sheet paused the screen itself: that was no leaving. */
+        fun asked() { began = turn }
+        val goesOn: Boolean get() = !gone && began == turn
+    }
 }
