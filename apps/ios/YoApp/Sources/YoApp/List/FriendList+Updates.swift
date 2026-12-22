@@ -233,28 +233,17 @@ extension FriendList {
     DeleteNotice.shared.receive = { publish($0) }
     DeleteNotice.shared.yo = { bar in Task { await yoNow(bar) } }
     DeleteNotice.shared.banner = snapshot.banner
-    DeleteNotice.shared.deletion = snapshot.deletion
-    DeleteNotice.shared.undo = snapshot.deletion == nil ? nil : {
-      withAnimation(.snappy) { publish(listModel.undoDelete(now: listNow)) }
-    }
-    for id in snapshot.committedDeletes {
-      if let friend = friends.all.first(where: { $0.key.uuidString == id }) {
-        if let user = friend.user { inbox.undelivered.forget(user) }
-        friends.remove(friend)
-      }
-    }
     let now = Date.now
     let order = snapshot.rows.map(\.id)
     let anchor = snapshot.lockedRow ?? lockedRow
     if order != listOrder {
       // Only a reshuffle of the same bars waits for the taps to end; a bar added or gone goes at once.
-      let deleting = snapshot.deletion != nil || !snapshot.committedDeletes.isEmpty
-      if !listOrder.isEmpty && !deleting && Set(order) == Set(listOrder) && orderHeld(now) {
+      if !listOrder.isEmpty && Set(order) == Set(listOrder) && orderHeld(now) {
         heldOrder = order
         if heldSince == nil { heldSince = now }
         scheduleHeldFlush()
       } else {
-        applyOrder(order, anchor: anchor, promote: !listOrder.isEmpty && !deleting)
+        applyOrder(order, anchor: anchor, promote: !listOrder.isEmpty)
       }
     } else {
       heldOrder = nil

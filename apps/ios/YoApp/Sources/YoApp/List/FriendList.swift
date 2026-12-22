@@ -88,6 +88,8 @@ struct FriendList: View {
 
   @State var blocking: (friend: Friend, reported: Bool)?
   @State var leaving: Friend?
+  /// The friend "Remove NAME?" asks about (`removingNow`).
+  @State var removing: Friend?
   @State var emptyGroup = EmptyGroup()
   @State var undelivered: Undelivered?
   @State var hintShown = false
@@ -232,6 +234,15 @@ struct FriendList: View {
     } message: { bar in
       Text(leaveWords(bar).message)
     }
+    .alert(
+      tr("Remove %@?", removingNow.map { listBarTitle(name: $0.name, group: false, bot: $0.bot) } ?? ""),
+      isPresented: Binding(get: { removingNow != nil }, set: { if !$0 { removing = nil } }), presenting: removingNow
+    ) { friend in
+      Button(tr("Remove"), role: .destructive) { remove(friend) }
+      Button(tr("Cancel"), role: .cancel) {}
+    }
+    // Gone from the list meanwhile (removed or blocked on another device): the question goes with them, for good.
+    .onChange(of: removing != nil && removingNow == nil) { _, gone in if gone { removing = nil } }
     .alert(
       inviting?.name ?? "", isPresented: $inviting.isPresent, presenting: inviting
     ) { invitation in
@@ -780,11 +791,14 @@ struct FriendList: View {
       mirrored: leftHanded,
       activity: lastActivity(for: friend),
       began: { if swiped != friend.key { withAnimation(.snappy) { swiped = nil } } },
-      // A group swipes open to Leave alone (Delete with nobody else in it), the menu's own with its confirmation; Yo
-      // has no group blocking.
+      // A group swipes open to Leave alone (Delete with nobody else in it); Yo has no group blocking. Both ask first,
+      // as the menu does.
       block: friend.group == nil ? { blocking = (friend, false) } : nil,
       removeTitle: friend.group == nil ? "Trash" : leaveWords(friend).action,
-      remove: { if friend.group == nil { remove(friend) } else { withAnimation(.snappy) { swiped = nil }; leaving = friend } }
+      remove: {
+        withAnimation(.snappy) { swiped = nil }
+        if friend.group == nil { removing = friend } else { leaving = friend }
+      }
     ) {
       VStack(spacing: 0) {
         // The bar itself lifts on a long press (a separate preview got the menu's inset platter), with its own colour
@@ -872,7 +886,7 @@ struct FriendList: View {
       }
     } else {
       blockMenu(for: friend)
-      Button("Remove", systemImage: "trash", role: .destructive) { remove(friend) }
+      Button("Remove", systemImage: "trash", role: .destructive) { removing = friend }
     }
   }
 
@@ -964,11 +978,15 @@ struct FriendList: View {
     await inbox.readGroups(client: client, accounts: accounts, friends: friends) { take in withAnimation(.snappy, take) }
   }
 
+  /// The friend asked about as the list has them now; nil once they are gone from it.
+  var removingNow: Friend? {
+    removing.flatMap { asked in friends.shown.first { $0.key == asked.key } }
+  }
+
+  /// Said yes to "Remove NAME?": gone at once, here and from the account's storage.
   func remove(_ friend: Friend) {
-    withAnimation(.snappy) {
-      swiped = nil
-      publish(listModel.delete(now: listNow, id: friend.key.uuidString))
-    }
+    if let user = friend.user { inbox.undelivered.forget(user) }
+    withAnimation(.snappy) { friends.remove(friend) }
   }
 
   func report(_ friend: Friend, _ reason: ReportReason) {

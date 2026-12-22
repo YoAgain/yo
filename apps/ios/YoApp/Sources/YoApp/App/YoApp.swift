@@ -15,8 +15,6 @@ import os
   /// One Yo to a bar from outside the list (a group just made), as the list sends it (`FriendList.yoNow`).
   var yo: ((Friend) -> Void)?
   var banner: String?
-  var deletion: ListDeletion?
-  var undo: (() -> Void)?
 }
 
 /// The app's objects (made once, in `YoApp.init`), for the content of sheets: each sheet gets them once more
@@ -29,50 +27,37 @@ import os
   static var outbox: MediaOutbox?
 }
 
-/// "Offline", a problem (tap: again) or a deletion's undo, in a glass capsule floating over the content at the bottom
-/// edge: no room of its own, so no bar moves as it comes and goes.
+/// "Offline" or a problem (tap: again), in a glass capsule floating over the content at the bottom edge: no room of its
+/// own, so no bar moves as it comes and goes.
 struct NoticeBar: View {
   private var notice: DeleteNotice { .shared }
   private func retry() {
-    if notice.deletion == nil && !Availability.shared.offline { Problems.shared.retry?() }
+    if !Availability.shared.offline { Problems.shared.retry?() }
     // "Offline" tapped: fresh connections and the inbox asked at once.
-    else if notice.deletion == nil { Reconnect.now() }
+    else { Reconnect.now() }
   }
 
   var body: some View {
     ZStack {
-      if notice.deletion != nil || notice.banner != nil {
+      if let banner = notice.banner {
         HStack(spacing: 8) {
-          if let deletion = notice.deletion {
-            TimelineView(.animation) { _ in
-              Circle().trim(from: 0, to: max(0, min(1, (Double(deletion.deadline) - Double(DeleteNotice.now)) / 3000)))
-                .stroke(.white, lineWidth: 2).rotationEffect(.degrees(-90))
-                .frame(width: 14, height: 14)
+          Circle().fill(.red).frame(width: 7, height: 7)
+          Text(banner).font(.custom("Montserrat-Bold", size: 16))
+            .lineLimit(1).minimumScaleFactor(0.5)
+          if banner == "Offline" {
+            TimelineView(.periodic(from: .now, by: 0.45)) { context in
+              let n = Int(context.date.timeIntervalSinceReferenceDate / 0.45) % 4
+              Text(String(repeating: ".", count: n) + String(repeating: " ", count: 3 - n))
+                .font(.custom("Montserrat-Bold", size: 16)).monospaced()
             }
-            Text("\(deletion.name) deleted").font(.custom("Montserrat-Bold", size: 16))
-              .lineLimit(1).minimumScaleFactor(0.5)
-            Button("Undo") { notice.undo?() }.font(.system(size: 16, weight: .bold))
-          } else {
-            HStack(spacing: 8) {
-              Circle().fill(.red).frame(width: 7, height: 7)
-              Text(notice.banner ?? "").font(.custom("Montserrat-Bold", size: 16))
-                .lineLimit(1).minimumScaleFactor(0.5)
-              if notice.banner == "Offline" {
-                TimelineView(.periodic(from: .now, by: 0.45)) { context in
-                  let n = Int(context.date.timeIntervalSinceReferenceDate / 0.45) % 4
-                  Text(String(repeating: ".", count: n) + String(repeating: " ", count: 3 - n))
-                    .font(.custom("Montserrat-Bold", size: 16)).monospaced()
-                }
-                .padding(.leading, -6)
-              }
-            }
-            // One element, the words alone: VoiceOver read the moving dots as an element of their own.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(notice.banner ?? "")
-            .accessibilityAddTraits(Problems.shared.retry == nil ? [] : [.isButton])
-            .accessibilityAction { retry() }
+            .padding(.leading, -6)
           }
         }
+        // One element, the words alone: VoiceOver read the moving dots as an element of their own.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(banner)
+        .accessibilityAddTraits(Problems.shared.retry == nil ? [] : [.isButton])
+        .accessibilityAction { retry() }
         .foregroundStyle(.white)
         .padding(.horizontal, 18).frame(minHeight: 44)
         .contentShape(.capsule)
@@ -83,7 +68,6 @@ struct NoticeBar: View {
       }
     }
     .animation(.easeInOut(duration: 0.2), value: notice.banner)
-    .animation(.easeInOut(duration: 0.2), value: notice.deletion?.id)
   }
 }
 
