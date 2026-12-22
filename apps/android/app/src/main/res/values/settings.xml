@@ -263,4 +263,5 @@
     <string name="settings_no_camera">No Camera</string>
     <string name="ways_cloud">Cloud Backup</string>
     <string name="status_push_refused">Yo’s server doesn’t take %1$s, so Yo keeps its own connection.</string>
+    <string name="status_push_unopened">Open %1$s once, then come back to Yo.</string>
 </resources>

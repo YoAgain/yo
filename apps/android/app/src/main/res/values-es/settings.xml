@@ -262,4 +262,5 @@
     <string name="settings_no_camera">Sin cámara</string>
     <string name="ways_cloud">Copia en la nube</string>
     <string name="status_push_refused">El servidor de Yo no acepta %1$s, así que Yo mantiene su propia conexión.</string>
+    <string name="status_push_unopened">Abre %1$s una vez y luego vuelve a Yo.</string>
 </resources>

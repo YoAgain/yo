@@ -262,4 +262,5 @@
     <string name="settings_no_camera">Нет камеры</string>
     <string name="ways_cloud">Облачная копия</string>
     <string name="status_push_refused">Сервер Yo не принимает %1$s, поэтому Yo держит своё соединение.</string>
+    <string name="status_push_unopened">Откройте %1$s один раз, затем вернитесь в Yo.</string>
 </resources>

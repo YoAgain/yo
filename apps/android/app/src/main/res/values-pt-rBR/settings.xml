@@ -262,4 +262,5 @@
     <string name="settings_no_camera">Sem câmera</string>
     <string name="ways_cloud">Backup na nuvem</string>
     <string name="status_push_refused">O servidor do Yo não aceita %1$s, então o Yo mantém a própria conexão.</string>
+    <string name="status_push_unopened">Abra o %1$s uma vez e depois volte ao Yo.</string>
 </resources>

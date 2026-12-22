@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -92,6 +93,14 @@ internal object Push {
         UnifiedPush.saveDistributor(context, distributor)
         register(context)
     }
+
+    /** The chosen distributor's name while it was never opened (or was force-stopped): Android delivers it nothing, so
+     *  it cannot answer. Once it was opened, the next foreground registers again. */
+    fun unopened(context: Context): String? = UnifiedPush.getSavedDistributor(context)?.takeIf { name ->
+        runCatching {
+            context.packageManager.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0)).flags and ApplicationInfo.FLAG_STOPPED != 0
+        }.getOrDefault(false)
+    }?.let { label(context, it) ?: it }
 
     private fun label(context: Context, name: String): String? = runCatching {
         val apps = context.packageManager

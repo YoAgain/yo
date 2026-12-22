@@ -262,4 +262,5 @@
     <string name="settings_no_camera">카메라 없음</string>
     <string name="ways_cloud">클라우드 백업</string>
     <string name="status_push_refused">Yo 서버가 %1$s을(를) 받지 않아 Yo가 자체 연결을 유지해요.</string>
+    <string name="status_push_unopened">%1$s을(를) 한 번 연 다음 Yo로 돌아오세요.</string>
 </resources>

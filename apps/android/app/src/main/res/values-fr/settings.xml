@@ -262,4 +262,5 @@
     <string name="settings_no_camera">Pas d’appareil photo</string>
     <string name="ways_cloud">Sauvegarde cloud</string>
     <string name="status_push_refused">Le serveur de Yo n’accepte pas %1$s, Yo garde donc sa propre connexion.</string>
+    <string name="status_push_unopened">Ouvre %1$s une fois, puis reviens dans Yo.</string>
 </resources>

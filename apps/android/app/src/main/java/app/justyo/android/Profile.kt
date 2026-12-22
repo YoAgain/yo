@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -1187,6 +1188,9 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val distributor = remember(pushSession, s.keepConnection, picks) { if (BuildConfig.FLOSS) Push.distributorLabel(context) else null }
     val distributors = remember(picks) { Push.distributors(context) }
     val pushRefused by repo.pushRefused.collectAsStateWithLifecycle()
+    // Back from the push app, opened now: read again.
+    LifecycleResumeEffect(Unit) { picks++; onPauseOrDispose { } }
+    val unopened = remember(pushSession, s.keepConnection, picks) { Push.unopened(context) }
     val viaDistributor = pushReady && !s.keepConnection
     val via = if (viaDistributor) distributor ?: "UnifiedPush" else stringResource(R.string.status_connection)
     if (choosing) AlertDialog(
@@ -1230,7 +1234,11 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             good = if (!notifications) false else if (ready) true else null,
             onClick = if (notifications) null else { { openNotificationSettings(context) } }),
         if (!BuildConfig.FLOSS) null else Setting(stringResource(R.string.status_push_via), Icons.Default.CellTower, via,
-            supporting = if (pushRefused) stringResource(R.string.status_push_refused, distributor ?: "UnifiedPush") else null,
+            supporting = when {
+                unopened != null -> stringResource(R.string.status_push_unopened, unopened)
+                pushRefused -> stringResource(R.string.status_push_refused, distributor ?: "UnifiedPush")
+                else -> null
+            },
             onClick = if (distributors.isEmpty()) null else { { picks++; choosing = true } }),
         // As Signal's: a new token to the hub. What failed is said on the row as well: the red banner is under this sheet.
         // The failure under the title: as the row's value it took the title's width ("Registrat-ion" broke in two).

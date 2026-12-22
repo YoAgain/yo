@@ -262,4 +262,5 @@
     <string name="settings_no_camera">Χωρίς κάμερα</string>
     <string name="ways_cloud">Αντίγραφο στο cloud</string>
     <string name="status_push_refused">Ο διακομιστής του Yo δεν δέχεται το %1$s, οπότε το Yo κρατά τη δική του σύνδεση.</string>
+    <string name="status_push_unopened">Άνοιξε το %1$s μία φορά και μετά επέστρεψε στο Yo.</string>
 </resources>

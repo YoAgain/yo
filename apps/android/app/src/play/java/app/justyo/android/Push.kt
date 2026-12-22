@@ -42,6 +42,9 @@ internal object Push {
     fun distributors(context: Context): List<Pair<String, String>> = emptyList()
 
     @Suppress("UNUSED_PARAMETER")
+    fun unopened(context: Context): String? = null
+
+    @Suppress("UNUSED_PARAMETER")
     fun use(context: Context, distributor: String) {}
 
     fun token(context: Context, renew: Boolean = false): String? {
