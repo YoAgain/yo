@@ -163,6 +163,9 @@ struct Onboarding: View {
       let fresh = !Self.signedOutThisRun
       if fresh {
         busy = true
+        // Not before Yo is in front, where every connection is dropped first (`Reconnect.phase`): a sign-in begun before
+        // broke off as that happened, and the person had to sign in by hand.
+        while !Reconnect.inFront { guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { break } }
         let back = await accounts.restoreFromKeychain(fresh: true)
         busy = false
         if back { return }
