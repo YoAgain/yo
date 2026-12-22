@@ -493,7 +493,7 @@ final class Inbox {
     if friend.user == nil, let targetContact {
       _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
     }
-    if let user = friend.user { await undelivered.sent(user) }
+    if let user = friend.user { await undelivered.sent(user, client: client) }
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
     return waits?.words
@@ -534,9 +534,10 @@ final class Inbox {
 
   /// An extension sent `user` a Yo: a later one than what nobody got.
   func sentElsewhere(to user: String, accounts: AccountStore) {
+    guard let client = accounts.client else { return }
     Task {
-      await undelivered.sent(user)
-      if let client = accounts.client { _ = await undelivered.took([], client: client) }
+      await undelivered.sent(user, client: client)
+      _ = await undelivered.took([], client: client)
     }
   }
 
@@ -635,6 +636,7 @@ final class Inbox {
     var failed = false
     var failures = 0
     var limited = 0  // `429`s in a row: the hub's limit, never asked again at once
+    var settledFor: YoClient?
     while !Task.isCancelled {
       // This build too old (426): waits, asked again once `reconnect` lets requests go (in front, another network).
       if HubTransport.unsupported {
@@ -664,6 +666,11 @@ final class Inbox {
         unsentSeen = []
       }
       do {
+        // What went again as Yo ended is off its bar, also offline.
+        if settledFor !== client {
+          settledFor = client
+          _ = await undelivered.took([], client: client)
+        }
         // What the notification service saved: on the bars before the hub is asked.
         // Best effort: a turn not given now (the notification service at work) never keeps the hub from being asked.
         if let (saved, known) = try? await Hub.run(reportErrors: false, {
@@ -879,6 +886,7 @@ final class Inbox {
   ) async {
     let start = Perf.on ? CACurrentMediaTime() : 0
     defer { if Perf.on { Perf.mark("take \(events.count) " + String(format: "%.1f ms", (CACurrentMediaTime() - start) * 1000)) } }
+    guard client === accounts.client else { return }
     updateContacts(contacts, client: client)
     let noted = await undelivered.took(events, client: client)
     guard client === accounts.client else { return }

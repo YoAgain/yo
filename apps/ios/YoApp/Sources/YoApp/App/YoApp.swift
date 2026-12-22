@@ -151,7 +151,12 @@ struct YoApp: App {
       Self.forget(friends, inbox, outbox)
       friends.add("YoGPT")
     }
-    accounts.wiping = { outbox.clear(wiping: true) }
+    // Also signed out in the background, before there is a window.
+    accounts.wiping = {
+      outbox.clear(wiping: true)
+      inbox.undelivered.clear()
+    }
+    inbox.undelivered.signedIn = { [weak accounts] in accounts?.client }
     notifications = NotificationDelegate(inbox: inbox, friends: friends, accounts: accounts)
     friends.stored = { [weak accounts] changed, removed in accounts?.store(changed, removed: removed) }
     AppDelegate.silentSync = {

@@ -3034,6 +3034,27 @@ fn a_photo_nobody_got_arrives_once_sent_again() {
     assert!(again.queued && again.error.is_none() && a.waiting() > 0 && kept.users().is_empty());
     a.send_as_request(b.user_id()).unwrap();
     assert!(kept.queue_again(b.user_id(), a.clone()).is_none());
+    // Its event was never acknowledged. Over an hour later something of another one goes, and the core forgets the number.
+    let other = client(&hub, &username(random_u64() % 1_000_000_000), "CAROL", Disk::new());
+    a.send(SendTarget::Contact { id: other.username().unwrap() }, MessageKind::Yo).unwrap();
+    let other = other.user_id();
+    kept.took(
+        vec![YoEvent::NotSent { user: other.clone(), group: None, sent_at_ms: 1, kind: a_photo(2) }],
+        a.clone(),
+        1,
+    );
+    skew.fetch_add(2 * 60 * 60 * 1000, std::sync::atomic::Ordering::Relaxed);
+    assert!(kept.queue_again(other, a.clone()).unwrap().queued);
+    a.core_for_tests(|c| {
+        let mut handed = Vec::new();
+        c.acknowledge_only(|e| {
+            handed.push(e.clone());
+            false
+        });
+        c.hand_back(&handed);
+    });
+    kept.took(a.saved_events().unwrap(), a.clone(), 1);
+    assert!(!kept.users().contains(&b.user_id()), "asked about again though it went");
     let photos = |e: &YoEvent| matches!(e, YoEvent::Message { kind: MessageKind::Photo { .. }, .. });
     assert_eq!(drain(&b).iter().filter(|e| photos(e)).count(), 1);
 }

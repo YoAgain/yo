@@ -106,18 +106,23 @@ impl YoUndelivered {
 }
 
 /// Whose Yos ended (`Event::NotSent`) as the app is still to hear: handed out and not acknowledged, or kept for it by
-/// another process. Nothing changes. None: not known now.
+/// another process. One that went again since (its event came, the acknowledgement did not) is acknowledged here. None:
+/// not known now.
 fn ended_unheard(c: &mut Client) -> Option<HashSet<String>> {
     let new = c.saved_for_app().ok()?;
-    let mut ended = HashSet::new();
+    let mut ended = Vec::new();
     c.acknowledge_only(|event| {
-        if let Event::NotSent { user, group: None, .. } = event {
-            ended.insert(user.clone());
+        if let Event::NotSent { user, group: None, sent_at_ms, content } = event {
+            ended.push((user.clone(), Again::new(user, *sent_at_ms, content.clone()).id, event.clone()));
         }
         false
     });
+    let (again, ended): (Vec<_>, Vec<_>) = ended.into_iter().partition(|(_, id, _)| c.command(id).is_some());
+    if !again.is_empty() {
+        c.acknowledge_only(|event| again.iter().any(|(_, _, heard)| heard == event));
+    }
     c.hand_back(&new);
-    Some(ended)
+    Some(ended.into_iter().map(|(user, ..)| user).collect())
 }
 
 #[uniffi::export]
@@ -175,8 +180,10 @@ impl YoUndelivered {
         client.brake.pass();
         let mut again = QueuedAgain { queued: false, events: Vec::new(), error: None };
         // The core forgets a number after an hour, but only as it takes a new one (`the_core_keeps_a_number_until_the_next`),
-        // and these are the apps' only ones: whatever is there already is off the file first, or no new one is taken.
-        if let Err(error) = self.settle_queued(&client) {
+        // and these are the apps' only ones: whatever is there already is off the file first, and its event acknowledged, or
+        // no new one is taken.
+        let unheard = || client.with(ended_unheard)?.ok_or(YoError::State);
+        if let Err(error) = self.settle_queued(&client).and_then(|()| unheard()) {
             again.error = Some(error);
             return Some(again);
         }

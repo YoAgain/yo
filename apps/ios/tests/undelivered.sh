@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# "Not Delivered" (List/Undelivered.swift) on Linux: the note stays its account's, however the account goes, and is never
+# read or written on the main thread. The core and the app are stubbed.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/YoCore.swift" <<'SWIFT'
+import Foundation
+
+public enum YoEvent: Sendable { case notSent(user: String), other }
+public struct QueuedAgain: Sendable {}
+public protocol UndeliveredFile: AnyObject, Sendable { func write(kept: Data) -> Bool }
+public final class YoClient: Sendable {
+  let user: String
+  public init(_ user: String) { self.user = user }
+  public func userId() -> String { user }
+}
+/// The core's: its file is the users. `midway` runs once in `took`, before it writes.
+public final class YoUndelivered: @unchecked Sendable {
+  nonisolated(unsafe) public static var midway: (() -> Void)?
+  private let lock = NSLock()
+  private var kept: [String]
+  private let file: UndeliveredFile
+  public init(saved: Data?, file: UndeliveredFile, nowMs: UInt64) {
+    precondition(!Thread.isMainThread)
+    kept = saved.map { String(decoding: $0, as: UTF8.self).split(separator: ",").map(String.init) } ?? []
+    self.file = file
+  }
+  private func change(_ step: (inout [String]) -> Void) -> Bool {
+    precondition(!Thread.isMainThread)
+    return lock.withLock {
+      step(&kept)
+      return file.write(kept: Data(kept.joined(separator: ",").utf8))
+    }
+  }
+  public func due() -> Bool { !users().isEmpty }
+  public func users() -> [String] {
+    precondition(!Thread.isMainThread)
+    return lock.withLock { kept }
+  }
+  public func took(events: [YoEvent], client: YoClient, nowMs: UInt64) -> Bool {
+    if let midway = Self.midway {
+      Self.midway = nil
+      midway()
+    }
+    return change { for case .notSent(let user) in events { $0.append(user) } }
+  }
+  public func sent(user: String) { _ = change { _ in } }
+  public func forget(user: String) { _ = change { $0.removeAll { $0 == user } } }
+  public func queueAgain(user: String, client: YoClient) -> QueuedAgain? { nil }
+}
+SWIFT
+cat > "$tmp/stubs.swift" <<'SWIFT'
+import Foundation
+
+extension URL { static var applicationSupportDirectory: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["YO_DATA"]!) } }
+enum Hub {
+  static func run<T: Sendable>(reportErrors: Bool = true, _ work: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { done in Thread { done.resume(with: Result(catching: work)) }.start() }
+  }
+}
+enum SharedAccess { struct Unavailable: Error {}; static let unavailable = Unavailable() }
+enum MediaStorage {
+  static func directory(_ name: String) -> URL {
+    precondition(!Thread.isMainThread)
+    let dir = URL.applicationSupportDirectory.appending(path: name)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+}
+enum ManifestSeal {
+  enum Opened { case json(Data, legacy: Bool), notNow, unreadable }
+  static func seal(_ json: Data) -> Data? { json }
+  static func open(_ data: Data, of: URL) -> Opened { .json(data, legacy: false) }
+  static func write(_ data: Data, to file: URL) -> Bool { (try? data.write(to: file)) != nil }
+}
+SWIFT
+swiftc -module-cache-path "$tmp/modules" -swift-version 6 -emit-library -emit-module -module-name YoCore "$tmp/YoCore.swift" -o "$tmp/libYoCore.so"
+cp "$here/Undelivered.swift" "$tmp/main.swift"
+swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
+  "${YO_SOURCE:-$here/../YoApp/Sources/YoApp/List/Undelivered.swift}" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
+YO_DATA="$tmp/data" LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"

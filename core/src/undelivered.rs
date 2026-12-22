@@ -37,6 +37,13 @@ pub struct Again {
     pub content: Content,
 }
 
+impl Again {
+    pub fn new(user: &str, at: u64, content: Content) -> Self {
+        let media = content.media().map(|m| m.id.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        Self { id: format!("undelivered {user} {at} {}", media.unwrap_or_default()), content }
+    }
+}
+
 impl Kept {
     /// When the newest was sent.
     fn at(&self) -> u64 {
@@ -57,13 +64,9 @@ impl Kept {
         self.media.drain(..over);
     }
 
-    fn again(&self, user: &str) -> impl Iterator<Item = Again> + '_ {
-        let id = format!("undelivered {user}");
+    fn again<'a>(&'a self, user: &'a str) -> impl Iterator<Item = Again> + 'a {
         let media = self.media.iter().map(|(at, content)| (*at, content.clone()));
-        media.chain(self.yo.map(|at| (at, Content::Yo))).map(move |(at, content)| {
-            let media = content.media().map(|m| m.id.iter().map(|b| format!("{b:02x}")).collect::<String>());
-            Again { id: format!("{id} {at} {}", media.unwrap_or_default()), content }
-        })
+        media.chain(self.yo.map(|at| (at, Content::Yo))).map(move |(at, content)| Again::new(user, at, content))
     }
 
     fn is_empty(&self) -> bool {
