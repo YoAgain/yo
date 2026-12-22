@@ -1306,7 +1306,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }.getOrNull()
     fun active(on: Boolean) {
         stuck.active(on)
-        foreground = on
+        foreground = on; Push.opened = on
         runCatching { if (on) lowLatency?.acquire() else lowLatency?.release() }
         if (on) {
             // Back after a while: the hub's connections may be gone (the phone slept, the network moved on).
@@ -1924,8 +1924,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (events.isEmpty() || source == null || source !== client) { shown?.invoke(); return }
         val c = source
         for (event in events) when (event) {
-            is YoEvent.Message -> Push.arrived(context, event.sentAtMs.toLong(), inFront)
-            is YoEvent.GroupMessage -> Push.arrived(context, event.sentAtMs.toLong(), inFront)
+            is YoEvent.Message -> Push.arrived(context, event.sentAtMs.toLong())
+            is YoEvent.GroupMessage -> Push.arrived(context, event.sentAtMs.toLong())
             else -> Unit
         }
         val profiles = events.filterIsInstance<YoEvent.Profile>().associate { it.user to it.name }

@@ -371,8 +371,9 @@ hub prekeys and several hubs (the split fetch) are OyIP's.
   a hub without it answers its `PUT /v1/push` `400` and the floss build keeps its connection. The hub taking the address is
   no proof that the distributor wakes Yo, and the hub does not tell the app of a push that failed: the floss build lets
   its connection go only once a wake came through the current address, and takes it back when a Yo is there a minute
-  without its wake (it looks into the inbox once an hour for that; where Android lets no connection start, a
-  notification asks to open Yo). Its Status › Push Via shows and chooses the distributor, by name only while it carries.
+  without its wake (it looks into the inbox once an hour for that), or the hub refuses the address. One place decides
+  which of the two wakes Yo (`PushWays`), and Status shows what it decided; with neither, since Android lets no
+  connection start from the background, a notification asks to open Yo. Status › Push Via also chooses the distributor.
 
   | Client | Push platform |
   |---|---|

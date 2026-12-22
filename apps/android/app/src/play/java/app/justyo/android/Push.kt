@@ -8,12 +8,16 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.google.firebase.FirebaseOptions
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 internal object Push {
     val PLATFORM: UByte = 3u
+    private val fcm = MutableStateFlow(Way.PUSH)
+    var opened = false
 
     fun init(app: Application) {
         if (FirebaseOptions.fromResource(app) != null) FirebaseApp.initializeApp(app)
@@ -32,10 +36,19 @@ internal object Push {
     fun accepted(context: Context, token: String) {}
 
     @Suppress("UNUSED_PARAMETER")
-    fun arrived(context: Context, sentAt: Long, inFront: Boolean) {}
+    fun refused(context: Context) {}
 
     @Suppress("UNUSED_PARAMETER")
-    fun checkWakes(context: Context) {}
+    fun arrived(context: Context, sentAt: Long) {}
+
+    @Suppress("UNUSED_PARAMETER")
+    fun look(context: Context) {}
+
+    @Suppress("UNUSED_PARAMETER")
+    fun check(context: Context) {}
+
+    @Suppress("UNUSED_PARAMETER")
+    fun way(context: Context): StateFlow<Way> = fcm
 
     /** Notifications allowed: Play keeps no connection whose notification would show now. */
     @Suppress("UNUSED_PARAMETER")

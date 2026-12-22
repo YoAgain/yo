@@ -81,13 +81,14 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 "token" -> when (val token = Push.token(applicationContext)) {
                     null -> if (BuildConfig.FLOSS) repo.clearPush()
                     else -> if (repo.registerPush(token)) Push.accepted(applicationContext, token)
+                        else if (repo.pushRefused.value) Push.refused(applicationContext)
                 }
                 "inbox" -> syncWithRetries(repo)
                 "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
                     unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
                 // floss: fetches as a wake would. A Yo that waited here shows that the push app wakes Yo no more.
-                "check" -> repo.syncPush()
-                "late" -> Push.checkWakes(applicationContext)
+                "check" -> { repo.syncPush(); Push.check(applicationContext) }
+                "look" -> Push.look(applicationContext)
                 "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
                 "shade" -> repo.notificationsSettled()
                 else -> return@withContext Result.failure()
@@ -173,11 +174,11 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
 
         fun cancelCheck(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("yo-check") }
 
-        /** Whether a Yo's wake came after all, [delayMs] from now. */
-        fun enqueueLate(context: Context, delayMs: Long) {
-            WorkManager.getInstance(context).enqueueUniqueWork("yo-late", ExistingWorkPolicy.REPLACE,
+        /** `Push.look` in [delayMs]; [again]: from the look running now, which a replacement would cut off. */
+        fun enqueueLook(context: Context, delayMs: Long, again: Boolean) {
+            WorkManager.getInstance(context).enqueueUniqueWork("yo-look", if (again) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<YoWork>().setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
-                    .setInputData(workDataOf("action" to "late")).build())
+                    .setInputData(workDataOf("action" to "look")).build())
         }
 
         /** How a push's inbox pass joins the ones there ([states], null if unknown): after one running, else instead. */
@@ -189,3 +190,6 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
 
 /** F-Droid: the hub takes no UnifiedPush address (its app has it off), or not this one: `400` (spec 4.2). */
 internal fun pushRefused(e: YoException): Boolean = BuildConfig.FLOSS && e is YoException.Refused && e.status.toInt() == 400
+
+/** What wakes Yo now: the push app, its own connection, or neither (then a notification asks to open Yo). */
+internal enum class Way { PUSH, CONNECTION, NONE }

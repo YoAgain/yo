@@ -1194,20 +1194,24 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val pushSession by repo.pushSession.collectAsStateWithLifecycle()
     val relay by HubTransport.viaOhttp.collectAsStateWithLifecycle()
     val pushReady = pushSession == repo.sessionId
-    // floss: the kept connection, or UnifiedPush once it woke Yo.
-    val ready = if (BuildConfig.FLOSS) pushReady || s.keepConnection else pushReady
-    // floss, Push Via: the distributor ("ntfy") once it woke Yo, else the kept connection. A tap lists
+    // floss: what wakes Yo now, as `PushWays` decided it: the push app once it woke Yo, or the kept connection.
+    val way by remember { Push.way(context) }.collectAsStateWithLifecycle()
+    val ready = if (BuildConfig.FLOSS) way != Way.NONE else pushReady
+    // floss, Push Via: the distributor ("ntfy") while it wakes Yo, else the kept connection. A tap lists
     // the distributors installed (several and none the default: the user picks); `picks` reads them again after.
     var picks by remember { mutableIntStateOf(0) }
     var choosing by remember { mutableStateOf(false) }
-    val distributor = remember(pushSession, s.keepConnection, picks) { if (BuildConfig.FLOSS) Push.distributorLabel(context) else null }
+    val distributor = remember(pushSession, way, picks) { if (BuildConfig.FLOSS) Push.distributorLabel(context) else null }
     val distributors = remember(picks) { Push.distributors(context) }
     val pushRefused by repo.pushRefused.collectAsStateWithLifecycle()
     // Back from the push app, opened now: read again.
     LifecycleResumeEffect(Unit) { picks++; onPauseOrDispose { } }
-    val unopened = remember(pushSession, s.keepConnection, picks) { Push.unopened(context) }
-    val viaDistributor = pushReady && !s.keepConnection
-    val via = if (viaDistributor) distributor ?: "UnifiedPush" else stringResource(R.string.status_connection)
+    val unopened = remember(pushSession, way, picks) { Push.unopened(context) }
+    val via = when (way) {
+        Way.PUSH -> distributor ?: "UnifiedPush"
+        Way.CONNECTION -> stringResource(R.string.status_connection)
+        Way.NONE -> stringResource(R.string.ui_waiting)
+    }
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
         title = { Text(stringResource(R.string.status_push_via)) },
@@ -1252,7 +1256,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             supporting = when {
                 unopened != null -> stringResource(R.string.status_push_unopened, unopened)
                 pushRefused -> stringResource(R.string.status_push_refused, distributor ?: "UnifiedPush")
-                distributor != null && !viaDistributor -> stringResource(R.string.status_push_unproven, distributor)
+                distributor != null && way == Way.CONNECTION -> stringResource(R.string.status_push_unproven, distributor)
                 else -> null
             },
             onClick = if (distributors.isEmpty()) null else { { picks++; choosing = true } }),
