@@ -2,12 +2,14 @@
 //! passkey, synced keychain), the backup status, and a new phone coming back through a door. Everything is the client
 //! core's (`oy_client::vault`); this is its Swift and Kotlin surface.
 
-use crate::{first_turn, key_of, wire, HttpTransport, Shared, StateDb, StateLock, YoClient, YoError};
+use crate::{first_turn, key_of, wire, HttpTransport, Shared, StateDb, StateLock, Turn, YoClient, YoError};
 use oy_client::vault::{BackupStatus, Migrated, VaultScope, MAX_PASSKEYS};
-use oyip::net::vault::{DOOR_PASSKEY, DOOR_RECOVERY_KEY};
+use oyip::net::vault::{DoorOpen, VaultState, DOOR_PASSKEY, DOOR_RECOVERY_KEY, MAILBOX_DEVICE};
 use oyip::seal::vault::DoorSecret;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use yo_core::state::Registering;
+use yo_core::statedb::Loaded;
 use yo_core::Client;
 
 /// The network and app an account identity is bound to (Oy spec 2.6, scope), pinned by the app at each start as it
@@ -355,9 +357,16 @@ impl YoClient {
         let http: Arc<dyn yo_core::Transport> = wire(transport);
         // An identity bound for this network and app only: none pinned, no vault to come back to.
         let scope = vault_scope().ok_or(YoError::State)?;
-        let opened = Client::open_door(http.as_ref(), &scope, &door)?;
+        let at_the_door = AtTheDoor(http.as_ref(), Mutex::default());
+        let opened = Client::open_door(&at_the_door, &scope, &door)?;
+        let vault = at_the_door.1.into_inner().unwrap_or_else(PoisonError::into_inner);
         let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
         let mut turn = first_turn(&lock)?;
+        if let Some(vault) = vault {
+            if let Some(client) = Self::gone_on(&http, &db, &key, &lock, &mut turn, opened.account_secret(), &vault)? {
+                return Ok(client);
+            }
+        }
         let shared = Shared::new(&db, db.0.word()?, lock.clone());
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
@@ -368,5 +377,69 @@ impl YoClient {
         shared.keep(&mut client, &db, key)?;
         drop(turn);
         Ok(Self::on(client, shared))
+    }
+}
+
+impl YoClient {
+    /// A sign-in through a door that broke off (a slow hub, the connection gone) goes on with its device: the hub may
+    /// have it already, and another one would take a further place of the account's. None: there is none for this
+    /// account; or another device wrote the `vault` since, which this one would write over with what it read before.
+    fn gone_on(
+        http: &Arc<dyn yo_core::Transport>,
+        db: &Arc<StateDb>,
+        key: &[u8; 32],
+        lock: &Option<Arc<dyn StateLock>>,
+        turn: &mut Option<Turn<'_>>,
+        secret: [u8; 32],
+        vault: &VaultState,
+    ) -> Result<Option<Arc<Self>>, YoError> {
+        let Ok((Loaded::Newer { word, mut state, records }, backing)) = db.0.load_backed(key) else { return Ok(None) };
+        // Its write got there and only the answer was lost: then the vault has it, and it reads the vault from there.
+        let written = vault.mailboxes.iter().any(|m| m.kind == MAILBOX_DEVICE && m.id.as_slice() == state.device_key);
+        let current = state.vault.as_ref().is_some_and(|held| held.serial == vault.vault.serial);
+        if !state.vault_join_due || state.account_secret != secret || !(written || current) {
+            return Ok(None);
+        }
+        // The hub answered the registration: it is asked for the device, then the rest follows as after a lost answer.
+        let answered = state.registering.is_none();
+        state.registering.get_or_insert_with(|| Registering {
+            request: Vec::new(),
+            sent: true,
+            attest_challenge: None,
+            vault_headers: Vec::new(),
+        });
+        let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
+        set_up(&mut client);
+        let shared = Shared::new(db, Some(word), lock.clone());
+        if let Some(turn) = turn {
+            turn.store = Some(shared.store.clone());
+        }
+        client.persist_to(shared.store.clone(), *key)?;
+        match client.finish_registration() {
+            // The hub has it no more (removed meanwhile), and there is no registration to send again: a new device.
+            Err(yo_core::Error::Refused(400)) if answered => return Ok(None),
+            done => done.map_err(|e| db.answered(key, http, e))?,
+        }
+        shared.keep(&mut client, db, *key)?;
+        drop(turn.take());
+        Ok(Some(Self::on(client, shared)))
+    }
+}
+
+/// The hub as the door is opened, keeping the vault it answered with.
+struct AtTheDoor<'a>(&'a dyn yo_core::Transport, Mutex<Option<VaultState>>);
+
+impl yo_core::Transport for AtTheDoor<'_> {
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<yo_core::Response, String> {
+        let response = self.0.request(method, path, headers, body)?;
+        *self.1.lock().unwrap_or_else(PoisonError::into_inner) =
+            oyip::decode::<DoorOpen>(&response.body).ok().map(|open| open.state);
+        Ok(response)
     }
 }

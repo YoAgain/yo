@@ -2100,6 +2100,77 @@ fn the_vault_is_known_without_the_turn() {
     known(&phone, &keychain);
 }
 
+/// A sign-in through a door that breaks off after the hub took the device (a slow hub: the vault's answer does not come
+/// in time). The next try goes on with that device: no place of the account is used up by the tries, and what another
+/// device wrote into the vault meanwhile stays. The hub took the device out since: a new one, as for a first try.
+#[test]
+fn a_sign_in_that_broke_off_goes_on_with_its_device() {
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let mut c = oy_hub::config::Config::for_tests();
+    c.yo_mut().add_devices = true;
+    c.yo_mut().vault = true;
+    c.yo_mut().vault_enforce = true;
+    let hub = TestHub::start_with(c, "127.0.0.1:0");
+    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    old.set_vault_mode(yo::vault_mode(Arc::new(App(Http::new(hub.url())))).unwrap()).unwrap();
+    old.migrate_to_vault(None).unwrap();
+    let key = old.new_vault_recovery_key().unwrap();
+    let devices = || old.own_devices().unwrap().len();
+    let through = |http: &Arc<Http>, disk: &Arc<Disk>| {
+        let door = yo::YoDoorSecret::RecoveryKey { key: key.clone() };
+        YoClient::register_through_door_db(
+            Arc::new(App(http.clone())),
+            disk.db(),
+            vec![7; 32],
+            None,
+            door,
+            0,
+            String::new(),
+        )
+    };
+    let broken_off = |http: &Arc<Http>, disk: &Arc<Disk>, fault: yo_tests::Fault| {
+        http.fault(oyip::net::vault::VAULT, fault);
+        assert!(through(http, disk).is_err());
+        assert!(http.faults.lock().unwrap().is_empty(), "it broke off at the vault");
+    };
+    use yo_tests::Fault::{Answer, LoseAnswer};
+
+    let (http, disk) = (Http::new(hub.url()), Disk::new());
+    assert_eq!(devices(), 1);
+    for _ in 0..3 {
+        broken_off(&http, &disk, Answer(503));
+        assert_eq!(devices(), 2, "one device, however often it is tried");
+    }
+    broken_off(&http, &disk, LoseAnswer);
+    let new = through(&http, &disk).unwrap();
+    assert_eq!((devices(), new.user_id()), (2, old.user_id()));
+    assert!(new.has_vault() && new.in_vault() && new.vault_enforced());
+    new.vault_sync().unwrap();
+    old.vault_sync().unwrap();
+    new.renew_keychain_door().expect("it has its place in the vault");
+
+    // A sibling wrote the vault between the tries: never written over with what this device read before.
+    old.vault_sync().unwrap();
+    let (http, disk) = (Http::new(hub.url()), Disk::new());
+    broken_off(&http, &disk, Answer(503));
+    old.add_passkey_door(vec![5; 32], vec![6; 16], "MEANWHILE".into()).unwrap();
+    let third = through(&http, &disk).unwrap();
+    let named = |c: &YoClient| c.vault_doors().iter().any(|d| d.name.as_deref() == Some("MEANWHILE"));
+    assert!(named(&third), "read anew");
+    old.vault_sync().unwrap();
+    assert!(named(&old), "still there");
+
+    // Taken out at the hub meanwhile.
+    let (http, disk) = (Http::new(hub.url()), Disk::new());
+    let before = devices();
+    broken_off(&http, &disk, Answer(503));
+    let number = old.own_devices().unwrap().iter().map(|d| d.number).max().unwrap();
+    old.remove_device(number).unwrap();
+    assert_eq!(devices(), before);
+    through(&http, &disk).unwrap();
+    assert_eq!(devices(), before + 1);
+}
+
 /// What a device knows by itself of its account's vault, for the synced keychain item: linked into one, also with the
 /// answer lost, the app started again and no hub in reach. An account without a vault, and one in the dry run, never.
 #[test]

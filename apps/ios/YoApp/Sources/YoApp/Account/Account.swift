@@ -790,7 +790,7 @@ final class AccountStore {
         let client: YoClient
         if SharedStateFile.app {
           let key = try StateKey.makeShared()
-          client = try make(SharedStateFile.database(), key, SharedStateFile())
+          client = try SharedStateFile.signingIn { try make(SharedStateFile.database(), key, SharedStateFile()) }
         } else {
           let key = try StateKey.make()
           client = try make(StateFile.database(), key, nil)
@@ -1320,7 +1320,9 @@ final class AccountStore {
       username: opened.username ?? synced?.username ?? "", userID: id, byPasskey: hasPasskey,
       byCode: doors.contains { $0.kind == 1 }, passkeyAuth: hasPasskey)
     if synced == nil,
-      let (keychain, enforced) = try await ask(client, { (try $0.renewKeychainDoor(), $0.vaultEnforced()) }) {
+      let (keychain, enforced) = try await ask(client, { client in
+        try SharedStateFile.signingIn { (try client.renewKeychainDoor(), client.vaultEnforced()) }
+      }) {
       // In the dry run the item of before (the account key, `use`) stays; the door beside it.
       if enforced {
         SyncedAccount.saveDoor(account, door: keychain)

@@ -63,6 +63,21 @@ precondition(recovered.requestTimeout(70) > SharedAccess.requestBudget - 1)
 precondition(recovered.requestTimeout(2) == 2)
 recovered.finish()
 
+// A sign-in makes many requests in a row in one turn, and no other process waits for it: a slow hub gets longer. Once
+// Yo leaves the front (or its background time ends) the lock is free at once all the same, whatever budget is left:
+// never a lock held into the suspension (0xdead10cc). The next turn has the short budget again.
+let signingIn = SharedAccess.take(url)!
+signingIn.budget = SharedAccess.signInBudget
+precondition(signingIn.requestTimeout(70) > 50 && signingIn.requestTimeout(70) <= 60)
+precondition(signingIn.requestTimeout(15) == 15)
+background.expire()
+precondition(isFree(), "left the front: free at once")
+precondition(!signingIn.holds && (try? signingIn.perform { 1 }) == nil)
+signingIn.finish()
+let afterwards = SharedAccess.take(url)!
+precondition(afterwards.requestTimeout(70) <= SharedAccess.requestBudget)
+afterwards.finish()
+
 // Expiry waits for an atomic disk operation, but never waits for the rest of the core's turn.
 let disk = SharedAccess.take(url)!
 let entered = DispatchSemaphore(value: 0)

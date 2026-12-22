@@ -46,6 +46,15 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
     self.wait = wait
   }
 
+  private static let signInKey = "yo.signingIn"
+
+  /// The turns `work` takes are a sign-in's (`SharedAccess.signInBudget`). The core asks for them on this thread.
+  static func signingIn<T>(_ work: () throws -> T) rethrows -> T {
+    Thread.current.threadDictionary[signInKey] = true
+    defer { Thread.current.threadDictionary.removeObject(forKey: signInKey) }
+    return try work()
+  }
+
   // MARK: The database
 
   private static let opening = NSLock()
@@ -117,6 +126,7 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
       Self.give()
       throw SharedAccess.unavailable
     }
+    if Thread.current.threadDictionary[Self.signInKey] != nil { Self.access?.budget = SharedAccess.signInBudget }
   }
 
   func held() -> Bool { Self.access?.holds == true }

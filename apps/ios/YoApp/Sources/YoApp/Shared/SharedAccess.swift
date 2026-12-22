@@ -87,6 +87,12 @@ final class SharedAccess: @unchecked Sendable {
   /// change) waited out its full timeout (70 s in the app) under the turn, and the other process gave up (SharedAccess
   /// 35, the push shown unread, YoSend "open busy"). Cut off, it fails as the network's and goes in a later turn.
   static let requestBudget: TimeInterval = 6
+  /// A sign-in's: about ten requests in a row in one turn, then three for its keychain door, which on a slow hub ran out
+  /// of `requestBudget`. The account is not set up yet, so no other process waits for these turns. Leaving the front
+  /// takes them back as any other (`revoke`).
+  static let signInBudget: TimeInterval = 60
+  /// Set by the turn's own thread before its first request.
+  var budget = requestBudget
   /// How long a process coming for the lock lets another one already waiting go first (it then waits as well).
   static let yieldMost: TimeInterval = 1
   /// A turn held longer than this is counted with what it did, to find what keeps the other process waiting.
@@ -117,10 +123,10 @@ final class SharedAccess: @unchecked Sendable {
   /// Still this process's turn: not taken back, its lock generation current.
   var holds: Bool { gate.withLock { !revoked && valid() } }
 
-  /// The timeout for a request started in this turn: what is left of `requestBudget`, at least a second, at most
+  /// The timeout for a request started in this turn: what is left of its `budget`, at least a second, at most
   /// `wanted`.
   func requestTimeout(_ wanted: TimeInterval) -> TimeInterval {
-    let left = gate.withLock { began } + Self.requestBudget - ProcessInfo.processInfo.systemUptime
+    let left = gate.withLock { began } + budget - ProcessInfo.processInfo.systemUptime
     return min(wanted, max(1, left))
   }
 
