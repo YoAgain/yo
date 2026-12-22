@@ -300,8 +300,9 @@ impl YoClient {
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
         }
-        let client =
+        let mut client =
             Client::register_linked(wire(transport), shared.store.clone(), key, &linked, None, push, vault_scope())?;
+        shared.keep(&mut client, &db, key)?;
         drop(turn);
         Ok(Self::on(client, shared))
     }
@@ -330,7 +331,8 @@ impl YoClient {
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
         }
-        let client = Client::register_through_door(http, shared.store.clone(), key, opened, &door, None, push)?;
+        let mut client = Client::register_through_door(http, shared.store.clone(), key, opened, &door, None, push)?;
+        shared.keep(&mut client, &db, key)?;
         drop(turn);
         Ok(Self::on(client, shared))
     }

@@ -356,6 +356,16 @@ impl Shared {
         // only what another one saved (`Client::catch_up`), and a save over another's state is refused (its word).
         Shared { store: Arc::new(DbStore::new(db.0.clone(), word, held).read_on_demand()), lock }
     }
+
+    /// After a registration: one store for the client and for `catch_up`. Without a lock the client comes back with one
+    /// of its own: each of its saves then looked like another process's here, the state was read again before every
+    /// step, and what was still to be acknowledged at the hub was forgotten with it: the hub sent it again at once,
+    /// without end.
+    fn keep(&self, client: &mut Client, db: &StateDb, key: [u8; 32]) -> Result<(), YoError> {
+        self.store.took(db.0.word()?);
+        client.keep_in(self.store.clone(), key);
+        Ok(())
+    }
 }
 
 /// The turn for a step that writes from the start (opening, registering), before its store is known.
@@ -1701,7 +1711,9 @@ impl YoClient {
             turn.store = Some(shared.store.clone());
         }
         let store = shared.store.clone();
-        let client = Client::register_username_saved(http, store, key, &username, account, legacy, name, push, attest)?;
+        let mut client =
+            Client::register_username_saved(http, store, key, &username, account, legacy, name, push, attest)?;
+        shared.keep(&mut client, &db, key)?;
         drop(turn);
         Ok(Self::on(client, shared))
     }
