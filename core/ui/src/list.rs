@@ -274,7 +274,18 @@ impl List {
         Self::default()
     }
     pub fn apply(&mut self, now: u64, input: Input) -> Snapshot {
+        self.apply_all(now, vec![input])
+    }
+    /// All of `inputs` in order, as `apply` one by one, with one snapshot after the last: a snapshot copies the whole
+    /// list, and hundreds of them kept an app from opening (#54).
+    pub fn apply_all(&mut self, now: u64, inputs: Vec<Input>) -> Snapshot {
         self.committed_deletes.clear();
+        for input in inputs {
+            self.take(now, input);
+        }
+        self.snapshot()
+    }
+    fn take(&mut self, now: u64, input: Input) {
         // Settle already-due moves before a new input can introduce a freeze.
         self.advance(now);
         let target = match &input {
@@ -294,7 +305,7 @@ impl List {
             _ => None,
         };
         if target.is_some_and(|id| !self.friends.contains_key(id)) {
-            return self.snapshot();
+            return;
         }
         match input {
             Input::Friends(friends) => {
@@ -526,7 +537,6 @@ impl List {
             self.recording = None;
         }
         self.flush();
-        self.snapshot()
     }
     fn commit_delete(&mut self) {
         if let Some(deletion) = self.pending_delete.take() {
@@ -889,6 +899,48 @@ mod tests {
         assert_eq!(row(&l, "b").fade_elapsed, Some(0));
         l.apply(25_000, Input::Tick);
         assert_eq!(row(&l, "b").yo_count, 0);
+    }
+    /// Yos kept over a restart come back all at once: as one by one, with one snapshot for all.
+    #[test]
+    fn many_at_once_are_as_one_by_one() {
+        let yos = || {
+            (0..500).flat_map(|n: u32| {
+                let user = format!("u{}", n % 7);
+                let id = ["a", "b", "c", "gone"][n as usize % 4].to_string();
+                let kind = if n.is_multiple_of(50) { Kind::Photo } else { Kind::Yo };
+                [
+                    Input::SenderNamed { user: user.clone(), name: format!("NAME{}", n % 14) },
+                    Input::Received { id, kind, token: n.to_string(), sender: Some(user) },
+                ]
+            })
+        };
+        let list = || {
+            let mut l = List::new();
+            let mut rows = friends(&["a", "b", "c"]);
+            rows[1].group = true;
+            rows[2].request = true;
+            l.apply(0, Input::Friends(rows));
+            l.apply(0, Input::Unsent { id: "a".into(), on: true });
+            l
+        };
+        let (mut one, mut all) = (list(), list());
+        for input in yos() {
+            one.apply(10, input);
+        }
+        assert_eq!(all.apply_all(10, yos().collect()), one.snapshot());
+        assert_eq!(row(&all, "a").yo_total, 125);
+        for now in [310, 3_310, 60_000] {
+            let ids = || Input::RowsVisible(vec!["a".into(), "b".into()]);
+            assert_eq!(all.apply(now, ids()), one.apply(now, ids()));
+        }
+    }
+    #[test]
+    fn what_a_batch_deletes_is_told_once() {
+        let mut l = model();
+        l.apply(0, Input::Delete("b".into()));
+        let done = l.apply_all(1, vec![Input::Foreground(false), receive("a"), Input::Tick]);
+        assert_eq!(done.committed_deletes, ["b"]);
+        assert!(l.apply_all(2, Vec::new()).committed_deletes.is_empty());
     }
     #[test]
     fn deletion_has_priority_and_reveals_latest_connection_notice() {

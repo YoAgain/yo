@@ -133,13 +133,35 @@ pub struct Snapshot {
     pub next_tick: Option<u64>,
 }
 
+/// A change of `YoList::all`, as the method of its name.
+#[derive(uniffi::Enum)]
+pub enum ListChange {
+    Received { id: String, kind: Kind, token: String, sender: Option<String> },
+    SenderNamed { user: String, name: String },
+    MediaChanged { id: String, kinds: Vec<Kind> },
+    MediaSender { id: String, user: String },
+}
+impl From<ListChange> for Input {
+    fn from(change: ListChange) -> Self {
+        match change {
+            ListChange::Received { id, kind, token, sender } => Input::Received { id, kind, token, sender },
+            ListChange::SenderNamed { user, name } => Input::SenderNamed { user, name },
+            ListChange::MediaChanged { id, kinds } => Input::MediaChanged { id, kinds },
+            ListChange::MediaSender { id, user } => Input::MediaSender { id, user },
+        }
+    }
+}
+
 #[derive(uniffi::Object, Default)]
 pub struct YoList {
     state: Mutex<list::List>,
 }
 impl YoList {
     fn apply(&self, now: u64, input: Input) -> Snapshot {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply(now, input)
+        self.apply_all(now, vec![input])
+    }
+    fn apply_all(&self, now: u64, inputs: Vec<Input>) -> Snapshot {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).apply_all(now, inputs)
     }
 }
 #[uniffi::export]
@@ -153,6 +175,10 @@ impl YoList {
     }
     pub fn received(&self, now: u64, id: String, kind: Kind, token: String, sender: Option<String>) -> Snapshot {
         self.apply(now, Input::Received { id, kind, token, sender })
+    }
+    /// Many changes in order, as each one's own call, with one snapshot for all: each snapshot copies the whole list.
+    pub fn all(&self, now: u64, changes: Vec<ListChange>) -> Snapshot {
+        self.apply_all(now, changes.into_iter().map(Input::from).collect())
     }
     pub fn sender_named(&self, now: u64, user: String, name: String) -> Snapshot {
         self.apply(now, Input::SenderNamed { user, name })

@@ -337,24 +337,23 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** What a process that ended had not shown yet: on the bars again, without a sound or a notification (`UnseenYos`). */
     private fun showUnseen() {
         val friends = state.value.friends.filter { !it.blocked }.associateBy { it.target }
-        val yos = unseen.all().filter { it.target in friends }
+        val yos = unseen.all().filter { it.target in friends && firstPresentation(it.id) }
         if (yos.isEmpty()) return
         listFriends()
         val users = state.value.friends.mapNotNull { it.user }.toSet()
-        for (yo in yos) {
-            if (!firstPresentation(yo.id)) continue
+        // In one call: each hands back the whole list, and one per Yo kept the app from opening for up to a minute.
+        present { time -> all(time, yos.flatMap { yo ->
             val friend = friends.getValue(yo.target)
-            if (yo.name != null && yo.user !in users) present { senderNamed(it, yo.user, yo.name) }
-            present { received(it, friend.key, yo.kind, yo.id, if (friend.group != null) yo.user else null) }
-        }
+            listOfNotNull(yo.name?.takeIf { yo.user !in users }?.let { ListChange.SenderNamed(yo.user, it) },
+                ListChange.Received(friend.key, yo.kind, yo.id, yo.user.takeIf { friend.group != null }))
+        }) }
     }
     private fun listFriends() {
         // Blocked, removed or left, here or on another device: their notification goes too.
         unseen.withoutBar(state.value.friends).forEach { target -> scope.launch(Dispatchers.IO) { doneBy(target) } }
         present { time ->
             friends(time, state.value.friends.map { ListFriend(it.key, it.name, it.request, it.group != null) })
-            state.value.friends.forEach { f -> f.user?.let { senderNamed(time, it, f.name) } }
-            tick(time)
+            all(time, state.value.friends.mapNotNull { f -> f.user?.let { ListChange.SenderNamed(it, f.name) } })
         }
     }
     fun presentationUndo(friend: Friend, undo: UndoStack?) = present { time ->
@@ -1787,20 +1786,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         is MessageKind.Video -> ListKind.VIDEO
         else -> ListKind.YO
     }
-    private fun arrival(friend: Friend, user: String?, kind: MessageKind, token: String, at: Long) {
+    private fun arrival(friend: Friend, user: String?, kind: MessageKind, token: String, at: Long, bars: MutableList<ListChange>) {
         Lat.mark("arrival ${token.substringAfterLast('/')}"); Lat.frame("arrival")
-        present { received(it, friend.key, listKind(kind), token, if(friend.group != null) user else null) }
+        bars += ListChange.Received(friend.key, listKind(kind), token, if(friend.group != null) user else null)
         recordStat(friend, false, at)
         if (inFront) { chime(); arrivals.tryEmit(Unit) }
     }
-    private fun mergeContact(friends: List<Friend>, contact: YoContact): List<Friend> {
-        if (contact.user in removedUsers) return friends
-        val old = friends.firstOrNull { it.user == contact.user }
-            ?: friends.firstOrNull { it.group == null && it.user == null && contact.handles.any { h -> usernameSkeleton(h) == usernameSkeleton(it.name) } }
-        val row = (old ?: Friend(name = yoUser, color = nextColor(friends), user = contact.user))
-            .copy(name = contactName(old?.name, contact.handles.firstOrNull(), contact.name, yoUser), user = contact.user, blocked = contact.blocked, gone = contact.gone, request = !contact.accepted, bot = contact.bot)
-        return if (old == null) friends + row else friends.map { if (it.key == old.key) row else it }
-    }
+    private fun mergeContacts(friends: List<Friend>, contacts: Collection<YoContact>): List<Friend> =
+        FriendRows(friends).also { rows -> contacts.forEach { if (it.user !in removedUsers) rows.merge(it, yoUser) } }.rows
     private fun mergeGroups(friends: List<Friend>, groups: List<YoGroup>): List<Friend> {
         var result = friends.filter { f -> f.group == null || groups.any { it.id == f.group && !it.left } }
         for (group in groups.filter { !it.left }) {
@@ -1842,16 +1835,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val keptFriends = try { allFriends(c) } catch (_: YoException.State) { return@withLock }
         val groups = try { c.groups() } catch (_: YoException.State) { return@withLock }
         val contactsByUser = contacts.associateBy { it.user }
-        var friends = state.value.friends
+        val rows = FriendRows(state.value.friends)
         for (kept in keptFriends) {
-            val old = friends.firstOrNull { it.user == kept.user }
+            val old = rows.of(kept.user)
             val contact = contactsByUser[kept.user]
             val name = kept.name ?: contact?.handles?.firstOrNull() ?: old?.name ?: yoUser
             val row = old?.copy(name = name, blocked = kept.blocked, color = kept.color?.toInt() ?: old.color, bot = kept.bot)
-                ?: Friend(name = name, color = kept.color?.toInt() ?: nextColor(friends), user = kept.user, blocked = kept.blocked, bot = kept.bot)
-            friends = if (old == null) friends + row else friends.map { if (it.key == row.key) row else it }
+                ?: Friend(name = name, color = kept.color?.toInt() ?: nextColor(rows.rows), user = kept.user, blocked = kept.blocked, bot = kept.bot)
+            rows.put(row)
         }
-        for (contact in contacts) if (listed(contact, friends, asking)) friends = mergeContact(friends, contact)
+        var friends = mergeContacts(rows.rows, contacts.filter { listed(it, listOfNotNull(rows.of(it.user)), asking) })
         keepNames(c, keptFriends, friends)
         friends = mergeGroups(friends, groups); forgetLeft(groups)
         // Removed or blocked on another device: nothing of theirs is kept.
@@ -1890,7 +1883,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         forgetRecoveryOnceVaulted(c)
         val contact = try { friend.user?.let { c.contact(it) } } catch (_: YoException.State) { return@withLock }
         var friends = state.value.friends
-        if (contact != null) friends = mergeContact(friends, contact)
+        if (contact != null) friends = mergeContacts(friends, listOf(contact))
         else if (blocked != null) friends = friends.map { if (it.key == friend.key) it.copy(blocked = blocked) else it }
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
@@ -1952,7 +1945,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }.distinct()
             if (senders.isNotEmpty()) {
                 val contacts = try { readContacts(senders) } catch (_: YoException.State) { emptyMap() }
-                for (event in events) arrive(event, profiles, contacts)
+                onBars { bars -> for (event in events) arrive(event, profiles, contacts, bars) }
             }
         }
         shown?.invoke()
@@ -1976,8 +1969,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 forgetRecoveryOnceVaulted(c)
                 contacts = try { readContacts(users) } catch (_: YoException.State) { null }
                 contacts?.let { read ->
-                    var friends = state.value.friends
-                    for (contact in read.values) friends = mergeContact(friends, contact)
+                    val friends = mergeContacts(state.value.friends, read.values)
                     mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
                 }
             }
@@ -1986,8 +1978,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         changes.withLock {
             if (c !== client) return
             val resolved = contacts ?: try { readContacts(users) } catch (_: YoException.State) { emptyMap() }
-            for (event in events) {
-                if(event is YoEvent.Profile) present { senderNamed(it,event.user,event.name) }
+            onBars { bars -> for (event in events) {
+                if(event is YoEvent.Profile) bars += ListChange.SenderNamed(event.user, event.name)
                 // The hub lists a device more (this account's own: one of its devices, as Signal tells of a linked one).
                 if (event is YoEvent.DeviceAdded) scope.launch(Dispatchers.IO) {
                     // The hub not reachable just now: told all the same, a device more is never kept quiet.
@@ -1999,6 +1991,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     // The contact merge above mirrors the core’s accepted contact before presenting its sent bar.
                     state.value.friends.firstOrNull { it.user == event.user }?.let { friend ->
                         if (!firstPresentation("sent/${friend.target}/${event.sentAtMs}")) return@let
+                        showBars(bars) // what came before it
                         showSent(friend, kind = when (event.kind) {
                             is MessageKind.Photo -> ListKind.PHOTO
                             is MessageKind.Video -> ListKind.VIDEO
@@ -2012,8 +2005,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     if (friend != null) mutable.update { s -> s.copy(friends = s.friends.map { if (it.key == friend.key) it.copy(keyChanged = true) else it },
                         keyChanged = KeyChange(friend, resolved[event.user]?.unconfirmed == true)) }
                 }
-                arrive(event, profiles, resolved)
-            }
+                arrive(event, profiles, resolved, bars)
+            } }
             persist(); c.acknowledge(if (noted) events else events.filter { it !is YoEvent.NotSent })
         }
         showUndelivered()
@@ -2042,8 +2035,19 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         return true
     }
 
-    /** A message event's Yo on its bar (once: `seen`), its media expected, a notification in the background. */
-    private suspend fun arrive(event: YoEvent, profiles: Map<String, String>, contacts: Map<String, YoContact>) {
+    /** What `work` collects goes on the bars at its end, in one call: each hands back the whole list, and after many Yos
+     *  at once one per Yo took many seconds (#54). */
+    private inline fun onBars(work: (MutableList<ListChange>) -> Unit) {
+        val bars = mutableListOf<ListChange>()
+        try { work(bars) } finally { showBars(bars) }
+    }
+    private fun showBars(bars: MutableList<ListChange>) {
+        if (bars.isEmpty()) return
+        val changes = bars.toList(); bars.clear()
+        present { all(it, changes) }
+    }
+    /** A message event's Yo for its bar (once: `seen`), its media expected, a notification in the background. */
+    private suspend fun arrive(event: YoEvent, profiles: Map<String, String>, contacts: Map<String, YoContact>, bars: MutableList<ListChange>) {
         val user = when (event) { is YoEvent.Message -> event.user; is YoEvent.GroupMessage -> event.user; else -> return }
         val group = (event as? YoEvent.GroupMessage)?.group
         val friends = state.value.friends
@@ -2064,7 +2068,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val sentAt = minOf(at, Long.MAX_VALUE.toULong()).toLong()
         // Before its bar shows it; saved with the list, before the core forgets it (`absorb`).
         unseen.add(UnseenYo(id, friend.target, user, sentAt, listKind(kind), name))
-        arrival(friend, user, kind, id, sentAt)
+        arrival(friend, user, kind, id, sentAt, bars)
         if (name == null) {
             crashes.countNotificationFallback(if (group == null) "unknownSender" else "unknownGroupSender")
         }
@@ -2306,14 +2310,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private suspend fun refreshMedia() {
         val received = media.received()
         mutable.update { it.copy(media = received) }
-        present { time ->
-            state.value.friends.forEach { friend -> mediaChanged(time,friend.key,
-                received.filter { it.target == friend.target }.map { if(it.video) ListKind.VIDEO else ListKind.PHOTO })
-                // Kept from before a restart, no Yo told the list who sent it: the newest one's sender (a known one stays).
-                if (friend.group != null) MediaQueue.newestSender(received, friend.target)?.let { mediaSender(time, friend.key, it) }
-            }
-            tick(time)
-        }
+        present { time -> all(time, state.value.friends.flatMap { friend -> listOfNotNull(
+            ListChange.MediaChanged(friend.key,
+                received.filter { it.target == friend.target }.map { if(it.video) ListKind.VIDEO else ListKind.PHOTO }),
+            // Kept from before a restart, no Yo told the list who sent it: the newest one's sender (a known one stays).
+            if (friend.group == null) null else MediaQueue.newestSender(received, friend.target)?.let { ListChange.MediaSender(friend.key, it) },
+        ) }) }
     }
     fun clearMessage(message: String) { mutable.update { it.copy(
         error=it.error.takeUnless { text -> text==message },notice=it.notice.takeUnless { text -> text==message }) } }
@@ -2351,6 +2353,28 @@ internal fun contactName(old: String?, handle: String?, profile: String?, placeh
 /** [name] as the account's storage takes it (up to 64 bytes, as iOS); none: the contact is kept by its user id alone. */
 internal fun storableName(name: String): String? =
     name.takeIf { it.isNotBlank() && it.toByteArray().size <= 64 && it.none(Char::isISOControl) }
+/** The list's rows while contacts are merged in, found by user: looking through all of them for each contact, an account
+ *  with a thousand of them opened slowly (#54). */
+internal class FriendRows(friends: List<Friend>) {
+    private val all = friends.toMutableList()
+    private val at = HashMap<String, Int>().apply { all.forEachIndexed { i, row -> row.user?.let { putIfAbsent(it, i) } } }
+    /** Those known by name alone. */
+    private val unknown = all.indices.filter { all[it].group == null && all[it].user == null }
+    val rows: List<Friend> get() = all
+
+    fun of(user: String): Friend? = at[user]?.let(all::get)
+    /** Instead of the row of its user (or row [i]), else at the end. */
+    fun put(row: Friend, i: Int? = at[row.user]) {
+        if (i != null) all[i] = row else all += row
+        row.user?.let { at.putIfAbsent(it, i ?: all.lastIndex) }
+    }
+    fun merge(contact: YoContact, placeholder: String) {
+        val i = at[contact.user] ?: unknown.firstOrNull { all[it].user == null && contact.handles.any { h -> usernameSkeleton(h) == usernameSkeleton(all[it].name) } }
+        val old = i?.let(all::get)
+        put((old ?: Friend(name = placeholder, color = Repository.nextColor(all), user = contact.user))
+            .copy(name = contactName(old?.name, contact.handles.firstOrNull(), contact.name, placeholder), user = contact.user, blocked = contact.blocked, gone = contact.gone, request = !contact.accepted, bot = contact.bot), i)
+    }
+}
 /** Whether [contact] belongs on the list. The core also has contacts of removed friends, not said yes to: on a device
  *  linked later each was a "Yo Request from Yo User". */
 internal fun listed(contact: YoContact, friends: List<Friend>, asking: Set<String>): Boolean =
