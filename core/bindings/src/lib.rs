@@ -218,25 +218,6 @@ pub trait OneSend: Send + Sync {
     fn queued(&self);
 }
 
-/// `OneSend` within the core: `take` is told how much waits for the target, in the same step.
-trait OneTry {
-    fn take(&self, waiting: usize) -> bool;
-    fn put_back(&self);
-    fn queued(&self);
-}
-
-impl OneTry for Arc<dyn OneSend> {
-    fn take(&self, _waiting: usize) -> bool {
-        OneSend::take(&**self)
-    }
-    fn put_back(&self) {
-        OneSend::put_back(&**self);
-    }
-    fn queued(&self) {
-        OneSend::queued(&**self);
-    }
-}
-
 /// A send's steps, noting whether a step after its Yo was queued found no turn (`Locked::forget`).
 struct Sending<'a> {
     client: &'a YoClient,
@@ -1961,26 +1942,14 @@ impl YoClient {
         kind: MessageKind,
         once: Arc<dyn OneSend>,
     ) -> Result<Option<Vec<YoEvent>>, YoError> {
-        self.once(target, Content::try_from(kind)?, &once, true)
-    }
-}
-
-impl YoClient {
-    /// `send_once`; without `deliver` it is only queued where a session is in place, for the next `deliver`.
-    fn once(
-        &self,
-        target: SendTarget,
-        content: Content,
-        once: &dyn OneTry,
-        deliver: bool,
-    ) -> Result<Option<Vec<YoEvent>>, YoError> {
         self.brake.pass();
+        let content = Content::try_from(kind)?;
         let target = match target.into() {
             shared::Target::User(to) => shared::Target::User(shared::user_for(self, &to)?),
             group => group,
         };
         let begin = |c: &mut Client| {
-            if !once.take(waits_for(c, &target)) {
+            if !once.take() {
                 return Once::NotOurs;
             }
             let begun = match &target {
@@ -2013,10 +1982,6 @@ impl YoClient {
         }
         let sent = match begun {
             Once::NotOurs => return Ok(None),
-            Once::Queued(deliveries) if !deliver => {
-                shared::Locked::forget(self, &deliveries);
-                Ok(Vec::new())
-            }
             Once::Queued(deliveries) => {
                 let sending = Sending::new(self, &target, true);
                 let sent = shared::deliver(&sending, deliveries);
@@ -2032,8 +1997,8 @@ impl YoClient {
             //   delivery): left taken, told, never sent again.
             Once::NoSession => {
                 let sent = self.with(|c| {
-                    let before = waits_for(c, &target);
-                    once.take(before).then(|| {
+                    once.take().then(|| {
+                        let before = waits_for(c, &target);
                         let sent = match &target {
                             shared::Target::User(user) => c.send(user, content.clone()),
                             shared::Target::Group(id) => c.send_group(id, content.clone()),
@@ -2061,10 +2026,7 @@ impl YoClient {
         all.extend(sent);
         Ok(Some(all))
     }
-}
 
-#[uniffi::export]
-impl YoClient {
     /// "Send as Request" (spec 3.3): what waits for `user` (id) goes signed, so the hub learns who writes to them. Only
     /// after the person chose it: `YoUndelivered::queue_again` first, then this.
     pub fn send_as_request(&self, user: String) -> Result<Vec<YoEvent>, YoError> {

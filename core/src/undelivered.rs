@@ -6,6 +6,7 @@
 //! the sealed file at the hub, never the file: a few hundred bytes each, only as long as the hub has the file.
 
 use crate::Content;
+use oy_client::AppContent;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -18,46 +19,55 @@ pub const KEPT_MS: u64 = 28 * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Kept {
-    /// When the newest was sent.
-    at: u64,
-    /// Plain Yos go again as one.
-    yo: bool,
+    /// Plain Yos go again as one: when the newest was sent.
+    yo: Option<u64>,
     /// Photos and videos, each with when it was sent, oldest first.
     media: Vec<(u64, Content)>,
     /// A later Yo to them is on its way: once the hub has it, this is over.
     #[serde(default)]
     later: bool,
-    /// On its way into the outbox again. Written before it goes there and taken out after: cut off in between, the
-    /// outbox says whether it got there (`resolve`).
-    #[serde(default)]
-    going: Option<Going>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Going {
-    at: u64,
-    content: Content,
-    /// How much waited for them before it.
-    waiting: usize,
-    /// By this process, which knows how it ends.
-    #[serde(skip)]
-    here: bool,
+/// One thing to send again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Again {
+    /// Its number in the client's state (`Client::for_command`), saved with the message in the outbox: the same however
+    /// often it is read or heard of again, another once it was sent again and that ended too.
+    pub id: String,
+    pub content: Content,
 }
 
 impl Kept {
+    /// When the newest was sent.
+    fn at(&self) -> u64 {
+        self.yo.max(self.media.last().map(|(at, _)| *at)).unwrap_or_default()
+    }
+
     fn put(&mut self, at: u64, content: Content) {
-        if !matches!(content, Content::Photo(_) | Content::Video { .. }) {
-            self.yo = true;
-        } else if !self.media.iter().any(|(_, media)| *media == content) {
-            self.media.push((at, content));
-            self.media.sort_by_key(|(at, _)| *at);
-            let over = self.media.len().saturating_sub(MOST_MEDIA);
-            self.media.drain(..over);
+        if content.media().is_none() {
+            self.yo = self.yo.max(Some(at));
+            return;
         }
+        match self.media.iter_mut().find(|(_, media)| *media == content) {
+            Some(kept) => kept.0 = kept.0.max(at),
+            None => self.media.push((at, content)),
+        }
+        self.media.sort_by_key(|(at, _)| *at);
+        let over = self.media.len().saturating_sub(MOST_MEDIA);
+        self.media.drain(..over);
+    }
+
+    fn again(&self, user: &str) -> impl Iterator<Item = Again> + '_ {
+        let id = format!("undelivered {user}");
+        let media = self.media.iter().map(|(at, content)| (*at, content.clone()));
+        media.chain(self.yo.map(|at| (at, Content::Yo))).map(move |(at, content)| {
+            let media = content.media().map(|m| m.id.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            Again { id: format!("{id} {at} {}", media.unwrap_or_default()), content }
+        })
     }
 
     fn is_empty(&self) -> bool {
-        !self.yo && self.media.is_empty() && self.going.is_none()
+        self.yo.is_none() && self.media.is_empty()
     }
 }
 
@@ -78,12 +88,11 @@ impl Undelivered {
     /// `content` to `user` did not get there.
     pub fn add(&mut self, user: &str, sent_at_ms: u64, content: Content, now: u64) {
         let kept = self.0.entry(user.to_owned()).or_default();
-        kept.at = kept.at.max(sent_at_ms);
         kept.later = false;
         kept.put(sent_at_ms, content);
         self.expire(now);
         while self.0.len() > MOST_USERS {
-            let Some(oldest) = self.0.iter().min_by_key(|(_, kept)| kept.at).map(|(user, _)| user.clone()) else {
+            let Some(oldest) = self.0.iter().min_by_key(|(_, kept)| kept.at()).map(|(user, _)| user.clone()) else {
                 break;
             };
             self.0.remove(&oldest);
@@ -95,7 +104,8 @@ impl Undelivered {
         let old = |at: u64| now.saturating_sub(at) > KEPT_MS;
         self.0.retain(|_, kept| {
             kept.media.retain(|(at, _)| !old(*at));
-            !old(kept.at)
+            kept.yo = kept.yo.filter(|at| !old(*at));
+            !kept.is_empty()
         });
     }
 
@@ -108,7 +118,7 @@ impl Undelivered {
 
     /// `sent` from another device at `at`, heard of only now: a later one only if it is.
     pub fn sent_at(&mut self, user: &str, at: u64) {
-        if self.0.get(user).is_some_and(|kept| at > kept.at) {
+        if self.0.get(user).is_some_and(|kept| at > kept.at()) {
             self.sent(user);
         }
     }
@@ -123,54 +133,18 @@ impl Undelivered {
         self.0.retain(|user, kept| !kept.later || waits(user));
     }
 
-    /// `content` is about to go to `user` again, for whom `waiting` wait: no more of what goes, only noted as on its way
-    /// until `went` or `put_back`. False: it is not kept, so it does not go.
-    pub fn take(&mut self, user: &str, content: &Content, waiting: usize) -> bool {
-        let Some(kept) = self.0.get_mut(user).filter(|kept| kept.going.is_none()) else { return false };
-        let at = if let Some(n) = kept.media.iter().position(|(_, media)| media == content) {
-            kept.media.remove(n).0
-        } else if *content == Content::Yo && (kept.yo || kept.media.is_empty()) {
-            kept.yo = false;
-            kept.at
-        } else {
-            return false;
-        };
-        kept.going = Some(Going { at, content: content.clone(), waiting, here: true });
-        true
-    }
-
-    /// What was on its way to `user` is in the outbox.
-    pub fn went(&mut self, user: &str) {
-        if let Some(kept) = self.0.get_mut(user) {
-            kept.going = None;
-            if kept.is_empty() {
-                self.0.remove(user);
+    /// What is in the outbox, or was, by its number, is kept no more. The outbox is the one that knows: also after Yo ended
+    /// in between, or a file that could not be written.
+    pub fn queued(&mut self, there: impl Fn(&str) -> bool) {
+        self.0.retain(|user, kept| {
+            for again in kept.again(user).collect::<Vec<_>>().iter().filter(|again| there(&again.id)) {
+                match again.content.media() {
+                    Some(_) => kept.media.retain(|(_, media)| *media != again.content),
+                    None => kept.yo = None,
+                }
             }
-        }
-    }
-
-    /// What was on its way to `user` did not get there: kept as before.
-    pub fn put_back(&mut self, user: &str) {
-        if let Some(kept) = self.0.get_mut(user) {
-            if let Some(Going { at, content, .. }) = kept.going.take() {
-                kept.put(at, content);
-            }
-        }
-    }
-
-    /// The contacts something was on its way to as Yo ended.
-    pub fn cut_off(&self) -> Vec<String> {
-        let cut = |kept: &Kept| kept.going.as_ref().is_some_and(|going| !going.here);
-        self.0.iter().filter(|(_, kept)| cut(kept)).map(|(user, _)| user.clone()).collect()
-    }
-
-    /// Before anything of the outbox goes: with more waiting for `user` than before it, it got there.
-    pub fn resolve(&mut self, user: &str, waiting: usize) {
-        match self.0.get(user).and_then(|kept| kept.going.as_ref()).filter(|going| !going.here) {
-            Some(going) if waiting > going.waiting => self.went(user),
-            Some(_) => self.put_back(user),
-            None => {}
-        }
+            !kept.is_empty()
+        });
     }
 
     /// Removed or blocked.
@@ -183,12 +157,13 @@ impl Undelivered {
     }
 
     /// What to send again: the photos and videos, each its own Yo, then one Yo for all plain ones.
-    pub fn contents(&self, user: &str) -> Vec<Content> {
-        let Some(kept) = self.0.get(user) else { return Vec::new() };
-        let media = kept.media.iter().map(|(_, content)| content.clone());
-        // Its photos too old by now: still something to say Yo with.
-        let yo = (kept.yo || kept.media.is_empty() && kept.going.is_none()).then_some(Content::Yo);
-        media.chain(yo).collect()
+    pub fn again(&self, user: &str) -> Vec<Again> {
+        self.0.get(user).map(|kept| kept.again(user).collect()).unwrap_or_default()
+    }
+
+    /// The numbers of all of it.
+    pub fn ids(&self) -> Vec<String> {
+        self.0.iter().flat_map(|(user, kept)| kept.again(user)).map(|again| again.id).collect()
     }
 }
 
@@ -203,6 +178,10 @@ mod tests {
         Content::Photo(Media { id: [n; 16], key: [n; 32], sha256: [n; 32], size: 9, width: 1, height: 1 })
     }
 
+    fn contents(kept: &Undelivered, user: &str) -> Vec<Content> {
+        kept.again(user).into_iter().map(|again| again.content).collect()
+    }
+
     #[test]
     fn one_line_a_contact_plain_yos_again_as_one_and_each_photo() {
         let mut kept = Undelivered::default();
@@ -212,10 +191,10 @@ mod tests {
         kept.add("a", T + 3, Content::Yo, T + 3);
         kept.add("a", T + 2, photo(2), T + 3);
         assert_eq!(kept.users(), ["a"]);
-        assert_eq!(kept.contents("a"), [photo(1), photo(2), Content::Yo]);
+        assert_eq!(contents(&kept, "a"), [photo(1), photo(2), Content::Yo]);
         let again = Undelivered::read(&kept.save());
-        assert_eq!(again.contents("a"), kept.contents("a"), "over a restart");
-        assert!(kept.contents("b").is_empty() && Undelivered::read(b"?").users().is_empty());
+        assert_eq!(contents(&again, "a"), contents(&kept, "a"), "over a restart");
+        assert!(contents(&kept, "b").is_empty() && Undelivered::read(b"?").users().is_empty());
     }
 
     #[test]
@@ -239,44 +218,22 @@ mod tests {
     }
 
     #[test]
-    fn each_goes_again_once_and_comes_back_if_it_did_not() {
+    fn each_has_its_number_until_it_ends_again() {
         let mut kept = Undelivered::default();
         kept.add("a", T, photo(1), T);
-        kept.add("a", T + 1, Content::Yo, T + 1);
-        assert!(kept.take("a", &photo(1), 0));
-        assert!(!kept.take("a", &photo(1), 0) && !kept.take("a", &Content::Yo, 0), "not twice, one at a time");
-        assert_eq!(kept.contents("a"), [Content::Yo]);
-        kept.went("a");
-        assert!(kept.take("a", &Content::Yo, 0) && kept.contents("a").is_empty());
-        kept.went("a");
-        assert!(kept.users().is_empty() && !kept.take("a", &Content::Yo, 0));
+        kept.add("a", T, Content::Yo, T);
+        kept.add("b", T, Content::Yo, T);
+        let ids = kept.ids();
+        assert_eq!(ids.iter().collect::<std::collections::BTreeSet<_>>().len(), 3, "one each");
         kept.add("a", T, photo(1), T);
-        assert!(!kept.take("a", &Content::Yo, 0), "only a photo is there");
-        assert!(kept.take("a", &photo(1), 0));
-        kept.put_back("a");
-        assert_eq!(kept.contents("a"), [photo(1)]);
-        assert!(kept.take("a", &photo(1), 0));
-        kept.forget("a");
-        kept.put_back("a");
-        assert!(kept.users().is_empty(), "blocked meanwhile");
-    }
-
-    #[test]
-    fn cut_off_on_its_way_the_outbox_says_whether_it_went() {
-        let mut kept = Undelivered::default();
-        kept.add("a", T, photo(1), T);
-        assert!(kept.take("a", &photo(1), 2));
-        kept.resolve("a", 9);
-        assert!(kept.cut_off().is_empty() && kept.users() == ["a"], "still going here");
-        let saved = kept.save();
-        let after = |waiting| {
-            let mut kept = Undelivered::read(&saved);
-            assert_eq!((kept.cut_off(), kept.contents("a").len()), (vec!["a".to_owned()], 0));
-            kept.resolve("a", waiting);
-            (kept.contents("a"), kept.users().len())
-        };
-        assert_eq!(after(2), (vec![photo(1)], 1), "it never got there");
-        assert_eq!(after(3), (Vec::new(), 0), "it did");
+        assert_eq!((kept.ids(), Undelivered::read(&kept.save()).ids()), (ids.clone(), ids.clone()), "heard of again");
+        // Only what is there by its number goes; a number of before does not hide what ended since.
+        kept.add("a", T + 1, photo(1), T + 1);
+        kept.queued(|id| ids.contains(&id.to_owned()));
+        assert_eq!((kept.users(), contents(&kept, "a")), (vec!["a".to_owned()], vec![photo(1)]));
+        let id = kept.again("a")[0].id.clone();
+        kept.queued(|there| there == id);
+        assert!(kept.users().is_empty());
     }
 
     #[test]
@@ -296,8 +253,8 @@ mod tests {
         for n in 0..30 {
             kept.add("a", T + u64::from(n), photo(n), T);
         }
-        assert_eq!(kept.contents("a").len(), MOST_MEDIA);
-        assert_eq!(kept.contents("a")[0], photo(10), "the newest stay");
+        assert_eq!(contents(&kept, "a").len(), MOST_MEDIA);
+        assert_eq!(contents(&kept, "a")[0], photo(10), "the newest stay");
         for n in 0..300u64 {
             kept.add(&format!("u{n}"), T + 100 + n, Content::Yo, T);
         }
@@ -308,6 +265,6 @@ mod tests {
         let mut kept = Undelivered::default();
         kept.add("a", T, photo(1), T);
         kept.add("a", T + KEPT_MS, Content::Yo, T + KEPT_MS + 1);
-        assert_eq!(kept.contents("a"), [Content::Yo], "the hub's file is as good as gone");
+        assert_eq!(contents(&kept, "a"), [Content::Yo], "the hub's file is as good as gone");
     }
 }

@@ -493,7 +493,7 @@ final class Inbox {
     if friend.user == nil, let targetContact {
       _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
     }
-    if let user = friend.user { undelivered.sent(user) }
+    if let user = friend.user { await undelivered.sent(user) }
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
     return waits?.words
@@ -534,9 +534,10 @@ final class Inbox {
 
   /// An extension sent `user` a Yo: a later one than what nobody got.
   func sentElsewhere(to user: String, accounts: AccountStore) {
-    undelivered.sent(user)
-    guard let client = accounts.client else { return }
-    Task { _ = await undelivered.took([], client: client) }
+    Task {
+      await undelivered.sent(user)
+      if let client = accounts.client { _ = await undelivered.took([], client: client) }
+    }
   }
 
   /// "Not Delivered", decided: what nobody got goes again, plain Yos as one; `asRequest`: signed, so the hub sees who
@@ -634,7 +635,6 @@ final class Inbox {
     var failed = false
     var failures = 0
     var limited = 0  // `429`s in a row: the hub's limit, never asked again at once
-    var settledFor: YoClient?
     while !Task.isCancelled {
       // This build too old (426): waits, asked again once `reconnect` lets requests go (in front, another network).
       if HubTransport.unsupported {
@@ -664,11 +664,6 @@ final class Inbox {
         unsentSeen = []
       }
       do {
-        // What was going again as Yo ended is settled before anything of the outbox goes.
-        if settledFor !== client {
-          settledFor = client
-          _ = await undelivered.took([], client: client)
-        }
         // What the notification service saved: on the bars before the hub is asked.
         // Best effort: a turn not given now (the notification service at work) never keeps the hub from being asked.
         if let (saved, known) = try? await Hub.run(reportErrors: false, {

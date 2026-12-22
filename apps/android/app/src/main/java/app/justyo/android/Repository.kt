@@ -248,8 +248,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private val unsentYos = mutableMapOf<String, Int>()
     /** Targets with media that did not go (`MediaQueue.unsent`), under the same lock. */
     private val mediaUnsent = mutableSetOf<String>()
-    /** What nobody got (the core's rule): those bars say "Not Delivered" until the person decides. Sealed in the vault. */
-    private var undelivered: uniffi.yo.YoUndelivered? = null
+    /** What nobody got: those bars say "Not Delivered" until the person decides. */
+    private val undelivered = UndeliveredYos(sessions, vault)
     /** Its own, never waited for by the main thread: the core is asked under it. Taken before `Sessions.clearing`. */
     private val undeliveredLock = Any()
     private var undeliveredShown = emptySet<String>()
@@ -514,7 +514,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 vault.delete("migration"); vault.delete("migration-storage")
                 pin(restored)
                 // Before the client is there to sync (Yo opened meanwhile, `active`): one thread at a time shows Yos.
-                loadUnsent(); showUndelivered()
+                loadUnsent()
                 media.load()
                 showUnseen()
                 sessions.begin(restored)
@@ -532,8 +532,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         recoveryPasskey = restoredPasskey ?: (it.recoveryPasskey || passkeyOnly),
                     )
                 }
-                // What was going again as Yo ended is settled before anything of the outbox goes.
-                noteUndelivered(emptyList(), restored)
                 absorb(restored.savedEvents(), restored)
                 refresh(); showUndelivered()
                 refreshMedia()
@@ -1697,41 +1695,22 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val on = synchronized(unsentYos) { (unsentYos[target] ?: 0) > 0 || target in mediaUnsent }
         present { unsent(it, friend.key, on) }
     }
-    private fun undelivered() = synchronized(undeliveredLock) { undelivered
-        ?: uniffi.yo.YoUndelivered(vault.read("undelivered"), UndeliveredPaper().also { undeliveredPaper = it },
-            System.currentTimeMillis().toULong()).also { undelivered = it } }
-    private var undeliveredPaper: UndeliveredPaper? = null
-    /** Its file: the core writes it with every change. Nothing of an account signed out meanwhile stays for the next one. */
-    private inner class UndeliveredPaper : uniffi.yo.UndeliveredFile {
-        override fun write(kept: ByteArray): Boolean = try {
-            sessions.clearing { (undeliveredPaper === this).also { if (it) vault.write("undelivered", kept) } }
-        } catch (e: Exception) {
-            if (!StorageFull.failed(e)) android.util.Log.w("Yo", "undelivered not saved: ${e::class.simpleName}")
-            false
-        }
-    }
-    /** Every batch of events, before the core may forget them; also none: what waited may have gone. False: a Yo that
-     *  went nowhere could not be noted (no room), its event is to come again. */
-    private fun noteUndelivered(events: List<YoEvent>, c: YoClient): Boolean {
-        val kept = undelivered()
-        if (events.isEmpty() && !kept.due()) return true
-        return kept.took(events, c, System.currentTimeMillis().toULong()).also { showUndelivered() }
-    }
+    private fun noteUndelivered(events: List<YoEvent>, c: YoClient) = undelivered.took(events, c).also { showUndelivered() }
     /** Something else went to `target` (at least into the core's outbox): once the hub has it, the line goes. */
     private fun sentLater(target: String, c: YoClient) {
-        val kept = undelivered()
-        if (target !in kept.users()) return
+        val kept = undelivered.of(c)
+        if (kept == null || target !in kept.users()) return
         kept.sent(target)
         noteUndelivered(emptyList(), c)
     }
     private fun forgetUndelivered(user: String?) {
-        val kept = undelivered()
-        if (user == null || user !in kept.users()) return
+        val kept = undelivered.of(client)
+        if (kept == null || user == null || user !in kept.users()) return
         kept.forget(user); showUndelivered()
     }
     /** Also after the list's refresh: a bar that came with it. */
     private fun showUndelivered(): Unit = synchronized(undeliveredLock) {
-        val users = undelivered().users().toSet()
+        val users = undelivered.of(client)?.users().orEmpty().toSet()
         val now = state.value.friends.filter { it.user in users && !it.blocked }.map { it.key }.toSet()
         val before = undeliveredShown
         undeliveredShown = now
@@ -1749,7 +1728,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val lock = synchronized(sending) { sending.getOrPut(friend.target) { Mutex() } }
         lock.withLock {
             // None: nothing was left to send (a tap before this one, another device).
-            val again = undelivered().queueAgain(user, c) ?: return
+            val again = undelivered.of(c)?.queueAgain(user, c) ?: return
             if (c !== client) return
             showUndelivered()
             val events = again.events.toMutableList()
@@ -2311,7 +2290,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }
             media.clear(); file.delete(vault.read("state-key"))
             synchronized(undeliveredLock) { sessions.clearing {
-                vault.clear(); passkeyBackup = false; undelivered = null; undeliveredPaper = null; undeliveredShown = emptySet()
+                vault.clear(); passkeyBackup = false; undeliveredShown = emptySet()
                 seen.clear(); unseen.clear(); removedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
                 synchronized(listLock) {
                     listJob?.cancel();unseenJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()
