@@ -86,6 +86,59 @@ fn the_app_layer_registers_by_username_and_restores_from_the_backup() {
     assert!(yo::open_backup(app(), Some(user.clone()), yo::YoDoor::Passkey { prf }).unwrap().is_none());
 }
 
+/// A first backup replaces none. A hub that does not know the request (`405`) refuses it: nothing is written, and nothing
+/// sent in its place. One that does stores it once; another one after it is refused, and the first still opens.
+#[test]
+fn a_first_backup_replaces_none_and_a_hub_that_does_not_know_it_changes_nothing() {
+    let hub = TestHub::start();
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let http = Http::new(hub.url());
+    let name = username(random_u64() % 1_000_000_000);
+    let line = Arc::new(App(http.clone()));
+    let client = register_on(line, Disk::new(), vec![7; 32], name, None, None, None, 0, String::new()).unwrap();
+    let (one, two) = (yo_tests::backup::recovery_key([3; 16]), yo_tests::backup::recovery_key([4; 16]));
+    let opens = |key: &str| {
+        let door = yo::YoDoor::RecoveryKey { key: key.to_owned() };
+        yo::open_backup(app(), None, door).unwrap().map(|o| o.sealed)
+    };
+    let first =
+        |content: &[u8], key: &str| client.put_first_backup(content.to_vec(), key.to_owned(), yo::YoPasskeyDoor::None);
+    http.fault(oyip::net::api::BACKUP, yo_tests::Fault::Answer(405));
+    assert!(matches!(first(b"one", &one), Err(yo::YoError::Refused { status: 405 })));
+    assert_eq!(opens(&one), None, "nothing written");
+    first(b"one", &one).unwrap();
+    first(b"one", &one).expect("sent again, its answer lost: done");
+    assert_eq!(opens(&one), Some(b"one".to_vec()));
+    assert!(matches!(first(b"two", &two), Err(yo::YoError::Refused { status: 409 })));
+    assert_eq!((opens(&one), opens(&two)), (Some(b"one".to_vec()), None), "the first one stays");
+}
+
+/// The app's transport to a hub that says this of the account's backup on every answer.
+struct Saying(App, Mutex<Option<&'static str>>);
+
+impl HttpTransport for Saying {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let mut answer = self.0.request(method, path, headers, body);
+        let said = self.1.lock().unwrap().map(|value| yo::Header { name: "yo-backup".into(), value: value.into() });
+        answer.headers.extend(said);
+        answer
+    }
+}
+
+#[test]
+fn a_backup_is_there_or_not_as_the_hub_says() {
+    let hub = TestHub::start();
+    let app = Arc::new(Saying(App(Http::new(hub.url())), Mutex::new(None)));
+    let name = username(random_u64() % 1_000_000_000);
+    let client = register_on(app.clone(), Disk::new(), vec![7; 32], name, None, None, None, 0, String::new()).unwrap();
+    for (says, has) in [(None, None), (Some("1"), Some(true)), (Some("0"), Some(false)), (Some("maybe"), None)] {
+        *app.1.lock().unwrap() = says;
+        assert_eq!(client.has_backup().unwrap(), has, "{says:?}");
+    }
+}
+
 fn hex(text: &str) -> Vec<u8> {
     (0..text.len() / 2).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
@@ -1766,6 +1819,32 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
     assert!(new.has_vault());
     old.vault_sync().unwrap();
     assert_eq!(old.own_devices().unwrap().len(), 2);
+}
+
+/// What the app asks before it writes a recovery key's door: whether this very key is the door already (its save's answer
+/// was lost), or another key's, set by another phone meanwhile, is there. Both only once the vault is read anew.
+#[test]
+fn a_recovery_keys_door_is_known_as_this_keys_or_anothers() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    config.yo_mut().add_devices = true;
+    config.yo_mut().vault_enforce = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let one = client(&hub, &username(random_u64() % 1_000_000_000), "ONE", Disk::new());
+    assert!(matches!(one.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
+    one.add_passkey_door(vec![4; 32], vec![1; 16], "Passkey 1".into()).unwrap();
+    let passkey = yo::YoDoorSecret::Passkey { prf: vec![4; 32] };
+    let two =
+        YoClient::register_through_door_db(app(), Disk::new().db(), vec![7; 32], None, passkey, 0, "".into()).unwrap();
+    let (theirs, mine) = (yo_tests::backup::recovery_key([8; 16]), yo_tests::backup::recovery_key([9; 16]));
+    let door = |c: &YoClient| c.vault_doors().iter().any(|d| d.kind == 1);
+    two.set_recovery_key_door(theirs.clone()).unwrap();
+    assert!(two.recovery_key_door_current(theirs.clone()) && !two.recovery_key_door_current(mine.clone()));
+    assert!(!door(&one), "not read yet");
+    one.vault_sync().unwrap();
+    assert!(door(&one) && one.recovery_key_door_current(theirs) && !one.recovery_key_door_current(mine));
 }
 
 /// "New Device Linked" is said once it is true (`device_joined`): not at the approving tap, not when the new device is

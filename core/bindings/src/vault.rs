@@ -4,7 +4,7 @@
 
 use crate::{first_turn, key_of, wire, HttpTransport, Shared, StateDb, StateLock, YoClient, YoError};
 use oy_client::vault::{BackupStatus, Migrated, VaultScope, MAX_PASSKEYS};
-use oyip::net::vault::DOOR_PASSKEY;
+use oyip::net::vault::{DOOR_PASSKEY, DOOR_RECOVERY_KEY};
 use oyip::seal::vault::DoorSecret;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -242,6 +242,13 @@ impl YoClient {
     /// the vault and not on this device (issue #20): the app shows it once and forgets it.
     pub fn set_recovery_key_door(&self, recovery_key: String) -> Result<(), YoError> {
         Ok(self.with(|c| c.set_recovery_key_door(&recovery_key))??)
+    }
+
+    /// Whether this recovery key opens the vault now, as this device last read it: a save sent again after a lost answer.
+    pub fn recovery_key_door_current(&self, recovery_key: String) -> bool {
+        let Ok(key) = crate::recovery_key(&recovery_key) else { return false };
+        let id = DoorSecret::recovery_key(&key).id();
+        self.known(|c| c.vault_doors().iter().any(|d| d.kind == DOOR_RECOVERY_KEY && d.id.as_slice() == id))
     }
 
     /// A new recovery key made and its door set (the one before goes): returned to be shown once, kept nowhere.

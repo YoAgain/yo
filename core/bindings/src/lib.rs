@@ -552,6 +552,23 @@ const OHTTP_PATH: &str = "/v1/ohttp";
 std::thread_local! {
     /// The request `Wrapped` is sending on this thread, for its line's hint.
     static INNER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// What the last device list answered on this thread said of the account's backup (`HEADER_BACKUP`).
+    static BACKUP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// On the answer to `GET /v1/devices`: `1` the account has a backup at the hub (a recovery key's or a passkey's way
+/// back), `0` it has none. A hub that does not say sends none.
+const HEADER_BACKUP: &str = "yo-backup";
+
+fn note_backup(method: &str, path: &str, headers: &[(String, String)]) {
+    if method == "GET" && path == "/v1/devices" {
+        let said = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case(HEADER_BACKUP));
+        BACKUP.set(said.and_then(|(_, value)| match value.as_str() {
+            "1" => Some(true),
+            "0" => Some(false),
+            _ => None,
+        }));
+    }
 }
 
 struct Wrapped {
@@ -585,7 +602,8 @@ impl yo_core::Transport for Wrapped {
         let answer = yo_core::Transport::request_headers(&self.ohttp, method, path, headers, body);
         INNER.with(|inner| inner.borrow_mut().clear());
         // The hub's own answer, for the app as a direct one (426: this build is too old).
-        if let Ok((response, _)) = &answer {
+        if let Ok((response, headers)) = &answer {
+            note_backup(method, path, headers);
             self.app.opened(method.to_owned(), path.to_owned(), response.status);
         }
         answer
@@ -651,10 +669,11 @@ impl yo_core::Transport for Http {
         let result = self.0.request(method.to_owned(), path.to_owned(), headers, body.to_vec());
         match result.error {
             Some(error) => Err(error),
-            None => Ok((
-                yo_core::Response { status: result.status, body: result.body },
-                result.headers.into_iter().map(|h| (h.name, h.value)).collect(),
-            )),
+            None => {
+                let headers: Vec<_> = result.headers.into_iter().map(|h| (h.name, h.value)).collect();
+                note_backup(method, path, &headers);
+                Ok((yo_core::Response { status: result.status, body: result.body }, headers))
+            }
         }
     }
 }
@@ -1083,6 +1102,21 @@ pub enum YoPasskeyDoor {
     New { prf: Vec<u8> },
     /// As in this record, under the same recovery key (K the same): its wrap and its auth key, or none.
     Keep { record: YoBackup },
+}
+
+fn backup_record(sealed: &[u8], recovery_key: &str, passkey: &YoPasskeyDoor) -> Result<yo_core::Backup, YoError> {
+    let code = self::recovery_key(recovery_key)?;
+    let kept: yo_core::Backup;
+    let (k, door) = match passkey {
+        YoPasskeyDoor::None => (yo_core::backup::new_k(), PasskeyDoor::None),
+        YoPasskeyDoor::New { prf } => (yo_core::backup::new_k(), PasskeyDoor::New(prf)),
+        YoPasskeyDoor::Keep { record } => {
+            kept = record.clone().into();
+            let opened = yo_core::backup::open(kept.clone(), &Door::Code(&code)).ok_or(YoError::State)?;
+            (opened.k.clone(), PasskeyDoor::Keep(&kept))
+        }
+    };
+    Ok(yo_core::backup::make(&k, sealed, &code, door)?)
 }
 
 /// Fetches and opens the backup record a door opens, by user id when given, else by the recovery key's locator.
@@ -2052,19 +2086,21 @@ impl YoClient {
     /// never leaves an old door able to open what is sealed from then on (spec 2.4). A rotation with a passkey asks it
     /// again (`New`).
     pub fn put_backup(&self, sealed: Vec<u8>, recovery_key: String, passkey: YoPasskeyDoor) -> Result<(), YoError> {
-        let code = self::recovery_key(&recovery_key)?;
-        let kept: yo_core::Backup;
-        let (k, door) = match &passkey {
-            YoPasskeyDoor::None => (yo_core::backup::new_k(), PasskeyDoor::None),
-            YoPasskeyDoor::New { prf } => (yo_core::backup::new_k(), PasskeyDoor::New(prf)),
-            YoPasskeyDoor::Keep { record } => {
-                kept = record.clone().into();
-                let opened = yo_core::backup::open(kept.clone(), &Door::Code(&code)).ok_or(YoError::State)?;
-                (opened.k.clone(), PasskeyDoor::Keep(&kept))
-            }
-        };
-        let record = yo_core::backup::make(&k, &sealed, &code, door)?;
+        let record = backup_record(&sealed, &recovery_key, &passkey)?;
         Ok(self.with(|c| c.put_backup(&record))??)
+    }
+
+    /// `put_backup` that replaces none: the hub stores it only while the account has no backup and no vault (one under
+    /// this same key stays as it is: done). `Refused` 409: there is another, made meanwhile; 405: the hub does not know
+    /// the request. Nothing is written then.
+    pub fn put_first_backup(
+        &self,
+        sealed: Vec<u8>,
+        recovery_key: String,
+        passkey: YoPasskeyDoor,
+    ) -> Result<(), YoError> {
+        let record = backup_record(&sealed, &recovery_key, &passkey)?;
+        Ok(self.with(|c| c.put_first_backup(&record))??)
     }
 
     /// What the notification service (or the share extension) received and saved for the app, without the hub.
@@ -2439,6 +2475,14 @@ impl YoClient {
         let known = known.get_or_insert_default();
         known.extend(now);
         Ok(before.is_none_or(|before| known.len() > before))
+    }
+
+    /// Whether the account has a backup at the hub, whichever phone made it. None: the hub does not say, or it has none
+    /// while the account has other devices, one of which may be about to save its key.
+    pub fn has_backup(&self) -> Result<Option<bool>, YoError> {
+        BACKUP.set(None);
+        let devices = self.with(|c| c.own_devices())??;
+        Ok(BACKUP.take().filter(|has| *has || devices.len() == 1))
     }
 
     /// This account's devices as the hub lists them, for the owner to choose one to remove (multi-device).
