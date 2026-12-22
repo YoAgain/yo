@@ -271,6 +271,8 @@ struct App {
     pending: Vec<Value>,
     token: u64,
     learned: bool,
+    /// The friends were read once: an empty list means there are none.
+    listed: bool,
     /// A friend just added: the Yo the add sends, once the list has the bar.
     greet: Option<String>,
     refreshing: bool,
@@ -366,6 +368,7 @@ impl App {
             pending: vec![],
             token: 0,
             learned: false,
+            listed: false,
             greet: None,
             refreshing: false,
             refresh_again: false,
@@ -915,6 +918,7 @@ impl App {
 
     fn refresh(&mut self, items: Value) {
         let Value::Array(items) = items else { return };
+        self.listed = true;
         let mut friends = Vec::new();
         let mut names = Vec::new();
         self.items.clear();
@@ -2174,7 +2178,7 @@ impl App {
             self.hits.borrow_mut().push((rect, Hit::AddBar));
             y += height;
         }
-        if self.snapshot.rows.is_empty() && y + 2 <= area.y + area.height {
+        if self.listed && self.snapshot.rows.is_empty() && y + 2 <= area.y + area.height {
             let hint = Line::from("No friends yet. Press a to add one (try PING).").style(self.dim());
             f.render_widget(Paragraph::new(hint).alignment(Alignment::Center), Rect { y: y + 1, height: 1, ..area });
         }
@@ -2942,6 +2946,18 @@ mod tests {
         }
         assert!(matches!(row_text(&list.snapshot().rows[0], 40, None),
             BarText::Split(lead, name) if lead == "2× Yo from" && name == "/PING"));
+    }
+
+    #[test]
+    fn no_friends_is_said_only_once_the_list_was_read() {
+        let mut app = App::new(&Config::parse(&[]).unwrap().0, channel().0);
+        app.screen = Screen::Main;
+        let says = |app: &App| screen(app, 80, 24).join("").contains("No friends yet");
+        assert!(!says(&app), "not known yet");
+        app.refresh(json!([{"target":"f1","kind":"friend","name":"bravo"}]));
+        assert!(!says(&app));
+        app.refresh(json!([]));
+        assert!(says(&app));
     }
 
     #[test]
