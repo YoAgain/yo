@@ -264,4 +264,11 @@
     <string name="ways_cloud">Αντίγραφο στο cloud</string>
     <string name="status_push_refused">Ο διακομιστής του Yo δεν δέχεται το %1$s, οπότε το Yo κρατά τη δική του σύνδεση.</string>
     <string name="status_push_unopened">Άνοιξε το %1$s μία φορά και μετά επέστρεψε στο Yo.</string>
+    <string name="recovery_save_failed">Το κλειδί ανάκτησης δεν αποθηκεύτηκε. Δοκίμασε ξανά.</string>
+    <string name="recovery_replace_title">Αντικατάσταση κλειδιού ανάκτησης;</string>
+    <string name="recovery_replace">Έχεις ήδη κλειδί ανάκτησης. Ένα νέο το αντικαθιστά.</string>
+    <string name="recovery_replace_unsure">Αν έχεις ήδη κλειδί ανάκτησης, ένα νέο το αντικαθιστά.</string>
+    <string name="recovery_replace_go">Αντικατάσταση</string>
+    <string name="sign_out_unsaved_key">Το κλειδί ανάκτησης δεν αποθηκεύτηκε. Αν το κοινοποίησες, δεν θα επαναφέρει τον λογαριασμό σου.</string>
+    <string name="sign_out_check_key">Έλεγξε αν έχεις ακόμα το κλειδί ανάκτησης.</string>
 </resources>

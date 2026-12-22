@@ -264,4 +264,11 @@
     <string name="ways_cloud">Cloud-Backup</string>
     <string name="status_push_refused">Yos Server nimmt %1$s nicht an, also hält Yo die eigene Verbindung.</string>
     <string name="status_push_unopened">Öffne %1$s einmal und komm dann zu Yo zurück.</string>
+    <string name="recovery_save_failed">Dein Recovery Key wurde nicht gesichert. Versuch es erneut.</string>
+    <string name="recovery_replace_title">Recovery Key ersetzen?</string>
+    <string name="recovery_replace">Du hast schon einen Recovery Key. Ein neuer ersetzt ihn.</string>
+    <string name="recovery_replace_unsure">Falls du schon einen Recovery Key hast, ersetzt ihn ein neuer.</string>
+    <string name="recovery_replace_go">Ersetzen</string>
+    <string name="sign_out_unsaved_key">Dein Recovery Key wurde nicht gesichert. Falls du ihn geteilt hast, bringt er deinen Account nicht zurück.</string>
+    <string name="sign_out_check_key">Prüfe, ob du deinen Recovery Key noch hast.</string>
 </resources>

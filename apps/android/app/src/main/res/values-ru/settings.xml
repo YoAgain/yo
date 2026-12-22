@@ -264,4 +264,11 @@
     <string name="ways_cloud">Облачная копия</string>
     <string name="status_push_refused">Сервер Yo не принимает %1$s, поэтому Yo держит своё соединение.</string>
     <string name="status_push_unopened">Откройте %1$s один раз, затем вернитесь в Yo.</string>
+    <string name="recovery_save_failed">Резервный ключ не сохранён. Попробуйте ещё раз.</string>
+    <string name="recovery_replace_title">Заменить резервный ключ?</string>
+    <string name="recovery_replace">У вас уже есть резервный ключ. Новый его заменит.</string>
+    <string name="recovery_replace_unsure">Если у вас уже есть резервный ключ, новый его заменит.</string>
+    <string name="recovery_replace_go">Заменить</string>
+    <string name="sign_out_unsaved_key">Резервный ключ не сохранён. Если вы им поделились, он не вернёт ваш аккаунт.</string>
+    <string name="sign_out_check_key">Проверьте, что резервный ключ всё ещё у вас.</string>
 </resources>

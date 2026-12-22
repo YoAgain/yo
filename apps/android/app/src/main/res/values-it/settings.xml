@@ -264,4 +264,11 @@
     <string name="ways_cloud">Backup nel cloud</string>
     <string name="status_push_refused">Il server di Yo non accetta %1$s, quindi Yo mantiene la propria connessione.</string>
     <string name="status_push_unopened">Apri %1$s una volta, poi torna a Yo.</string>
+    <string name="recovery_save_failed">La chiave di recupero non è stata salvata. Riprova.</string>
+    <string name="recovery_replace_title">Sostituire la chiave di recupero?</string>
+    <string name="recovery_replace">Hai già una chiave di recupero. Una nuova la sostituisce.</string>
+    <string name="recovery_replace_unsure">Se hai già una chiave di recupero, una nuova la sostituisce.</string>
+    <string name="recovery_replace_go">Sostituisci</string>
+    <string name="sign_out_unsaved_key">La chiave di recupero non è stata salvata. Se l’hai condivisa, non recupererà il tuo account.</string>
+    <string name="sign_out_check_key">Controlla di avere ancora la tua chiave di recupero.</string>
 </resources>

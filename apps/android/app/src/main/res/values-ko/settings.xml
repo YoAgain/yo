@@ -264,4 +264,11 @@
     <string name="ways_cloud">클라우드 백업</string>
     <string name="status_push_refused">Yo 서버가 %1$s을(를) 받지 않아 Yo가 자체 연결을 유지해요.</string>
     <string name="status_push_unopened">%1$s을(를) 한 번 연 다음 Yo로 돌아오세요.</string>
+    <string name="recovery_save_failed">복구 키가 저장되지 않았어요. 다시 시도하세요.</string>
+    <string name="recovery_replace_title">복구 키를 바꿀까요?</string>
+    <string name="recovery_replace">이미 복구 키가 있어요. 새 키가 기존 키를 대체해요.</string>
+    <string name="recovery_replace_unsure">이미 복구 키가 있다면 새 키가 기존 키를 대체해요.</string>
+    <string name="recovery_replace_go">바꾸기</string>
+    <string name="sign_out_unsaved_key">복구 키가 저장되지 않았어요. 공유한 키로는 계정을 복구할 수 없어요.</string>
+    <string name="sign_out_check_key">복구 키를 아직 가지고 있는지 확인하세요.</string>
 </resources>

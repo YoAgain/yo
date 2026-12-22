@@ -11,6 +11,7 @@
         android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="true">
         <receiver android:name=".YoBackReceiver" android:exported="false" />
+        <receiver android:name=".RecoveryKeyShared" android:exported="false" />
         <receiver android:name=".YoWidgetReceiver" android:exported="false" android:label="@string/yo_widget">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/yo_widget" />

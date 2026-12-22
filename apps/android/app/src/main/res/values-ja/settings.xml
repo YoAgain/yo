@@ -264,4 +264,11 @@
     <string name="ways_cloud">クラウドバックアップ</string>
     <string name="status_push_refused">Yoのサーバーは%1$sに対応していないため、Yoは独自の接続を維持します。</string>
     <string name="status_push_unopened">%1$sを一度開いてから、Yoに戻ってください。</string>
+    <string name="recovery_save_failed">復旧キーは保存されませんでした。もう一度お試しください。</string>
+    <string name="recovery_replace_title">復旧キーを置き換えますか？</string>
+    <string name="recovery_replace">すでに復旧キーがあります。新しいキーに置き換わります。</string>
+    <string name="recovery_replace_unsure">すでに復旧キーがある場合は、新しいキーに置き換わります。</string>
+    <string name="recovery_replace_go">置き換える</string>
+    <string name="sign_out_unsaved_key">復旧キーは保存されていません。共有したキーではアカウントを復旧できません。</string>
+    <string name="sign_out_check_key">復旧キーがまだ手元にあるか確認してください。</string>
 </resources>

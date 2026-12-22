@@ -265,4 +265,11 @@
     <string name="ways_cloud">Cloud Backup</string>
     <string name="status_push_refused">Yo’s server doesn’t take %1$s, so Yo keeps its own connection.</string>
     <string name="status_push_unopened">Open %1$s once, then come back to Yo.</string>
+    <string name="recovery_save_failed">Your recovery key was not saved. Try again.</string>
+    <string name="recovery_replace_title">Replace Recovery Key?</string>
+    <string name="recovery_replace">You already have a recovery key. A new one replaces it.</string>
+    <string name="recovery_replace_unsure">If you already have a recovery key, a new one replaces it.</string>
+    <string name="recovery_replace_go">Replace</string>
+    <string name="sign_out_unsaved_key">Your recovery key was not saved. If you shared it, it won’t bring your account back.</string>
+    <string name="sign_out_check_key">Check that you still have your recovery key.</string>
 </resources>

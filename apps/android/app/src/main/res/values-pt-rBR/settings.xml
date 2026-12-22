@@ -264,4 +264,11 @@
     <string name="ways_cloud">Backup na nuvem</string>
     <string name="status_push_refused">O servidor do Yo não aceita %1$s, então o Yo mantém a própria conexão.</string>
     <string name="status_push_unopened">Abra o %1$s uma vez e depois volte ao Yo.</string>
+    <string name="recovery_save_failed">Sua chave de backup não foi salva. Tente de novo.</string>
+    <string name="recovery_replace_title">Substituir a chave de backup?</string>
+    <string name="recovery_replace">Você já tem uma chave de backup. Uma nova substitui a atual.</string>
+    <string name="recovery_replace_unsure">Se você já tem uma chave de backup, uma nova a substitui.</string>
+    <string name="recovery_replace_go">Substituir</string>
+    <string name="sign_out_unsaved_key">Sua chave de backup não foi salva. Se você a compartilhou, ela não vai recuperar sua conta.</string>
+    <string name="sign_out_check_key">Verifique se você ainda tem sua chave de backup.</string>
 </resources>

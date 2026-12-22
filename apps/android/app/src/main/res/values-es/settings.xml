@@ -264,4 +264,11 @@
     <string name="ways_cloud">Copia en la nube</string>
     <string name="status_push_refused">El servidor de Yo no acepta %1$s, así que Yo mantiene su propia conexión.</string>
     <string name="status_push_unopened">Abre %1$s una vez y luego vuelve a Yo.</string>
+    <string name="recovery_save_failed">Tu clave de respaldo no se guardó. Inténtalo de nuevo.</string>
+    <string name="recovery_replace_title">¿Reemplazar la clave de respaldo?</string>
+    <string name="recovery_replace">Ya tienes una clave de respaldo. Una nueva la reemplaza.</string>
+    <string name="recovery_replace_unsure">Si ya tienes una clave de respaldo, una nueva la reemplaza.</string>
+    <string name="recovery_replace_go">Reemplazar</string>
+    <string name="sign_out_unsaved_key">Tu clave de respaldo no se guardó. Si la compartiste, no recuperará tu cuenta.</string>
+    <string name="sign_out_check_key">Comprueba que aún tienes tu clave de respaldo.</string>
 </resources>

@@ -85,6 +85,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.io.File
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import uniffi.yo.*
 
 /** One settings row. The rows of a section are Material 3 Expressive segmented list items. */
@@ -321,6 +322,11 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         if (intent != null) auth.launch(intent) else if (page == "Delete Account") {
             // The banner lies under this full-height page: the button did nothing to see. Said here instead.
             needsLock = true
+        } else if (afterAuth == "key" && !s.recoverySaved) {
+            // Saved at the hub, not known to be with the person (`saveRecovery`, a share cancelled): open as it was
+            // before, or a phone without a screen lock would keep it from them.
+            afterAuth = null
+            repo.command { prepareRecovery() }; secure = true
         } else {
             afterAuth = null
             Problems.say(res.getString(R.string.problem_needs_screen_lock)) {
@@ -722,11 +728,18 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         )
     }
     // iOS: a secured account goes without a word; an unsecured one is told what it loses.
+    val unsavedKey by produceState(false, logout, s.secured) { value = withContext(Dispatchers.IO) { repo.unsavedRecovery() } }
     if (logout) AlertDialog(
         onDismissRequest = { logout = false },
         icon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
         title = { Text(stringResource(R.string.ui_sign_out_cd2476)) },
-        text = if (s.secured || s.recoveryPasskey) null else { { Text(stringResource(R.string.sign_out_unsecured)) } },
+        text = when {
+            unsavedKey -> R.string.sign_out_unsaved_key
+            s.recoveryPasskey -> null
+            !s.secured -> R.string.sign_out_unsecured
+            !s.recoverySaved -> R.string.sign_out_check_key
+            else -> null
+        }?.let { { Text(stringResource(it)) } },
         confirmButton = { TextButton(onClick = { logout = false; repo.command { signOut(byPerson = true); onClose() } },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
             Text(stringResource(R.string.ui_sign_out))
@@ -1550,8 +1563,8 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
  *  button (black label, no purple on purple) and its quiet links. The close button top right leaves at any time. */
 @Composable private fun RecoveryScreen(icon: ImageVector, title: String, line: String, step: String, stepDone: Boolean,
     problem: String?, idle: Boolean, button: String, buttonIcon: ImageVector?, onButton: () -> Unit, onClose: () -> Unit,
-    links: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit = {}) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = { if (idle) onClose() }, properties = androidx.compose.ui.window.DialogProperties(
+    closable: Boolean = idle, links: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit = {}) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = { if (closable) onClose() }, properties = androidx.compose.ui.window.DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
         val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
         SideEffect { window?.isNavigationBarContrastEnforced = false }
@@ -1592,7 +1605,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                     }
                     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, content = links)
                 }
-                FilledTonalIconButton(onClick = onClose, enabled = idle, modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
+                FilledTonalIconButton(onClick = onClose, enabled = closable, modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White)) {
                     Icon(Icons.Default.Close, stringResource(R.string.settings_close))
                 }
@@ -1622,6 +1635,36 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     // Kept this time by showing it, not by saving: the step says "Shown".
     var keptByShowing by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    // The key would take another's place: asked, then the step it was for goes on.
+    var replacing by remember { mutableStateOf<Pair<Boolean, () -> Unit>?>(null) }
+    // A step begun in one turn of the screen ends with it: paused or gone, nothing is shown or handed over any more.
+    val screen = remember { object { var turn = 0; var name: String? = null } }
+    /** Every way the key leaves this screen: saved at the hub first, and only then `give`; not saved, it stays here. */
+    fun keepThen(replace: Boolean = false, give: () -> Unit) {
+        if (busy) return
+        busy = true; problem = null
+        val turn = screen.turn
+        model.repository.command {
+            try {
+                screen.name = keepRecovery(replace) { withContext(Dispatchers.Main) { Passkeys.assert(context) } }
+                withContext(Dispatchers.Main) { if (screen.turn == turn) give() }
+            } catch (e: CancellationException) { throw e } catch (e: RecoveryReplaces) {
+                replacing = e.sure to { keepThen(true, give) }
+            } catch (_: androidx.credentials.exceptions.GetCredentialCancellationException) {
+            } catch (e: Exception) {
+                problem = res.getString(R.string.recovery_save_failed)
+                throw e
+            } finally { busy = false }
+        }
+    }
+    fun share(key: String) {
+        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
+            res.getString(R.string.ui_yo_recovery_key_for, s.username.orEmpty(), key.chunked(4).joinToString(" ")))
+        val chosen = android.app.PendingIntent.getBroadcast(context, 0, Intent(context, RecoveryKeyShared::class.java).putExtra("key", screen.name),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE)
+        context.startActivity(Intent.createChooser(share, res.getString(R.string.recovery_share), chosen.intentSender))
+    }
     // Opened on a secured account: the key shown is the one already saved.
     LaunchedEffect(s.recovery, s.recoverySaved) {
         if (s.secured && s.recoverySaved && s.recovery != null && withContext(Dispatchers.IO) { model.repository.savedRecovery() } == s.recovery) keySaved = true
@@ -1632,7 +1675,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             try {
                 val key = state.value.recovery ?: error(res.getString(R.string.ui_recovery_key_missing))
                 context.contentResolver.openOutputStream(uri)?.use { write(it, key) } ?: error(res.getString(R.string.ui_couldn_t_save_the_recovery_key))
-                if (!keySaved) { if (state.value.secured) markRecoverySaved() else keepRecovery() }
+                markRecoverySaved(screen.name)
                 keySaved = true; keptByShowing = false
             } finally { busy = false }
         }
@@ -1648,27 +1691,29 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     // Gone from the screen however it went (closed, done, the activity made again): with the vault the key it showed
     // is forgotten (shown once, kept nowhere, issue #20).
-    DisposableEffect(Unit) { onDispose { model.repository.forgetShownRecovery() } }
+    DisposableEffect(Unit) { onDispose { screen.turn++; model.repository.forgetShownRecovery() } }
     DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) shown = false }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { shown = false; screen.turn++ } }
         lifecycle.lifecycle.addObserver(observer); onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
     val key = s.recovery
     val ready = key?.length == 64
     val idle = !busy
     fun show() {
-        shown = !shown
         // Seen counts as kept, as saved does: the step is ticked and the button becomes Done.
-        if (shown && !keySaved) model.repository.command {
-            busy = true
-            try { if (state.value.secured) markRecoverySaved() else keepRecovery(); keySaved = true; keptByShowing = true }
-            finally { busy = false }
-        }
+        if (shown || keySaved) shown = !shown else keepThen { shown = true }
+    }
+    // Kept once it really was on the screen: a frame with it drawn, and the screen still in front.
+    LaunchedEffect(shown, key) {
+        if (!shown || key == null) return@LaunchedEffect
+        repeat(2) { withFrameNanos { } }
+        if (!keySaved) { keySaved = true; keptByShowing = true }
+        model.repository.command { markRecoverySaved(screen.name) }
     }
     RecoveryScreen(Icons.Default.Key, stringResource(R.string.settings_recovery_key), stringResource(R.string.settings_recovery_key_line),
         when { !keySaved -> ""; keptByShowing -> stringResource(R.string.settings_shown); else -> stringResource(R.string.settings_saved) }, keySaved,
-        null, idle, stringResource(if (keySaved) R.string.settings_done else R.string.settings_save_recovery_key), if (keySaved) null else Icons.Default.Share,
-        onButton = { if (keySaved) onDone() else if (ready) sharing = true }, onClose = onClose,
+        problem, idle, stringResource(if (keySaved) R.string.settings_done else R.string.settings_save_recovery_key), if (keySaved) null else Icons.Default.Share,
+        onButton = { if (keySaved) onDone() else if (ready) sharing = true }, onClose = onClose, closable = true,
         links = {
             if (keySaved) {
                 RecoveryLink(stringResource(R.string.settings_save_again), Icons.Default.Share, ready && idle) { sharing = true }
@@ -1689,20 +1734,28 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         icon = { Icon(Icons.Default.Key, null) },
         title = { Text(stringResource(R.string.settings_recovery_key)) },
         text = { Text(stringResource(R.string.ui_anyone_with_this_key_can_sign_in_as_you_keep_it_safe_and_don)) },
-        confirmButton = { TextButton(onClick = { sharing = false; save.launch(res.getString(R.string.ui_yo_recovery_key_txt)) }) { Text(stringResource(R.string.ui_save)) } },
+        confirmButton = { TextButton(onClick = { sharing = false; keepThen { save.launch(res.getString(R.string.ui_yo_recovery_key_txt)) } }) { Text(stringResource(R.string.ui_save)) } },
         dismissButton = {
             Row {
-                TextButton(onClick = { sharing = false; saveImage.launch(res.getString(R.string.ui_yo_recovery_key_png)) }) { Text(stringResource(R.string.ui_save_image)) }
-                if (key != null && ready) TextButton(onClick = {
-                    sharing = false
-                    val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
-                        res.getString(R.string.ui_yo_recovery_key_for, s.username.orEmpty(), key.chunked(4).joinToString(" ")))
-                    context.startActivity(Intent.createChooser(share, res.getString(R.string.recovery_share)))
-                }) { Text(stringResource(R.string.recovery_share)) }
+                TextButton(onClick = { sharing = false; keepThen { saveImage.launch(res.getString(R.string.ui_yo_recovery_key_png)) } }) { Text(stringResource(R.string.ui_save_image)) }
+                if (key != null && ready) TextButton(onClick = { sharing = false; keepThen { share(key) } }) {
+                    Text(stringResource(R.string.recovery_share))
+                }
             }
         },
     )
+    replacing?.let { (sure, go) -> ReplaceRecoveryDialog(sure, { replacing = null }, go) }
 }
+
+/** A recovery key would take another's place at the hub: asked first. */
+@Composable private fun ReplaceRecoveryDialog(sure: Boolean, onClose: () -> Unit, onReplace: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    icon = { Icon(Icons.Default.Key, null) },
+    title = { Text(stringResource(R.string.recovery_replace_title)) },
+    text = { Text(stringResource(if (sure) R.string.recovery_replace else R.string.recovery_replace_unsure)) },
+    confirmButton = { TextButton(onClick = { onClose(); onReplace() }) { Text(stringResource(R.string.recovery_replace_go)) } },
+    dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.settings_cancel)) } },
+)
 
 
 /** The passkey (iOS PasskeySheet), from the account page: create it, then try it once, as not every password manager
@@ -1717,6 +1770,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val idle = !busy
+    var replacing by remember { mutableStateOf<Pair<Boolean, () -> Unit>?>(null) }
     // `failed`: the line when it went wrong (iOS: creating says so, trying says "That didn't work").
     fun step(failed: Int, work: suspend () -> Unit) = scope.launch {
         busy = true; problem = null
@@ -1737,8 +1791,11 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         val id = created ?: return@step
         val (_, user) = model.repository.passkeyAccount() ?: return@step
         val answer = Passkeys.confirm(context, id, user)
-        withContext(Dispatchers.IO) { model.repository.keepPasskey(answer) }
-        created = null; on = true
+        suspend fun keep(replace: Boolean) {
+            withContext(Dispatchers.IO) { model.repository.keepPasskey(answer, replace) }
+            created = null; on = true
+        }
+        try { keep(false) } catch (e: RecoveryReplaces) { replacing = e.sure to { step(R.string.passkey_try_again) { keep(true) } } }
     }
     RecoveryScreen(Icons.Default.Fingerprint, stringResource(R.string.settings_passkey), stringResource(R.string.passkey_line),
         stringResource(when { on -> R.string.settings_passkey_on; created != null -> R.string.settings_passkey_step_try; else -> R.string.settings_passkey_step_create }), on,
@@ -1746,6 +1803,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         when { on -> stringResource(R.string.settings_done); created != null -> stringResource(R.string.passkey_try); else -> stringResource(R.string.settings_create_passkey) },
         if (!on && created != null) Icons.Default.Fingerprint else null,
         onButton = { when { on -> onClose(); created != null -> check(); else -> create() } }, onClose = onClose)
+    replacing?.let { (sure, go) -> ReplaceRecoveryDialog(sure, { replacing = null }, go) }
 }
 
 /** A page of Android's own settings, or its first page where this phone has no such page. */
@@ -1814,3 +1872,15 @@ fun rowVersion(): String = shownVersion().let { if (it.contains(" (build ")) it.
 fun shownVersion(): String =
     if (BuildConfig.VERSION_NAME.contains('-') && !BuildConfig.VERSION_NAME.endsWith("-dev")) BuildConfig.VERSION_NAME.replaceFirst('-', ' ')
     else "${BuildConfig.VERSION_NAME} (build ${BuildConfig.YO_BUILD})"
+
+/** An app was chosen in the share sheet: the person has the key (its name, `Repository.keepRecovery`, never the key). Not
+ *  the key's screen's own receiver, which is gone once the phone turned or Android closed Yo behind the sheet. */
+class RecoveryKeyShared : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val repo = (context.applicationContext as YoApplication).repository
+        val done = goAsync()
+        repo.command {
+            try { withTimeoutOrNull(9_000) { state.first { !it.loading }; markRecoverySaved(intent.getStringExtra("key")) } } finally { done.finish() }
+        }
+    }
+}

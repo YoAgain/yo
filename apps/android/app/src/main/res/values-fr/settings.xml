@@ -264,4 +264,11 @@
     <string name="ways_cloud">Sauvegarde cloud</string>
     <string name="status_push_refused">Le serveur de Yo n’accepte pas %1$s, Yo garde donc sa propre connexion.</string>
     <string name="status_push_unopened">Ouvre %1$s une fois, puis reviens dans Yo.</string>
+    <string name="recovery_save_failed">Ta clé de secours n’a pas été enregistrée. Réessaie.</string>
+    <string name="recovery_replace_title">Remplacer la clé de secours ?</string>
+    <string name="recovery_replace">Tu as déjà une clé de secours. Une nouvelle la remplace.</string>
+    <string name="recovery_replace_unsure">Si tu as déjà une clé de secours, une nouvelle la remplace.</string>
+    <string name="recovery_replace_go">Remplacer</string>
+    <string name="sign_out_unsaved_key">Ta clé de secours n’a pas été enregistrée. Si tu l’as partagée, elle ne récupérera pas ton compte.</string>
+    <string name="sign_out_check_key">Vérifie que tu as toujours ta clé de secours.</string>
 </resources>
