@@ -813,7 +813,15 @@ fn read(path: &str, max: usize) -> Result<Vec<u8>, Failure> {
 
 /// A Yo, with a photo from a file or a received photo or video sealed anew. No video from a file: the CLI could check
 /// neither its length nor take out its metadata (spec 3.2).
+///
+/// `AS_REQUEST`: what then waits for their key goes as a request, which names this account to the server (the person's
+/// choice after `not_sent`). With a key that works it goes sealed all the same.
 fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
+    let (as_request, args) = as_request(args);
+    let target = Target::parse(to);
+    if as_request && matches!(target, Target::Group(_)) {
+        return Err(Failure::usage(format!("{AS_REQUEST} is for one person: a group's Yo cannot go as a request")));
+    }
     let content = match args {
         [] => Content::Yo,
         ["--photo", path] => {
@@ -826,9 +834,8 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
                 .ok_or_else(|| Failure::usage("--media: not a media reference from an event"))?;
             resend(context, to, content)?
         }
-        _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -]")),
+        _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -] [--as-request]")),
     };
-    let target = Target::parse(to);
     let count = || waits(&context.client(), to, &target).iter().map(|e| e.count).sum::<usize>();
     let before = count();
     match shared::send(&Sending(context), &target, content) {
@@ -838,7 +845,35 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         Err(yo_core::Error::Unconfirmed | yo_core::Error::Outdated) if count() > before => {}
         Err(error) => return Err(error.into()),
     }
+    if as_request {
+        request_waiting(context, to, &target)?;
+    }
     sent(context, to, &target)
+}
+
+/// The option that lets a Yo go as a request.
+pub const AS_REQUEST: &str = "--as-request";
+
+/// Whether the option is there, and the others.
+fn as_request<'a, 'b>(args: &'b [&'a str]) -> (bool, &'b [&'a str]) {
+    match args {
+        [rest @ .., last] if *last == AS_REQUEST => (true, rest),
+        _ => (false, args),
+    }
+}
+
+/// What waits for one person goes as a request, now or with the next delivery: only a device gone for good is an error.
+fn request_waiting(context: &Context, to: &str, target: &Target) -> Result<(), Failure> {
+    let mut client = context.client();
+    let Some(user) = waits(&client, to, target).first().map(|e| e.user.clone()) else { return Ok(()) };
+    let sent = client.send_as_request(&user);
+    drop(client);
+    match sent.map_err(Failure::from) {
+        Ok(events) => (context.emit)(events),
+        Err(failure) if failure.code == crate::GONE => return Err(failure),
+        Err(_) => {}
+    }
+    Ok(())
 }
 
 /// A command whose id was saved by a run before, which gave no answer: never carried out again. What waits goes now, and
@@ -848,6 +883,11 @@ pub fn done_before(context: &Context, command: &[String], became: Became) -> Out
     let target = Target::parse(to);
     let mut became = Some(became);
     if !matches!(became, Some(Became::Taken | Became::Dropped)) {
+        // Queued, but its process may have ended before it was let go as a request.
+        let words: Vec<&str> = command.iter().map(String::as_str).collect();
+        if words[0] == "send" && as_request(&words).0 {
+            request_waiting(context, to, &target)?;
+        }
         deliver_waiting(context)?;
         // On its way with the listener's own round.
         let under_way = |e: &OutboxEntry| matches!(e.reason, OutboxReason::Sending | OutboxReason::Next);

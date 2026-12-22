@@ -325,3 +325,83 @@ fn a_services_yo_goes_once_wherever_yo_serve_is_killed() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `yo`'s account and a friend who hold each other's old key: both made a new one while the friend had blocked the
+/// account, so neither could tell.
+fn parted(hub: &TestHub) -> (Yo, String, Client) {
+    let (yo, me) = account(hub);
+    let (mut alice, bob) = (someone(hub), someone(hub));
+    yo.ok(&["friends", "add", alice.user_id()]);
+    yo.ok(&["send", alice.user_id()]);
+    assert_eq!(seen(&mut alice, &me, None).len(), 1);
+    alice.accept(&me).unwrap();
+    alice.send(&me, Content::Yo).unwrap();
+    yo.ok(&["sync", "--wait", "2"]);
+    alice.set_blocked(&me, true).unwrap();
+    yo.ok(&["send", bob.user_id()]);
+    yo.ok(&["block", bob.user_id()]);
+    alice.set_blocked(&me, false).unwrap();
+    (yo, me, alice)
+}
+
+#[test]
+fn a_yo_goes_as_a_request_only_when_told_so_and_once() {
+    let hub = TestHub::start();
+    // Never by itself: it waits for their key.
+    let (yo, _, alice) = parted(&hub);
+    let waits = yo.ok(&["send", alice.user_id()]);
+    assert_eq!((&waits["sent"], &waits["waiting"]), (&json!(false), &json!("their_key")), "{waits}");
+    let _ = std::fs::remove_dir_all(&yo.state);
+
+    // Told so, under one id however often: once.
+    let (yo, me, mut alice) = parted(&hub);
+    let request = json!({ "id": "one", "command": ["send", alice.user_id(), "--as-request"] });
+    let listener = listening(&yo, None);
+    let socket = control_socket(&yo.state);
+    for _ in 0..3 {
+        let stream = UnixStream::connect(&socket).unwrap();
+        writeln!(&stream, "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["out"]["sent"], true, "{line}");
+    }
+    drop(listener);
+    assert_eq!(seen(&mut alice, &me, None).len(), 1);
+    let _ = std::fs::remove_dir_all(&yo.state);
+
+    // Its process killed between the save and the word that it may go as a request, or later: once too.
+    for step in ["before the save", "after the save", "the hub has it", "carried out"] {
+        let (yo, me, mut alice) = parted(&hub);
+        let (code, answer) = killed_at(&yo, step, false, &["send", "--as-request", alice.user_id()]);
+        assert_eq!((code, &answer["sent"]), (0, &json!(true)), "killed at {step:?}: {answer}");
+        assert_eq!(seen(&mut alice, &me, None).len(), 1, "killed at {step:?}");
+        let _ = std::fs::remove_dir_all(&yo.state);
+    }
+}
+
+#[test]
+fn a_groups_yo_is_no_request_nor_is_one_a_friends_key_takes() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.limits.requests_per_pair = 3;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let (yo, me) = account(&hub);
+    let mut alice = someone(&hub);
+    let group = yo.ok(&["groups", "create", "Duo", alice.user_id()]);
+    let to = format!("group:{}", group["group"].as_str().unwrap());
+    let (code, answer) = yo.run(&["send", &to, "--as-request"]);
+    assert_eq!(code, 2, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("for one person"), "{answer}");
+    assert_eq!(yo.ok(&["status"])["waiting"], 0);
+    // Between friends whose keys work the option changes nothing: sealed, so no limit on requests holds it.
+    yo.ok(&["send", alice.user_id()]);
+    alice.sync(1).unwrap();
+    alice.acknowledge_events();
+    alice.accept(&me).unwrap();
+    alice.send(&me, Content::Yo).unwrap();
+    yo.ok(&["sync", "--wait", "2"]);
+    for i in 0..6 {
+        assert_eq!(yo.ok(&["send", alice.user_id(), "--as-request"])["sent"], true, "Yo {i}");
+    }
+    assert_eq!(seen(&mut alice, &me, None).len(), 6);
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
