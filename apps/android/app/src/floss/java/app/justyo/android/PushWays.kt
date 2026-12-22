@@ -11,10 +11,14 @@ internal interface PushPhone {
     val now: Long
     /** Yo is open: Android lets the connection start. */
     val inFront: Boolean
-    val connectionRuns: Boolean
-    /** False when Android refuses it (from the background). */
+    /** False when Android refuses it (from the background). Granted, it starts later: `connectionStarted`, or
+     *  `connectionRefused` after all. */
     fun startConnection(): Boolean
+    /** Ends it later (`connectionEnded`); a start after this is a new one. */
     fun stopConnection()
+    /** The running connection's notification again: Android held it back while notifications were not allowed. */
+    fun showConnection()
+    /** Asks to open Yo, or takes that away. */
     fun hint(show: Boolean)
     /** Calls `look` in [ms]; [again]: asked for by the look running now. */
     fun lookIn(ms: Long, again: Boolean)
@@ -26,19 +30,22 @@ internal interface PushPhone {
  * hint, and sets `way`, which Status reads. One at a time.
  */
 internal class PushWays(private val phone: PushPhone) {
-    private val ways = MutableStateFlow(if (phone.proof.carries) Way.PUSH else if (phone.connectionRuns) Way.CONNECTION else Way.NONE)
+    private enum class Connection { OFF, STARTING, ON }
+    /** As asked for, not as Android is: one told to stop is off, though it ends only later. */
+    private var connection = Connection.OFF
+    private val ways = MutableStateFlow(if (phone.proof.carries) Way.PUSH else Way.NONE)
     val way: StateFlow<Way> = ways.asStateFlow()
 
-    /** Yo opened, or the phone or the app restarted, with an account. */
-    fun begin() = settle(opening = true) { copy(on = true) }
+    /** Yo opened, or the phone or the app restarted (its notifications are gone then), with an account. */
+    fun begin() = settle(opening = true) { copy(on = true, hinted = hinted && phone.inFront) }
 
     fun signedOut() = settle { WakeProof(on = false) }
 
     /** The push app gave [token]; the same one again keeps its proof. */
-    fun endpoint(token: String) = settle { if (token == endpoint) this else WakeProof(endpoint = token, on = on) }
+    fun endpoint(token: String) = settle { if (token == endpoint) this else WakeProof(endpoint = token, on = on, hinted = hinted) }
 
     /** No address any more: the push app is gone, or refused or ended the registration. */
-    fun lost() = settle { WakeProof(on = on) }
+    fun lost() = settle { WakeProof(on = on, hinted = hinted) }
 
     /** The hub has [token]: from here on a wake proves it. */
     fun accepted(token: String) = settle { copy(accepted = token) }
@@ -56,33 +63,62 @@ internal class PushWays(private val phone: PushPhone) {
     /** Whether a Yo's wake came after all; else, asked too early (the phone's clock was set back), again later. */
     fun look() = settle(looking = true) { this }
 
-    /** Nothing new, but time passed, or Android started the connection by itself. */
+    /** Nothing new, but time passed. */
     fun check() = settle { this }
 
-    /** The connection ended, or Android refused it at its start ([refused]). */
-    @Synchronized fun connectionEnded(refused: Boolean) {
-        val proof = phone.proof
-        if (proof.carries || !proof.on) return
-        ways.value = Way.NONE
-        if (refused) phone.hint(true)
+    /** The connection is up: asked for, or started again by Android. No longer needed, it ends now. */
+    @Synchronized fun connectionStarted() { connection = Connection.ON; check() }
+
+    /** Android granted the start and refuses the connection now (battery restricted): not tried again at once. */
+    @Synchronized fun connectionRefused() { connection = Connection.OFF; present(phone.proof, if (phone.proof.carries) Way.PUSH else Way.NONE) }
+
+    /** The connection ends itself, without an account to connect: nothing to ask for. */
+    @Synchronized fun connectionLeft() { connection = Connection.OFF; ways.value = Way.NONE }
+
+    /** The connection is down. Told to end, that is no news, nor with the next one on its way; else it is needed again. */
+    @Synchronized fun connectionEnded() {
+        if (connection != Connection.ON) return
+        connection = Connection.OFF
+        check()
     }
 
     @Synchronized private fun settle(looking: Boolean = false, opening: Boolean = false, event: WakeProof.() -> WakeProof) {
         val before = phone.proof
         val now = phone.now
+        val inFront = phone.inFront
         var proof = before.at(now).event()
-        if (proof.late(now, phone.inFront)) proof = proof.doubted()
-        if (proof != before) phone.proof = proof
-        if (proof.owedAt != 0L && (looking || before.owedAt == 0L))
-            phone.lookIn((WakeProof.GRACE - (now - proof.seenAt)).coerceAtLeast(1_000), again = looking)
-        ways.value = when {
-            !proof.on || proof.carries -> { phone.stopConnection(); if (proof.on) Way.PUSH else Way.NONE }
-            phone.connectionRuns && !opening -> Way.CONNECTION
-            // Opening, also while it runs: the start shows its notification again (`YoConnectionService`).
-            phone.startConnection() || phone.connectionRuns -> Way.CONNECTION
+        if (proof.late(now, inFront)) proof = proof.doubted()
+        // Opened, sooner than closed: the minute runs from when the Yo was sent.
+        if (proof.owedAt != 0L && (looking || before.owedAt == 0L || opening && inFront))
+            phone.lookIn((WakeProof.GRACE - (now - proof.since(inFront))).coerceAtLeast(1_000), again = looking)
+        present(proof, when {
+            !proof.on -> { drop(); Way.NONE }
+            proof.carries -> { drop(); Way.PUSH }
+            connection != Connection.OFF -> {
+                // Never started again while on: if Android ended it just now, that start is a new one, and a stop
+                // before it is up ends the app. `connectionEnded` starts it.
+                if (opening && connection == Connection.ON) phone.showConnection()
+                Way.CONNECTION
+            }
+            phone.startConnection() -> { connection = Connection.STARTING; Way.CONNECTION }
             else -> Way.NONE
-        }
-        phone.hint(proof.on && ways.value == Way.NONE)
+        })
+    }
+
+    /** One still starting ends once it is up (`connectionStarted`): stopped before, Android ends the app. */
+    private fun drop() {
+        if (connection != Connection.ON) return
+        connection = Connection.OFF
+        phone.stopConnection()
+    }
+
+    /** Asks once while neither wakes Yo: the notification swiped away stays away. */
+    private fun present(proof: WakeProof, way: Way) {
+        val ask = proof.on && way == Way.NONE
+        if (!ask) phone.hint(false) else if (!proof.hinted) phone.hint(true)
+        val next = proof.copy(hinted = ask)
+        if (next != phone.proof) phone.proof = next
+        ways.value = way
     }
 }
 
@@ -106,6 +142,8 @@ internal data class WakeProof(
     val seenAt: Long = 0,
     /** Signed in. */
     val on: Boolean = true,
+    /** The notification asked to open Yo, and nothing has woken it since. */
+    val hinted: Boolean = false,
 ) {
     /** Yo may let its own connection go. */
     val carries get() = on && endpoint != null && endpoint == accepted && endpoint == proven
@@ -124,7 +162,9 @@ internal data class WakeProof(
 
     /** A Yo's wake is [GRACE] late. With Yo open, since the Yo was sent: the connection can start now, and maybe not a
      *  minute later. Closed, since it was found: a phone just online again gives the push app that minute. */
-    fun late(now: Long, inFront: Boolean): Boolean = carries && owedAt != 0L && now - (if (inFront) owedAt else seenAt) >= GRACE
+    fun late(now: Long, inFront: Boolean): Boolean = carries && owedAt != 0L && now - since(inFront) >= GRACE
+
+    fun since(inFront: Boolean): Long = if (inFront) owedAt else seenAt
 
     fun doubted(): WakeProof = copy(proven = null, owedAt = 0, seenAt = 0)
 

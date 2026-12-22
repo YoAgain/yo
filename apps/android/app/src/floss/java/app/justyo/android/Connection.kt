@@ -44,6 +44,7 @@ internal object Push {
     private const val OWED_AT = "owedAt"
     private const val SEEN_AT = "seenAt"
     private const val ON = "on"
+    private const val HINTED = "hinted"
 
     @Suppress("UNUSED_PARAMETER")
     fun init(app: Application) {}
@@ -86,7 +87,10 @@ internal object Push {
     fun check(context: Context) = ways(context).check()
     internal fun woken(context: Context) = ways(context).woken()
     internal fun unavailable(context: Context) = ways(context).unavailable()
-    internal fun connectionEnded(context: Context, refused: Boolean) = ways(context).connectionEnded(refused)
+    internal fun connectionStarted(context: Context) = ways(context).connectionStarted()
+    internal fun connectionRefused(context: Context) = ways(context).connectionRefused()
+    internal fun connectionLeft(context: Context) = ways(context).connectionLeft()
+    internal fun connectionEnded(context: Context) = ways(context).connectionEnded()
 
     internal fun newEndpoint(context: Context, token: String) {
         ways(context).endpoint(token)
@@ -190,20 +194,20 @@ internal object Push {
         override var proof: WakeProof
             get() = prefs(context).run {
                 WakeProof(getString(ENDPOINT, null), getString(ACCEPTED, null), getString(PROVEN, null),
-                    getLong(WOKEN_AT, 0), getLong(OWED_AT, 0), getLong(SEEN_AT, 0), getBoolean(ON, true))
+                    getLong(WOKEN_AT, 0), getLong(OWED_AT, 0), getLong(SEEN_AT, 0), getBoolean(ON, true), getBoolean(HINTED, false))
             }
             set(value) = prefs(context).edit {
                 putString(ENDPOINT, value.endpoint); putString(ACCEPTED, value.accepted); putString(PROVEN, value.proven)
                 putLong(WOKEN_AT, value.wokenAt); putLong(OWED_AT, value.owedAt); putLong(SEEN_AT, value.seenAt)
-                putBoolean(ON, value.on)
+                putBoolean(ON, value.on); putBoolean(HINTED, value.hinted)
             }
         override val now get() = System.currentTimeMillis()
         override val inFront get() = opened
-        override val connectionRuns get() = YoConnectionService.running
         override fun startConnection(): Boolean =
             try { context.startForegroundService(Intent(context, YoConnectionService::class.java)); true }
             catch (_: ForegroundServiceStartNotAllowedException) { false }
         override fun stopConnection() { context.stopService(Intent(context, YoConnectionService::class.java)) }
+        override fun showConnection() = notificationsAllowed(context)
         override fun hint(show: Boolean) =
             if (show) showHint(context) else context.getSystemService(NotificationManager::class.java).cancel(HINT)
         override fun lookIn(ms: Long, again: Boolean) = YoWork.enqueueLook(context, ms, again)
@@ -279,9 +283,12 @@ class YoConnectionService : Service() {
             if (Build.VERSION.SDK_INT >= 34) startForeground(Push.CONNECTION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(Push.CONNECTION, notification)
             running = true
-            Push.check(this)
+            Push.connectionStarted(this)
         }
-        catch (_: ForegroundServiceStartNotAllowedException) { Push.connectionEnded(this, refused = true); stopSelf() }
+        catch (_: ForegroundServiceStartNotAllowedException) {
+            stopSelf() // first: a start after it is a new service's
+            Push.connectionRefused(this)
+        }
     }
 
     /** Each start looks again: a start at boot before the sign-in stops, a later one after it keeps the connection. */
@@ -291,7 +298,12 @@ class YoConnectionService : Service() {
         if (running) Push.showConnection(this)
         scope.launch {
             val state = repository.state.first { !it.loading }
-            if (state.username == null || state.broken) stopSelf(startId) else repository.keepConnection(true)
+            if (state.username != null && !state.broken) repository.keepConnection(true)
+            else if (stopSelfResult(startId)) {
+                Push.connectionLeft(this@YoConnectionService)
+                // Signed in between the look and the stop: that sign-in found it running.
+                if (repository.state.value.run { username != null && !broken }) Push.register(this@YoConnectionService)
+            }
         }
         return START_STICKY
     }
@@ -304,11 +316,11 @@ class YoConnectionService : Service() {
     }
     override fun onDestroy() {
         running = false
-        Push.connectionEnded(this, refused = false)
         // A re-post racing the end (`showConnection`) leaves nothing behind.
         getSystemService(NotificationManager::class.java).cancel(Push.CONNECTION)
         scope.cancel()
         repository.keepConnection(false)
+        Push.connectionEnded(this)
         super.onDestroy()
     }
 }
