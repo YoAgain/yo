@@ -131,7 +131,9 @@ only, never Yo's live app); Yo's section sets none. In Yo:
   Google Block Store, automatic; none in the floss build). The synced keychain item holds only the keychain door's
   secret (item version 4), never the account key or the recovery key. In the dry run the item of before stays the
   account's until day X; the door's secret waits beside it, on iOS in a synced item of its own, on Android on the phone
-  only.
+  only. The account key goes into the item without asking the hub, unless this device knows by itself that the account is
+  its vault's (`in_vault`: linked into one, or the old path off): then only a door does, and until it has one the item
+  stays as it is and the app says that there is no backup. A door in the item is never replaced by the account key.
 - **Migration.** At each start the app runs the one-time step where the hub offers the vault; the item is rewritten as a
   door item only after the core checked the vault at the hub. A new phone comes back through the keychain door on its
   own (Android: with a tap on the saved account); typing the recovery key or using a passkey tries the vault's door

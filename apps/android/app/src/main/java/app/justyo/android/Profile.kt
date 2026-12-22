@@ -526,11 +526,12 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 supporting = when {
                                     s.backedUp || !s.googleBackup -> null
                                     s.backupMissingReason == CloudMissing.DEVICE_BACKUP -> stringResource(R.string.google_backup_turn_on_device_backup)
+                                    s.backupMissingReason == null -> stringResource(R.string.google_backup_not_yet)
                                     else -> stringResource(R.string.google_backup_needs_screen_lock_short)
                                 }, onChecked = { on ->
                                     when {
                                         !on -> googleOff = true
-                                        !s.googleBackup -> repo.command { googleBackup(true) }
+                                        !s.googleBackup || s.backupMissingReason == null -> repo.command { googleBackup(true) }
                                         else -> openSystemSettings(context,
                                             if (s.backupMissingReason == CloudMissing.DEVICE_BACKUP) "android.settings.BACKUP_AND_RESET_SETTINGS"
                                             else android.provider.Settings.ACTION_SECURITY_SETTINGS)
@@ -1045,6 +1046,7 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
             if (!BuildConfig.FLOSS) item(Icons.Default.Cloud, stringResource(R.string.google_backup_row), stringResource(when {
                 s.backedUp -> R.string.google_backup_footer
                 s.googleBackup && s.backupMissingReason == CloudMissing.DEVICE_BACKUP -> R.string.google_backup_off_device_backup
+                s.googleBackup && s.backupMissingReason == null -> R.string.google_backup_not_yet
                 s.googleBackup -> R.string.google_backup_off
                 else -> R.string.google_backup_turned_off
             }))

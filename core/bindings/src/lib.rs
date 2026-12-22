@@ -404,6 +404,8 @@ impl StateDb {
 struct Shared {
     store: Arc<DbStore>,
     lock: Option<Arc<dyn StateLock>>,
+    /// Linked into an account with a vault (`YoClient::in_vault`).
+    admitted: bool,
 }
 
 impl Shared {
@@ -411,7 +413,7 @@ impl Shared {
         let held = lock.clone().map(|lock| Box::new(move || lock.held()) as Box<dyn Fn() -> bool + Send + Sync>);
         // Read on demand in every process (app, extensions, watch): none holds the whole state, each reads again
         // only what another one saved (`Client::catch_up`), and a save over another's state is refused (its word).
-        Shared { store: Arc::new(DbStore::new(db.0.clone(), word, held).read_on_demand()), lock }
+        Shared { store: Arc::new(DbStore::new(db.0.clone(), word, held).read_on_demand()), lock, admitted: false }
     }
 
     /// After a registration: one store for the client and for `catch_up`. Without a lock the client comes back with one
@@ -437,12 +439,13 @@ impl YoClient {
         secret: [u8; 32],
     ) -> Result<Option<Arc<Self>>, YoError> {
         let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(key) else { return Ok(None) };
+        let admitted = state.admit_hash.is_some();
         let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
         vault::pin_vault(&mut client);
         if !client.is_registering() || client.account_secret() != secret {
             return Ok(None);
         }
-        let shared = Shared::new(db, Some(word), lock.clone());
+        let shared = Shared { admitted, ..Shared::new(db, Some(word), lock.clone()) };
         if let Some(turn) = turn {
             turn.store = Some(shared.store.clone());
         }
@@ -1712,10 +1715,11 @@ impl YoClient {
             let (Loaded::Newer { word, state, records }, backing) = db.0.load_backed(&key)? else {
                 return Err(YoError::State);
             };
+            let admitted = state.admit_hash.is_some();
             let (mut client, changed) = Client::from_backed_snapshot_as(http.clone(), *state, records, backing, guest)?;
             // Pinned before anything runs: a registration finished here may take its place in the vault.
             vault::pin_vault(&mut client);
-            Ok((client, changed, Shared::new(&db, Some(word), lock.clone())))
+            Ok((client, changed, Shared { admitted, ..Shared::new(&db, Some(word), lock.clone()) }))
         };
         let (mut client, changed, shared) = open()?;
         if guest && client.is_registering() {
@@ -1759,12 +1763,13 @@ impl YoClient {
         let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(&key) else {
             return Err(YoError::State);
         };
+        let admitted = state.admit_hash.is_some();
         let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
         vault::pin_vault(&mut client);
         if !client.is_registering() || client.account_secret() != secret {
             return Err(YoError::State);
         }
-        let shared = Shared::new(&db, Some(word), lock.clone());
+        let shared = Shared { admitted, ..Shared::new(&db, Some(word), lock.clone()) };
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
         }

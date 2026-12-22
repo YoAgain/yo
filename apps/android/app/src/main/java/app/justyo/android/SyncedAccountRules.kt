@@ -11,6 +11,14 @@ internal object SyncedAccountRules {
     /** Google's cloud copy when the person wants it and only with end-to-end encryption assured; never a plain one. */
     fun toCloud(wanted: Boolean, endToEnd: Boolean) = wanted && endToEnd
 
+    /**
+     * What goes into the item now; null: nothing, and there is no backup. [door]: with the vault's current door; [raw]:
+     * with the account key, as long as this device knows of no vault ([inVault], or a door [stored] there). What stays is
+     * written again only to leave Google's cloud (not [wanted]).
+     */
+    fun toWrite(raw: SyncedItem, door: SyncedItem?, stored: SyncedItem?, storedIsDoor: Boolean, inVault: Boolean,
+                wanted: Boolean): SyncedItem? = door ?: raw.takeUnless { inVault || storedIsDoor } ?: stored.takeUnless { wanted }
+
     /** The automatic sign-in from an item: not signed out, not replaced on this phone, nothing left unmarked. */
     fun signsIn(item: SyncedItem?, left: ByteArray?, unmarked: Boolean): Boolean =
         item != null && item.signedOut != true && !unmarked && !(left != null && left.contentEquals(item.userId))

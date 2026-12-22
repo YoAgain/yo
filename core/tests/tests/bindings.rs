@@ -1941,6 +1941,101 @@ fn a_v2_link_goes_on_after_a_lost_answer() {
     }
 }
 
+/// An iPhone's main thread, which never gets the turn.
+struct NoTurn;
+impl yo::StateLock for NoTurn {
+    fn lock(&self) -> Result<(), yo::YoError> {
+        Err(yo::YoError::State)
+    }
+    fn held(&self) -> bool {
+        false
+    }
+    fn unlock(&self, _: bool) {}
+}
+
+/// The vault is known also where no turn is to be had, after a restart and on a phone that came through a door: a read
+/// that failed was "no vault", and the account key went into the synced item.
+#[test]
+fn the_vault_is_known_without_the_turn() {
+    let mut c = oy_hub::config::Config::for_tests();
+    c.yo_mut().add_devices = true;
+    c.yo_mut().vault = true;
+    c.yo_mut().vault_enforce = true;
+    let hub = TestHub::start_with(c, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let disk = Disk::new();
+    let a = client(&hub, &username(random_u64() % 1_000_000_000), "A", disk.clone());
+    a.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+    let yo::YoMigrated::Made { keychain } = a.migrate_to_vault(None).unwrap() else { panic!("the vault made") };
+    a.keychain_door_saved().unwrap();
+    a.vault_sync().unwrap();
+    drop(a);
+    let known = |disk: &Arc<Disk>, door: &[u8]| {
+        disk.thaw();
+        let main = YoClient::open_db(app(), disk.db(), vec![7; 32], false, Some(Arc::new(NoTurn))).unwrap();
+        assert!(main.set_vault_mode(yo::YoVaultMode::Enforced).is_err(), "no turn here");
+        assert!(main.in_vault() && main.vault_enforced() && main.has_vault());
+        assert!(main.keychain_door_current(door.to_vec()) && !main.vault_doors().is_empty());
+        assert!(!matches!(main.backup_status(true), yo::YoBackupStatus::None));
+        main.close();
+        assert!(main.in_vault(), "nor by a closed client");
+    };
+    known(&disk, &keychain);
+    let phone = Disk::new();
+    let door = yo::YoDoorSecret::Keychain { secret: keychain.clone() };
+    drop(YoClient::register_through_door_db(app(), phone.db(), vec![7; 32], None, door, 0, String::new()).unwrap());
+    known(&phone, &keychain);
+}
+
+/// What a device knows by itself of its account's vault, for the synced keychain item: linked into one, also with the
+/// answer lost, the app started again and no hub in reach. An account without a vault, and one in the dry run, never.
+#[test]
+fn a_device_linked_into_a_vault_knows_it_after_a_lost_answer() {
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    for (vault, enforce) in [(false, false), (true, false), (true, true)] {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c.yo_mut().vault = vault;
+        c.yo_mut().vault_enforce = enforce;
+        let hub = TestHub::start_with(c, "127.0.0.1:0");
+        let app = || Arc::new(App(Http::new(hub.url())));
+        let away = || Arc::new(Cut { app: App(Http::new(hub.url())), arrives: false, cut: true.into() });
+        let old_disk = Disk::new();
+        let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", old_disk.clone());
+        assert!(!old.in_vault(), "a new account: its key goes in at once");
+        old.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+        old.migrate_to_vault(None).unwrap();
+        assert_eq!((old.has_vault(), old.in_vault()), (vault, enforce));
+        drop(old);
+        let old = reopen(app(), old_disk, vec![7; 32]).unwrap();
+        assert_eq!(old.in_vault(), enforce, "off once, off for good");
+        let request = yo::link_start(app()).unwrap();
+        old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+        let linked = yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
+        assert_eq!(linked.vault.is_some(), enforce, "the hub hands out the vault's links only then");
+        if !enforce {
+            // As before: the item of before stays the account's, whoever writes it, and opens it.
+            let name = linked.username.clone();
+            let secret = Some(linked.account_secret.clone());
+            let new = register_on(app(), Disk::new(), vec![7; 32], name, secret, None, None, 0, String::new()).unwrap();
+            new.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+            new.vault_sync().unwrap();
+            assert!(!new.in_vault(), "it writes its key, the account's");
+            assert_eq!((new.user_id(), new.account_secret()), (old.user_id(), old.account_secret()));
+            continue;
+        }
+        let disk = Disk::new();
+        let line = Arc::new(Cut { app: App(Http::new(hub.url())), arrives: true, cut: Default::default() });
+        assert!(YoClient::register_linked_db(line, disk.db(), vec![7; 32], None, linked, 0, String::new()).is_err());
+        let new = reopen(app(), disk.clone(), vec![7; 32]).unwrap();
+        assert!(!new.has_vault() && !new.vault_enforced(), "it holds nothing of the vault yet");
+        assert!(new.in_vault());
+        drop(new);
+        assert!(reopen(away(), disk, vec![7; 32]).unwrap().in_vault(), "started again without the hub");
+    }
+}
+
 /// The app killed after the lost answer (a watch): its next start finishes the link without the bundle's vault key. It
 /// comes into the vault by the `vault_sync` of each start, which must not ask first whether it has one.
 #[test]

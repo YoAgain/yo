@@ -145,6 +145,14 @@ pub fn vault_mode(transport: Arc<dyn HttpTransport>) -> Result<YoVaultMode, YoEr
     })
 }
 
+impl YoClient {
+    /// What this device knows of the vault, read without the turn: the main thread never gets one, and an answer that
+    /// failed must not become "no vault". Not readable now, or closed: as this client holds it.
+    fn known<T>(&self, f: impl Fn(&Client) -> T) -> T {
+        self.look(&f).unwrap_or_else(|_| f(&self.client.lock().unwrap_or_else(PoisonError::into_inner)))
+    }
+}
+
 #[uniffi::export]
 impl YoClient {
     /// The one-time step at start, where the hub offers the vault. `recovery_key`: the one this device holds (from
@@ -167,14 +175,21 @@ impl YoClient {
     /// Whether the old path is off (`set_vault_mode`): only then does the synced keychain / Google item give up the
     /// account key for the keychain door.
     pub fn vault_enforced(&self) -> bool {
-        self.with(|c| c.vault_enforced()).unwrap_or(false)
+        self.known(|c| c.vault_enforced())
+    }
+
+    /// Whether this device knows, without asking, that the account is its vault's: linked into one (saved before its
+    /// registration left, so also after a lost answer), or the old path off (`vault_enforced`). The account key then
+    /// never goes into the synced item, only a door. Not for a vault made in the dry run: there the key still does.
+    pub fn in_vault(&self) -> bool {
+        self.shared.admitted || self.vault_enforced()
     }
 
     /// Whether `secret` is the vault's keychain door now (not replaced by a newer one): checked before a secret kept
     /// aside in the dry run is written over the item of before.
     pub fn keychain_door_current(&self, secret: Vec<u8>) -> bool {
         let Ok(secret) = key_of(secret) else { return false };
-        self.with(|c| c.keychain_door_current(&secret)).unwrap_or(false)
+        self.known(|c| c.keychain_door_current(&secret))
     }
 
     /// The app saved the keychain door's secret (`YoMigrated::Made`) in the synced keychain: it is not handed out
@@ -190,12 +205,12 @@ impl YoClient {
 
     /// Whether this device holds the vault.
     pub fn has_vault(&self) -> bool {
-        self.with(|c| c.has_vault()).unwrap_or(false)
+        self.known(|c| c.has_vault())
     }
 
     /// The doors, for the "Ways back" list.
     pub fn vault_doors(&self) -> Vec<YoVaultDoor> {
-        let (doors, notes) = self.with(|c| (c.vault_doors(), c.passkey_notes())).unwrap_or_default();
+        let (doors, notes) = self.known(|c| (c.vault_doors(), c.passkey_notes()));
         doors
             .into_iter()
             .map(|d| {
@@ -214,11 +229,11 @@ impl YoClient {
 
     /// The nudge. `cloud_signed_in`: an iCloud / Google account is signed in on this phone.
     pub fn backup_status(&self, cloud_signed_in: bool) -> YoBackupStatus {
-        match self.with(|c| c.backup_status(cloud_signed_in)) {
-            Ok(BackupStatus::Safe) => YoBackupStatus::Safe,
-            Ok(BackupStatus::KeychainOnly) => YoBackupStatus::KeychainOnly,
-            Ok(BackupStatus::OnlyThisDevice) => YoBackupStatus::OnlyThisDevice,
-            Ok(BackupStatus::None) | Err(_) => YoBackupStatus::None,
+        match self.known(|c| c.backup_status(cloud_signed_in)) {
+            BackupStatus::Safe => YoBackupStatus::Safe,
+            BackupStatus::KeychainOnly => YoBackupStatus::KeychainOnly,
+            BackupStatus::OnlyThisDevice => YoBackupStatus::OnlyThisDevice,
+            BackupStatus::None => YoBackupStatus::None,
         }
     }
 
@@ -303,7 +318,7 @@ impl YoClient {
             let _ = resumed.vault_sync();
             return Ok(resumed);
         }
-        let shared = Shared::new(&db, db.0.word()?, lock.clone());
+        let shared = Shared { admitted: true, ..Shared::new(&db, db.0.word()?, lock.clone()) };
         if let Some(turn) = &mut turn {
             turn.store = Some(shared.store.clone());
         }

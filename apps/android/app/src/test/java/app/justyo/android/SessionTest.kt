@@ -73,6 +73,29 @@ class SessionTest {
         assertEquals(false, wrong.get())
     }
 
+    /** Paused between the look and the write, with a sign-out and the next sign-in meanwhile: the sign-out clears only
+     *  after it, so nothing of the first account is there for the second (the vault step's door and recovery key). */
+    @Test fun aWriteOfTheAccountBeforeIsClearedWithIt() {
+        val sessions = Sessions<String>()
+        val vault = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val looked = java.util.concurrent.CountDownLatch(1)
+        val go = java.util.concurrent.CountDownLatch(1)
+        sessions.begin("A")
+        val step = thread { sessions.ifNow("A") { looked.countDown(); go.await(); vault["keychain-door"] = "A's" } }
+        looked.await()
+        val out = thread {
+            sessions.end()
+            sessions.clearing { vault.clear() }
+            sessions.begin("B"); vault["recovery"] = "B's"
+        }
+        out.join(300)
+        assertEquals("the sign-out waits for the write", true, out.isAlive)
+        go.countDown(); step.join(); out.join()
+        assertEquals(mapOf("recovery" to "B's"), vault.toMap())
+        assertNull("too late: nothing", sessions.ifNow("A") { vault.remove("recovery"); "written" })
+        assertEquals(mapOf("recovery" to "B's"), vault.toMap())
+    }
+
     @Test fun aClientOpenedAgainIsTheSameSession() {
         val sessions = Sessions<String>()
         sessions.begin("A")

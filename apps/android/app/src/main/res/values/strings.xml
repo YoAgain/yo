@@ -133,6 +133,7 @@
     <string name="tutorial_camera">Swipe for Pictures</string>
     <string name="group_row">Group</string>
     <string name="google_backup_needs_device_backup">Turn on Backup by Google in Android Settings (Google › Backup) first. Your account key goes to Google only inside that end-to-end encrypted backup.</string>
+    <string name="google_backup_not_yet">Not backed up yet. Yo tries again when you open it.</string>
     <string name="google_backup_needs_screen_lock">Set a screen lock in Android Settings first. Without it, Google can’t encrypt your account key end to end.</string>
     <string name="yo_is_updating">Yo is updating…</string>
     <string name="yo_notification_channel">Yos</string>

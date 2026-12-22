@@ -27,6 +27,11 @@ for (name, error) in failures where SyncedRestore.removesItem(after: error) {
   fatalError("\(name) takes the synced item out")
 }
 print("ok: \(failures.count) failures keep the synced item")
+guard SyncedRestore.takesKey(storedIsDoor: false, inVault: false) else { fatalError("no vault: not backed up") }
+for (door, vault) in [(true, false), (false, true), (true, true)] where SyncedRestore.takesKey(storedIsDoor: door, inVault: vault) {
+  fatalError("the account key over a vault's door: stored door \(door), in the vault \(vault)")
+}
+print("ok: the account key goes in without a vault only")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
   "$here/../YoApp/Sources/YoApp/Account/SyncedRestore.swift" "$tmp/main.swift" -o "$tmp/check"

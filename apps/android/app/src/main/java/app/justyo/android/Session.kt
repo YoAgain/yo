@@ -24,6 +24,14 @@ class Sessions<C : Any> {
 
     fun isNow(session: Session<C>) = now?.id == session.id
 
+    /** What this phone keeps for the account. The innermost lock: no request, Block Store or core call under it. */
+    private val kept = Any()
+    /** [write] into what is kept, only while [client] is the one signed in; null: it is not, nothing written. For a step
+     *  outside the account's turn: a sign-out clears after it (`clearing`), never between the look and the write. */
+    fun <T : Any> ifNow(client: C, write: () -> T): T? = synchronized(kept) { if (now?.client === client) write() else null }
+    /** What was kept for the account signed out goes (after `end`), before anything of the next one is there. */
+    fun <T> clearing(clear: () -> T): T = synchronized(kept) { clear() }
+
     /** The number of the session an action starting now is of: the one here, or before any (a cold start, a sign-in) the
      *  next one to begin. */
     @get:Synchronized val origin: Long get() = now?.id ?: (last + 1)

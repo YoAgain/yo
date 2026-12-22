@@ -7,4 +7,8 @@ import YoCore
 enum SyncedRestore {
   /// Whether a sign-in from the synced item that failed with `error` takes the item out of the keychain: never.
   static func removesItem(after error: Error) -> Bool { false }
+
+  /// Whether the account key goes into the item: without a word from the hub, unless this device knows that the account
+  /// is its vault's, or a vault's door is there already.
+  static func takesKey(storedIsDoor: Bool, inVault: Bool) -> Bool { !storedIsDoor && !inVault }
 }

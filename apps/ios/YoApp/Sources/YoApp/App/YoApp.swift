@@ -164,7 +164,10 @@ struct YoApp: App {
     // Yos from outside the app that iOS cut off (LateYo): now, or told. For as long as the app runs.
     _ = NotificationCenter.default.addObserver(
       forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
-    ) { _ in Task.detached { await YoSend.sendLate(settled: true) } }
+    ) { [weak accounts] _ in
+      Task.detached { await YoSend.sendLate(settled: true) }
+      Task { await accounts?.saveSyncedAgain() }
+    }
     Reconnect.inbox = { inbox.reconnect() }
     Reconnect.accounts = { accounts.openNow(wake: true) }
     HubTransport.answered = { Problems.hubAnswered() }
