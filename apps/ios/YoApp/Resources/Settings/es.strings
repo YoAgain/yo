@@ -220,8 +220,8 @@
 "The passkey is removed, but no new recovery key was made: %@" = "Se quitó la llave de acceso, pero no se creó una clave de respaldo nueva: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "La clave de respaldo o una llave de acceso recupera tu cuenta en un teléfono nuevo.";
 "This code expired or was already used. Make a new one on the new device." = "Este código caducó o ya se usó. Crea otro en el dispositivo nuevo.";
-"The place of a device you removed is free after 10 minutes. Try again then." = "El lugar de un dispositivo eliminado queda libre a los 10 minutos. Inténtalo de nuevo entonces.";
-"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Tu cuenta tiene 16 dispositivos. Elimina uno en tu otro dispositivo, en Yodentity › Dispositivos, e inténtalo de nuevo.";
+"The place of a device you removed is free after 10 minutes. Try again then." = "El lugar de un dispositivo quitado queda libre a los 10 minutos. Inténtalo de nuevo entonces.";
+"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Tu cuenta tiene 16 dispositivos. Quita uno en tu otro dispositivo, en Yodentity › Dispositivos, e inténtalo de nuevo.";
 "This Device" = "Este dispositivo";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Este dispositivo tendrá acceso a tu cuenta: tu nombre, amigos y Yos. Continúa solo si el código está en un dispositivo delante de ti.";
 "This password manager or key already has a passkey for your account." = "Este gestor de contraseñas o llave ya tiene una llave de acceso de tu cuenta.";

@@ -263,7 +263,7 @@
 "Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "Ключ аккаунта хранится в Связке ключей iCloud, поэтому другие ваши устройства Apple могут войти в Yo.";
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Контакты, группы и настройки хранятся на сервере Yo, зашифрованные на основе ключа аккаунта, чтобы новое устройство их нашло. В копию не входят Yo, фото и видео.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Ваш менеджер паролей так не умеет. Попробуйте Связку ключей iCloud.";
-"Your recovery key isn’t on this device." = "Ключа восстановления нет на этом устройстве.";
+"Your recovery key isn’t on this device." = "Резервного ключа нет на этом устройстве.";
 "Your saved recovery key will stop working." = "Сохранённый резервный ключ перестанет работать.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Сохранённый резервный ключ перестанет работать. Останется только Связка ключей iCloud. Потеряв к ней доступ, вы можете потерять аккаунт.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Сохранённый резервный ключ перестанет работать. Новый показывается только один раз: сохраните его сразу.";

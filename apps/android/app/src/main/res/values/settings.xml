@@ -30,6 +30,7 @@
     <string name="google_backup_needs_screen_lock_short">Needs screen lock</string>
     <string name="google_backup_off">Your account isn’t backed up. Google encrypts it end to end only with a screen lock: set one in Android Settings, then turn this on.</string>
     <string name="google_backup_off_device_backup">Your account isn’t backed up. Google keeps it end-to-end encrypted in its device backup, which is off: turn on Backup by Google in Android Settings (Google › Backup).</string>
+    <string name="google_backup_retries">Not backed up yet. Yo tries again when you open it.</string>
     <string name="google_backup_row">Google Backup</string>
     <string name="google_backup_turn_off">Turn Off Google Backup?</string>
     <string name="google_backup_turn_on_device_backup">Turn on Backup by Google</string>

@@ -29,6 +29,7 @@
     <string name="google_backup_needs_screen_lock_short">Нужна блокировка</string>
     <string name="google_backup_off">Копии аккаунта нет. Google шифрует её сквозным шифрованием только при блокировке экрана: включите её в настройках Android, затем включите копию.</string>
     <string name="google_backup_off_device_backup">Копии аккаунта нет. Google хранит её со сквозным шифрованием в резервной копии устройства, а она выключена: включите её в настройках Android (Google › Резервное копирование).</string>
+    <string name="google_backup_retries">Копии пока нет. Yo попробует снова, когда вы его откроете.</string>
     <string name="google_backup_row">Копия в Google</string>
     <string name="google_backup_turn_off">Выключить копию в Google?</string>
     <string name="google_backup_turn_on_device_backup">Включить копию в Google</string>

@@ -29,6 +29,7 @@
     <string name="google_backup_needs_screen_lock_short">Precisa de bloqueio</string>
     <string name="google_backup_off">Sua conta não tem backup. O Google só a criptografa de ponta a ponta com bloqueio de tela: configure nas configurações do Android e ative isto.</string>
     <string name="google_backup_off_device_backup">Sua conta não tem backup. O Google a guarda com criptografia de ponta a ponta no backup do dispositivo, que está desativado: ative nas configurações do Android (Google › Backup).</string>
+    <string name="google_backup_retries">Ainda sem backup. O Yo tenta de novo quando você o abre.</string>
     <string name="google_backup_row">Backup do Google</string>
     <string name="google_backup_turn_off">Desativar backup do Google?</string>
     <string name="google_backup_turn_on_device_backup">Ative o backup do Google</string>

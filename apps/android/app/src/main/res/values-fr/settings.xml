@@ -29,6 +29,7 @@
     <string name="google_backup_needs_screen_lock_short">Verrouillage requis</string>
     <string name="google_backup_off">Ton compte n’est pas sauvegardé. Google ne le chiffre de bout en bout qu’avec un verrouillage d’écran : configure-le dans les paramètres Android, puis active ceci.</string>
     <string name="google_backup_off_device_backup">Ton compte n’est pas sauvegardé. Google le garde chiffré de bout en bout dans la sauvegarde de l’appareil, qui est désactivée : active-la dans les paramètres Android (Google › Sauvegarde).</string>
+    <string name="google_backup_retries">Pas encore sauvegardé. Yo réessaie quand tu l’ouvres.</string>
     <string name="google_backup_row">Sauvegarde Google</string>
     <string name="google_backup_turn_off">Désactiver la sauvegarde Google ?</string>
     <string name="google_backup_turn_on_device_backup">Activer la sauvegarde Google</string>
@@ -48,8 +49,8 @@
     <string name="md_devices">Appareils</string>
     <string name="md_devices_count">Appareils : %1$d/16</string>
     <string name="md_expired_other">Ce code a expiré ou a déjà servi. Crées-en un nouveau sur le nouvel appareil.</string>
-    <string name="md_limit_remove_other">Ton compte a 16 appareils. Supprimes-en un sur ton autre appareil dans Yodentity › Appareils, puis réessaie.</string>
-    <string name="md_limit_wait">La place d’un appareil supprimé se libère au bout de 10 minutes. Réessaie à ce moment-là.</string>
+    <string name="md_limit_remove_other">Ton compte a 16 appareils. Retires-en un sur ton autre appareil dans Yodentity › Appareils, puis réessaie.</string>
+    <string name="md_limit_wait">La place d’un appareil retiré se libère au bout de 10 minutes. Réessaie à ce moment-là.</string>
     <string name="md_feedback">Commentaires</string>
     <string name="md_invalid_code">Ce n’est pas un code d’association Yo valide.</string>
     <string name="md_left_footer">Le mode gaucher inverse les barres et place Paramètres en bas à droite.</string>

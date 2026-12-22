@@ -29,6 +29,7 @@
     <string name="google_backup_needs_screen_lock_short">Θέλει κλείδωμα οθόνης</string>
     <string name="google_backup_off">Ο λογαριασμός σου δεν έχει αντίγραφο ασφαλείας. Η Google τον κρυπτογραφεί από άκρο σε άκρο μόνο με κλείδωμα οθόνης: όρισε ένα στις Ρυθμίσεις του Android και μετά ενεργοποίησε αυτή την επιλογή.</string>
     <string name="google_backup_off_device_backup">Ο λογαριασμός σου δεν έχει αντίγραφο. Η Google τον κρατά κρυπτογραφημένο από άκρο σε άκρο στο αντίγραφο ασφαλείας της συσκευής, που είναι ανενεργό: ενεργοποίησέ το στις Ρυθμίσεις του Android (Google › Δημιουργία αντιγράφων ασφαλείας).</string>
+    <string name="google_backup_retries">Δεν υπάρχει ακόμη αντίγραφο. Το Yo δοκιμάζει ξανά όταν το ανοίγεις.</string>
     <string name="google_backup_row">Αντίγραφο στην Google</string>
     <string name="google_backup_turn_off">Απενεργοποίηση αντιγράφου Google;</string>
     <string name="google_backup_turn_on_device_backup">Ενεργοποίηση αντιγράφων ασφαλείας Google</string>

@@ -29,6 +29,7 @@
     <string name="google_backup_needs_screen_lock_short">Serve il blocco schermo</string>
     <string name="google_backup_off">Il tuo account non ha un backup. Google lo crittografa end-to-end solo con il blocco schermo: impostalo nelle impostazioni di Android, poi attiva questa opzione.</string>
     <string name="google_backup_off_device_backup">Il tuo account non ha un backup. Google lo conserva crittografato end-to-end nel backup del dispositivo, che è disattivato: attivalo nelle impostazioni di Android (Google › Backup).</string>
+    <string name="google_backup_retries">Backup non ancora fatto. Yo riprova quando lo apri.</string>
     <string name="google_backup_row">Backup Google</string>
     <string name="google_backup_turn_off">Disattivare il backup Google?</string>
     <string name="google_backup_turn_on_device_backup">Attiva il backup di Google</string>

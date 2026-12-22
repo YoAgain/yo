@@ -29,6 +29,7 @@
     <string name="google_backup_needs_screen_lock_short">画面ロックが必要</string>
     <string name="google_backup_off">アカウントはバックアップされていません。Googleは画面ロックがある場合のみエンドツーエンドで暗号化します。Androidの設定で画面ロックを設定してから、これをオンにしてください。</string>
     <string name="google_backup_off_device_backup">アカウントはバックアップされていません。Googleのデバイスバックアップ（エンドツーエンド暗号化）がオフです。Androidの設定（Google › バックアップ）でオンにしてください。</string>
+    <string name="google_backup_retries">まだバックアップされていません。Yoを開くと、もう一度試します。</string>
     <string name="google_backup_row">Googleバックアップ</string>
     <string name="google_backup_turn_off">Googleバックアップをオフにしますか？</string>
     <string name="google_backup_turn_on_device_backup">Googleバックアップをオン</string>

@@ -220,8 +220,8 @@
 "The passkey is removed, but no new recovery key was made: %@" = "La clé d’accès est retirée, mais aucune nouvelle clé de secours n’a été créée : %@";
 "The recovery key or a passkey brings your account back on a new phone." = "La clé de secours ou une clé d’accès récupère ton compte sur un nouveau téléphone.";
 "This code expired or was already used. Make a new one on the new device." = "Ce code a expiré ou a déjà servi. Crées-en un nouveau sur le nouvel appareil.";
-"The place of a device you removed is free after 10 minutes. Try again then." = "La place d’un appareil supprimé se libère au bout de 10 minutes. Réessaie à ce moment-là.";
-"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ton compte a 16 appareils. Supprimes-en un sur ton autre appareil dans Yodentity › Appareils, puis réessaie.";
+"The place of a device you removed is free after 10 minutes. Try again then." = "La place d’un appareil retiré se libère au bout de 10 minutes. Réessaie à ce moment-là.";
+"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ton compte a 16 appareils. Retires-en un sur ton autre appareil dans Yodentity › Appareils, puis réessaie.";
 "This Device" = "Cet appareil";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Cet appareil aura accès à ton compte : ton nom, tes amis et tes Yos. Continue seulement si le code est sur un appareil devant toi.";
 "This password manager or key already has a passkey for your account." = "Ce gestionnaire ou cette clé a déjà une clé d’accès pour ton compte.";
