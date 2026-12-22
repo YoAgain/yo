@@ -57,6 +57,7 @@ copy! {
     Sending => ("Sending", "Wird gesendet"),
     NotSent => ("Not Sent", "Nicht gesendet"),
     NotSentRetry => ("Not Sent · Tap to Retry", "Nicht gesendet · Tippen zum Wiederholen"),
+    NotDelivered => ("Not Delivered", "Nicht zugestellt"),
     WaitingToSend => ("Waiting to Send", "Wartet auf Senden"),
     ServerUnreachable => ("Couldn’t Reach the Server", "Server nicht erreichbar"),
     TooManyTries => ("Too Many Tries · Wait a Moment", "Zu viele Versuche · Kurz warten"),
@@ -408,6 +409,31 @@ pub fn notification_summary_line(
     }
     line
 }
+
+/// The question behind "Not Delivered". The same whatever the reason, and none is hinted at: it may be a block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Undelivered {
+    pub title: String,
+    pub text: String,
+    pub as_request: String,
+    pub again: String,
+    pub cancel: String,
+}
+
+pub fn undelivered_question(name: &str) -> Undelivered {
+    Undelivered {
+        title: Text::NotDelivered.get(Language::English).into(),
+        text: format!(
+            "Your Yo to {name} couldn’t be delivered. If you send it as a request, Yo’s server can see it’s from you."
+        ),
+        as_request: "Send as Request".into(),
+        again: "Try Again".into(),
+        cancel: "Cancel".into(),
+    }
+}
+
+/// So soon after the question came, a tap was meant for the bar: it answers nothing.
+pub const QUESTION_GUARD_MS: u64 = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {

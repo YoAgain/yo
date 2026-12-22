@@ -3,7 +3,7 @@
 use yo_ui::list::Kind;
 use yo_ui::{
     self as product, ActivityPlace, Direction, Language, LastActivity, NotificationTally, Outcome, Problem, Text,
-    WidgetFriend,
+    Undelivered, WidgetFriend,
 };
 
 #[uniffi::remote(Enum)]
@@ -25,6 +25,7 @@ pub enum Text {
     Sending,
     NotSent,
     NotSentRetry,
+    NotDelivered,
     WaitingToSend,
     ServerUnreachable,
     TooManyTries,
@@ -243,6 +244,28 @@ pub struct LastActivity {
 pub struct WidgetFriend {
     pub id: String,
     pub name: String,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "ProductUndelivered")]
+pub struct Undelivered {
+    pub title: String,
+    pub text: String,
+    pub as_request: String,
+    pub again: String,
+    pub cancel: String,
+}
+
+/// The question a tap on "Not Delivered" asks, the same words on both phones.
+#[uniffi::export]
+pub fn product_undelivered(name: String) -> Undelivered {
+    product::undelivered_question(&name)
+}
+
+/// How long the question's buttons do nothing after it came: a quick second tap was meant for the bar.
+#[uniffi::export]
+pub fn product_question_guard_ms() -> u64 {
+    product::QUESTION_GUARD_MS
 }
 
 #[uniffi::export]

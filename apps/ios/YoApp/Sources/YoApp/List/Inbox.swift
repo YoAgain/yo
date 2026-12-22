@@ -942,7 +942,7 @@ final class Inbox {
           sentElsewhere += 1
         case .connectionChanged:
           connectionsChanged += 1
-        case .profile, .deviceAdded:
+        case .profile, .deviceAdded, .notSent:
           break
         }
         kept.append(event)

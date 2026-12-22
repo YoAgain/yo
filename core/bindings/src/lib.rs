@@ -31,11 +31,13 @@ mod product;
 mod qr;
 #[cfg(test)]
 mod relay_tests;
+mod undelivered;
 mod vault;
 pub use keychain::*;
 pub use list::*;
 pub use product::*;
 pub use qr::*;
+pub use undelivered::*;
 pub use vault::*;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -1940,8 +1942,20 @@ impl YoClient {
         kind: MessageKind,
         once: Arc<dyn OneSend>,
     ) -> Result<Option<Vec<YoEvent>>, YoError> {
+        self.once(target, Content::try_from(kind)?, &*once, true)
+    }
+}
+
+impl YoClient {
+    /// `send_once`; without `deliver` it is only queued where a session is in place, for the next `deliver`.
+    fn once(
+        &self,
+        target: SendTarget,
+        content: Content,
+        once: &dyn OneSend,
+        deliver: bool,
+    ) -> Result<Option<Vec<YoEvent>>, YoError> {
         self.brake.pass();
-        let content = Content::try_from(kind)?;
         let target = match target.into() {
             shared::Target::User(to) => shared::Target::User(shared::user_for(self, &to)?),
             group => group,
@@ -1980,6 +1994,10 @@ impl YoClient {
         }
         let sent = match begun {
             Once::NotOurs => return Ok(None),
+            Once::Queued(deliveries) if !deliver => {
+                shared::Locked::forget(self, &deliveries);
+                Ok(Vec::new())
+            }
             Once::Queued(deliveries) => {
                 let sending = Sending::new(self, &target, true);
                 let sent = shared::deliver(&sending, deliveries);
@@ -2024,6 +2042,16 @@ impl YoClient {
         all.extend(sent);
         Ok(Some(all))
     }
+}
+
+#[uniffi::export]
+impl YoClient {
+    /// "Send as Request" (spec 3.3): what waits for `user` (id) goes signed, so the hub learns who writes to them. Only
+    /// after the person chose it: `YoUndelivered::queue_again` first, then this.
+    pub fn send_as_request(&self, user: String) -> Result<Vec<YoEvent>, YoError> {
+        events(self.with(|c| c.send_as_request(&user))?)
+    }
+
     /// Uploads a sealed photo or video for its Yo to `target`: the chat or the group's sessions opened first if
     /// needed, the upload without the client. What opening received.
     pub fn upload_media_to(

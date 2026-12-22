@@ -33,6 +33,7 @@ pub struct Row {
     pub request: bool,
     pub sending: bool,
     pub unsent: bool,
+    pub undelivered: bool,
     pub undo_deadline: Option<u64>,
     pub yo_title: String,
     pub yo_count: u32,
@@ -168,6 +169,10 @@ impl YoList {
     /// Something kept for this bar has not gone (`on`), or nothing waits any more: "Not Sent · Tap to Retry" stays.
     pub fn unsent(&self, now: u64, id: String, on: bool) -> Snapshot {
         self.apply(now, Input::Unsent { id, on })
+    }
+    /// Something sent to this bar was never delivered (`on`): "Not Delivered" stays, a tap asks.
+    pub fn undelivered(&self, now: u64, id: String, on: bool) -> Snapshot {
+        self.apply(now, Input::Undelivered { id, on })
     }
     pub fn send_undone(&self, now: u64, id: String) -> Snapshot {
         self.apply(now, Input::SendUndone(id))

@@ -88,6 +88,7 @@ do {
     .groupMessage(group: "g1", user: "u5", sentAtMs: 3, kind: .yo),
     .groupChanged(group: "g1"),
     .deviceAdded(user: "self"),
+    .notSent(user: "nobody-got-it", group: nil, sentAtMs: 1, kind: .yo),
     .sent(user: "u6", sentAtMs: 4, kind: .yo),
     .connectionChanged(user: "u7"),
   ]

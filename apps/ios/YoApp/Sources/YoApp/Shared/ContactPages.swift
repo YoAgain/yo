@@ -59,7 +59,7 @@ enum ContactPages {
            .identityChanged(let user), .groupMessage(_, let user, _, _),
            .sent(let user, _, _), .connectionChanged(let user):
         take(user)
-      case .groupChanged, .deviceAdded:
+      case .groupChanged, .deviceAdded, .notSent:
         break
       }
     }

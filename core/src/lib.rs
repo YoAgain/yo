@@ -10,6 +10,7 @@ pub mod connect;
 pub mod content;
 pub mod own_device;
 pub mod registration;
+pub mod undelivered;
 
 pub use bots::Bots;
 pub use connect::Connections;

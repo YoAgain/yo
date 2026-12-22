@@ -203,6 +203,13 @@ learn nothing of it.
 | 11 Probe, 12 ProbeReply | Adopted; the apps' round-trip check in Settings probes the service `PING` (§3.5). |
 | 13 Sync | Adopted: Read (Seen, above) and StorageChanged. |
 
+- **Not delivered.** A Yo to a contact that waited until its end (OyIP §3.3, `Event::NotSent`) turns the contact's bar
+  to "Not Delivered", without push, sound or banner and always in the same words: the app names no reason and hints at
+  none. A tap asks and sends nothing by itself: "Send as Request" (signed, so the hub sees who sends), "Try Again"
+  (sealed, it waits again) or "Cancel" (the line stays). Plain Yos go again as one, photos and videos each. The line
+  goes with the choice, with a later Yo the hub took, and with the contact removed or blocked. The phone keeps for it
+  only what the Yos carried, sealed: of a photo or video the reference and key of the hub's file, 20 a contact, 28 days.
+- **In a group** the sender is not told that one member did not get a Yo: the event says so, the apps show nothing yet.
 - What the hub has not taken yet says "Waiting to Send" everywhere (list, watches, widgets, Siri), never "Sent".
 
 ### 3.3 Contacts

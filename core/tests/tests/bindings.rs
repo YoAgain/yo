@@ -2712,3 +2712,122 @@ fn a_send_waits_where_nobody_can_know() {
     open.0.store(false, Ordering::Relaxed);
     assert!(a.send_waits(to_b()).is_some());
 }
+
+/// A friend's key is gone and no new one comes (they blocked someone, their app is away): a Yo waits a day, then it is
+/// over and told once. The bar's line stays over a restart; "Send as Request" gets the Yo there and ends it, and so does
+/// a later Yo the hub took, never one that only waits.
+#[test]
+fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
+    use yo::{SendTarget, YoUndelivered};
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb, px) = (username(n), username(n + 1), username(n + 2));
+    let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
+    let a = shared_client(Arc::new(App(ha.clone())), &Disk::new(), &pa, Some("ALICE"));
+    let b = shared_client(Arc::new(App(hb.clone())), &Disk::new(), &pb, Some("BOB"));
+    let x = client(&hub, &px, "MALLORY", Disk::new());
+    let to_b = || SendTarget::Contact { id: b.user_id() };
+    for (other, name) in [(&a, &pb), (&x, &pb)] {
+        other.send(SendTarget::Contact { id: name.clone() }, MessageKind::Yo).unwrap();
+        drain(&b);
+        b.accept(other.user_id()).unwrap();
+        drain(other);
+        drain(&b);
+    }
+    let lost = |on: bool| {
+        hb.faults.lock().unwrap().clear();
+        if on {
+            for _ in 0..40 {
+                hb.fault(&oyip::net::api::deliver_path(&yo_tests::user_id(&a.user_id())), yo_tests::Fault::Answer(507));
+            }
+        }
+    };
+    // B's new key does not reach A.
+    lost(true);
+    b.set_blocked(x.user_id(), true).unwrap();
+    a.send(to_b(), MessageKind::Yo).unwrap();
+    a.send(to_b(), MessageKind::Yo).unwrap();
+    let kept = YoUndelivered::new(None, 0);
+    let skew = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let clock = skew.clone();
+    let now = move || {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        since.as_millis() as u64 + clock.load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let round = |client: &Arc<YoClient>, kept: &YoUndelivered| {
+        let events = client.sync(0).unwrap();
+        let told = events.iter().filter(|e| matches!(e, YoEvent::NotSent { group: None, .. })).count();
+        kept.took(events, client.clone(), now());
+        told
+    };
+    assert_eq!(round(&a, &kept), 0);
+    assert!(a.send_waits(to_b()).is_some() && kept.users().is_empty(), "it waits for their key");
+    a.core_for_tests(|c| c.set_clock(Arc::new(now.clone())));
+    skew.store(DAY + 60_000, std::sync::atomic::Ordering::Relaxed);
+    let told: usize = (0..3).map(|_| round(&a, &kept)).sum();
+    assert_eq!(told, 2);
+    assert!(a.send_waits(to_b()).is_none());
+    assert_eq!(kept.users(), [b.user_id()]);
+    let kept = YoUndelivered::new(Some(kept.save()), now());
+    assert!(kept.contents(b.user_id()) == [MessageKind::Yo], "one for both, over a restart");
+
+    // Another one that waits too ends nothing.
+    a.send(to_b(), MessageKind::Yo).unwrap();
+    kept.sent(b.user_id());
+    round(&a, &kept);
+    assert_eq!(kept.users(), [b.user_id()]);
+    // Chosen: it goes signed, B gets it and B's next Yo brings the key.
+    let before = drain(&b).len();
+    let again = kept.queue_again(b.user_id(), a.clone()).unwrap();
+    assert!(again.queued && again.error.is_none() && kept.users().is_empty(), "the outbox has it");
+    assert!(kept.queue_again(b.user_id(), a.clone()).is_none(), "a second tap sends and signs nothing");
+    a.send_as_request(b.user_id()).unwrap();
+    round(&a, &kept);
+    assert!(a.send_waits(to_b()).is_none() && kept.users().is_empty(), "the hub has it");
+    let yos = |e: &&YoEvent| matches!(e, YoEvent::Message { user, .. } if *user == a.user_id());
+    assert_eq!((before, drain(&b).iter().filter(yos).count()), (0, 2), "the later one and this, each once");
+}
+
+/// "Not Delivered" stays while its Yo could not go again or its file not be written, and is never sent twice.
+#[test]
+fn what_nobody_got_goes_again_once_or_stays() {
+    use yo::{SendTarget, YoUndelivered};
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let a = client(&hub, &username(n), "ALICE", Disk::new());
+    let b = client(&hub, &username(n + 1), "BOB", Disk::new());
+    a.send(SendTarget::Contact { id: username(n + 1) }, MessageKind::Yo).unwrap();
+    drain(&b);
+    b.accept(a.user_id()).unwrap();
+    drain(&a);
+    drain(&b);
+    let ended = |kind| YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind };
+    let photo = MessageKind::Photo {
+        media: yo::YoMedia { id: vec![1; 16], key: vec![2; 32], sha256: vec![3; 32], size: 9, width: 1, height: 1 },
+    };
+    let kept = YoUndelivered::new(None, 0);
+    assert!(kept.took(vec![ended(MessageKind::Yo), ended(photo)], a.clone(), 1));
+    assert!(kept.took(Vec::new(), a.clone(), 1), "not written: the next round says so again");
+    kept.saved(kept.save());
+    assert!(!kept.took(Vec::new(), a.clone(), 1));
+
+    a.set_blocked(b.user_id(), true).unwrap();
+    let again = kept.queue_again(b.user_id(), a.clone()).unwrap();
+    assert!(!again.queued && matches!(again.error, Some(yo::YoError::Blocked)));
+    assert_eq!(kept.contents(b.user_id()).len(), 2, "it did not go: still there");
+    a.set_blocked(b.user_id(), false).unwrap();
+    b.send(SendTarget::Contact { id: a.user_id() }, MessageKind::Yo).unwrap();
+    drain(&a);
+
+    let taps: Vec<_> = std::thread::scope(|s| {
+        let tap = || kept.queue_again(b.user_id(), a.clone());
+        let both = [s.spawn(tap), s.spawn(tap)];
+        both.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert!(taps.iter().any(Option::is_some) && kept.users().is_empty());
+    assert!(kept.queue_again(b.user_id(), a.clone()).is_none());
+    a.deliver().unwrap();
+    let got = drain(&b).into_iter().filter(|e| matches!(e, YoEvent::Message { .. })).count();
+    assert_eq!(got, 2, "the photo and the Yo, once each");
+}

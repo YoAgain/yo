@@ -75,6 +75,7 @@ public enum YoEvent: Sendable {
   case deviceAdded(user: String)
   case connectionChanged(user: String)
   case sent(user: String, sentAtMs: UInt64, kind: MessageKind)
+  case notSent(user: String, group: String?, sentAtMs: UInt64, kind: MessageKind)
 }
 
 public enum YoError: Error, Sendable {

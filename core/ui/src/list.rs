@@ -83,6 +83,12 @@ pub enum Input {
         id: String,
         on: bool,
     },
+    /// What was sent to it went nowhere: "Not Delivered" whenever it shows its title, until it is off. A tap asks what
+    /// to do and sends nothing by itself.
+    Undelivered {
+        id: String,
+        on: bool,
+    },
     /// Other short platform notices use the same core-owned text/count lifetime.
     Notice {
         id: String,
@@ -131,6 +137,8 @@ pub struct Row {
     pub sending: bool,
     /// Something to it did not go (`Input::Unsent`): a tap on the bar retries it.
     pub unsent: bool,
+    /// Something to it was never delivered (`Input::Undelivered`): a tap on the bar asks (`undelivered_question`).
+    pub undelivered: bool,
     pub undo_deadline: Option<u64>,
     pub notice_deadline: Option<u64>,
     pub senders: Vec<Sender>,
@@ -211,6 +219,7 @@ struct State {
     sent: Option<Sent>,
     outgoing: Option<(Kind, u32, u64)>,
     unsent: bool,
+    undelivered: bool,
     /// Photos and videos sent to it while the camera is open (`Kept`): the bar says "Sent Yo!" (counted, with the
     /// photo) until the camera closes, so nobody sends the same photo twice by mistake; then it rises as after a Yo.
     kept: Option<Kept>,
@@ -409,6 +418,7 @@ impl List {
                     state.sent = None;
                 }
             }
+            Input::Undelivered { id, on } => self.states.entry(id).or_default().undelivered = on,
             Input::SendUndone(id) => {
                 self.states.entry(id.clone()).or_default().outgoing = None;
                 self.notice(id, Text::Canceled.get(Language::English).into(), false);
@@ -705,6 +715,10 @@ impl List {
                     title = Text::SentYo.get(Language::English).into();
                     count = n;
                 }
+                if s.undelivered && s.outgoing.is_none() && s.sent.is_none() {
+                    title = Text::NotDelivered.get(Language::English).into();
+                    count = 1;
+                }
                 if s.unsent && s.outgoing.is_none() && s.sent.is_none() {
                     title = Text::NotSentRetry.get(Language::English).into();
                     count = 1;
@@ -785,6 +799,7 @@ impl List {
                     request: f.request,
                     sending: s.outgoing.is_some(),
                     unsent: s.unsent && !f.request,
+                    undelivered: s.undelivered && !s.unsent && !f.request,
                     undo_deadline: s.outgoing.map(|(_, _, until)| until),
                     notice_deadline: s.sent.as_ref().map(|sent| sent.until),
                     senders: if f.request { Vec::new() } else { s.senders.clone() },
@@ -1260,6 +1275,22 @@ mod tests {
         let r = row(&l, "c");
         assert_eq!(r.title, "C");
         assert!(!r.unsent);
+    }
+    #[test]
+    fn not_delivered_stays_and_a_tap_that_lands_on_it_is_known() {
+        let mut l = model();
+        l.apply(0, Input::SendFinished { id: "c".into(), kind: Kind::Yo });
+        l.apply(1, Input::Undelivered { id: "c".into(), on: true });
+        assert_eq!(row(&l, "c").title, "Sent Yo");
+        assert!(row(&l, "c").undelivered, "a second tap meanwhile asks too");
+        l.apply(600_000, Input::Tick);
+        assert_eq!(row(&l, "c").title, "Not Delivered");
+        // What failed here is told first: its tap sends it.
+        l.apply(600_001, Input::Unsent { id: "c".into(), on: true });
+        assert!(row(&l, "c").title.starts_with("Not Sent") && !row(&l, "c").undelivered);
+        l.apply(600_002, Input::Unsent { id: "c".into(), on: false });
+        l.apply(600_003, Input::Undelivered { id: "c".into(), on: false });
+        assert!(row(&l, "c").title == "C" && !row(&l, "c").undelivered);
     }
     #[test]
     fn request_rows_hide_media_and_counts_until_acceptance() {
