@@ -1739,6 +1739,62 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
     assert_eq!(old.own_devices().unwrap().len(), 2);
 }
 
+/// "New Device Linked" is said once it is true (`device_joined`): not at the approving tap, not when the new device is
+/// refused past the limit, and once a device, whether the asking or `DeviceAdded` finds it first.
+#[test]
+fn a_linked_device_is_told_of_once_it_is_one() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let name = username(random_u64() % 1_000_000_000);
+    let old = client(&hub, &name, "OLD", Disk::new());
+    let secret = old.account_secret();
+    let join = |disk: &Arc<Disk>| {
+        register_on(app(), disk.clone(), vec![7; 32], name.clone(), Some(secret.clone()), None, None, 0, "".into())
+    };
+    let approve = || {
+        let request = yo::link_start(app()).unwrap();
+        old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+        yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
+    };
+    approve();
+    assert!(!old.device_joined().unwrap(), "approved, not there yet");
+    join(&Disk::new()).unwrap();
+    assert!(old.device_joined().unwrap(), "there now");
+    assert!(!old.device_joined().unwrap(), "told once: dismissed, it stays away");
+    for _ in 3..=16 {
+        join(&Disk::new()).unwrap();
+    }
+    assert!(old.device_joined().unwrap());
+    // The account is full: the new device is refused, and the old one says nothing.
+    approve();
+    let disk = Disk::new();
+    let refused = disk.db();
+    let full = YoClient::register_username_db(
+        app(),
+        refused.clone(),
+        vec![7; 32],
+        None,
+        name.clone(),
+        Some(secret.clone()),
+        None,
+        None,
+        None,
+        0,
+        String::new(),
+        None,
+    );
+    assert!(matches!(full, Err(yo::YoError::DeviceLimit { .. })));
+    assert!(!old.device_joined().unwrap(), "refused: no device linked");
+    // In place of another one it has that one's number, and is a new device all the same.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    YoClient::register_replacing_db(app(), refused, vec![7; 32], None, secret.clone(), 2).unwrap();
+    assert!(old.device_joined().unwrap(), "\"Remove and Link\"");
+}
 
 /// The connection goes with the registration: before it reached the hub, or after (its answer is lost).
 struct Cut {
@@ -1995,6 +2051,32 @@ fn a_refused_link_is_not_finished_by_the_next_start() {
         assert!(matches!(reopen(app(), disk.clone(), vec![7; 32]), Err(yo::YoError::State)));
     }
     assert_eq!(old.own_devices().unwrap().len(), 16, "nothing of them at the hub");
+}
+
+/// The approving app was killed before the new device was there: `DeviceAdded` tells it all the same, also of a watch
+/// or a CLI, which only sync (no `maintenance` of theirs).
+#[test]
+fn a_device_that_only_syncs_is_told_of_after_a_restart() {
+    let config = {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c
+    };
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let name = username(random_u64() % 1_000_000_000);
+    let disk = Disk::new();
+    let old = client(&hub, &name, "OLD", disk.clone());
+    old.maintenance().unwrap();
+    let secret = Some(old.account_secret());
+    old.close();
+    let watch = register_on(app(), Disk::new(), vec![7; 32], name, secret, None, None, 0, "".into()).unwrap();
+    watch.sync(0).unwrap();
+    let old = reopen(app(), disk, vec![7; 32]).unwrap();
+    let mut events = old.sync(0).unwrap();
+    events.extend(old.maintenance().unwrap());
+    assert!(events.iter().any(|e| matches!(e, YoEvent::DeviceAdded { .. })), "told of it");
+    assert!(old.device_joined().unwrap());
 }
 
 /// A linked device shows the account's services as the old one does: "/" and the name, without asking the hub about

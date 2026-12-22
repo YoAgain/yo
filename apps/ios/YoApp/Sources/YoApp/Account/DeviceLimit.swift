@@ -19,3 +19,8 @@ enum DeviceLimit {
   }
   // settings-l10n: on
 }
+
+/// When the hub is asked whether an approved device joined: soon at first, then as long as a code is good.
+func joinPauses() -> [Duration] {
+  Array(repeating: .seconds(3), count: 20) + Array(repeating: .seconds(15), count: 36)
+}

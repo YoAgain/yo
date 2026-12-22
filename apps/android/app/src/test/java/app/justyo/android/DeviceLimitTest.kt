@@ -1,6 +1,7 @@
 package app.justyo.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeviceLimitTest {
@@ -17,4 +18,9 @@ class DeviceLimitTest {
         assertEquals(R.string.md_limit_message, replaceDeviceText(16))
     }
 
+    /** "New Device Linked" waits for the device: asked for at once, and for as long as its code is good. */
+    @Test fun anApprovedDeviceIsAskedForAsLongAsItsCodeIsGood() {
+        assertTrue(joinPauses().first() <= 3_000L)
+        assertTrue(joinPauses().sum() >= 600_000L)
+    }
 }

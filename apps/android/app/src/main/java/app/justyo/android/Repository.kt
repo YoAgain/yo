@@ -210,10 +210,29 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.copy(hasVault = vaultHeld, recoveryPasskey = hasPasskey) }
         changes.withLock { persist() }
     }
-    fun approveDevice(offer: YoLinkOffer) = checkNotNull(client).linkApprove(offer)
+    /** After it the hub is asked for a while whether the device is there: it may still be refused, or never come. */
+    fun approveDevice(offer: YoLinkOffer) {
+        val c = checkNotNull(client)
+        c.linkApprove(offer)
+        joining?.cancel()
+        joining = scope.launch(Dispatchers.IO) {
+            for (pause in joinPauses()) {
+                delay(pause)
+                if (c !== client) return@launch
+                try { if (tellOfDevice(c)) return@launch }
+                catch (e: CancellationException) { throw e }
+                catch (e: YoException) { if (e is YoException.Replaced || e is YoException.Closed) return@launch }
+            }
+        }
+    }
+    private var joining: Job? = null
+    /** The bar "New Device Linked", once a device: found here first or told by the core (`DeviceAdded`). */
+    private fun tellOfDevice(c: YoClient): Boolean {
+        if (!c.deviceJoined() || c !== client) return false
+        mutable.update { it.copy(deviceAdded = true) }
+        return true
+    }
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
-    /** After a Link tap: the bar says so at once (the core tells of the new device only at its next roster). */
-    fun showDeviceBanner() = mutable.update { it.copy(deviceAdded = true) }
     /** The account's services (Settings › Devices › Services): connected, connecting or disconnecting. */
     internal fun connectedServices(): List<ConnectedService> = client?.let { c ->
         c.connections().mapNotNull { connectedService(it, c.connectedSinceMs(it.user)) }
@@ -1756,7 +1775,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             for (event in events) {
                 if(event is YoEvent.Profile) present { senderNamed(it,event.user,event.name) }
                 // The hub lists a device more (this account's own: one of its devices, as Signal tells of a linked one).
-                if (event is YoEvent.DeviceAdded) mutable.update { it.copy(deviceAdded = true) }
+                if (event is YoEvent.DeviceAdded) scope.launch(Dispatchers.IO) {
+                    // The hub not reachable just now: told all the same, a device more is never kept quiet.
+                    try { tellOfDevice(c) } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { if (c === client) mutable.update { it.copy(deviceAdded = true) } }
+                }
                 if (event is YoEvent.ConnectionChanged) mutable.update { it.copy(connectionsChanged = it.connectionsChanged + 1) }
                 if (event is YoEvent.Sent) {
                     // The contact merge above mirrors the core’s accepted contact before presenting its sent bar.

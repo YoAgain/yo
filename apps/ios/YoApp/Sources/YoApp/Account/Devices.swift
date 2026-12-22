@@ -170,9 +170,10 @@ extension AccountStore {
     return (try? await Hub.run { door.map { client.keychainDoorCurrent(secret: $0) } ?? !client.vaultEnforced() }) ?? false
   }
 
-  func approveLink(_ offer: YoLinkOffer) async throws {
+  func approveLink(_ offer: YoLinkOffer) async throws -> YoClient {
     guard let client else { throw AccountError.hub(.State) }
     try await Hub.run { try client.linkApprove(offer: offer) }
+    return client
   }
 }
 
@@ -460,9 +461,8 @@ struct LinkConfirmSheet: View {
     problem = nil
     defer { busy = false }
     do {
-      try await accounts.approveLink(offer)
-      // The bar on the list says so at once (the core tells of the new device only at its next roster).
-      withAnimation(.smooth) { inbox.deviceLinked = true }
+      let client = try await accounts.approveLink(offer)
+      inbox.deviceApproved(client, accounts: accounts)
       linked()
     } catch YoError.Refused(let status) where status == 404 || status == 409 {
       // The hub forgets a used code once the new device took its answer: a 404 from then on, as an expired one.

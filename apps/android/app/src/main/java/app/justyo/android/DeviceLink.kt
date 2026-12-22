@@ -125,6 +125,9 @@ internal fun deviceLimitText(devices: Int) = if (devices < 16) R.string.md_limit
 /** The same on the page where one can be chosen to go. */
 internal fun replaceDeviceText(devices: Int) = if (devices < 16) R.string.md_limit_wait_or_choose else R.string.md_limit_message
 
+/** When the hub is asked whether the approved device joined (ms between): soon at first, then as long as a code is good. */
+internal fun joinPauses(): List<Long> = List(20) { 3_000L } + List(36) { 15_000L }
+
 @Composable internal fun LinkDevicePage(flow: DeviceLink, page: LinkScreen) {
     val context = LocalContext.current
     val colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)

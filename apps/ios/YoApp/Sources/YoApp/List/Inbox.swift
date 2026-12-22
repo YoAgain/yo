@@ -56,6 +56,34 @@ final class Inbox {
   }
   /// A device was linked to this account (`YoEvent.deviceAdded`): the list's "New device linked" banner.
   var deviceLinked = false
+  @ObservationIgnored private var joining: Task<Void, Never>?
+
+  /// The banner, if a device joined that it did not tell of yet, as the hub lists them now; of the account signed in
+  /// only. `anyway`: the hub not reachable just now, said all the same (a device more is never kept quiet).
+  @discardableResult private func tellOfDevice(
+    _ client: YoClient, accounts: AccountStore, anyway: Bool = false
+  ) async -> Bool {
+    var joined = anyway
+    do { joined = try await Hub.run(reportErrors: false, { try client.deviceJoined() }) }
+    catch YoError.Closed, YoError.Replaced { return false }
+    catch {}
+    guard joined, accounts.client === client else { return false }
+    withAnimation(.smooth) { deviceLinked = true }
+    return true
+  }
+
+  /// After the approving tap: the hub is asked for a while whether the device is there. It may still be refused, or
+  /// never come.
+  func deviceApproved(_ client: YoClient, accounts: AccountStore) {
+    joining?.cancel()
+    joining = Task { [weak self] in
+      for pause in joinPauses() {
+        try? await Task.sleep(for: pause)
+        guard !Task.isCancelled, let self, accounts.client === client else { return }
+        if await self.tellOfDevice(client, accounts: accounts) { return }
+      }
+    }
+  }
   /// Counts a service's answers (connected, ended): Settings › Devices › Services reads them again.
   var connectionsChanged = 0
   /// Sustained floods alone suppress list motion: more than twelve arrivals in one second.
@@ -208,6 +236,9 @@ final class Inbox {
 
   /// Signed out: what waited to be seen is gone (MediaStorage.clearAll deleted it).
   func forgetMedia() {
+    joining?.cancel()
+    joining = nil
+    deviceLinked = false
     unsent = [:]  // the account's Yos kept to send again: not the next account's
     resending?.cancel()
     resending = nil
@@ -818,7 +849,8 @@ final class Inbox {
       case .deviceAdded(let user):
         // The hub lists a device more (this account's own: one of its devices, as Signal tells of a linked one).
         Logger(subsystem: "app.justyo", category: "devices").notice("device added for \(user, privacy: .private)")
-        deviceLinked = true  // only this account's own devices are told
+        // Only this account's own devices are told; once a device (`tellOfDevice`).
+        Task { [weak self] in await self?.tellOfDevice(client, accounts: accounts, anyway: true) }
       case .sent(let user, _, _):
         if seenUsers.insert(user).inserted { users.append(user) }
       default: break

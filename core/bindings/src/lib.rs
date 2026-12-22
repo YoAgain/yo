@@ -2,6 +2,7 @@
 
 /// The transport, the keychain item and the generic helpers are the client core's (namespace `oy`).
 pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -975,6 +976,11 @@ pub struct YoWhois {
     pub bot: bool,
 }
 
+/// A device for `device_joined`: its number is given again to another one, which registered at another time.
+fn device_id(device: &YoDevice) -> (u8, u64) {
+    (device.number, device.created_at_ms)
+}
+
 /// `contacts` with the services another device of the account found (`Bots`).
 fn services_marked(client: &Client, mut contacts: Vec<ContactInfo>) -> Vec<ContactInfo> {
     let services = client.services();
@@ -1508,6 +1514,8 @@ pub struct YoClient {
     probe: Mutex<()>,
     /// The long polls' (`sync`).
     brake: yo_core::brake::Brake,
+    /// The account's devices the person knows of, once one was asked for (`device_joined`): number, registered.
+    devices: Mutex<Option<HashSet<(u8, u64)>>>,
 }
 
 impl YoClient {
@@ -1520,7 +1528,12 @@ impl YoClient {
             closed: AtomicBool::new(false),
             probe: Mutex::new(()),
             brake: Default::default(),
+            devices: Mutex::new(None),
         })
+    }
+
+    fn known_devices(&self) -> MutexGuard<'_, Option<HashSet<(u8, u64)>>> {
+        self.devices.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The client unless closed; with `catch_up`, on the database's current state. A client whose state is gone or
@@ -2378,9 +2391,25 @@ impl YoClient {
     }
 
     /// Old device, after the owner's tap (spec 2.5): seals this account to the new device and leaves it at the link.
+    /// The new device is no device of the account yet: it may still be refused (`device_joined`).
     pub fn link_approve(&self, offer: YoLinkOffer) -> Result<(), YoError> {
         let offer = yo_core::link::Offer { id: offer.id, key: key_of(offer.key)?, pq: offer.pq };
-        Ok(self.with(|c| c.link_approve(&offer))??)
+        let before = self.own_devices()?;
+        self.with(|c| c.link_approve(&offer))??;
+        self.known_devices().get_or_insert_with(|| before.iter().map(device_id).collect());
+        Ok(())
+    }
+
+    /// Whether a device joined the account that the person was not told of yet, as the hub lists them now: asked for a
+    /// while after `link_approve`, and once `DeviceAdded` came. True once a device, whichever way finds it first.
+    pub fn device_joined(&self) -> Result<bool, YoError> {
+        let now: Vec<_> = self.own_devices()?.iter().map(device_id).collect();
+        let mut known = self.known_devices();
+        // None approved here since the start: only `DeviceAdded` asks then, and it is right.
+        let before = known.as_ref().map(HashSet::len);
+        let known = known.get_or_insert_default();
+        known.extend(now);
+        Ok(before.is_none_or(|before| known.len() > before))
     }
 
     /// This account's devices as the hub lists them, for the owner to choose one to remove (multi-device).

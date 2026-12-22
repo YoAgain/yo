@@ -201,7 +201,6 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                             val origin = repo.sessions.origin
                             try {
                                 withContext(Dispatchers.IO) { repo.approveDevice(offer) }
-                                repo.showDeviceBanner()
                                 onLinked()
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) {
