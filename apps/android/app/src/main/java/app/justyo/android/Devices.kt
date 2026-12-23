@@ -60,6 +60,14 @@ private fun YoDevice.platform() = devicePlatform(app)
  *  door, and one another device renewed since ([ownDoor] false) opens nothing. */
 internal fun ownCopyOpens(backedUp: Boolean, ownDoor: Boolean, enforced: Boolean): Boolean = backedUp && (ownDoor || !enforced)
 
+/** Reads the vault for Settings: the [doors] as the hub has them now, or the copy here where it is not reached, and
+ *  only then the [ways] back (null: not asked for). Read before, they would warn of what another device has set right. */
+internal suspend fun readVault(doors: suspend () -> List<YoVaultDoor>, show: (List<YoVaultDoor>) -> Unit,
+    ways: (suspend () -> WaysBack?)?): WaysBack? {
+    show(try { doors() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() })
+    return try { ways?.invoke() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+}
+
 /** What Security tells of the ways back into the account (Oy spec 2.6) beside its own switches: another device's cloud
  *  copy and the nudge. [devices]: the account's; null: not known (offline), and none is said to be the only one. */
 internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered(),

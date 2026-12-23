@@ -170,7 +170,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun disableDeviceLinks() { deviceCapability = false }
     fun ownDevices() = checkNotNull(client).ownDevices()
     fun deviceNumber() = checkNotNull(client).deviceNumber()
-    fun removeDevice(number: UByte) = checkNotNull(client).removeDevice(number)
+    /** Counted also with the answer lost: it may be gone. */
+    fun removeDevice(number: UByte) = try { checkNotNull(client).removeDevice(number) }
+        finally { mutable.update { it.copy(devicesChanged = it.devicesChanged + 1) } }
     /** Names this device for the account's devices, kept in the vault (Oy spec 2.6). */
     fun nameThisDevice(name: String) = checkNotNull(client).setDeviceName(name)
     /** The ways back into the account (Oy spec 2.6); none without a vault. The cloud counts once its copy is written. */
@@ -248,7 +250,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** The bar "New Device Linked", once a device: found here first or told by the core (`DeviceAdded`). */
     private fun tellOfDevice(c: YoClient): Boolean {
         if (!c.deviceJoined() || c !== client) return false
-        mutable.update { it.copy(deviceAdded = true) }
+        mutable.update { it.withDevice() }
         return true
     }
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
@@ -2119,7 +2121,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (event is YoEvent.DeviceAdded) scope.launch(Dispatchers.IO) {
                     // The hub not reachable just now: told all the same, a device more is never kept quiet.
                     try { tellOfDevice(c) } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { if (c === client) mutable.update { it.copy(deviceAdded = true) } }
+                    catch (_: Exception) { if (c === client) mutable.update { it.withDevice() } }
                 }
                 if (event is YoEvent.ConnectionChanged) mutable.update { it.copy(connectionsChanged = it.connectionsChanged + 1) }
                 if (event is YoEvent.Sent) {

@@ -1,5 +1,6 @@
 // Run by vault-ways.sh: a vault, a password manager and a phone's settings without the app or the core.
 import Foundation
+import Observation
 
 struct Locked: Error {}
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
@@ -48,8 +49,20 @@ enum RecoveryCode { static func parse(_ typed: String) -> String? { typed.isEmpt
 enum BackupRecord { static let prfSalt = Data([0]) }
 struct Kept { var mayBeHeld = false; var saved: String?; var staged: String? }
 enum RecoveryWords { static func read() throws -> Kept { Kept() }; static func delete() {} }
-enum SyncedAccount { static func dropRecoveryKey(_: Data, inVault: Bool) {} }
-struct Account { var userID = Data([1]); var byPasskey = false; var passkeyAuth: Bool? }
+/// The iCloud Keychain and the note of what is not in it yet: neither is observed, as on an iPhone.
+struct SyncedItem { var accountKey = Data(), door: Data?, signedOut: Bool? = false }
+func syncedItemDoor(item: SyncedItem) -> Data? { item.door }
+enum SyncedAccount {
+  nonisolated(unsafe) static var items: [Data: SyncedItem] = [:]
+  nonisolated(unsafe) static var pending: Set<Data> = []
+  static func dropRecoveryKey(_: Data, inVault: Bool) {}
+  static func needsSave(_ user: Data) -> Bool { pending.contains(user) }
+  static func load(_ user: Data) -> SyncedItem? { items[user] }
+  static func save(_ account: Account, secret: Data, onlyIfMissing: Bool = false, inVault: Bool) {
+    if items[account.userID]?.door != nil { pending.remove(account.userID) } else { pending.insert(account.userID) }
+  }
+}
+struct Account: Equatable { var userID = Data([1]); var byPasskey = false; var passkeyAuth: Bool? }
 
 /// A password manager: one passkey for each account, a new one in place of the one before.
 @MainActor final class Passkeys {
@@ -73,7 +86,7 @@ struct Account { var userID = Data([1]); var byPasskey = false; var passkeyAuth:
   }
 }
 
-@MainActor final class Store {
+@MainActor @Observable final class Store {
   var client: YoClient? = YoClient()
   var account: Account? = Account()
   var inVault = false
@@ -81,7 +94,8 @@ struct Account { var userID = Data([1]); var byPasskey = false; var passkeyAuth:
   var vaultPasskeys: [VaultPasskey] = []
   var vaultRecoveryKeyConfirmed = false
   var vaultHasRecoveryKey = false
-  var keychainRecoveryActive = false
+  var secret: Data? = Data([9])
+  func vaultStep() async {}
   let passkeys = Passkeys()
   var wordsSaved = UserDefaults.standard.object(forKey: "recovery.saved") as? Bool ?? true {
     didSet { UserDefaults.standard.set(wordsSaved, forKey: "recovery.saved") }
@@ -159,8 +173,30 @@ check(store.waysKey != rests, "typed")
 rests = store.waysKey
 await store.refreshVault()
 check(store.waysKey == rests, "nothing changed")
-store.keychainRecoveryActive = true
-check(store.waysKey != rests, "its own item")
+
+// The screen hears of what it rests on, as SwiftUI does: only what is observed makes it look again.
+final class Heard: @unchecked Sendable { var it = false }
+@MainActor func heard(_ store: Store, _ change: () async -> Void) async -> Bool {
+  let heard = Heard()
+  let before = withObservationTracking { store.waysKey } onChange: { heard.it = true }
+  await change()
+  return heard.it && store.waysKey != before
+}
+// Its own item: the iCloud Keychain brings the door after the page was read; in front again it is taken as saved.
+store.inVault = true
+await store.saveSyncedAgain()
+SyncedAccount.pending = [store.account!.userID]
+SyncedAccount.items[store.account!.userID] = SyncedItem(door: Data([3]))
+check(!store.keychainRecoveryActive, "not taken as saved yet")
+let came = await heard(store) { await store.saveSyncedAgain() }
+check(store.keychainRecoveryActive && came, "its own item came: the warning stays")
+// A device more with the banner of the one before still up, and one gone.
+for _ in 1...2 {
+  let more = await heard(store) { store.devicesChanged() }
+  check(more, "a device come or gone")
+}
+SyncedAccount.items = [:]
+SyncedAccount.pending = []
 
 // "Only this device" is for the only one there is: not beside others, nor where their number is not known.
 @MainActor func nudge(_ devices: Int?, _ status: YoBackupStatus = .onlyThisDevice) -> WaysBack.Nudge {

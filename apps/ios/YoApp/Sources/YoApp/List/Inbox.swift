@@ -69,6 +69,7 @@ final class Inbox {
     catch {}
     guard joined, accounts.client === client else { return false }
     withAnimation(.smooth) { deviceLinked = true }
+    accounts.devicesChanged()  // the banner may stand from the one before
     return true
   }
 

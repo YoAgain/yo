@@ -167,9 +167,13 @@ data class AppState(
      *  Send Feedback until the chat is opened. */
     val supportUnread: Boolean = false,
     val deviceAdded: Boolean = false,
+    /** Counts the account's devices that came or went, as this one hears of it. */
+    val devicesChanged: Int = 0,
     /** Counts a service's answers (connected, ended): Settings › Devices › Services reads them again. */
     val connectionsChanged: Int = 0,
 ) {
+    /** A device more: the bar, which may still stand from the one before, and what rests on their number. */
+    fun withDevice() = copy(deviceAdded = true, devicesChanged = devicesChanged + 1)
     /** The account cannot be opened, for good: also after waiting for the hub, whose page would else stay for ever. */
     fun cannotOpen(why: String, cause: Exception? = null) =
         copy(loading = false, waiting = null, broken = true, brokenBy = cause?.let(YoWork::fallbackCode), error = why)
@@ -185,8 +189,8 @@ data class AppState(
     /** The recovery key can bring the account back, and the person has it: the switch and the badge alike. */
     val recoveryKeyOn: Boolean get() = RecoveryRules.keyOn(hasVault, recoveryConfirmed, secured, recoverySaved)
     /** What the ways back rest on (`WaysBack`): any of it changed, and Security reads them again. The vault here, its
-     *  recovery key and passkeys, this phone's own cloud copy, and a device more. */
-    val waysKey: List<Boolean> get() = listOf(hasVault, secured, recoverySaved, recoveryConfirmed, recoveryPasskey, backedUp, deviceAdded)
+     *  recovery key and passkeys, this phone's own cloud copy, and the devices. */
+    val waysKey: List<Any> get() = listOf(hasVault, secured, recoverySaved, recoveryConfirmed, recoveryPasskey, backedUp, devicesChanged)
     /** The ways back as the vault's [doors] say, wherever this phone comes to hold it or reads it anew. */
     fun showing(vault: Boolean, doors: List<uniffi.yo.YoVaultDoor>): AppState {
         if (!vault) return copy(hasVault = false, recoveryConfirmed = false)

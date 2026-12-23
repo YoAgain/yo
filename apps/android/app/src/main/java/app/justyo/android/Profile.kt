@@ -269,7 +269,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     var devices by remember { mutableStateOf<List<YoDevice>?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var devicesError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(page, capable, revision, s.deviceAdded) {
+    LaunchedEffect(page, capable, revision, s.devicesChanged) {
         if (capable && page in setOf("Profile", "Devices")) {
             devicesError = null
             val origin = repo.sessions.origin
@@ -354,19 +354,19 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     // Back in front: another device may have come or gone, or renewed a door.
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { resumed++; onPauseOrDispose { } }
+    // The vault's doors with no switch here (another device's cloud copy), and what to add.
+    var ways by remember { mutableStateOf<WaysBack?>(null) }
     LaunchedEffect(s.waysKey, passkeyRevision, resumed, page) {
+        val security = page == "Security"
+        if (!s.hasVault || !security) ways = null
         if (s.hasVault && page in setOf("Security", "Passkeys", "Delete Account")) {
-            vaultDoors = withContext(Dispatchers.IO) { runCatching { repo.syncedVaultDoors() }.getOrDefault(emptyList()) }
+            ways = readVault({ withContext(Dispatchers.IO) { repo.syncedVaultDoors() } }, { vaultDoors = it },
+                if (security) ({ withContext(Dispatchers.IO) { repo.waysBack() } }) else null)
         }
     }
     // Asked again once the vault as the hub has it is here (another device may have renewed the door).
     val copyOpens by produceState(s.backedUp, s.backedUp, vaultDoors, page) {
         value = withContext(Dispatchers.IO) { runCatching { repo.ownCopyOpens() }.getOrDefault(false) }
-    }
-    // The vault's doors with no switch here (another device's cloud copy), and what to add.
-    val ways by produceState<WaysBack?>(null, s.waysKey, vaultDoors, copyOpens, resumed, page) {
-        value = if (!s.hasVault || page != "Security") null
-            else withContext(Dispatchers.IO) { runCatching { repo.waysBack() }.getOrNull() }
     }
     val legacyPasskey by produceState(false, s.hasVault, s.secured, passkeyPage, passkeyRevision, page) {
         if (!s.hasVault && !passkeyPage && s.secured && page in setOf("Security", "Delete Account")) {

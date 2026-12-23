@@ -139,6 +139,7 @@ extension AccountStore {
 
   func removeDevice(_ number: UInt8) async throws {
     guard let client else { throw AccountError.hub(.State) }
+    defer { devicesChanged() }  // also with the answer lost: it may be gone
     try await Hub.run { try client.removeDevice(number: number) }
   }
 

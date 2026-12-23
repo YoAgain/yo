@@ -249,7 +249,6 @@ struct AccountSecurityPage: View {
   let account: Account
   let hasRecoveryKey: Bool
   @Environment(AccountStore.self) private var accounts
-  @Environment(Inbox.self) private var inbox
   @Environment(\.scenePhase) private var scenePhase
   @State private var syncFailed = false
   /// `keychainOpens`; not known yet: as the item says.
@@ -405,8 +404,8 @@ struct AccountSecurityPage: View {
       keychainOpens = await accounts.keychainOpens()
       await refresh()
     }
-    // A key or a passkey saved, made or turned off, the account moved into its vault, or a device more.
-    .onChange(of: accounts.waysKey + [inbox.deviceLinked ? 1 : 0]) { Task { await readWays() } }
+    // A key or a passkey saved, made or turned off, the account moved into its vault, or a device come or gone.
+    .onChange(of: accounts.waysKey) { Task { await readWays() } }
     // Back in front: iCloud turned on or off in Settings, another device come or gone.
     .onChange(of: scenePhase) { if scenePhase == .active { Task { await refresh() } } }
     .sheet(isPresented: $showingRecoveryHelp) { RecoveryHelpSheet().systemAppearance().appObjects() }

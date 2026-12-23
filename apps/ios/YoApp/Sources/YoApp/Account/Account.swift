@@ -611,7 +611,14 @@ final class AccountStore {
   private func saveSynced(_ account: Account, _ secret: Data) {
     SyncedAccount.save(
       account, secret: secret, onlyIfMissing: !SyncedAccount.needsSave(account.userID), inVault: inVault)
+    keychainRevision += 1
   }
+
+  /// Counts the saves into the iCloud Keychain: neither its item nor `needsSave` is observed (`keychainRecoveryActive`).
+  private var keychainRevision = 0
+  /// Counts the account's devices that came or went, as this one hears of it.
+  private var deviceRevision = 0
+  func devicesChanged() { deviceRevision += 1 }
 
   /// In front again with the account not in the iCloud Keychain yet: locked then, or in a vault whose door is not here.
   func saveSyncedAgain() async {
@@ -630,9 +637,10 @@ final class AccountStore {
   }
 
   /// What the ways back rest on (`WaysBack`), as far as this store has it: any of it changed, and Security reads them
-  /// again. The vault here, its recovery key and passkeys, and this iPhone's own iCloud Keychain item.
+  /// again. The vault here, its recovery key and passkeys, this iPhone's own iCloud Keychain item, and the devices.
   var waysKey: [Int] {
-    [hasVault, vaultHasRecoveryKey, vaultRecoveryKeyConfirmed, keychainRecoveryActive].map { $0 ? 1 : 0 } + [vaultPasskeys.count]
+    [hasVault, vaultHasRecoveryKey, vaultRecoveryKeyConfirmed, keychainRecoveryActive].map { $0 ? 1 : 0 }
+      + [vaultPasskeys.count, keychainRevision, deviceRevision]
   }
 
   /// Refreshes vault presence and door metadata from the core off the main actor; `sync`: first the hub's vault (another
@@ -734,6 +742,7 @@ final class AccountStore {
   private func vaultStep() async {
     guard let account, let client else { return }
     try? await vaultStep(account, client)
+    keychainRevision += 1  // its door may be saved now
   }
 
   /// One step of `vaultStep` on the client it began with: nil when it failed. Throws once that is no longer the

@@ -9,10 +9,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 {
   awk '/  func markWordsSaved/ { on = 1 } /  func declinePasskey/ { on = 0 } on' "$source/Account.swift"
-  awk '/  private struct VaultState/ { on = 1 } /  func removeVaultPasskey/ { on = 0 } on' "$source/Account.swift"
+  awk '/  var keychainRecoveryActive/ { on = 1 } /  \/\/\/ A client just opened/ { on = 0 } on' "$source/Account.swift"
+  awk '/  private func saveSynced/ { on = 1 } /  func removeVaultPasskey/ { on = 0 } on' "$source/Account.swift"
 } > "$tmp/steps"
 awk '/^struct WaysBack/ { on = 1 } on; /^}/ { on = 0 }' "$source/Devices.swift" > "$tmp/ways.swift"
-for name in markWordsSaved refreshVault addVaultPasskey confirmVaultPasskey; do
+grep -q "var keychainRecoveryActive" "$tmp/steps" || { echo "Account.swift: keychainRecoveryActive not found"; exit 1; }
+for name in saveSyncedAgain devicesChanged markWordsSaved refreshVault addVaultPasskey confirmVaultPasskey; do
   grep -q "func $name" "$tmp/steps" || { echo "Account.swift: $name not found between the marks"; exit 1; }
 done
 sed "/^\/\/ STEPS$/r $tmp/steps" "$here/VaultWays.swift" | cat - "$tmp/ways.swift" > "$tmp/main.swift"

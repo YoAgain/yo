@@ -1,5 +1,6 @@
 package app.justyo.android
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -46,9 +47,27 @@ class WaysBackTest {
         assertNotEquals("typed", off.waysKey, off.showing(true, listOf(key(true))).waysKey)
         assertNotEquals("a passkey from another device", off.waysKey, off.showing(true, listOf(key(false), passkey)).waysKey)
         assertNotEquals("the vault made meanwhile", off.showing(false, emptyList()).waysKey, off.waysKey)
-        assertNotEquals("a device more", off.waysKey, off.copy(deviceAdded = true).waysKey)
+        val more = off.withDevice()
+        assertNotEquals("a device more", off.waysKey, more.waysKey)
+        assertNotEquals("one more, the bar of the one before still up", more.waysKey, more.withDevice().waysKey)
+        assertEquals("the bar closed", more.waysKey, more.copy(deviceAdded = false).waysKey)
         assertNotEquals("its own cloud copy", off.copy(backedUp = true).waysKey, off.copy(backedUp = false).waysKey)
         assertEquals("nothing of theirs", off.waysKey, off.copy(busy = true, sent = 5).waysKey)
+    }
+
+    /** The hub's vault first: a key confirmed elsewhere is no reason to warn, not even for a moment. Not reached: the
+     *  copy here speaks, the page does not stay empty. */
+    @Test fun theVaultIsReadBeforeTheWaysBack() = runBlocking {
+        val warns = WaysBack(emptyList(), YoBackupStatus.ONLY_THIS_DEVICE, true, devices = 2)
+        val fine = WaysBack(emptyList(), YoBackupStatus.SAFE, true)
+        val door = listOf(YoVaultDoor(1u, byteArrayOf(2), 0u, true, null, null))
+        var synced = false; var shown: List<YoVaultDoor>? = null
+        val ways: suspend () -> WaysBack? = { if (synced) fine else warns }
+        assertEquals("warned of what is set right", fine, readVault({ synced = true; door }, { shown = it }, ways))
+        assertEquals(door, shown)
+        synced = false
+        assertEquals("offline: as the copy here has it", warns, readVault({ throw java.io.IOException() }, { shown = it }, ways))
+        assertEquals("not asked for", null, readVault({ door }, { shown = it }, null))
     }
 
     /** Another device renewed the vault's door: the copy here opens nothing once the account key no longer does. */
