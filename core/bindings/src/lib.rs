@@ -23,9 +23,9 @@ mod android;
 mod attestation_tests;
 #[cfg(test)]
 mod help_tests;
+mod keychain;
 #[cfg(test)]
 mod later_tests;
-mod keychain;
 mod list;
 #[cfg(test)]
 mod name_field_tests;
@@ -574,6 +574,22 @@ std::thread_local! {
     static INNER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// What the last device list answered on this thread said of the account's backup (`HEADER_BACKUP`).
     static BACKUP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// Whether the answer the app is being told of on this thread is the hub's "later" (`opened_later`).
+    static LATER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Asked within `HttpTransport::opened`: whether that answer is the hub's "later" (`503` with `Retry-After`: an election,
+/// another node out of reach), after which the core tries again. A `503` without it is a hub that stopped.
+#[uniffi::export]
+pub fn opened_later() -> bool {
+    LATER.get()
+}
+
+/// The hub's own answer, for the app as a direct one (426: this build is too old).
+fn tell_opened(app: &dyn HttpTransport, method: &str, path: &str, status: u16, headers: &[(String, String)]) {
+    LATER.set(status == 503 && headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("retry-after")));
+    app.opened(method.to_owned(), path.to_owned(), status);
+    LATER.set(false);
 }
 
 /// On the answer to `GET /v1/devices`: `1` the account has a backup at the hub (a recovery key's or a passkey's way
@@ -621,10 +637,9 @@ impl yo_core::Transport for Wrapped {
         INNER.with(|inner| *inner.borrow_mut() = format!("{method} {path}"));
         let answer = yo_core::Transport::request_headers(&self.ohttp, method, path, headers, body);
         INNER.with(|inner| inner.borrow_mut().clear());
-        // The hub's own answer, for the app as a direct one (426: this build is too old).
         if let Ok((response, headers)) = &answer {
             note_backup(method, path, headers);
-            self.app.opened(method.to_owned(), path.to_owned(), response.status);
+            tell_opened(self.app.as_ref(), method, path, response.status, headers);
         }
         answer
     }

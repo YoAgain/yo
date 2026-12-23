@@ -111,13 +111,20 @@ final class SharedAccess: @unchecked Sendable {
   private var acquired = false
   private var requests = 0
   private var slowest: (place: String, seconds: Double) = ("", 0)
+  private var places: [String: Int] = [:]
 
   /// A request this turn made and how long it took, for `finish`'s count of a turn held long.
   func note(_ place: String, seconds: Double) {
     gate.withLock {
       requests += 1
+      places[place, default: 0] += 1
       if seconds > slowest.seconds { slowest = (place, seconds) }
     }
+  }
+  /// The requests this turn made, by route (never an id), the most first: which of the core's steps it was.
+  var made: String {
+    gate.withLock { places }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(6)
+      .map { "\($0.value) " + $0.key.replacingOccurrences(of: "HubTransport.request ", with: "") }.joined(separator: ", ")
   }
   var expired: Bool { gate.withLock { revoked } }
   /// Still this process's turn: not taken back, its lock generation current.
@@ -273,7 +280,7 @@ final class SharedAccess: @unchecked Sendable {
         CountedErrors.record(domain: "SharedAccess", place: "held over \(Int(Self.heldLong)) s",
           code: requests == 0 ? "no request" : "many requests", expected: false,
           details: "held \(Int(held)) s on \(kind), \(requests) requests, slowest \(Int(slowest.seconds)) s "
-            + slowest.place)
+            + slowest.place + (made.isEmpty ? "" : ": " + made))
       }
       #endif
     }

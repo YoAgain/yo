@@ -563,7 +563,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             readInstallReferrer()
             consumeInvite()
         } catch (e: Exception) {
-            mutable.update { it.cannotOpen(friendlyError(context,e)) }
+            mutable.update { it.cannotOpen(friendlyError(context,e), e) }
         }
     }
     /**

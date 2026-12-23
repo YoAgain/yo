@@ -228,9 +228,13 @@ final class HubTransport: HttpTransport {
         Diagnostics.record(NSError(domain: "HTTP", code: 426), place: "HubTransport.opened \(method) \(route)")
       }
     }
-    if Noise.reported(status, method: method, path: path, anonymous: anonymousRequest(method: method, path: path)) {
-      Diagnostics.record(NSError(domain: "HTTP", code: Int(status)),
-        place: "HubTransport.request \(method) " + path.split(separator: "/").prefix(2).joined(separator: "/"))
+    let place = "HubTransport.request \(method) " + path.split(separator: "/").prefix(2).joined(separator: "/")
+    let later = openedLater()
+    if Noise.reported(status, method: method, path: path, anonymous: anonymousRequest(method: method, path: path),
+      later: later) {
+      Diagnostics.record(NSError(domain: "HTTP", code: Int(status)), place: place)
+    } else if later, !Noise.ownUpload(route) {
+      CountedErrors.record(domain: "HTTP", place: place, code: "503 later", expected: true)
     }
   }
 

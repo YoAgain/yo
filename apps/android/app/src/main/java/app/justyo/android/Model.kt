@@ -130,7 +130,7 @@ data class AppState(
     val listRows: Map<String, uniffi.yo.ListRow> = emptyMap(), val lockedRow: String? = null,
     val loading: Boolean = true, val username: String? = null, val friends: List<Friend> = emptyList(),
     val busy: Boolean = false, val error: String? = null, val update: Boolean = false,
-    val broken: Boolean = false, val secured: Boolean = false, val recovery: String? = null,
+    val broken: Boolean = false, val brokenBy: String? = null, val secured: Boolean = false, val recovery: String? = null,
     /** iOS `wordsSaved`: false after "Turn Off Recovery Key" until the new key is saved; `recoveryPasskey`: the passkey
      *  still opens the backup then (no red badge, as iOS's `recoveryNeedsAttention`). */
     val recoverySaved: Boolean = true, val recoveryPasskey: Boolean = false,
@@ -169,7 +169,10 @@ data class AppState(
     val connectionsChanged: Int = 0,
 ) {
     /** The account cannot be opened, for good: also after waiting for the hub, whose page would else stay for ever. */
-    fun cannotOpen(why: String) = copy(loading = false, waiting = null, broken = true, error = why)
+    fun cannotOpen(why: String, cause: Exception? = null) =
+        copy(loading = false, waiting = null, broken = true, brokenBy = cause?.let(YoWork::fallbackCode), error = why)
+    /** What a push's fallback counts meanwhile: why, by the exception's kind, never its text. */
+    val brokenCode: String get() = listOfNotNull("stateBroken", brokenBy).joinToString("/")
     /** What the list and the screens over it draw: without the counters and clocks every Yo and every sync change
      *  (stats, last sync). A Yo then recomposes the list once, not three or four times (each 4-16 ms on the A34). */
     fun forScreen() = copy(sent = 0, received = 0, byFriend = emptyMap(), lastSent = emptyMap(), lastReceived = emptyMap(), lastSync = null)

@@ -54,9 +54,10 @@ enum Noise {
   /// Whether an answer inside OHTTP (`HubTransport.opened`) is a problem, by `status`'s rules. Who signed it is not told
   /// there: a request that does not go anonymous names the account, so its first 401 (a wrong phone clock) is expected
   /// too; one left after the core's retry is reported as the core's error (`Refused/401`). Never a report's own upload.
-  static func reported(_ status: UInt16, method: String, path: String, anonymous: Bool) -> Bool {
+  /// `later`: the mesh's (`503` with `Retry-After`: an election, a node just gone); the core tries again.
+  static func reported(_ status: UInt16, method: String, path: String, anonymous: Bool, later: Bool = false) -> Bool {
     let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
-    guard status >= 400, !ownUpload(route) else { return false }
+    guard status >= 400, !ownUpload(route), !(later && status == 503) else { return false }
     return !Self.status(status, method: method, route: route, signed: !anonymous)
   }
 

@@ -67,7 +67,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         val repo = applicationContext.repository
         val state = repo.state.first { !it.loading }
         if (state.broken) {
-            if (inputData.getBoolean("urgent", false)) repo.pushFallback("stateBroken")
+            if (inputData.getBoolean("urgent", false)) repo.pushFallback(state.brokenCode)
             return@withContext Result.failure()
         }
         if (state.username == null) return@withContext Result.success()
