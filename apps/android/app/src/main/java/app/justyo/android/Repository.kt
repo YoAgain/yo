@@ -482,7 +482,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             state.filter { !it.loading }.map { it.username to it.friends }.distinctUntilChanged().collect { (_, friends) ->
                 syncShortcuts(context, friends)
-                runCatching { YoWidget().drawAll(context) }
+                runCatching { YoWidget().drawAll(context, YoWidgetReceiver::class.java) }
             }
         }
         scope.launch {

@@ -1,7 +1,9 @@
 package app.justyo.android
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -39,11 +41,20 @@ import androidx.glance.appwidget.provideContent
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.size
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.await
+import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -59,6 +70,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.TimeUnit
 import uniffi.yo.ListKind
 import uniffi.yo.ProductText
 import uniffi.yo.productDisplayTiming
@@ -71,55 +83,141 @@ private fun StateFlow<AppState>.senderChanges() = filter { !it.loading }.distinc
 
 private val drawing = Mutex()
 private val drawer = Dispatchers.Default.limitedParallelism(1)
-private val drawingNow = CoroutineScope(SupervisorJob() + drawer)
+private val drawingNow = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 private const val DRAW_MS = 5_000L
+/** Less than the 10 s Android gives a broadcast. */
+private const val BROADCAST_MS = 8_000L
 
 /** Draws the widget as things stand and returns once the launcher has it. Glance's own `update` draws in a work: Android
  *  stops that one as another app opens (a Samsung, 22.12.) and runs it again up to a minute later, the widget showing
- *  and sending to what it did before. Only where this fails is it left to that work. */
+ *  and sending to what it did before; and it could lay an older picture over a newer one. So no session of Glance's is
+ *  ever started: what fails here is left to [WidgetDraw], which draws as things stand then, in line with all others. */
 internal suspend fun GlanceAppWidget.draw(context: Context, id: GlanceId) {
-    val drawn = try {
-        withTimeoutOrNull(DRAW_MS) {
-            context.repository.state.first { !it.loading }
-            // One at a time: the last one drawn is the newest, and Glance composes a widget only once at a time.
-            drawing.withLock {
-                withContext(drawer) {
-                    val manager = AppWidgetManager.getInstance(context)
-                    val widget = GlanceAppWidgetManager(context).getAppWidgetId(id)
-                    manager.updateAppWidget(widget, compose(context, id, manager.getAppWidgetOptions(widget)))
-                }
-            }
-        } != null
-    } catch (e: CancellationException) {
-        currentCoroutineContext().ensureActive()
-        false
-    } catch (e: Exception) {
-        Log.w("YoWidget", "Widget not drawn at once", e)
-        false
-    }
-    if (!drawn) update(context, id)
+    val widget = GlanceAppWidgetManager(context).getAppWidgetId(id)
+    if (!drawnWithin(DRAW_MS) { drawOnce(context, id, widget) }) WidgetDraw.enqueue(context, widget)
 }
 
-internal suspend fun GlanceAppWidget.drawAll(context: Context) =
-    GlanceAppWidgetManager(context).getGlanceIds(javaClass).forEach { draw(context, it) }
+private suspend fun GlanceAppWidget.drawOnce(context: Context, id: GlanceId, widget: Int) {
+    context.repository.state.first { !it.loading }
+    // One at a time: the last one drawn is the newest, and Glance composes a widget only once at a time.
+    drawing.withLock {
+        withContext(drawer) {
+            val manager = AppWidgetManager.getInstance(context)
+            // Removed meanwhile: nothing to draw.
+            if (manager.getAppWidgetInfo(widget) != null) {
+                manager.updateAppWidget(widget, compose(context, id, manager.getAppWidgetOptions(widget)))
+            }
+        }
+    }
+}
 
-/** Android's own requests (placed, resized, the phone or the app restarted) are drawn at once too. */
+/** Whether [draw] came to its end within [ms]. */
+internal suspend fun drawnWithin(ms: Long, draw: suspend () -> Unit): Boolean = try {
+    withTimeoutOrNull(ms) { draw(); true } == true
+} catch (_: CancellationException) {
+    // The composition's own end, unless we are cancelled ourselves.
+    currentCoroutineContext().ensureActive()
+    false
+} catch (e: Exception) {
+    Log.w("YoWidget", "Widget not drawn", e)
+    false
+}
+
+/** Runs [work] and calls [finish] once: at its end, however it ends, or after [ms], [work] then going on as it can. */
+internal fun CoroutineScope.holding(ms: Long, finish: () -> Unit, work: suspend () -> Unit) = launch {
+    try {
+        val job = drawingNow.launch { widgetHostCall { work() } }
+        withTimeoutOrNull(ms) { job.join() }
+    } finally {
+        finish()
+    }
+}
+
+/** Draws all widgets of [receiver], [first] before the others. By Android's own list: Glance's knows only receivers its
+ *  `onUpdate` ran for. */
+internal suspend fun GlanceAppWidget.drawAll(context: Context, receiver: Class<out YoGlanceReceiver>, first: GlanceId? = null) {
+    first?.let { draw(context, it) }
+    val manager = GlanceAppWidgetManager(context)
+    for (widget in AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, receiver))) {
+        // Null: removed meanwhile.
+        val id = runCatching { manager.getGlanceIdBy(widget) }.getOrNull()
+        if (id != null && id != first) draw(context, id)
+    }
+}
+
+/** Android's own requests (placed, resized, the phone or the app restarted) are drawn at once, the broadcast held until
+ *  then: Android may freeze a process without one. Glance's own handling of these two starts its session ([draw]), so it
+ *  is left out; what else it does is done here ([WidgetDraw.keep]) or not needed ([drawAll]). */
+@SuppressLint("MissingSuperCall")
 abstract class YoGlanceReceiver : GlanceAppWidgetReceiver() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        super.onUpdate(context, appWidgetManager, appWidgetIds)
-        drawNow(context, appWidgetIds)
-    }
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) =
+        drawNow(context.applicationContext, appWidgetIds)
 
-    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
-        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        drawNow(context, intArrayOf(appWidgetId))
-    }
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) =
+        drawNow(context.applicationContext, intArrayOf(appWidgetId))
+}
 
-    private fun drawNow(context: Context, ids: IntArray) {
+/** After Yo's own update: Android may stop Yo once more right then and drop its requests to the widgets with it (a Samsung,
+ *  23.12., 2 of 10), and they stayed empty until Yo was opened. This one comes after. */
+class WidgetsAfterUpdate : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val app = context.applicationContext
-        drawingNow.launch {
-            val manager = GlanceAppWidgetManager(app)
-            ids.forEach { id -> widgetHostCall { glanceAppWidget.draw(app, manager.getGlanceIdBy(id)) } }
+        val manager = AppWidgetManager.getInstance(app)
+        drawNow(app, WidgetReceivers.flatMap { manager.getAppWidgetIds(ComponentName(app, it)).asList() }.toIntArray())
+    }
+}
+
+private val WidgetReceivers = listOf(YoWidgetReceiver::class.java, YoBackWidgetReceiver::class.java,
+    YoFromWidgetReceiver::class.java, YoCameraWidgetReceiver::class.java)
+
+/** What draws [widget]; null: removed meanwhile. */
+private fun faceOf(context: Context, widget: Int): GlanceAppWidget? {
+    val receiver = AppWidgetManager.getInstance(context).getAppWidgetInfo(widget)?.provider?.className
+    return WidgetReceivers.firstOrNull { it.name == receiver }?.getDeclaredConstructor()?.newInstance()?.glanceAppWidget
+}
+
+/** Draws [widgets], this broadcast held until then. */
+private fun BroadcastReceiver.drawNow(context: Context, widgets: IntArray) {
+    if (widgets.isEmpty()) return
+    // As Glance: there a broadcast cannot be held.
+    val held = if (Build.MANUFACTURER == "vivo" && Build.VERSION.SDK_INT < 35) null else goAsync()
+    // Some phones say "already finished".
+    drawingNow.holding(BROADCAST_MS, { runCatching { held?.finish() } }) {
+        if (held == null) widgets.forEach { WidgetDraw.enqueue(context, it) }
+        else coroutineScope {
+            val manager = GlanceAppWidgetManager(context)
+            widgets.forEach { launch { widgetHostCall { faceOf(context, it)?.draw(context, manager.getGlanceIdBy(it)) } } }
+        }
+        WidgetDraw.keep(context)
+    }
+}
+
+/** Draws a widget that could not be drawn at once. */
+class WidgetDraw(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result {
+        val widget = inputData.getInt("widget", AppWidgetManager.INVALID_APPWIDGET_ID)
+        val face = faceOf(applicationContext, widget) ?: return Result.success()
+        val id = runCatching { GlanceAppWidgetManager(applicationContext).getGlanceIdBy(widget) }.getOrNull() ?: return Result.success()
+        return when {
+            drawnWithin(60_000) { face.drawOnce(applicationContext, id, widget) } -> Result.success()
+            runAttemptCount < 4 -> Result.retry()
+            else -> Result.failure()
+        }
+    }
+
+    companion object {
+        suspend fun enqueue(context: Context, widget: Int) {
+            WorkManager.getInstance(context).enqueueUniqueWork("yo-widget-$widget", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<WidgetDraw>().setInputData(workDataOf("widget" to widget)).build()).await()
+        }
+
+        /** As Glance's own (b/119920965): with no work left WorkManager switches a part of the app off, with the next one on
+         *  again, and Android asks for every widget anew each time. This one never comes up. */
+        suspend fun keep(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("yo-widget-keep", ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<WidgetDraw>().setInitialDelay(3650, TimeUnit.DAYS)
+                    .setConstraints(Constraints.Builder().setRequiresCharging(true).build()).build()).await()
         }
     }
 }
@@ -131,8 +229,8 @@ internal suspend fun updateSenderWidgets(context: Context, state: StateFlow<AppS
         Triple(it.username != null, sender?.key, sender?.widgetName())
     }.distinctUntilChanged().collect {
         widgetHostCall { TileService.requestListeningState(context, ComponentName(context, YoBackTile::class.java)) }
-        widgetHostCall { YoBackWidget().drawAll(context) }
-        widgetHostCall { YoFromWidget().drawAll(context) }
+        widgetHostCall { YoBackWidget().drawAll(context, YoBackWidgetReceiver::class.java) }
+        widgetHostCall { YoFromWidget().drawAll(context, YoFromWidgetReceiver::class.java) }
     }
 }
 

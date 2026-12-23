@@ -48,6 +48,28 @@ class WidgetTapTest {
         assertEquals(true, widgetTapCounts("LINA", listOf("LINA")) { error("asked") })
     }
 
+    /** A broadcast is held until its widgets are drawn, but never past its time, and let go once however it ends. */
+    @Test fun aBroadcastIsHeldUntilTheWidgetsAreDrawn() = runBlocking<Unit> {
+        val said = CopyOnWriteArrayList<String>()
+        holding(5_000, { said += "finish" }) { delay(200); said += "drawn" }.join()
+        assertEquals(listOf("drawn", "finish"), said)
+        said.clear()
+        withTimeout(2_000) { holding(200, { said += "finish" }) { delay(60_000) }.join() }
+        assertEquals(listOf("finish"), said)
+    }
+
+    /** What did not get drawn, or not in time, is known, so the work after it draws it. */
+    @Test fun aWidgetNotDrawnIsKnown() = runBlocking<Unit> {
+        assertEquals(true, drawnWithin(2_000) { delay(10) })
+        assertEquals(false, drawnWithin(100) { delay(60_000) })
+        // Glance's composition ended without a picture; we ourselves go on.
+        assertEquals(false, drawnWithin(2_000) { throw kotlinx.coroutines.CancellationException() })
+        var after = false
+        val mine = launch { drawnWithin(60_000) { delay(60_000) }; after = true }
+        delay(50); mine.cancel(); mine.join()
+        assertEquals(false, after)
+    }
+
     /** Both on one bar: the first's end neither covers what the second says nor takes it away. */
     @Test fun aLaterTapKeepsTheBar() = runBlocking<Unit> {
         val bars = MutableStateFlow(emptyMap<String, WidgetSaid>())

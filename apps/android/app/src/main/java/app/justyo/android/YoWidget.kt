@@ -259,7 +259,8 @@ class WidgetSend : ActionCallback {
         if (!widgetTapCounts(key, picks) { context.repository.state.first { !it.loading }.widgetFriends().map { it.key } }) {
             return YoWidget().draw(context, glanceId)
         }
-        WidgetSent.bars.tap(key, { YoWidget().draw(context, glanceId) }) { say ->
+        // The friend's bar on every list widget says it, so each is drawn, the tapped one first.
+        WidgetSent.bars.tap(key, { YoWidget().drawAll(context, YoWidgetReceiver::class.java, glanceId) }) { say ->
             WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", key, parameters[account]) }, say)
         }
     }
