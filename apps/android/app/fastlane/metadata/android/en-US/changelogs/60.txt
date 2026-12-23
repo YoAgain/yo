@@ -1,0 +1,13 @@
+Yo 1.1, first release candidate
+
+• Android: now also runs on Android 13.
+• Android: opens faster with many Yos waiting.
+• Android: one tap on the widget sends one Yo.
+• See when a Yo is waiting or was not delivered.
+• Link a new device by scanning a code.
+• Add passkeys to your account.
+• Settings in nine more languages.
+• Better on iPad and in landscape.
+• Music keeps playing when you take a photo.
+• F-Droid: choose who delivers notifications.
+• Fixes a lasting "Offline".
