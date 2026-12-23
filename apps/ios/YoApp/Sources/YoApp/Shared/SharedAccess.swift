@@ -158,6 +158,10 @@ final class SharedAccess: @unchecked Sendable {
     guard parts.count == 3, let began = Int(parts[1]) else { return nil }
     return (parts[0], max(0, Int(ProcessInfo.processInfo.systemUptime) - began), parts[2])
   }
+  /// Where the last process that ended in its turn is kept, app and extensions alike. No fault by itself (the person
+  /// may have closed Yo just then), so no report of its own: `AppExits` tells it with a fault.
+  static let endedKey = "exit.inTurn"
+  static func endedNote(_ who: String, day: Int) -> String { "\(day) \(who)" }
   /// The last process that ended in its turn and its step, as this one found it; what a waiter that gave up was told.
   private(set) var endedInTurn: String?
   nonisolated(unsafe) private(set) static var keptBy: String?
@@ -268,7 +272,7 @@ final class SharedAccess: @unchecked Sendable {
         guard valid() else { log("lock generation retired", ECANCELED); turn.finish(); return nil }
         turn.gate.withLock { (turn.began, turn.acquired) = (ProcessInfo.processInfo.systemUptime, true) }
         turn.cpuBegan = cpu()
-        // Ended by iOS or the person in the middle of its turn: nothing half written, only told.
+        // Ended by iOS or the person in the middle of its turn: nothing half written, only noted (`AppExits`).
         let left = turn.gate.withLock { () -> (process: String, seconds: Int, step: String)? in
           guard !turn.revoked, let left = holder(fd) else { return nil }
           ftruncate(fd, 0)
@@ -277,8 +281,9 @@ final class SharedAccess: @unchecked Sendable {
         if let left {
           turn.endedInTurn = "\(left.process) at \(left.step)"
           #if os(iOS)
-          CountedErrors.record(domain: "SharedAccess", place: "ended in its turn", code: left.process, expected: true,
-            details: left.step)
+          UserDefaults(suiteName: ShareBridge.group)?.set(
+            endedNote("\(left.process) at \(left.step)", day: Int(Date.now.timeIntervalSince1970 / 86_400)),
+            forKey: endedKey)
           #endif
         }
         break

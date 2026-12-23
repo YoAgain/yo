@@ -107,11 +107,16 @@ let again = SharedAccess.take(url)!
 precondition(again.endedInTurn == nil)
 again.finish()
 
-// Why iOS ended Yo: what is a fault is a problem, what has a report of its own is not, none is told of no end.
-precondition(AppExits.told(["watchdog": 0, "locked file": 2, "abnormal": 1], front: false) == [
-  .init(place: "in the background", code: "abnormal", count: 1, expected: true),
-  .init(place: "in the background", code: "locked file", count: 2, expected: false),
+// Why iOS ended Yo: faults alone. An ordinary end, or one with a crash report of its own, makes no report at all: any
+// report counts against the phone in Error-free, an expected one too.
+precondition(AppExits.told(["normal": 9, "memory pressure": 4, "abnormal": 1, "watchdog": 0], front: false).isEmpty)
+precondition(AppExits.told(["normal": 9, "watchdog": 1, "locked file": 2], front: false) == [
+  .init(place: "in the background", code: "locked file", count: 2), .init(place: "in the background", code: "watchdog", count: 1),
 ])
+// The process that ended in its turn is a detail of a fault soon after, and of none later.
+let inTurn = SharedAccess.endedNote("YoNotify at lib.rs:7", day: 100)
+precondition(AppExits.detail(inTurn, day: 101) == "last ended in its turn: YoNotify at lib.rs:7")
+precondition(AppExits.detail(inTurn, day: 103).isEmpty && AppExits.detail(nil, day: 100).isEmpty)
 
 // A sign-in makes many requests in a row in one turn, and no other process waits for it: a slow hub gets longer. Once
 // Yo leaves the front (or its background time ends) the lock is free at once all the same, whatever budget is left:

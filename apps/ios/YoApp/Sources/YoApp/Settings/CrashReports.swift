@@ -55,20 +55,21 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
 
   /// Once a day: why iOS ended Yo (`AppExits`), counted for the day it is told.
   nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
+    let details = AppExits.detail(UserDefaults(suiteName: ShareBridge.group)?.string(forKey: SharedAccess.endedKey),
+      day: Int(Date.now.timeIntervalSince1970 / 86_400))
     for exits in payloads.compactMap(\.applicationExitMetrics) {
       let (front, behind) = (exits.foregroundExitData, exits.backgroundExitData)
       let told = AppExits.told([
         "watchdog": front.cumulativeAppWatchdogExitCount, "memory limit": front.cumulativeMemoryResourceLimitExitCount,
-        "abnormal": front.cumulativeAbnormalExitCount,
       ], front: true) + AppExits.told([
         "watchdog": behind.cumulativeAppWatchdogExitCount, "memory limit": behind.cumulativeMemoryResourceLimitExitCount,
-        "cpu limit": behind.cumulativeCPUResourceLimitExitCount, "abnormal": behind.cumulativeAbnormalExitCount,
+        "cpu limit": behind.cumulativeCPUResourceLimitExitCount,
         "locked file": behind.cumulativeSuspendedWithLockedFileExitCount,
         "background task": behind.cumulativeBackgroundTaskAssertionTimeoutExitCount,
       ], front: false)
       for exit in told {
         for _ in 0..<min(exit.count, 20) {
-          CountedErrors.record(domain: "AppExit", place: exit.place, code: exit.code, expected: exit.expected)
+          CountedErrors.record(domain: "AppExit", place: exit.place, code: exit.code, details: details)
         }
       }
     }
