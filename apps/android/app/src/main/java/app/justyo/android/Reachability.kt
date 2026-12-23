@@ -62,3 +62,12 @@ internal class Reachability(
     @Synchronized private fun late(mine: Int) { if (mine == timer) show(local || remote) }
     private fun show(now: Boolean) { if (offline != now) { offline = now; changed(now) } }
 }
+
+/** The banner tapped, by what it says now: "Offline" connects again, the clock's words open the date settings, any other
+ *  problem is tried again. Nothing while it fades out ([banner] null): its [retry] would send every "Not Sent". */
+internal fun bannerTap(banner: String?, clock: String, reconnect: () -> Unit, date: () -> Unit, retry: () -> Unit) = when (banner) {
+    null -> Unit
+    "Offline" -> reconnect()
+    clock -> date()
+    else -> retry()
+}

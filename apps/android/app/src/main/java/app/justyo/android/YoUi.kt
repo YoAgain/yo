@@ -1237,9 +1237,8 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
                 // "Check Your Phone's Date & Time": the system's date settings, in Yo's task (Back comes back here).
                 val clockText = remember { productProblemText(ProductProblem.WRONG_CLOCK, Words) }
                 ConnectionBanner(s.banner.orEmpty(), onRetry = {
-                    if (s.banner == "Offline") repo.reconnect()
-                    else if (s.banner == clockText) runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_DATE_SETTINGS)) }
-                    else repo.bannerTapped()
+                    bannerTap(s.banner, clockText, repo::reconnect,
+                        { runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_DATE_SETTINGS)) } }, repo::bannerTapped)
                 })
             }
             if (!keyboardVisible) {
