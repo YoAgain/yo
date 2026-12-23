@@ -344,3 +344,271 @@ fn a_turn_refused_after_a_delivery_that_read_the_inbox_hides_no_yo() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Before the inbox is asked the `left`th time from now and each later one, `then` runs; what it says is the answer
+/// (none: the hub's).
+struct Asked {
+    http: Arc<Http>,
+    left: std::sync::atomic::AtomicI64,
+    then: Mutex<Box<dyn FnMut() -> Option<u16> + Send>>,
+    /// The test's own thread: a delivery beside a look asks from another.
+    caller: ThreadId,
+    /// Only the caller's own looks count, not a delivery's beside it.
+    own: std::sync::atomic::AtomicBool,
+    /// The hub was not asked in the caller's thread: its look failed.
+    missed: std::sync::atomic::AtomicBool,
+}
+
+impl HttpTransport for Asked {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let own = std::thread::current().id() == self.caller;
+        let counts = own || !self.own.load(std::sync::atomic::Ordering::SeqCst);
+        let inbox = method == "GET" && path.starts_with("/v1/inbox") && counts;
+        if inbox && self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) <= 0 {
+            if let Some(status) = (self.then.lock().unwrap())() {
+                if own {
+                    self.missed.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                return HttpResult { status, body: Vec::new(), error: None, headers: Vec::new() };
+            }
+        }
+        Line(self.http.clone(), Arc::default()).request(method, path, headers, body)
+    }
+}
+
+/// The client on `who`'s state whose inbox and turn can be refused.
+fn troubled(who: &Watched, guest: bool) -> (Arc<YoClient>, Arc<Asked>, Arc<Refused>) {
+    let lock = Arc::new(Refused { process: Process::new(&who.disk), left: NEVER.into(), long: 0.into() });
+    let line = Arc::new(Asked {
+        http: who.http.clone(),
+        left: NEVER.into(),
+        then: Mutex::new(Box::new(|| None)),
+        caller: std::thread::current().id(),
+        own: false.into(),
+        missed: false.into(),
+    });
+    let turn: Arc<dyn yo::StateLock> = lock.clone();
+    let client = YoClient::open_db(line.clone(), who.disk.db(), vec![7; 32], guest, Some(turn)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    client.set_zk_params(yo_tests::zk_params()).unwrap();
+    (client, line, lock)
+}
+
+/// `test` in a thread of its own: past `TOO_LONG` it failed, never a test that hangs. It notes where it is.
+fn in_time(test: impl FnOnce(&Mutex<String>) + Send + 'static) {
+    const TOO_LONG: std::time::Duration = std::time::Duration::from_secs(120);
+    let (at, (done, ended)) = (Arc::new(Mutex::new(String::new())), std::sync::mpsc::channel::<()>());
+    let noted = at.clone();
+    let runs = std::thread::spawn(move || {
+        let _done = done;
+        test(&noted);
+    });
+    // Nothing is sent: the sender goes with the test, whether it passed or not.
+    if ended.recv_timeout(TOO_LONG) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+        panic!("still at it after {TOO_LONG:?}: {}", at.lock().unwrap());
+    }
+    if let Err(panic) = runs.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// `client` closed by another thread, as the app does; whether it is within a moment (else once the step under way is
+/// done, which has the client).
+fn closes(client: Arc<YoClient>) -> bool {
+    let (done, closed) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        client.close();
+        _ = done.send(());
+    });
+    closed.recv_timeout(std::time::Duration::from_millis(300)).is_ok()
+}
+
+/// Signed out while a step waits for the turn another process has: that is done at once, and the step ends with the
+/// turn, handing nothing out.
+#[test]
+fn a_client_is_closed_while_a_step_waits_for_the_turn() {
+    in_time(|at| {
+        let hub = TestHub::start();
+        for front in [false, true] {
+            *at.lock().unwrap() = format!("front {front}");
+            let (a, b) = friends(&hub);
+            yo_to(&b, &a);
+            let (app, _, _) = troubled(&a, false);
+            let other = Process::new(&a.disk);
+            other.hold();
+            let step = app.clone();
+            let waits = std::thread::spawn(move || if front { step.maintenance() } else { step.sync(0) });
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!waits.is_finished(), "it waits");
+            assert!(closes(app), "front {front}: closed only with the turn");
+            other.release();
+            assert!(matches!(waits.join().unwrap(), Err(yo::YoError::Closed)), "front {front}");
+        }
+    });
+}
+
+/// A Yo for B waits at A, one of B's for A at the hub, and B has a new phone: the delivery reads A's inbox.
+fn delivery_that_reads(hub: &TestHub, app: &YoClient, a: &Watched, b: &Watched) -> Watched {
+    a.http.fault("/v1/", Fault::Answer(500));
+    _ = app.send(SendTarget::Contact { id: b.client.user_id() }, MessageKind::Yo);
+    a.http.faults.lock().unwrap().clear();
+    yo_to(b, a);
+    account(hub, &Disk::new(), b.client.username().unwrap(), Some(b.client.account_secret()))
+}
+
+/// Who asks once (a push's worker, the notification service, "Back Up Now", leaving a group) goes by the answer: "came"
+/// says the inbox was read, so with a Yo left at the hub it is a failure, whatever a delivery brought. That shows
+/// with the next call, once, also if the app takes note of others first or starts anew.
+#[test]
+fn a_look_that_failed_says_so_whatever_a_delivery_brought() {
+    in_time(|at| {
+        use std::sync::atomic::Ordering::SeqCst;
+        let hub = TestHub::start();
+        let (a, mut b) = friends(&hub);
+        let (mut app, mut line, mut turn) = troubled(&a, false);
+        app.sync(0).unwrap();
+        app.acknowledge_events();
+        let (mut wrong, mut failed) = (Vec::new(), 0);
+        for front in [false, true] {
+            // The inbox's answer, or no turn from then on.
+            for refused in [Some(500), Some(429), None] {
+                for asked in 0..4 {
+                    for after in ["", "acknowledged", "started anew"] {
+                        let case = format!("front {front}, {refused:?} at the {asked}th, {after:?}");
+                        *at.lock().unwrap() = case.clone();
+                        b = delivery_that_reads(&hub, &app, &a, &b);
+                        let (from, to, late) = (b.client.clone(), a.client.user_id(), Arc::new(Mutex::new(0)));
+                        let (sent, no_turn) = (late.clone(), turn.clone());
+                        *line.then.lock().unwrap() = Box::new(move || {
+                            let mut sent = sent.lock().unwrap();
+                            if *sent == 0 {
+                                from.send(SendTarget::Contact { id: to.clone() }, MessageKind::Yo).unwrap();
+                                *sent = 1;
+                            }
+                            if refused.is_none() {
+                                no_turn.from(0, NEVER);
+                            }
+                            refused
+                        });
+                        line.own.store(!front, SeqCst);
+                        line.left.store(asked, SeqCst);
+                        let came = if front { app.maintenance() } else { app.sync(0) };
+                        line.left.store(NEVER, SeqCst);
+                        turn.from(NEVER, 0);
+                        let sent = 1 + *late.lock().unwrap();
+                        let mut shown = came.as_ref().map_or(0, |events| yos(events));
+                        failed += usize::from(came.is_err());
+                        if line.missed.swap(false, SeqCst) && came.is_ok() {
+                            wrong.push(format!("{case}: \"came\", with {shown} of {sent}"));
+                        }
+                        match after {
+                            "acknowledged" => app.acknowledge_events(),
+                            "started anew" => (app, line, turn) = troubled(&a, false),
+                            _ => {}
+                        }
+                        // Only what the call did hand out is shown: started anew, that comes again.
+                        if after == "started anew" {
+                            shown = 0;
+                        }
+                        shown += yos(&app.saved_events().unwrap());
+                        for _ in 0..4 {
+                            shown += yos(&app.sync(0).unwrap());
+                        }
+                        if shown != sent {
+                            wrong.push(format!("{case}: {shown} of {sent} shown"));
+                        }
+                        app.acknowledge_events();
+                        b.client.maintenance().unwrap();
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(failed > 0);
+    });
+}
+
+/// Signed out by the other process while the inbox is asked, and no turn after it: nothing of that account is handed
+/// out, in the notification service as in the app.
+#[test]
+fn an_account_that_went_away_hands_nothing_out() {
+    in_time(|at| {
+        use std::sync::atomic::Ordering::SeqCst;
+        let hub = TestHub::start();
+        let mut went = 0;
+        for guest in [false, true] {
+            for front in [false, true] {
+                for closed in [false, true] {
+                    for asked in 0..3 {
+                        let case = format!("guest {guest}, front {front}, closed {closed}, at the {asked}th");
+                        *at.lock().unwrap() = case.clone();
+                        let (a, b) = friends(&hub);
+                        let (app, line, turn) = troubled(&a, guest);
+                        app.sync(0).unwrap();
+                        delivery_that_reads(&hub, &app, &a, &b);
+                        let (db, no_turn, own) = (a.disk.db(), turn.clone(), Arc::downgrade(&app));
+                        let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let gone = away.clone();
+                        *line.then.lock().unwrap() = Box::new(move || {
+                            let away = match closed {
+                                true => closes(own.upgrade().unwrap()),
+                                false => db.clear().is_ok(),
+                            };
+                            gone.store(away, SeqCst);
+                            no_turn.from(0, NEVER);
+                            None
+                        });
+                        line.left.store(asked, SeqCst);
+                        let came = if front { app.maintenance() } else { app.sync(0) };
+                        if away.load(SeqCst) {
+                            went += 1;
+                            assert!(came.is_err(), "{case}: {} handed out", came.unwrap().len());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(went > 0);
+    });
+}
+
+/// "Leave the group?" with nobody else in it, as it looks: the inbox could not be read, so nobody knows.
+#[test]
+fn leaving_a_group_unread_is_no_answer() {
+    in_time(|at| {
+        use std::sync::atomic::Ordering::SeqCst;
+        let hub = TestHub::start();
+        let (a, b) = friends(&hub);
+        let (app, line, _turn) = troubled(&a, false);
+        line.own.store(true, SeqCst);
+        let group = app.create_group("G".into(), Vec::new()).unwrap().id;
+        app.maintenance().unwrap();
+        let mut b = b;
+        for asked in 0..3 {
+            b = delivery_that_reads(&hub, &app, &a, &b);
+            *at.lock().unwrap() = format!("at the {asked}th");
+            let (from, to, mut late) = (b.client.clone(), a.client.user_id(), false);
+            *line.then.lock().unwrap() = Box::new(move || {
+                if !std::mem::replace(&mut late, true) {
+                    from.send(SendTarget::Contact { id: to.clone() }, MessageKind::Yo).unwrap();
+                }
+                Some(500)
+            });
+            line.left.store(asked, SeqCst);
+            let left = app.leaving_group(group.clone());
+            let failed = line.left.swap(NEVER, SeqCst) < 0;
+            let mut shown = left.as_ref().map_or(0, |left| yos(&left.events));
+            let sent = 1 + usize::from(failed);
+            let missed = line.missed.swap(false, SeqCst);
+            assert!(!missed || left.is_err(), "at the {asked}th: an answer, with {shown} of {sent} read");
+            for _ in 0..3 {
+                shown += yos(&app.sync(0).unwrap());
+            }
+            assert_eq!(shown, sent, "at the {asked}th");
+            app.acknowledge_events();
+            b.client.maintenance().unwrap();
+        }
+    });
+}

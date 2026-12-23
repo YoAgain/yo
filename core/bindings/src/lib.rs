@@ -1683,6 +1683,8 @@ pub struct YoClient {
     brake: yo_core::brake::Brake,
     /// The account's devices the person knows of, once one was asked for (`device_joined`): number, registered.
     devices: Mutex<Option<HashSet<(u8, u64)>>>,
+    /// Saved as handed out by a call that failed then (`failed_after`).
+    not_handed: Mutex<Vec<Event>>,
 }
 
 impl YoClient {
@@ -1697,6 +1699,7 @@ impl YoClient {
             probe: Mutex::new(()),
             brake: Default::default(),
             devices: Mutex::new(None),
+            not_handed: Mutex::default(),
         })
     }
 
@@ -1766,6 +1769,10 @@ impl YoClient {
         };
         let mut client = self.client_telling(true, doing)?;
         doing("");
+        let back = std::mem::take(&mut *self.not_handed());
+        if !back.is_empty() {
+            client.hand_back(&back);
+        }
         Ok(f(&mut client))
     }
 
@@ -1816,25 +1823,21 @@ impl YoClient {
                 delivered.extend(received);
                 Ok(delivered)
             }
-            Err(error) => self.came(delivered, error),
+            Err(error) => self.failed_after(delivered, error),
         }
     }
 
-    /// What came before a step failed. It is saved as handed out, so it is handed out: to take that back needs the turn
-    /// again, which may be just what was refused (iOS's background time over), and the hub is told of it with the next
-    /// call: then it would show only after a restart. The trouble comes back with the next call, if it lasts. Not for
-    /// an account that went away (`Closed`), and a device replaced must know (`Replaced`).
-    fn came(&self, handed: Vec<Event>, error: YoError) -> Result<Vec<Event>, YoError> {
-        match error {
-            YoError::Closed => Err(error),
-            YoError::Replaced => {
-                // Not taken back: they show after a restart. The hub takes no word of this device any more.
-                _ = self.with(|c| c.hand_back(&handed));
-                Err(error)
-            }
-            _ if handed.is_empty() => Err(error),
-            _ => Ok(handed),
-        }
+    /// A call that failed after a delivery that brought `events`: they are saved as handed out, and the caller gets the
+    /// error, so it tries again or says that a Yo may have come. The next step that has the turn takes them back
+    /// (`with`), so they come with the next call: at once it may be just the turn that was refused (iOS's background
+    /// time over). After a restart they come anyway.
+    fn failed_after<T>(&self, events: Vec<Event>, error: YoError) -> Result<T, YoError> {
+        self.not_handed().extend(events);
+        Err(error)
+    }
+
+    fn not_handed(&self) -> MutexGuard<'_, Vec<Event>> {
+        self.not_handed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Tells the hub what was received and saved, without the turn: on a slow network that request alone kept the other
@@ -2419,7 +2422,7 @@ impl YoClient {
         };
         match rest {
             Ok(events) => received.extend(events),
-            Err(error) => return events(Ok(self.came(received, error)?)),
+            Err(error) => return self.failed_after(received, error),
         }
         // What the maintenance queued (receipts, a profile key for contacts).
         received.extend(self.deliver_waiting());
