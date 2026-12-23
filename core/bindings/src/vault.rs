@@ -37,8 +37,9 @@ fn vault_scope() -> Option<VaultScope> {
     VAULT_SCOPE.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// The pinned scope and the remake rule onto a client, as it is made or restored.
-pub(crate) fn pin_vault(client: &mut Client) {
+/// The pinned scope, the remake rule and Yo's receipts onto a client, as it is made or restored.
+pub(crate) fn set_up(client: &mut Client) {
+    yo_core::set_receipts(client);
     if let Some(scope) = vault_scope() {
         client.set_vault_scope(scope);
     }

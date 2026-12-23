@@ -443,7 +443,7 @@ impl YoClient {
         let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(key) else { return Ok(None) };
         let admitted = state.admit_hash.is_some();
         let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
-        vault::pin_vault(&mut client);
+        vault::set_up(&mut client);
         if !client.is_registering() || client.account_secret() != secret {
             return Ok(None);
         }
@@ -1543,7 +1543,7 @@ pub struct YoClient {
 
 impl YoClient {
     fn on(mut client: Client, shared: Shared) -> Arc<Self> {
-        vault::pin_vault(&mut client);
+        vault::set_up(&mut client);
         Arc::new(YoClient {
             transport: client.transport(),
             client: Mutex::new(client),
@@ -1738,7 +1738,7 @@ impl YoClient {
             let admitted = state.admit_hash.is_some();
             let (mut client, changed) = Client::from_backed_snapshot_as(http.clone(), *state, records, backing, guest)?;
             // Pinned before anything runs: a registration finished here may take its place in the vault.
-            vault::pin_vault(&mut client);
+            vault::set_up(&mut client);
             Ok((client, changed, Shared { admitted, ..Shared::new(&db, Some(word), lock.clone()) }))
         };
         let (mut client, changed, shared) = open()?;
@@ -1785,7 +1785,7 @@ impl YoClient {
         };
         let admitted = state.admit_hash.is_some();
         let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
-        vault::pin_vault(&mut client);
+        vault::set_up(&mut client);
         if !client.is_registering() || client.account_secret() != secret {
             return Err(YoError::State);
         }

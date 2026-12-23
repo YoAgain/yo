@@ -689,3 +689,48 @@ fn group_requests_name_no_account() {
     assert!(groups >= 8, "made, fetched, changed, credentials: {groups}");
     assert_eq!(view(&a, &id).name, "GANG");
 }
+
+/// Yo's receipts (`set_receipts`): a Yo between two people is answered each time; a group's only until the session is
+/// answered, then not again for hours.
+#[test]
+fn group_yos_are_not_answered_each_time() {
+    let hub = TestHub::start();
+    let https: Vec<_> = (0..2).map(|_| Http::new(hub.url())).collect();
+    let base = random_u64() % 1_000_000_000;
+    let mut both: Vec<Client> =
+        https.iter().zip(0..).map(|(h, i)| register(h.clone(), &username(base + i * 7), None)).collect();
+    both.iter_mut().for_each(yo_core::set_receipts);
+    let [a, b] = &mut both[..] else { unreachable!() };
+    let delivered = || {
+        let sent = std::mem::take(&mut *https[1].sent.lock().unwrap());
+        sent.iter().filter(|(_, p, _)| p.starts_with("/v1/inbox/") && !p.starts_with("/v1/inbox/ack")).count()
+    };
+    let (id, _) = a.create_group("PAIR", &[b.user_id().to_owned()]).unwrap();
+    take(b);
+    b.accept_group(&id).unwrap();
+    take(a);
+    a.send_group(&id, Content::Yo).unwrap();
+    take(b);
+    b.pass_receipt_time_for_tests(15 * 60 * 1000);
+    take(b);
+    take(a);
+    delivered();
+    for _ in 0..3 {
+        a.send_group(&id, Content::Yo).unwrap();
+        assert_eq!(group_yos(&take(b)).len(), 1);
+        b.pass_receipt_time_for_tests(15 * 60 * 1000);
+        take(b);
+    }
+    assert_eq!(delivered(), 0, "in a group");
+    let name = b.user_id().to_owned();
+    a.send_yo(&name).unwrap();
+    take(b);
+    b.accept(a.user_id()).unwrap(); // a request gets no receipt
+    take(b);
+    delivered();
+    for _ in 0..3 {
+        a.send_yo(&name).unwrap();
+        take(b);
+    }
+    assert_eq!(delivered(), 3, "between two");
+}

@@ -41,6 +41,16 @@ pub mod statedb {
     pub type Loaded = oy_client::statedb::Loaded<crate::Content>;
 }
 
+/// A device answers a group's messages with a receipt only on a session it sent nothing on for this long (Oy spec
+/// 3.2): enough for the session's healing, without every member answering every Yo.
+const GROUP_RECEIPTS: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+/// Yo's receipts: between two people for every message, in groups rare. Set on every client as it is made or restored.
+pub fn set_receipts(client: &mut Client) {
+    let rare = receipts::Receipts::Rare { after: GROUP_RECEIPTS };
+    client.set_receipts(receipts::Receipts::Every, rare).expect("GROUP_RECEIPTS is within Oy's bounds");
+}
+
 /// What only Yo calls a client to do.
 pub trait SendYo {
     /// A Yo (with nothing) to a contact.

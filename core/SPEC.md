@@ -187,7 +187,8 @@ Media { opaque id[16], key[32], sha256[32]; uint32 size; uint16 width, height; }
 key after viewing. They SHOULD NOT resend a `Media` among the last 64 per recipient; new members still get theirs.
 
 **Shown.** A Yo (type 1, with a photo or video or not) is Yo's one shown type (OyIP §3.2): it carries the profile key
-(§3.3), is urgent (§4.2; its own-account copies not), counts as unread and gets a receipt. Connect (14) is not shown.
+(§3.3), is urgent (§4.2; its own-account copies not), counts as unread and gets a receipt: between two people each time, in a
+group rarely (OyIP §3.2, after six hours without sending). Connect (14) is not shown.
 
 **Seen.** A Yo counts as seen for the whole account once one of its devices shows it (the list in front, or on Android a
 notification's Yo Back or Mark as read): the others drop its notification and badge (OyIP §3.2 Sync Read). Senders

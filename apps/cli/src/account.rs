@@ -596,8 +596,9 @@ fn take_old_state(db: &Arc<StateDb>, old: &Path, key: [u8; 32]) -> Result<(), St
     std::fs::rename(old, old.with_extension("v2")).map_err(|e| e.to_string())
 }
 
-/// The pins, and for `listen --drain-media` no media keys kept.
+/// The pins and Yo's receipts, and for `listen --drain-media` no media keys kept.
 fn configure(client: &mut Client, config: &Config) -> Result<(), Failure> {
+    yo_core::set_receipts(client);
     client.set_trust_roots(config.trust_roots.clone());
     if let Some(lookups) = config.recovery_lookups {
         client.set_recovery_lookups_per_day(lookups);
