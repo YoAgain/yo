@@ -189,8 +189,9 @@ struct StatusPage: View {
           title: tr("Push Notifications"),
           value: allowed.map { $0 && token ? tr("Ready") : $0 ? tr("No Token") : tr("Not Allowed") } ?? tr("Checking…"),
           check: allowed.map { $0 && token ? .ok : .waiting } ?? .open)
-        // As Signal's: a fresh token from APNs to the hub. In the tint, as iOS's own buttons in a list; what came of it
-        // on the row: the red banner is under this sheet.
+        // As Signal's: a fresh token from APNs to the hub. In the tint, as iOS's own buttons in a list (a labelled row
+        // does not take it by itself); what came of it on the row: the red banner is under this sheet.
+        let canRenew = !Push.shared.renewing && accounts.client != nil
         Button {
           Task { await renewPush() }
         } label: {
@@ -204,9 +205,10 @@ struct StatusPage: View {
             }
           } label: {
             Text(tr(ProductText.renewPush.english))
+              .foregroundStyle(canRenew ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
           }
         }
-        .disabled(Push.shared.renewing || accounts.client == nil)
+        .disabled(!canRenew)
         .accessibilityIdentifier("status.renewPush")
         .task(id: renewed) {
           guard renewed != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }

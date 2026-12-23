@@ -51,10 +51,12 @@ struct SecurityRow: View {
 struct CheckValue: View {
   let value: String
   let check: Check
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     HStack(spacing: 6) {
-      Text(value).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
+      // The largest text sizes: a second line rather than a value cut off.
+      Text(value).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.6)
       Image(systemName: check.symbol).foregroundStyle(check.color).accessibilityHidden(true)
     }
   }
