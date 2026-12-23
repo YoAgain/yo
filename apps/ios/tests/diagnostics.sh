@@ -26,6 +26,7 @@ enum Hub {
   static let transport = Transport()
 }
 enum ShareBridge { static let group = "app.justyo.diagnostics-test" }
+enum SharedAccess { static let endedKey = "exit.inTurn" }
 struct Transport {
   struct State { var online = true; var refuse = false; var bodies: [Data] = []; var installs: Set<String> = []; var calls = 0 }
   static let state = Mutex(State())
@@ -130,7 +131,9 @@ precondition(Noise.fallback("hubStatus/520") && !Noise.fallback("hubStatus/500")
 // The phone's own clock wrong: expected, as on Android; nothing else is.
 precondition(Noise.fallback("clock") && !Noise.fallback("other") && !Noise.fallback("timeout"))
 let defaults = UserDefaults.standard
+InstallID.defaults.set(["1 Yo at lib.rs:7"], forKey: SharedAccess.endedKey)
 Diagnostics.clear()
+precondition(InstallID.defaults.object(forKey: SharedAccess.endedKey) == nil, "the ends in a turn stayed")
 defaults.set(false, forKey: "crashReports.on")
 Diagnostics.recordUnreported(YoError.Network(message: "offline"))
 precondition(CountedErrors.calls.withLock { $0 } == 0)

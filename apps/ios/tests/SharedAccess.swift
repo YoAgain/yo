@@ -100,8 +100,12 @@ precondition(mark().isEmpty, mark())
 taken.finish()
 // A process killed in its turn: the next one says so, once.
 try "YoNotify 5 lib.rs:7".write(to: url, atomically: false, encoding: .utf8)
+// Found days later: it ended when its file was written last, not now.
+let died = Int(Date.now.timeIntervalSince1970) - 5 * 86_400
+try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(died))], ofItemAtPath: url.path)
 let after = SharedAccess.take(url)!
 precondition(after.endedInTurn == "YoNotify at lib.rs:7", after.endedInTurn ?? "nothing")
+precondition(after.endedAt == died, "\(after.endedAt ?? 0)")
 after.finish()
 let again = SharedAccess.take(url)!
 precondition(again.endedInTurn == nil)
@@ -113,10 +117,23 @@ precondition(AppExits.told(["normal": 9, "memory pressure": 4, "abnormal": 1, "w
 precondition(AppExits.told(["normal": 9, "watchdog": 1, "locked file": 2], front: false) == [
   .init(place: "in the background", code: "locked file", count: 2), .init(place: "in the background", code: "watchdog", count: 1),
 ])
-// The process that ended in its turn is a detail of a fault soon after, and of none later.
-let inTurn = SharedAccess.endedNote("YoNotify at lib.rs:7", day: 100)
-precondition(AppExits.detail(inTurn, day: 101) == "last ended in its turn: YoNotify at lib.rs:7")
-precondition(AppExits.detail(inTurn, day: 103).isEmpty && AppExits.detail(nil, day: 100).isEmpty)
+// An end in a turn is told with the one fault it surely belongs to: the app's, in that payload's time, no other end there.
+func day(_ number: Double) -> Date { Date(timeIntervalSince1970: number * 86_400) }
+func note(_ who: String, _ at: Double) -> String { SharedAccess.endedNote(who, at: Int(at * 86_400)) }
+func traced(_ notes: [String], _ counts: [String: Int]) -> String {
+  AppExits.detail(notes, of: "Yo", told: AppExits.told(counts, front: false), all: counts.values.reduce(0, +), from: day(100), to: day(101))
+}
+let ended = note("Yo at lib.rs:7", 100.5)
+precondition(traced([ended], ["watchdog": 1]) == "ended in its turn: Yo at lib.rs:7")
+precondition(traced([ended], ["locked file": 1, "memory pressure": 3]) == "ended in its turn: Yo at lib.rs:7")
+precondition(traced([ended, note("YoNotify at lib.rs:9", 100.6), note("Yo at lib.rs:9", 102)], ["watchdog": 1]).hasSuffix("lib.rs:7"))
+precondition(traced([note("Yo at lib.rs:7", 99.5)], ["watchdog": 1]).isEmpty, "before the payload's time")
+precondition(traced([note("Yo at lib.rs:7", 101.5)], ["watchdog": 1]).isEmpty, "after the payload's time")
+precondition(traced([note("YoNotify at lib.rs:7", 100.5)], ["watchdog": 1]).isEmpty, "an extension's")
+precondition(traced([ended, note("Yo at lib.rs:9", 100.6)], ["watchdog": 1]).isEmpty, "two ends in a turn")
+precondition(traced([ended], ["watchdog": 1, "normal": 1]).isEmpty, "perhaps closed by the person")
+precondition(traced([ended], ["locked file": 2]).isEmpty && traced([ended], ["locked file": 1, "watchdog": 1]).isEmpty, "two faults")
+precondition(AppExits.left([ended, note("Yo at lib.rs:9", 102)], after: day(101)) == [note("Yo at lib.rs:9", 102)], "told once")
 
 // A sign-in makes many requests in a row in one turn, and no other process waits for it: a slow hub gets longer. Once
 // Yo leaves the front (or its background time ends) the lock is free at once all the same, whatever budget is left:

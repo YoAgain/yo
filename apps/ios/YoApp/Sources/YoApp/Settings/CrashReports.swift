@@ -55,23 +55,37 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
 
   /// Once a day: why iOS ended Yo (`AppExits`), counted for the day it is told.
   nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
-    let details = AppExits.detail(UserDefaults(suiteName: ShareBridge.group)?.string(forKey: SharedAccess.endedKey),
-      day: Int(Date.now.timeIntervalSince1970 / 86_400))
-    for exits in payloads.compactMap(\.applicationExitMetrics) {
+    let kept = UserDefaults(suiteName: ShareBridge.group)
+    let notes = kept?.stringArray(forKey: SharedAccess.endedKey) ?? []
+    for payload in payloads {
+      guard let exits = payload.applicationExitMetrics else { continue }
       let (front, behind) = (exits.foregroundExitData, exits.backgroundExitData)
-      let told = AppExits.told([
+      let inFront = [
         "watchdog": front.cumulativeAppWatchdogExitCount, "memory limit": front.cumulativeMemoryResourceLimitExitCount,
-      ], front: true) + AppExits.told([
+        "normal": front.cumulativeNormalAppExitCount, "abnormal": front.cumulativeAbnormalExitCount,
+        "bad access": front.cumulativeBadAccessExitCount, "illegal instruction": front.cumulativeIllegalInstructionExitCount,
+      ]
+      let inBackground = [
         "watchdog": behind.cumulativeAppWatchdogExitCount, "memory limit": behind.cumulativeMemoryResourceLimitExitCount,
         "cpu limit": behind.cumulativeCPUResourceLimitExitCount,
         "locked file": behind.cumulativeSuspendedWithLockedFileExitCount,
         "background task": behind.cumulativeBackgroundTaskAssertionTimeoutExitCount,
-      ], front: false)
+        "normal": behind.cumulativeNormalAppExitCount, "abnormal": behind.cumulativeAbnormalExitCount,
+        "bad access": behind.cumulativeBadAccessExitCount, "illegal instruction": behind.cumulativeIllegalInstructionExitCount,
+        "memory pressure": behind.cumulativeMemoryPressureExitCount,
+      ]
+      let told = AppExits.told(inFront, front: true) + AppExits.told(inBackground, front: false)
+      let details = AppExits.detail(notes, of: ProcessInfo.processInfo.processName, told: told,
+        all: inFront.values.reduce(0, +) + inBackground.values.reduce(0, +), from: payload.timeStampBegin, to: payload.timeStampEnd)
       for exit in told {
         for _ in 0..<min(exit.count, 20) {
           CountedErrors.record(domain: "AppExit", place: exit.place, code: exit.code, details: details)
         }
       }
+    }
+    // Told once: a later payload's faults are not those of this time.
+    if let end = payloads.map(\.timeStampEnd).max(), let kept, !notes.isEmpty {
+      kept.set(AppExits.left(kept.stringArray(forKey: SharedAccess.endedKey) ?? [], after: end), forKey: SharedAccess.endedKey)
     }
   }
 

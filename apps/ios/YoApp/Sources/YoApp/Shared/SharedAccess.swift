@@ -158,12 +158,25 @@ final class SharedAccess: @unchecked Sendable {
     guard parts.count == 3, let began = Int(parts[1]) else { return nil }
     return (parts[0], max(0, Int(ProcessInfo.processInfo.systemUptime) - began), parts[2])
   }
-  /// Where the last process that ended in its turn is kept, app and extensions alike. No fault by itself (the person
-  /// may have closed Yo just then), so no report of its own: `AppExits` tells it with a fault.
+  /// Where the processes that ended in their turn are kept, app and extensions alike, until MetricKit told of that
+  /// time. No fault by itself (the person may have closed Yo just then), so no report of its own: `AppExits` tells it
+  /// with a fault.
   static let endedKey = "exit.inTurn"
-  static func endedNote(_ who: String, day: Int) -> String { "\(day) \(who)" }
+  static func endedNote(_ who: String, at: Int) -> String { "\(at) \(who)" }
+
+  /// When the file of `fd` was written last: the last step of the turn it names (seconds since 1970).
+  private static func written(_ fd: Int32) -> Int? {
+    var file = stat()
+    guard fstat(fd, &file) == 0 else { return nil }
+    #if canImport(Darwin)
+    return Int(file.st_mtimespec.tv_sec)
+    #else
+    return Int(file.st_mtim.tv_sec)
+    #endif
+  }
   /// The last process that ended in its turn and its step, as this one found it; what a waiter that gave up was told.
   private(set) var endedInTurn: String?
+  private(set) var endedAt: Int?
   nonisolated(unsafe) private(set) static var keptBy: String?
 
   /// What the turn was at, for the report of one held long.
@@ -275,15 +288,17 @@ final class SharedAccess: @unchecked Sendable {
         // Ended by iOS or the person in the middle of its turn: nothing half written, only noted (`AppExits`).
         let left = turn.gate.withLock { () -> (process: String, seconds: Int, step: String)? in
           guard !turn.revoked, let left = holder(fd) else { return nil }
+          turn.endedAt = written(fd)  // before it is emptied: found perhaps days later
           ftruncate(fd, 0)
           return left
         }
         if let left {
           turn.endedInTurn = "\(left.process) at \(left.step)"
           #if os(iOS)
-          UserDefaults(suiteName: ShareBridge.group)?.set(
-            endedNote("\(left.process) at \(left.step)", day: Int(Date.now.timeIntervalSince1970 / 86_400)),
-            forKey: endedKey)
+          if let at = turn.endedAt, let kept = UserDefaults(suiteName: ShareBridge.group) {
+            let notes = (kept.stringArray(forKey: endedKey) ?? []) + [endedNote("\(left.process) at \(left.step)", at: at)]
+            kept.set(Array(notes.suffix(20)), forKey: endedKey)
+          }
           #endif
         }
         break

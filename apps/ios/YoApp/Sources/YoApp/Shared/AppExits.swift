@@ -16,10 +16,23 @@ enum AppExits {
     }
   }
 
-  /// The last process that ended in its turn (`SharedAccess.endedNote`), as a detail of a fault told soon after.
-  static func detail(_ note: String?, day: Int) -> String {
-    guard let parts = note?.split(separator: " ", maxSplits: 1), parts.count == 2, let then = Int(parts[0]),
-      (0...2).contains(day - then) else { return "" }
-    return "last ended in its turn: \(parts[1])"
+  /// What a fault's report says of a turn the app ended in (`SharedAccess.endedNote`), only where they surely belong
+  /// together: one fault in the payload's time and one such end of the app (an extension's is not counted here), and no
+  /// other end it could have been (`all`). A locked file is an end in a turn by itself. A wrong trace is worse than none.
+  static func detail(_ notes: [String], of app: String, told: [Exit], all: Int, from: Date, to: Date) -> String {
+    guard told.count == 1, let fault = told.first, fault.count == 1, all == 1 || fault.code == "locked file" else { return "" }
+    let ends = notes.compactMap(parsed).filter { $0.at >= from && $0.at <= to && $0.who.hasPrefix(app + " at ") }
+    return ends.count == 1 ? "ended in its turn: \(ends[0].who)" : ""
+  }
+
+  /// The notes still to come up: those of a time not told yet.
+  static func left(_ notes: [String], after told: Date) -> [String] {
+    notes.filter { note in parsed(note).map { $0.at > told } ?? false }
+  }
+
+  private static func parsed(_ note: String) -> (at: Date, who: String)? {
+    let parts = note.split(separator: " ", maxSplits: 1)
+    guard parts.count == 2, let at = TimeInterval(parts[0]) else { return nil }
+    return (Date(timeIntervalSince1970: at), String(parts[1]))
   }
 }

@@ -289,6 +289,7 @@ enum Diagnostics {
       for key in [pendingKey, "diagnostics.pending", "crashReports.pending", "crashReports.seen", "crashReports.history"] {
         UserDefaults.standard.removeObject(forKey: key)
       }
+      InstallID.defaults.removeObject(forKey: SharedAccess.endedKey)
     }
   }
 
