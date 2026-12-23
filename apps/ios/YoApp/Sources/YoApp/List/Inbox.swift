@@ -460,6 +460,7 @@ final class Inbox {
     accounts: AccountStore, friends: Friends, over: () -> Void = {}
   ) async -> YoEnd {
     let account = accounts.account?.userID
+    let network = networks
     let notSent = productText(text: .notSent, lang: .english)
     /// With the core, or it never goes.
     func done() {
@@ -524,7 +525,8 @@ final class Inbox {
         : unsent.add(friend.key, to: friend.target, number, waits: passing, phone: phone)
       if waits, problem == .noConnection { problem = .waiting }
       if passing, !waits { problem = unsent.full ? .storageFull : problem == .waiting ? .noConnection : problem }
-      resendKept(accounts: accounts, friends: friends)
+      // One came while it was asked, or its connection was found dead: again at once, no pause first.
+      resendKept(soon: network != networks, accounts: accounts, friends: friends)
       return YoEnd(words: waits ? Self.requestWaiting : notSent, problem: problem, kept: true)
     }
   }
@@ -657,14 +659,14 @@ final class Inbox {
 
   /// Sends what is kept again after 2 s, then less and less often (up to 30 s), at once when a network comes
   /// (`reconnect`), until nothing waits. `start`: the core opened, also after it had closed.
-  func resendKept(from start: Bool = false, accounts: AccountStore, friends: Friends) {
+  func resendKept(from start: Bool = false, soon: Bool = false, accounts: AccountStore, friends: Friends) {
     look(accounts)
     if start { deliverKept(accounts: accounts, friends: friends) }
     guard !unsent.waiting.isEmpty else { return }
     if start { wake() }
     guard resending == nil else { return }
     resending = Task {
-      var pause = start ? 0.1 : 2.0
+      var pause = start || soon ? 0.1 : 2.0
       while !unsent.waiting.isEmpty {
         let before = networks
         await rest(pause)

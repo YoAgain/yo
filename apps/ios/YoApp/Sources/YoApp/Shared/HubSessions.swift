@@ -12,8 +12,12 @@ import Synchronization
 /// request on its way back to the front read the old session just before `reconnect` invalidated it (RC6).
 final class HubSessions: Sendable {
   private let sessions: Mutex<(signed: URLSession, anonymous: URLSession, generation: Int)>
-  /// What runs on the current sessions, for `renew`.
-  private let running = Mutex<[URLSessionTask]>([])
+  /// What runs on the current sessions, for `renew`, and the lines (anonymous or not) on which anything ever came.
+  private let running = Mutex<(tasks: [Asked], heard: Set<Bool>)>(([], []))
+  private struct Asked {
+    let task: URLSessionTask, anonymous: Bool, began = ContinuousClock.now
+    var heard: Bool { task.response != nil || task.countOfBytesReceived > 0 }
+  }
   private let configuration: @Sendable () -> URLSessionConfiguration
 
   init(_ configuration: @escaping @Sendable () -> URLSessionConfiguration) {
@@ -26,8 +30,9 @@ final class HubSessions: Sendable {
     sessions.withLock { sessions in
       let task = (anonymous ? sessions.anonymous : sessions.signed).dataTask(with: request)
       running.withLock { running in
-        running.removeAll { $0.state == .completed }
-        running.append(task)
+        for one in running.tasks where one.heard { running.heard.insert(one.anonymous) }
+        running.tasks.removeAll { $0.task.state == .completed }
+        running.tasks.append(Asked(task: task, anonymous: anonymous))
       }
       return task
     }
@@ -35,7 +40,14 @@ final class HubSessions: Sendable {
 
   /// One account-free request on the anonymous line, its answer awaited; cancelling the caller cancels it.
   func anonymousData(for request: URLRequest) async throws -> (Data, URLResponse) {
-    try await Self.data { done in self.sessions.withLock { $0.anonymous.dataTask(with: request, completionHandler: done) } }
+    let asked = generation
+    let answer = try await Self.data { done in
+      self.sessions.withLock { $0.anonymous.dataTask(with: request, completionHandler: done) }
+    }
+    sessions.withLock { sessions in
+      if sessions.generation == asked { running.withLock { _ = $0.heard.insert(true) } }
+    }
+    return answer
   }
 
   /// The same on a connection nobody had before, its session gone with the answer.
@@ -90,7 +102,7 @@ final class HubSessions: Sendable {
       sessions.anonymous.invalidateAndCancel()
       sessions = (URLSession(configuration: configuration()), URLSession(configuration: configuration()),
         sessions.generation + 1)
-      running.withLock { $0 = [] }
+      running.withLock { $0 = ([], []) }
       return sessions.generation
     }
   }
@@ -98,20 +110,41 @@ final class HubSessions: Sendable {
   /// New sessions for what is asked from now on, instead of `generation`'s; what runs on those goes on there: a Yo, a
   /// photo half way up. Only what gets no further is cut off (`Stalled`), and goes again as after `replace`. False:
   /// others are there already.
-  func renew(from generation: Int, small: Double = 5, large: Double = 20) -> Bool {
-    let left: [URLSessionTask]? = sessions.withLock { sessions in
+  ///
+  /// `answered`: when a fresh connection was asked that answered since. What is small and was asked before it, on a line
+  /// on which nothing ever came, goes again now: it had waited 5 s more.
+  func renew(
+    from generation: Int, answered: ContinuousClock.Instant? = nil, small: Double = 5, large: Double = 20
+  ) -> Bool {
+    let left: (tasks: [Asked], heard: Set<Bool>)? = sessions.withLock { sessions in
       guard sessions.generation == generation else { return nil }
       sessions.signed.finishTasksAndInvalidate()
       sessions.anonymous.finishTasksAndInvalidate()
       sessions = (URLSession(configuration: configuration()), URLSession(configuration: configuration()), generation + 1)
       return running.withLock { running in
-        defer { running = [] }
-        return running.filter { $0.state != .completed }
+        defer { running = ([], []) }
+        return (running.tasks.filter { $0.task.state != .completed },
+          running.heard.union(running.tasks.filter(\.heard).map(\.anonymous)))
       }
     }
     guard let left else { return false }
-    for task in left { Stalled.watch(task, small: small, large: large) }
+    for one in left.tasks {
+      if let answered, one.began < answered, !left.heard.contains(one.anonymous), !Stalled.much(one.task) {
+        one.task.cancel()
+      } else {
+        Stalled.watch(one.task, small: small, large: large)
+      }
+    }
     return true
+  }
+
+  /// Nothing ever came on `generation`'s anonymous line.
+  func silent(_ generation: Int) -> Bool {
+    sessions.withLock { sessions in
+      sessions.generation == generation && running.withLock { running in
+        !running.heard.contains(true) && !running.tasks.contains { $0.anonymous && $0.heard }
+      }
+    }
   }
 
   /// The current sessions' generation.
@@ -121,9 +154,12 @@ final class HubSessions: Sendable {
 /// A request left on a session that `renew` replaced: cut off once not a byte went or came for a while. Soon for a small
 /// one; later for a photo or video, whose last part may be on its way in the phone's own buffer without counting.
 private enum Stalled {
+  static func much(_ task: URLSessionTask) -> Bool {
+    max(task.countOfBytesExpectedToSend, task.countOfBytesExpectedToReceive) > 65_536
+  }
   static func watch(_ task: URLSessionTask, small: Double, large: Double) {
     let (sent, received) = (task.countOfBytesSent, task.countOfBytesReceived)
-    let much = max(task.countOfBytesExpectedToSend, task.countOfBytesExpectedToReceive) > 65_536
+    let much = much(task)
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (much ? large : small)) {
       guard task.state == .running else { return }
       if task.countOfBytesSent == sent, task.countOfBytesReceived == received { return task.cancel() }
@@ -137,7 +173,8 @@ private enum Stalled {
 /// silent for good, and each request on its session waited there for its whole time.
 ///
 /// New sessions (`HubSessions.renew`) only once both are certain: the old line said nothing for its whole time, and the
-/// hub answers the fresh one. A network that is gone or slow never comes to that.
+/// hub answers the fresh one. A network that is gone or slow never comes to that. A line on which nothing ever came (Yo
+/// opened before the network was there) is given up with the fresh one's answer: that one was asked later.
 final class HubProbe: Sendable {
   typealias Answer = Result<URLResponse, Error>
   private let sessions: HubSessions
@@ -175,11 +212,12 @@ final class HubProbe: Sendable {
         return (true, .success(answer), started)
       }
       defer { group.cancelAll() }
-      var answered = false
+      var answered: ContinuousClock.Instant?
       for await one in group {
         guard let one else { continue }
         if one.fresh {
-          answered = true
+          answered = one.started
+          if sessions.silent(generation) { silent.withLock { $0 = generation } }
         } else if case .failure(let error) = one.answer, (error as? URLError)?.code == .timedOut {
           silent.withLock { $0 = generation }
         } else {
@@ -189,7 +227,9 @@ final class HubProbe: Sendable {
           return false
         }
         told(one.answer, one.started)
-        if answered, !Task.isCancelled, silent.withLock({ $0 }) == generation { return sessions.renew(from: generation) }
+        if let answered, !Task.isCancelled, silent.withLock({ $0 }) == generation {
+          return sessions.renew(from: generation, answered: answered)
+        }
       }
       return false
     }

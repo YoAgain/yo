@@ -141,6 +141,10 @@ final class Sending: @unchecked Sendable {
 // the dead one is cut off then, and goes again on the new: the hub has it once.
 do {
   let sessions = make(probe: 3), probe = HubProbe(sessions, there: up)
+  hub.silence([])
+  let (_, alive) = await ask(probe, request("/", 3), fresh: 1)
+  let other = await Sending(sessions, request("/yo", 5, body: Data("yo".utf8))).ended(within: 3)
+  precondition(alive.words == ["ok"] && other, "both lines answered before")
   hub.silence([hub.last - 1, hub.last])
   let yo = request("/yo", 60, yo: "first", body: Data("yo".utf8))
   let dead = Sending(sessions, yo)
@@ -153,6 +157,26 @@ do {
   let again = Sending(sessions, yo)
   let went = await again.ended(within: 5)
   precondition(went && again.status == 200 && hub.times("first") == 1, "it goes on the new one, once")
+}
+
+// 1b. Opened before the network was there: on these lines nothing ever came. The fresh one's answer is enough: new
+// sessions at once, and a Yo asked before it goes again without another wait; a photo keeps its own.
+do {
+  let sessions = make(probe: 6), probe = HubProbe(sessions, there: up)
+  hub.silence([hub.last - 1, hub.last])
+  let yo = request("/yo", 60, yo: "opened", body: Data("yo".utf8))
+  let began = Date.now
+  let early = Sending(sessions, yo), photo = Sending(sessions, request("/photo", 60, body: Data(count: 12_000_000)))
+  let (renewed, told) = await ask(probe, request("/", 6), fresh: 1)
+  precondition(renewed && told.words == ["ok"] && sessions.generation == 2, "at once: \(told.words)")
+  let cut = await early.ended(within: 0.5)
+  precondition(cut && (early.task.error as? URLError)?.code == .cancelled, "the Yo is cut off with it")
+  precondition(photo.task.state == .running, "the photo is given its time")
+  photo.task.cancel()
+  let again = Sending(sessions, yo)
+  let went = await again.ended(within: 2)
+  precondition(went && again.status == 200 && hub.times("opened") == 1, "it goes on the new one, once")
+  precondition(Date.now.timeIntervalSince(began) < 3, "seconds after opening: \(Date.now.timeIntervalSince(began))")
 }
 
 // 2. No network, or a hub that does not answer: nothing new, nothing cut off. As it answers again, the next probe's fresh
@@ -209,6 +233,8 @@ do {
 // 5. Out of front (the probe's caller cancelled): no new sessions, whatever came.
 do {
   let sessions = make(probe: 3), probe = HubProbe(sessions, there: up)
+  hub.silence([])
+  _ = await ask(probe, request("/", 3), fresh: 1)
   hub.silence([hub.last - 1, hub.last])
   let caller = Task { await ask(probe, request("/", 3), fresh: 0) }
   try? await Task.sleep(for: .seconds(1))
