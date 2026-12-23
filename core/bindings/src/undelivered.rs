@@ -74,7 +74,7 @@ impl YoUndelivered {
     /// acknowledged, or no new one is taken.
     fn ready(&self, client: &YoClient) -> Result<(), YoError> {
         self.settle_queued(client)?;
-        client.with(|c| ended_unheard(c, None))?.map(|_| ()).ok_or(YoError::State)
+        ended_unheard(client, None)?.map(|_| ()).ok_or(YoError::State)
     }
 
     /// `again` into the outbox under its number, for the next `deliver` where a session is in place. None: it is not kept
@@ -88,17 +88,28 @@ impl YoUndelivered {
         let mut begun = client.with(begin)?;
         if let Some(None) = begun {
             received = client.with(|c| c.open_chat(user))??.1;
-            begun = client.with(begin)?;
+            begun = match client.with(begin) {
+                Ok(begun) => begun,
+                Err(error) => return client.failed_after(received, error),
+            };
         }
         match begun {
-            None => return Ok(None),
+            None => {
+                client.keep(received);
+                return Ok(None);
+            }
             Some(Some(deliveries)) => yo_core::shared::Locked::forget(client, &deliveries),
             Some(None) => {
-                let sent = client.with(|c| {
-                    due(c).then(|| c.for_command(Some(&again.id), |c| c.send(user, again.content.clone())))
-                })?;
-                let Some(sent) = sent else { return Ok(None) };
-                received.extend(sent?);
+                let sent = client
+                    .with(|c| due(c).then(|| c.for_command(Some(&again.id), |c| c.send(user, again.content.clone()))));
+                match sent.and_then(|sent| Ok(sent.transpose()?)) {
+                    Ok(Some(sent)) => received.extend(sent),
+                    Ok(None) => {
+                        client.keep(received);
+                        return Ok(None);
+                    }
+                    Err(error) => return client.failed_after(received, error),
+                }
             }
         }
         Ok(Some(events(Ok(received))?))
@@ -111,7 +122,7 @@ impl YoUndelivered {
         if gone.is_empty() {
             return gone;
         }
-        let Ok(Some(ended)) = client.with(|c| ended_unheard(c, None)) else { return Vec::new() };
+        let Ok(Some(ended)) = ended_unheard(client, None) else { return Vec::new() };
         gone.into_iter().filter(|user| !ended.contains(user)).collect()
     }
 }
@@ -125,27 +136,33 @@ fn tap(number: &str) -> String {
 /// another process. One that went again since (its event came, the acknowledgement did not) is acknowledged here, with
 /// the older ones it went for too (plain Yos go again as one); `sent`: that went just now, its own event may be
 /// acknowledged already. None: not known now.
-fn ended_unheard(c: &mut Client, sent: Option<(&str, &Again)>) -> Option<HashSet<String>> {
-    let new = c.saved_for_app().ok()?;
-    let mut ended = Vec::new();
-    c.acknowledge_only(|event| {
-        if let Event::NotSent { user, group: None, sent_at_ms, content } = event {
-            let media = content.media().map(|m| m.id);
-            let id = Again::new(user, *sent_at_ms, content.clone()).id;
-            ended.push(((user.clone(), media), *sent_at_ms, id, event.clone()));
+fn ended_unheard(client: &YoClient, sent: Option<(&str, &Again)>) -> Result<Option<HashSet<String>>, YoError> {
+    let found = client.with(|c| {
+        let new = c.saved_for_app().ok()?;
+        let mut ended = Vec::new();
+        c.acknowledge_only(|event| {
+            if let Event::NotSent { user, group: None, sent_at_ms, content } = event {
+                let media = content.media().map(|m| m.id);
+                let id = Again::new(user, *sent_at_ms, content.clone()).id;
+                ended.push(((user.clone(), media), *sent_at_ms, id, event.clone()));
+            }
+            false
+        });
+        let mut went: Vec<_> =
+            ended.iter().filter(|(.., id, _)| c.command(id).is_some()).map(|(what, at, ..)| (what.clone(), *at)).collect();
+        went.extend(sent.map(|(user, one)| ((user.to_owned(), one.content.media().map(|m| m.id)), one.at)));
+        let (again, ended): (Vec<_>, Vec<_>) =
+            ended.into_iter().partition(|(what, at, ..)| went.iter().any(|(gone, until)| gone == what && at <= until));
+        if !again.is_empty() {
+            c.acknowledge_only(|event| again.iter().any(|(.., heard)| heard == event));
         }
-        false
-    });
-    let mut went: Vec<_> =
-        ended.iter().filter(|(.., id, _)| c.command(id).is_some()).map(|(what, at, ..)| (what.clone(), *at)).collect();
-    went.extend(sent.map(|(user, one)| ((user.to_owned(), one.content.media().map(|m| m.id)), one.at)));
-    let (again, ended): (Vec<_>, Vec<_>) =
-        ended.into_iter().partition(|(what, at, ..)| went.iter().any(|(gone, until)| gone == what && at <= until));
-    if !again.is_empty() {
-        c.acknowledge_only(|event| again.iter().any(|(.., heard)| heard == event));
-    }
-    c.hand_back(&new);
-    Some(ended.into_iter().map(|((user, _), ..)| user).collect())
+        Some((new, ended.into_iter().map(|((user, _), ..)| user).collect()))
+    })?;
+    Ok(found.map(|(new, ended)| {
+        // The app gets them with its next look.
+        client.keep(new);
+        ended
+    }))
 }
 
 #[uniffi::export]
@@ -214,7 +231,7 @@ impl YoUndelivered {
             if there || matches!(sent, Ok(Some(_))) {
                 // Not written: its number says it the next time.
                 self.change(|kept| kept.queued(|id| id == one.id));
-                _ = client.with(|c| ended_unheard(c, Some((&user, &one))));
+                _ = ended_unheard(&client, Some((&user, &one)));
             }
             match sent {
                 Ok(None) => {}

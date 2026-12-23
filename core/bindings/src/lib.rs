@@ -1683,7 +1683,7 @@ pub struct YoClient {
     brake: yo_core::brake::Brake,
     /// The account's devices the person knows of, once one was asked for (`device_joined`): number, registered.
     devices: Mutex<Option<HashSet<(u8, u64)>>>,
-    /// Saved as handed out by a call that failed then (`failed_after`).
+    /// Handed out by a step whose call failed then (`failed_after`).
     not_handed: Mutex<Vec<Event>>,
 }
 
@@ -1769,10 +1769,6 @@ impl YoClient {
         };
         let mut client = self.client_telling(true, doing)?;
         doing("");
-        let back = std::mem::take(&mut *self.not_handed());
-        if !back.is_empty() {
-            client.hand_back(&back);
-        }
         Ok(f(&mut client))
     }
 
@@ -1783,6 +1779,59 @@ impl YoClient {
         let target = target.into();
         let sending = Sending { number, ..Sending::new(self, &target, false) };
         sending.answer(shared::send(&sending, &target, content))
+    }
+
+    /// `send_once` from where it was taken or not. None: another has it.
+    fn send_begun(
+        &self,
+        begun: Once,
+        target: &shared::Target,
+        content: &Content,
+        once: &Arc<dyn OneSend>,
+    ) -> Result<Option<Vec<YoEvent>>, YoError> {
+        let sent = match begun {
+            Once::NotOurs => return Ok(None),
+            Once::Queued(deliveries) => {
+                let sending = Sending::new(self, target, true);
+                let sent = shared::deliver(&sending, deliveries);
+                sending.answer(sent)
+            }
+            // Not to be sent in steps: the core's own way in one, taken all through it. Then queued where the outbox has
+            // or had it, put back only where nothing of it was saved:
+            // - `Ok`: saved, whatever came after. `Outdated`: comes only after the save, it waits for their update.
+            // - What may go later (`retry_later`): once it is saved the core keeps this to itself (`Ok`, sent again from the
+            //   outbox), so it came before. `GroupEmpty`: found before anything is made.
+            // - `Unconfirmed` comes before the save or after it: the outbox says which.
+            // - Any other comes before the save and after it alike (`NotOnYo`: no such account, or the hub refusing the
+            //   delivery): left taken, told, never sent again.
+            Once::NoSession => {
+                let sent = self.with(|c| {
+                    once.take().then(|| {
+                        let before = waits_for(c, target);
+                        let sent = match target {
+                            shared::Target::User(user) => c.send(user, content.clone()),
+                            shared::Target::Group(id) => c.send_group(id, content.clone()),
+                        };
+                        match &sent {
+                            Ok(_) | Err(yo_core::Error::Outdated) => once.queued(),
+                            Err(yo_core::Error::Unconfirmed) if waits_for(c, target) > before => {
+                                once.queued();
+                                return Err(YoError::Held);
+                            }
+                            Err(yo_core::Error::GroupEmpty | yo_core::Error::Unconfirmed) => once.put_back(),
+                            Err(e) if yo_core::retry_later(e) => once.put_back(),
+                            Err(_) => {}
+                        }
+                        Ok(sent?)
+                    })
+                })?;
+                match sent {
+                    Some(sent) => events(Ok(sent?)),
+                    None => return Ok(None),
+                }
+            }
+        }?;
+        Ok(Some(sent))
     }
 
     /// The outbox sent without the turn; what does not go now waits for the next round.
@@ -1827,13 +1876,62 @@ impl YoClient {
         }
     }
 
-    /// A call that failed after a delivery that brought `events`: they are saved as handed out, and the caller gets the
-    /// error, so it tries again or says that a Yo may have come. The next step that has the turn takes them back
-    /// (`with`), so they come with the next call: at once it may be just the turn that was refused (iOS's background
-    /// time over). After a restart they come anyway.
+    fn sync_with(&self, wait_s: u64, unsaved: bool) -> Result<Vec<Event>, YoError> {
+        if wait_s == 0 {
+            return self.sync_round(wait_s, unsaved);
+        }
+        self.brake.wait();
+        let began = Instant::now();
+        let received = self.sync_round(wait_s, unsaved);
+        // A failure waits as its caller says.
+        if let Ok(events) = &received {
+            self.brake.answered(began, !events.is_empty());
+        }
+        received
+    }
+
+    fn sync_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<Event>, YoError> {
+        // Before the inbox is asked, or it would hand out the same again.
+        self.acknowledge_inbox()?;
+        let came = self.receive_round(wait_s, unsaved)?;
+        Ok(self.with_kept(came))
+    }
+
+    /// A call that failed after a step of it handed out `events`: that is saved, but the caller gets the error, so it
+    /// tries again or says that a Yo may have come. They go with the next look that comes (`with_kept`).
     fn failed_after<T>(&self, events: Vec<Event>, error: YoError) -> Result<T, YoError> {
-        self.not_handed().extend(events);
+        self.keep(events);
         Err(error)
+    }
+
+    /// Events a step handed out that its caller does not get.
+    fn keep(&self, events: Vec<Event>) {
+        self.not_handed().extend(events);
+    }
+
+    /// `came`, after what is kept from before. The state has those as handed out already, so nothing is written for
+    /// them: no save that fails and no turn refused can hide them. One that is not there any more (its contact
+    /// removed, acknowledged since) is over. After a restart they come anyway.
+    fn with_kept(&self, came: Vec<Event>) -> Vec<Event> {
+        let kept = std::mem::take(&mut *self.not_handed());
+        if kept.is_empty() {
+            return came;
+        }
+        let mut all = Vec::new();
+        let read = self.current(|c| {
+            c.acknowledge_only(|handed| {
+                if kept.contains(handed) && !came.contains(handed) {
+                    all.push(handed.clone());
+                }
+                false
+            })
+        });
+        if read.is_err() {
+            self.not_handed().splice(0..0, kept);
+            return came;
+        }
+        all.extend(came);
+        all
     }
 
     fn not_handed(&self) -> MutexGuard<'_, Vec<Event>> {
@@ -2173,50 +2271,19 @@ impl YoClient {
                 Err(yo_core::Error::Limited(_) | yo_core::Error::Refused(429)) => Vec::new(),
                 opened => opened?.1,
             };
-            begun = self.with(begin)?;
+            begun = match self.with(begin) {
+                Ok(begun) => begun,
+                Err(error) => return self.failed_after(received, error),
+            };
         }
-        let sent = match begun {
-            Once::NotOurs => return Ok(None),
-            Once::Queued(deliveries) => {
-                let sending = Sending::new(self, &target, true);
-                let sent = shared::deliver(&sending, deliveries);
-                sending.answer(sent)
+        let sent = match self.send_begun(begun, &target, &content, &once) {
+            Ok(Some(sent)) => sent,
+            Ok(None) => {
+                self.keep(received);
+                return Ok(None);
             }
-            // Not to be sent in steps: the core's own way in one, taken all through it. Then queued where the outbox has
-            // or had it, put back only where nothing of it was saved:
-            // - `Ok`: saved, whatever came after. `Outdated`: comes only after the save, it waits for their update.
-            // - What may go later (`retry_later`): once it is saved the core keeps this to itself (`Ok`, sent again from the
-            //   outbox), so it came before. `GroupEmpty`: found before anything is made.
-            // - `Unconfirmed` comes before the save or after it: the outbox says which.
-            // - Any other comes before the save and after it alike (`NotOnYo`: no such account, or the hub refusing the
-            //   delivery): left taken, told, never sent again.
-            Once::NoSession => {
-                let sent = self.with(|c| {
-                    once.take().then(|| {
-                        let before = waits_for(c, &target);
-                        let sent = match &target {
-                            shared::Target::User(user) => c.send(user, content.clone()),
-                            shared::Target::Group(id) => c.send_group(id, content.clone()),
-                        };
-                        match &sent {
-                            Ok(_) | Err(yo_core::Error::Outdated) => once.queued(),
-                            Err(yo_core::Error::Unconfirmed) if waits_for(c, &target) > before => {
-                                once.queued();
-                                return Err(YoError::Held);
-                            }
-                            Err(yo_core::Error::GroupEmpty | yo_core::Error::Unconfirmed) => once.put_back(),
-                            Err(e) if yo_core::retry_later(e) => once.put_back(),
-                            Err(_) => {}
-                        }
-                        Ok(sent?)
-                    })
-                })?;
-                match sent {
-                    Some(sent) => events(Ok(sent?)),
-                    None => return Ok(None),
-                }
-            }
-        }?;
+            Err(error) => return self.failed_after(received, error),
+        };
         let mut all = events(Ok(received))?;
         all.extend(sent);
         Ok(Some(all))
@@ -2237,7 +2304,19 @@ impl YoClient {
         ciphertext: Vec<u8>,
     ) -> Result<Vec<YoEvent>, YoError> {
         let media = media.try_into()?;
-        events(Ok(shared::upload(self, &target.into(), &media, &ciphertext)?))
+        // As `shared::upload`, but what opening received needs no save when the upload fails (`failed_after`).
+        let (fetches, received) = self.with(|c| match &target.into() {
+            shared::Target::User(to) => match c.media_fetches(to) {
+                Some(fetches) => Ok((fetches, Vec::new())),
+                None => c.open_chat(to),
+            },
+            shared::Target::Group(id) => c.open_group(id),
+        })??;
+        let uploaded = self.with(|c| c.upload(&media, fetches)).and_then(|upload| Ok(upload?.send(&ciphertext)?));
+        match uploaded {
+            Ok(_) => events(Ok(received)),
+            Err(error) => self.failed_after(received, error),
+        }
     }
 
     /// Whether an extension's last `sync` left Yos at the hub (it takes in up to a hundred a call): `sync` again for
@@ -2353,20 +2432,21 @@ impl YoClient {
 
     /// What the notification service (or the share extension) received and saved for the app, without the hub.
     pub fn saved_events(&self) -> Result<Vec<YoEvent>, YoError> {
-        events(self.with(|c| c.saved_for_app())?)
+        let saved = self.with(|c| c.saved_for_app())??;
+        events(Ok(self.with_kept(saved)))
     }
 
     /// Waits up to `wait_s` seconds for mail without holding the client and processes it; the hub's ack and the work
     /// after it go first in the next `sync`.
     pub fn sync(&self, wait_s: u64) -> Result<Vec<YoEvent>, YoError> {
-        self.sync_with(wait_s, false)
+        events(Ok(self.sync_with(wait_s, false)?))
     }
 
     /// `sync`, its events handed out before they are saved, so the app shows them first; `save_received` saves them
     /// right after. Nothing is acknowledged at the hub before that save: an app that dies first fetches them again.
     /// Only for an app whose database no other process writes (Android; never with iOS's notification service).
     pub fn sync_unsaved(&self, wait_s: u64) -> Result<Vec<YoEvent>, YoError> {
-        self.sync_with(wait_s, true)
+        events(Ok(self.sync_with(wait_s, true)?))
     }
 
     /// Saves what `sync_unsaved` handed out.
@@ -2377,26 +2457,6 @@ impl YoClient {
     /// A push came: a long poll held up by the brake goes now, not in a moment.
     pub fn hurry(&self) {
         self.brake.pass();
-    }
-
-    fn sync_with(&self, wait_s: u64, unsaved: bool) -> Result<Vec<YoEvent>, YoError> {
-        if wait_s == 0 {
-            return self.sync_round(wait_s, unsaved);
-        }
-        self.brake.wait();
-        let began = Instant::now();
-        let received = self.sync_round(wait_s, unsaved);
-        // A failure waits as its caller says.
-        if let Ok(events) = &received {
-            self.brake.answered(began, !events.is_empty());
-        }
-        received
-    }
-
-    fn sync_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<YoEvent>, YoError> {
-        // Before the inbox is asked, or it would hand out the same again.
-        self.acknowledge_inbox()?;
-        events(Ok(self.receive_round(wait_s, unsaved)?))
     }
 
     /// Writes a change of the friends, blocks or settings to the hub now, not with the inbox's next answer.
@@ -2426,7 +2486,7 @@ impl YoClient {
         }
         // What the maintenance queued (receipts, a profile key for contacts).
         received.extend(self.deliver_waiting());
-        events(Ok(received))
+        events(Ok(self.with_kept(received)))
     }
 
     pub fn attest_due(&self, now_ms: u64) -> bool {
@@ -2796,8 +2856,11 @@ impl YoClient {
         };
         match how()? {
             GroupLeaving::Alone => {
-                let events = self.sync(0)?;
-                Ok(LeavingGroup { how: how()?, events })
+                let came = self.sync_with(0, false)?;
+                match how() {
+                    Ok(how) => Ok(LeavingGroup { how, events: events(Ok(came))? }),
+                    Err(error) => self.failed_after(came, error),
+                }
             }
             how => Ok(LeavingGroup { how, events: Vec::new() }),
         }
@@ -2813,6 +2876,12 @@ impl YoClient {
     /// For tests: the core client itself, as a step that may write (the turn taken, the state caught up).
     pub fn core_for_tests<T>(&self, f: impl FnOnce(&mut Client) -> T) -> T {
         self.with(f).expect("the client is open")
+    }
+
+    /// For tests: `acknowledge` of all the app got.
+    pub fn acknowledge_all_for_tests(&self) {
+        let kept = self.not_handed().clone();
+        self.core_for_tests(|c| c.acknowledge_only(|handed| !kept.contains(handed)));
     }
 }
 

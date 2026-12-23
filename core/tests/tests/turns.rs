@@ -274,6 +274,7 @@ fn busy() -> yo::YoError {
 }
 
 impl yo::StateLock for Refused {
+    fn doing(&self, _: String) {}
     fn lock(&self) -> Result<(), yo::YoError> {
         use std::sync::atomic::Ordering::SeqCst;
         let left = self.left.fetch_sub(1, SeqCst);
@@ -611,4 +612,504 @@ fn leaving_a_group_unread_is_no_answer() {
             b.client.maintenance().unwrap();
         }
     });
+}
+
+/// A turn whose hold is lost before the `left`th write from now: for that one, or (`all`) for the rest of the turn.
+struct Lost {
+    process: Arc<Process>,
+    left: std::sync::atomic::AtomicI64,
+    all: std::sync::atomic::AtomicBool,
+    lost: std::sync::atomic::AtomicBool,
+}
+
+impl yo::StateLock for Lost {
+    fn doing(&self, _: String) {}
+    fn lock(&self) -> Result<(), yo::YoError> {
+        self.process.hold();
+        Ok(())
+    }
+
+    fn held(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        assert!(yo::StateLock::held(self.process.as_ref()));
+        let now = self.left.fetch_sub(1, SeqCst) == 0;
+        self.lost.fetch_or(now && self.all.load(SeqCst), SeqCst);
+        !now && !self.lost.load(SeqCst)
+    }
+
+    fn unlock(&self, _: bool) {
+        self.lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.process.release();
+    }
+}
+
+/// The app's client on `who`'s state whose saves can fail.
+fn losing(who: &Watched) -> (Arc<YoClient>, Arc<Asked>, Arc<Lost>) {
+    let lock =
+        Arc::new(Lost { process: Process::new(&who.disk), left: NEVER.into(), all: false.into(), lost: false.into() });
+    let line = Arc::new(Asked {
+        http: who.http.clone(),
+        left: NEVER.into(),
+        then: Mutex::new(Box::new(|| None)),
+        caller: std::thread::current().id(),
+        own: false.into(),
+        missed: false.into(),
+    });
+    let turn: Arc<dyn yo::StateLock> = lock.clone();
+    let client = YoClient::open_db(line.clone(), who.disk.db(), vec![7; 32], false, Some(turn)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    client.set_zk_params(yo_tests::zk_params()).unwrap();
+    (client, line, lock)
+}
+
+/// A look failed after a delivery that brought a Yo. Then a save fails, whichever of the next call; the app takes note
+/// of what it got, and lives on or starts anew: the Yo shows, once.
+#[test]
+fn a_save_that_fails_after_a_failed_look_hides_no_yo() {
+    use std::sync::atomic::Ordering::SeqCst;
+    in_time(|at| {
+        let hub = TestHub::start();
+        let (a, mut b) = friends(&hub);
+        let (mut app, mut line, mut lock) = losing(&a);
+        app.sync(0).unwrap();
+        app.acknowledge_events();
+        let mut wrong = Vec::new();
+        for call in ["sync", "maintenance", "saved", "send"] {
+            for all in [false, true] {
+                for left in 0..8 {
+                    for anew in [false, true] {
+                        let case = format!("{call}, all {all}, from the {left}th, anew {anew}");
+                        *at.lock().unwrap() = case.clone();
+                        b = delivery_that_reads(&hub, &app, &a, &b);
+                        *line.then.lock().unwrap() = Box::new(|| Some(500));
+                        line.own.store(true, SeqCst);
+                        line.left.store(0, SeqCst);
+                        assert!(app.sync(0).is_err(), "{case}: the look failed");
+                        line.left.store(NEVER, SeqCst);
+                        lock.all.store(all, SeqCst);
+                        lock.left.store(left, SeqCst);
+                        let came = match call {
+                            "sync" => app.sync(0),
+                            "maintenance" => app.maintenance(),
+                            "saved" => app.saved_events(),
+                            _ => app.send(SendTarget::Contact { id: b.client.user_id() }, MessageKind::Yo),
+                        };
+                        lock.left.store(NEVER, SeqCst);
+                        let mut shown = came.map_or(0, |events| yos(&events));
+                        app.acknowledge_events();
+                        if anew {
+                            (app, line, lock) = losing(&a);
+                        }
+                        shown += yos(&app.saved_events().unwrap());
+                        for _ in 0..3 {
+                            shown += yos(&app.sync(0).unwrap());
+                        }
+                        if shown != 1 {
+                            wrong.push(format!("{case}: {shown} of 1"));
+                        }
+                        app.acknowledge_events();
+                        b.client.maintenance().unwrap();
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    });
+}
+
+/// One more process that may send, as the app sees it: always ours to take.
+struct Ours;
+
+impl yo::OneSend for Ours {
+    fn take(&self) -> bool {
+        true
+    }
+
+    fn put_back(&self) {}
+
+    fn queued(&self) {}
+}
+
+struct Paper;
+
+impl yo::UndeliveredFile for Paper {
+    fn write(&self, _: Vec<u8>) -> bool {
+        true
+    }
+}
+
+/// The notification service left a Yo for the app, and the next call of the app takes it in on its way. Refused the
+/// turn, or losing it before a write, at any later step of that call: the Yo shows, once.
+#[test]
+fn a_call_that_fails_late_hides_no_yo() {
+    use std::sync::atomic::Ordering::SeqCst;
+    in_time(|at| {
+        let hub = TestHub::start();
+        let (a, b) = friends(&hub);
+        let (service, _) = service_of(&a);
+        let (refusing, line, refused) = troubled(&a, false);
+        let (losing, _, lost) = losing(&a);
+        let kept = yo::YoUndelivered::new(None, a.client.user_id(), Arc::new(Paper), 0);
+        let group = refusing.create_group("G".into(), Vec::new()).unwrap().id;
+        let photo = yo::seal_media(vec![1; 50], 1, 1).unwrap();
+        let mut wrong = Vec::new();
+        for call in ["send once", "upload", "numbered", "leave"] {
+            for (app, saves) in [(&refusing, false), (&losing, true)] {
+                for left in 0..6 {
+                    let case = format!("{call}, saves {saves}, the {left}th");
+                    *at.lock().unwrap() = case.clone();
+                    app.sync(0).unwrap();
+                    yo_to(&b, &a);
+                    assert_eq!(yos(&service.sync(0).unwrap()), 1);
+                    // Nobody written to before: a chat is opened on the way.
+                    let to = SendTarget::Contact { id: watched(&hub).client.user_id() };
+                    match saves {
+                        true => lost.left.store(left, SeqCst),
+                        false => refused.from(left, NEVER),
+                    }
+                    let came = match call {
+                        "send once" => {
+                            app.send_once(to, MessageKind::Yo, Arc::new(Ours)).map(|came| came.unwrap_or_default())
+                        }
+                        "upload" => app.upload_media_to(to, photo.media.clone(), photo.ciphertext.clone()),
+                        "numbered" => {
+                            let number = case.clone();
+                            kept.send_numbered(to, MessageKind::Yo, number, app.clone())
+                                .map(|came| came.unwrap_or_default())
+                        }
+                        _ => app.leaving_group(group.clone()).map(|leaving| leaving.events),
+                    };
+                    lost.left.store(NEVER, SeqCst);
+                    refused.from(NEVER, 0);
+                    let mut shown = came.map_or(0, |events| yos(&events));
+                    app.acknowledge_events();
+                    for _ in 0..3 {
+                        shown += yos(&app.sync(0).unwrap());
+                    }
+                    if shown != 1 {
+                        wrong.push(format!("{case}: {shown} of 1"));
+                    }
+                    app.acknowledge_events();
+                }
+            }
+        }
+        drop(line);
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    });
+}
+
+/// A line each request takes `ms` on, as a slow phone network.
+struct Slow(Arc<Http>, u64);
+
+impl HttpTransport for Slow {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        std::thread::sleep(std::time::Duration::from_millis(self.1));
+        plain(&self.0, &method, &path, headers, &body)
+    }
+}
+
+fn plain(http: &Http, method: &str, path: &str, headers: Vec<yo::Header>, body: &[u8]) -> HttpResult {
+    let headers: Vec<(String, String)> = headers.into_iter().map(|h| (h.name, h.value)).collect();
+    match yo_core::Transport::request_headers(http, method, path, &headers, body) {
+        Ok((r, said)) => {
+            let headers = said.into_iter().map(|(name, value)| yo::Header { name, value }).collect();
+            HttpResult { status: r.status, body: r.body, error: None, headers }
+        }
+        Err(e) => HttpResult { status: 0, body: Vec::new(), error: Some(e), headers: Vec::new() },
+    }
+}
+
+/// A line that fails now and then (the request lost, or its answer), and ends with the process.
+struct Chance {
+    http: Arc<Http>,
+    disk: Arc<Disk>,
+    owner: Owner,
+    seed: Mutex<u64>,
+    /// Requests until the process dies.
+    left: std::sync::atomic::AtomicI64,
+    calm: Calm,
+}
+
+type Owner = Arc<Mutex<Option<ThreadId>>>;
+
+/// A process's turn, and which thread has it. Refused now and then, once or for a while, as iOS does with the
+/// background time over or the other process at it too long; the process lives on. Before any write it may turn out
+/// lost, for that write or for the rest of it: nothing is saved then.
+struct Owned {
+    process: Arc<Process>,
+    owner: Owner,
+    seed: Mutex<u64>,
+    /// How often it is refused still.
+    refused: std::sync::atomic::AtomicI64,
+    lost: std::sync::atomic::AtomicBool,
+    calm: Calm,
+}
+
+/// While set, nothing fails.
+type Calm = Arc<std::sync::atomic::AtomicBool>;
+
+impl yo::StateLock for Owned {
+    fn doing(&self, _: String) {}
+    fn lock(&self) -> Result<(), yo::YoError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if !self.calm.load(SeqCst) {
+            if self.refused.fetch_sub(1, SeqCst) > 0 {
+                return Err(busy());
+            }
+            let chance = next(&self.seed) % 100;
+            self.refused.store(if chance < 8 { chance as i64 } else { 0 }, SeqCst);
+            if chance < 8 {
+                return Err(busy());
+            }
+        }
+        self.process.hold();
+        *self.owner.lock().unwrap() = Some(std::thread::current().id());
+        Ok(())
+    }
+
+    fn held(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        assert!(yo::StateLock::held(self.process.as_ref()));
+        if self.calm.load(SeqCst) {
+            return true;
+        }
+        let chance = next(&self.seed) % 100;
+        self.lost.fetch_or(chance < 2, SeqCst);
+        chance >= 4 && !self.lost.load(SeqCst)
+    }
+
+    fn unlock(&self, _: bool) {
+        self.lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        *self.owner.lock().unwrap() = None;
+        self.process.release();
+    }
+}
+
+impl Chance {
+    /// Both processes die now: nothing they write or ask from here on is known after it. The files are whole then:
+    /// taken in a turn.
+    fn dies(&self) {
+        if *self.owner.lock().unwrap() == Some(std::thread::current().id()) {
+            return self.disk.freeze();
+        }
+        // A delivery in the turn asks from threads of its own, and the turn's holder waits for them: it writes nothing
+        // meanwhile.
+        let turn = Process::new(&self.disk);
+        let held = turn.hold_within(std::time::Duration::from_secs(2));
+        self.disk.freeze();
+        if held {
+            turn.release();
+        }
+    }
+}
+
+fn next(seed: &Mutex<u64>) -> u64 {
+    let mut s = seed.lock().unwrap();
+    *s ^= *s << 13;
+    *s ^= *s >> 7;
+    *s ^= *s << 17;
+    *s
+}
+
+impl HttpTransport for Chance {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let none = |why: &str| HttpResult { status: 0, body: Vec::new(), error: Some(why.into()), headers: Vec::new() };
+        if self.disk.is_frozen() {
+            return none("dead");
+        }
+        if self.calm.load(std::sync::atomic::Ordering::SeqCst) {
+            return plain(&self.http, &method, &path, headers, &body);
+        }
+        let left = self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let chance = next(&self.seed) % 100;
+        if left <= 0 {
+            // Before or after the hub had it.
+            if left == 0 && chance.is_multiple_of(2) {
+                plain(&self.http, &method, &path, headers, &body);
+            }
+            self.dies();
+            return none("the process died");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(chance % 7));
+        match chance {
+            0..4 => none("lost"),
+            4..8 => {
+                plain(&self.http, &method, &path, headers, &body);
+                none("its answer lost")
+            }
+            _ => plain(&self.http, &method, &path, headers, &body),
+        }
+    }
+}
+
+/// Chance decides: strangers, friends and groups write; the app and its notification service read on one database,
+/// their line fails, the turn is refused at any step and lost before any write, and both
+/// processes die in the middle of anything, again and again; an app that does not die goes on, sending too. Every Yo is shown once and only once.
+#[test]
+fn whatever_ends_when_every_yo_comes_once() {
+    let runs = std::env::var("YO_TURN_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(3u64);
+    for run in 0..runs {
+        let seed = std::env::var("YO_TURN_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or_else(random_u64) + run;
+        let seed = seed.wrapping_mul(2) | 1;
+        println!("seed {seed}");
+        chance(seed);
+    }
+}
+
+fn chance(seed: u64) {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::Ordering::SeqCst;
+    let hub = TestHub::start();
+    let disk = Disk::new();
+    let dice = Mutex::new(seed);
+    let owner = Owner::default();
+    let open = |guest: bool, left: i64| {
+        let calm = Calm::new(true.into());
+        let line = Arc::new(Chance {
+            http: Http::unrecorded(hub.url()),
+            disk: disk.clone(),
+            owner: owner.clone(),
+            seed: Mutex::new(next(&dice) | 1),
+            left: left.into(),
+            calm: calm.clone(),
+        });
+        let turn = Arc::new(Owned {
+            process: Process::new(&disk),
+            owner: owner.clone(),
+            seed: Mutex::new(next(&dice) | 1),
+            refused: 0.into(),
+            lost: false.into(),
+            calm: calm.clone(),
+        });
+        let client = YoClient::open_db(line, disk.db(), vec![7; 32], guest, Some(turn)).unwrap();
+        client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+        client.set_zk_params(yo_tests::zk_params()).unwrap();
+        calm.store(false, SeqCst);
+        (client, calm)
+    };
+    let me = {
+        let line = Arc::new(Slow(Http::new(hub.url()), 0));
+        let (name, key, lock) = (username(random_u64() % 1_000_000_000), vec![7; 32], Process::new(&disk));
+        let token = String::new();
+        let a = YoClient::register_username_db(
+            line,
+            disk.db(),
+            key,
+            Some(lock),
+            name,
+            None,
+            None,
+            None,
+            None,
+            0,
+            token,
+            None,
+        );
+        a.unwrap().user_id()
+    };
+    let (mut sent, mut deaths) = (0, 0);
+    let mut groups = 0;
+    let mut writers: Vec<(Watched, Option<String>)> = Vec::new();
+    // By sender, group and time: how often shown.
+    let mut shown: BTreeMap<(String, String, u64), usize> = BTreeMap::new();
+    // Shown by an app that died as it said so: they come once more, and it knows them by their time.
+    let mut unsure = std::collections::BTreeSet::new();
+    let mut show = |events: Vec<YoEvent>, died: bool| {
+        for event in events {
+            let yo = match event {
+                YoEvent::Message { user, sent_at_ms, .. } => (user, String::new(), sent_at_ms),
+                YoEvent::GroupMessage { group, user, sent_at_ms, .. } => (user, group, sent_at_ms),
+                _ => continue,
+            };
+            if !unsure.remove(&yo) {
+                *shown.entry(yo.clone()).or_default() += 1;
+            }
+            if died {
+                unsure.insert(yo);
+            }
+        }
+    };
+    let mut living = None;
+    for _ in 0..14 {
+        for _ in 0..next(&dice) % 5 {
+            if writers.len() < 7 && (writers.is_empty() || next(&dice).is_multiple_of(2)) {
+                writers.push((watched(&hub), None));
+            }
+            let at = next(&dice) as usize % writers.len();
+            let (writer, group) = &mut writers[at];
+            writer.client.maintenance().unwrap();
+            if group.is_none() && groups < 4 && next(&dice).is_multiple_of(3) {
+                *group = Some(writer.client.create_group("G".into(), vec![me.clone()]).unwrap().id);
+                groups += 1;
+            }
+            let target = match group {
+                Some(id) if next(&dice).is_multiple_of(2) => SendTarget::Group { id: id.clone() },
+                _ => SendTarget::Contact { id: me.clone() },
+            };
+            // A stranger may send only so many before an answer.
+            if writer.client.send(target, MessageKind::Yo).is_ok() {
+                sent += 1;
+            }
+        }
+        let dies = match next(&dice) % 3 {
+            0 => i64::MAX / 2,
+            _ => 1 + (next(&dice) % 60) as i64,
+        };
+        let service_dies = 1 + (next(&dice) % 30) as i64;
+        let (app, calm) = living.take().unwrap_or_else(|| open(false, dies));
+        let (service, _) = open(true, service_dies);
+        let front = next(&dice).is_multiple_of(2);
+        let to: Vec<String> = writers.iter().map(|(writer, _)| writer.client.user_id()).collect();
+        let sends: Vec<Option<String>> =
+            (0..5).map(|_| to.get(next(&dice) as usize % (to.len() + 2)).cloned()).collect();
+        let events = std::thread::scope(|s| {
+            s.spawn(|| {
+                service.read_inbox_for(20_000);
+                _ = service.sync(0);
+            });
+            let app = s.spawn(|| {
+                let mut events = Vec::new();
+                for (round, to) in sends.into_iter().enumerate() {
+                    let sent = to.map(|id| app.send(SendTarget::Contact { id }, MessageKind::Yo));
+                    if let (Some(Ok(got)), false) = (sent, disk.is_frozen()) {
+                        events.push((got, disk.is_frozen()));
+                    }
+                    let got = if front && round == 0 { app.maintenance() } else { app.sync(0) };
+                    // Shown only while it lives.
+                    let Ok(got) = got else { continue };
+                    if !disk.is_frozen() {
+                        calm.store(true, SeqCst);
+                        app.acknowledge_events();
+                        calm.store(false, SeqCst);
+                        events.push((got, disk.is_frozen()));
+                    }
+                }
+                events
+            });
+            app.join().unwrap()
+        });
+        events.into_iter().for_each(|(events, died)| show(events, died));
+        drop(service);
+        match disk.is_frozen() {
+            true => deaths += 1,
+            false => living = Some((app, calm)),
+        }
+        disk.thaw();
+    }
+    // Quiet: all that is still on its way comes, to the app that lives still, if one does.
+    let (app, calm) = living.unwrap_or_else(|| open(false, i64::MAX / 2));
+    calm.store(true, SeqCst);
+    for _ in 0..8 {
+        writers.iter().for_each(|(writer, _)| _ = writer.client.maintenance().unwrap());
+        show(app.maintenance().unwrap(), false);
+        app.acknowledge_events();
+    }
+    let twice: Vec<_> = shown.iter().filter(|(_, times)| **times > 1).collect();
+    assert!(twice.is_empty(), "seed {seed}: twice: {twice:?}");
+    assert_eq!(shown.len(), sent, "seed {seed}: each of them");
+    println!("seed {seed}: {sent} Yos, {deaths} deaths");
 }

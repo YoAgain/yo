@@ -655,6 +655,11 @@ impl Disk {
         }
     }
 
+    /// Whether the process died (`freeze`) and was not started again.
+    pub fn is_frozen(&self) -> bool {
+        self.frozen.lock().unwrap().is_some()
+    }
+
     /// Whether a process has the turn.
     pub fn is_held(&self) -> bool {
         *self.held.lock().unwrap()
@@ -683,6 +688,13 @@ impl Process {
             held = self.disk.free.wait(held).unwrap();
         }
         *held = true;
+    }
+
+    /// `hold`, given up after `wait`: whether it was had.
+    pub fn hold_within(&self, wait: std::time::Duration) -> bool {
+        let held = self.disk.held.lock().unwrap();
+        let (mut held, _) = self.disk.free.wait_timeout_while(held, wait, |held| *held).unwrap();
+        !std::mem::replace(&mut *held, true)
     }
 
     pub fn release(&self) {
@@ -837,7 +849,7 @@ impl AppClient for yo::YoClient {
     }
 
     fn acknowledge_events(&self) {
-        self.core_for_tests(|c| c.acknowledge_events());
+        self.acknowledge_all_for_tests();
     }
 
     fn after_sync(&self) -> std::result::Result<(), yo::YoError> {
