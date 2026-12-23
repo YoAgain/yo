@@ -80,6 +80,7 @@ final class Hub: @unchecked Sendable {
         if slowly { Thread.sleep(forTimeInterval: 0.03) }
       }
       data = Data(data.dropFirst(length))
+      if lines[0].contains("/half") { Thread.sleep(forTimeInterval: 0.5) }
       if lines[0].contains("/slow") { Thread.sleep(forTimeInterval: 2.5) }
       if let yo = header("x-yo") { lock.withLock { heard[yo, default: 0] += 1 } }
       answer(fd, lines[0].contains("/down") ? "HTTP/1.1 503 Down\r\nContent-Length: 0\r\n\r\n" : "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
@@ -225,6 +226,27 @@ do {
     let (renewed, told) = await ask(probe, request("/down", 2), fresh: fresh)
     precondition(!renewed && told.words == ["no"] && sessions.generation == 1, "an outage renews nothing: \(told.words)")
   }
+}
+
+// 5c. While requests fail ("Offline"): the old line answers, at once or after half a second, be it with an error: no fresh
+// connection. It is silent: one, after about a second.
+do {
+  let sessions = make(probe: 3), probe = HubProbe(sessions, there: up)
+  let wait = HubProbe.fresh(failed: true), before = hub.last
+  hub.silence([])
+  for path in ["/down", "/half/down", "/half"] {
+    let (renewed, told) = await ask(probe, request(path, 3), fresh: wait)
+    precondition(!renewed && told.words.count == 1 && hub.last == before, "\(path): no fresh one: \(hub.last - before)")
+  }
+  hub.silence([before - 1, before])
+  async let silent = ask(probe, request("/", 3), fresh: wait)
+  try? await Task.sleep(for: .seconds(0.7))
+  precondition(hub.last == before, "not at once")
+  try? await Task.sleep(for: .seconds(0.8))
+  precondition(hub.last == before + 1, "one after a second")
+  let (renewed, told) = await silent
+  precondition(renewed && told.words == ["ok", "no"] && told.first < 1.6, "it answers: \(told.words) \(told.first)")
+  precondition(hub.last == before + 3, "one fresh one, then the two new lines")
 }
 
 // 6. The nearest node silent, the shared name not: what is due there ends as lost after a while and goes to the shared

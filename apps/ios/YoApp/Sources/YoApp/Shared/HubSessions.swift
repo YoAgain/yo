@@ -152,6 +152,10 @@ final class HubProbe: Sendable {
     (self.sessions, self.there) = (sessions, there)
   }
 
+  /// Seconds until the fresh connection is asked. Never at once, also while requests fail: a hub that is down answers the
+  /// old line soon (5xx, the proxy's 520 and 530 too), and each phone opened one more every 3 s.
+  static func fresh(failed: Bool) -> Double { failed ? 1 : 5 }
+
   /// `told`: the old line's answer or failure; of the fresh one only an answer (it failed: nothing new). `fresh`: seconds
   /// until that one is asked. True: there are new sessions now.
   func ask(

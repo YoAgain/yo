@@ -300,12 +300,12 @@ final class HubTransport: HttpTransport {
 
   /// A public, account-free request primes the same pool used by sealed deliveries. It also says whether the hub can be
   /// reached (`Availability`): "Offline" goes as soon as the hub answers, whatever else waits meanwhile. Silent for 5 s, or
-  /// after a failure at once, a fresh connection is asked too; that one failing never says "Offline" (`HubProbe`).
+  /// after a failure for 1 s, a fresh connection is asked too; that one failing never says "Offline" (`HubProbe`).
   static func warmAnonymous() async {
     var request = URLRequest(url: Hub.url, timeoutInterval: 10)
     request.httpMethod = "HEAD"
     let failed = await MainActor.run { Availability.shared.remote }
-    guard await probe.ask(request, fresh: failed ? 0 : 5, told: { told($0, started: $1) }) else { return }
+    guard await probe.ask(request, fresh: HubProbe.fresh(failed: failed), told: { told($0, started: $1) }) else { return }
     // Only the inbox's own requests end: a Yo or a photo on its way goes on where it is.
     dropPolls()
     for task in looks.withLock({ looks in defer { looks.removeAll() }; return looks }) { task.cancel() }
