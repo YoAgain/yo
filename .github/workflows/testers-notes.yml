@@ -1,0 +1,95 @@
+# What a release candidate's testers read: TestFlight's "What to Test" or the release notes of Google Play's internal
+# track, English and German, set for a build that is there already. Builds and uploads nothing else. By hand only, from
+# main; the inputs reach the scripts as environment variables, never as part of a command:
+#   gh workflow run testers-notes.yml -f store=testflight -f version=1.1.0-RC2 -f en="$(cat en.txt)" -f de="$(cat de.txt)"
+name: Testers' notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      store:
+        description: "The store"
+        type: choice
+        options: [testflight, play]
+        required: true
+      version:
+        description: "The release candidate's tag without the v (1.1.0-RC2)"
+        type: string
+        required: true
+      en:
+        description: "English (Play: at most 500 bytes)"
+        type: string
+        required: true
+      de:
+        description: "German (Play: at most 500 bytes)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testers-notes-${{ inputs.store }}
+
+jobs:
+  testflight:
+    if: inputs.store == 'testflight' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: testflight
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pins (.github/pins.env)
+        run: grep '^[A-Z]' .github/pins.env >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          repository: joshuaswarren/omarchy-apple-dev
+          ref: ${{ env.OAD_COMMIT }}
+          path: .oad
+      - name: Tools (no secret in this step)
+        run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q cryptography
+      - name: What to Test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          VERSION: ${{ inputs.version }}
+          NOTES_EN: ${{ inputs.en }}
+          NOTES_DE: ${{ inputs.de }}
+        run: |
+          umask 077
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-RC[0-9]+$ ]] || { echo "::error::version is not x.y.z-RCn"; exit 1; }
+          # testflight.yml names the build on the release
+          build=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body -q .body | tr -d '\r' \
+            | sed -n 's/^TestFlight build \([0-9]*\)$/\1/p' | tail -1)
+          [ -n "$build" ] || { echo "::error::the release v$VERSION names no TestFlight build yet"; exit 1; }
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8 "$RUNNER_TEMP/venv/bin/python" -I apps/ios/dev/testers_notes.py \
+            "$GITHUB_WORKSPACE/.oad/tools" "$build"
+
+  play:
+    if: inputs.store == 'play' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: play
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools (no secret in this step)
+        run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q google-auth requests
+      - name: Release notes of the internal track
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          VERSION: ${{ inputs.version }}
+          NOTES_EN: ${{ inputs.en }}
+          NOTES_DE: ${{ inputs.de }}
+        run: |
+          umask 077
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-RC[0-9]+$ ]] || { echo "::error::version is not x.y.z-RCn"; exit 1; }
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/service-account.json"
+          "$RUNNER_TEMP/venv/bin/python" -I apps/android/dev/testers_notes.py "$RUNNER_TEMP/service-account.json" "$VERSION"

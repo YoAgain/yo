@@ -1,0 +1,9 @@
+Yo 1.1, second release candidate
+
+• "Offline" no longer sticks.
+• Without a connection, photos and Yos wait and go by themselves.
+• Saved a recovery key before 1.1? Type it once under Security.
+• Status shows your server and can renew push.
+• Removed friends stay removed on every iPhone.
+• Many Yos at once: a smooth list, every Yo notified.
+• iPhone testers: try airplane mode (share, open, photo, first Yo to a new friend) and Renew Push Registration.

@@ -1,0 +1,7 @@
+See when a Yo is waiting or was not delivered. Without a connection, Yos and photos go by themselves later.
+"Offline" goes within seconds of the connection's return.
+Link a new device by scanning a code.
+Add passkeys to your account. If you saved a recovery key before, type it once under Security to confirm it.
+Settings in nine more languages.
+Faster start and widgets.
+Now also runs on Android 13.
