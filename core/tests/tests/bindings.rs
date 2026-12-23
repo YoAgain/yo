@@ -3127,6 +3127,16 @@ fn a_photo_nobody_got_arrives_once_sent_again() {
 /// Two plain Yos nobody got go again as one: neither's event, not acknowledged, brings the line back.
 #[test]
 fn two_yos_nobody_got_are_settled_by_the_one_sent_again() {
+    settled_by_the_one_sent_again(false);
+}
+
+/// The same with the newer one's acknowledged, the older one's not (its batch could not be written).
+#[test]
+fn an_older_yo_is_settled_by_the_one_sent_again_for_a_newer() {
+    settled_by_the_one_sent_again(true);
+}
+
+fn settled_by_the_one_sent_again(newer_acknowledged: bool) {
     use yo::{SendTarget, YoUndelivered};
     let hub = TestHub::start();
     let (a, b, skew) = apart(&hub);
@@ -3141,7 +3151,21 @@ fn two_yos_nobody_got_are_settled_by_the_one_sent_again() {
     let told: Vec<_> =
         (0..3).flat_map(|_| a.sync(0).unwrap()).filter(|e| matches!(e, YoEvent::NotSent { .. })).collect();
     assert_eq!(told.len(), 2, "both ended");
+    let sent_at = |e: &yo_core::Event| match e {
+        yo_core::Event::NotSent { sent_at_ms, .. } => *sent_at_ms,
+        _ => 0,
+    };
     kept.took(told, a.clone(), 1);
+    if newer_acknowledged {
+        a.core_for_tests(|c| {
+            let mut newest = 0;
+            c.acknowledge_only(|e| {
+                newest = newest.max(sent_at(e));
+                false
+            });
+            c.acknowledge_only(|e| sent_at(e) == newest);
+        });
+    }
     assert!(kept.contents(user.clone()) == [MessageKind::Yo], "one for both");
     // Yo ends before it acknowledged them; the one goes again, then something else is looked at.
     assert!(kept.queue_again(user.clone(), a.clone()).unwrap().queued && kept.users().is_empty());

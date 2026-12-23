@@ -34,13 +34,15 @@ pub struct Again {
     /// Its number in the client's state (`Client::for_command`), saved with the message in the outbox: the same however
     /// often it is read or heard of again, another once it was sent again and that ended too.
     pub id: String,
+    /// When the newest it goes for was sent.
+    pub at: u64,
     pub content: Content,
 }
 
 impl Again {
     pub fn new(user: &str, at: u64, content: Content) -> Self {
         let media = content.media().map(|m| m.id.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        Self { id: format!("undelivered {user} {at} {}", media.unwrap_or_default()), content }
+        Self { id: format!("undelivered {user} {at} {}", media.unwrap_or_default()), at, content }
     }
 }
 

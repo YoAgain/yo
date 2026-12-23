@@ -452,7 +452,8 @@ struct IntentSent: Codable, Sendable {
   /// In the outbox only when it was noted: "Waiting to Send".
   var waits: Bool?
   let at: Date
-  /// Before the core made the Yo, so never later than the Yo itself (`at` is, mostly). None in a note an older Yo left.
+  /// Before the core made the Yo, so never later than the Yo itself (`at` is, mostly). None in a note an older Yo left:
+  /// that one ends no "Not Delivered".
   var began: Date?
 
   static let changed = Notification.Name("yo.intentSent")

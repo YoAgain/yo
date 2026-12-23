@@ -74,7 +74,7 @@ impl YoUndelivered {
     /// acknowledged, or no new one is taken.
     fn ready(&self, client: &YoClient) -> Result<(), YoError> {
         self.settle_queued(client)?;
-        client.with(ended_unheard)?.map(|_| ()).ok_or(YoError::State)
+        client.with(|c| ended_unheard(c, None))?.map(|_| ()).ok_or(YoError::State)
     }
 
     /// `again` into the outbox under its number, for the next `deliver` where a session is in place. None: it is not kept
@@ -111,7 +111,7 @@ impl YoUndelivered {
         if gone.is_empty() {
             return gone;
         }
-        let Ok(Some(ended)) = client.with(ended_unheard) else { return Vec::new() };
+        let Ok(Some(ended)) = client.with(|c| ended_unheard(c, None)) else { return Vec::new() };
         gone.into_iter().filter(|user| !ended.contains(user)).collect()
     }
 }
@@ -123,8 +123,9 @@ fn tap(number: &str) -> String {
 
 /// Whose Yos ended (`Event::NotSent`) as the app is still to hear: handed out and not acknowledged, or kept for it by
 /// another process. One that went again since (its event came, the acknowledgement did not) is acknowledged here, with
-/// the older ones it went for too (plain Yos go again as one). None: not known now.
-fn ended_unheard(c: &mut Client) -> Option<HashSet<String>> {
+/// the older ones it went for too (plain Yos go again as one); `sent`: that went just now, its own event may be
+/// acknowledged already. None: not known now.
+fn ended_unheard(c: &mut Client, sent: Option<(&str, &Again)>) -> Option<HashSet<String>> {
     let new = c.saved_for_app().ok()?;
     let mut ended = Vec::new();
     c.acknowledge_only(|event| {
@@ -135,8 +136,9 @@ fn ended_unheard(c: &mut Client) -> Option<HashSet<String>> {
         }
         false
     });
-    let went: Vec<_> =
+    let mut went: Vec<_> =
         ended.iter().filter(|(.., id, _)| c.command(id).is_some()).map(|(what, at, ..)| (what.clone(), *at)).collect();
+    went.extend(sent.map(|(user, one)| ((user.to_owned(), one.content.media().map(|m| m.id)), one.at)));
     let (again, ended): (Vec<_>, Vec<_>) =
         ended.into_iter().partition(|(what, at, ..)| went.iter().any(|(gone, until)| gone == what && at <= until));
     if !again.is_empty() {
@@ -212,6 +214,7 @@ impl YoUndelivered {
             if there || matches!(sent, Ok(Some(_))) {
                 // Not written: its number says it the next time.
                 self.change(|kept| kept.queued(|id| id == one.id));
+                _ = client.with(|c| ended_unheard(c, Some((&user, &one))));
             }
             match sent {
                 Ok(None) => {}
