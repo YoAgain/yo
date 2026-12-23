@@ -132,6 +132,9 @@ import YoCore
     _ = await took([.sent(user: user, sentAtMs: at, kind: .yo)], client: client)
   }
 
+  /// The core's part, to send a Yo under a number (`sendNumbered`). Nil: signed out, or its file does not read now.
+  func numbers(_ client: YoClient) async -> YoUndelivered? { await ask(client) { $0 } }
+
   /// Removed or blocked.
   func forget(_ user: String) {
     let client = signedIn()

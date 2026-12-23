@@ -91,6 +91,11 @@ extension FriendList {
           guard let friend = friends.all.first(where: { $0.target == to }) else { return }
           showSent(to: friend, words)
         }
+        // A Yo kept without a network and gone, or refused, now: its bar tells it, as after a tap.
+        inbox.keptEnded = { friend, words in
+          if words == Inbox.groupEmpty { emptyGroup.found(friend) }
+          showSent(to: friend, words ?? BarSendText.sentYo, thenOnTop: words == nil)
+        }
         // A photo for a group nobody else is in did not go and never will: the list asks to delete the group, as after
         // a Yo.
         outbox.groupEmpty = { to in

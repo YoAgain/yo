@@ -245,7 +245,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private val vaultTurn = Any()
     private val sending = mutableMapOf<String, Mutex>()
     /** Yos that did not go, by target (`unsent-yos`): the bar says "Not Sent · Tap to Retry" until a tap sent them; those
-     *  without a network wait and go by themselves ([deliverLater]). */
+     *  without a network wait and go by themselves ([repeater]). */
     private val unsentYos = UnsentYos(vault)
     /** Targets with media that did not go (`MediaQueue.unsent`), under the same lock. */
     private val mediaUnsent = mutableSetOf<String>()
@@ -401,9 +401,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private var listening: Job? = null
     /** A network came (back): the listener stops waiting out its backoff (up to 30 s) and the queues retry at once. */
     private val online = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    private var retrying: Job? = null
-    /** The same for [deliverLater]'s waits: a network came, or Yo is in front again. */
-    private val network = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    /** Sends what waits in the core's outbox, and the Yos kept here, with the client that is open then. */
+    private val repeater = Repeater(scope) { sendWaiting() }
     private var resuming: Job? = null
     val media = MediaQueue(context,vault, scope, { sessions.now }, { source, events -> absorb(events, source) }, { refreshMedia() }).also { queue ->
         queue.sendYo = { friend -> sessions.now?.let { sendNow(friend, it) } }
@@ -441,7 +440,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         HubTrail.note?.invoke("network available")
                         transport.forgetConnections()
                         connection.network(true)
-                        online.trySend(Unit); this@Repository.network.trySend(Unit)
+                        online.trySend(Unit); repeater.now()
                         retryPushOff()
                         if (client != null && state.value.pendingInvite != null) command { consumeInvite() }
                         if (foreground && client != null) media.wake()
@@ -540,7 +539,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 refresh(); showUndelivered()
                 refreshMedia()
                 media.wake()
-                deliverLater(restored)
+                repeater.ask()
                 cleanupOwnDevice(restored)
                 scope.launch(Dispatchers.IO) {
                     vaultStep(restored)
@@ -712,7 +711,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             ?: return@withLock false
         val opened = runCatching { YoClient.openDb(transport, db, key, false, null) }.getOrNull() ?: return@withLock false
         if (opened.userId() != closed.userId()) { opened.shutdown(); return@withLock false }
-        pin(opened); sessions.reopened(opened)
+        pin(opened); sessions.reopened(opened); repeater.now()
         true
     }
     /** A user action: what the hub did not do goes to the banner (`Problems`); this phone's own words to the snackbar,
@@ -1328,7 +1327,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 absorb(source.maintenance(), source)
                 if (source === client) clearSeen(source)
             }
-            media.wake(); network.trySend(Unit)
+            media.wake(); repeater.now()
             // Back from Android Settings with a screen lock or Google's backup turned on: the cloud copy follows at once.
             if (state.value.backupMissing) syncItemAgain()
         } else listen()
@@ -1376,7 +1375,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     mutable.update { it.copy(lastSync = android.os.SystemClock.elapsedRealtime()) }
                     if (c.waitingUnheld() == 0u) Problems.resolve(ProductProblem.WAITING)
                     // The hub answers again though no other network came: what waited for it goes.
-                    if (pause > 1000) { media.connected(sure = false); network.trySend(Unit) } else media.wake()
+                    if (pause > 1000) { media.connected(sure = false); repeater.now() } else media.wake()
                     pause = 1000
                 } catch (e: CancellationException) { throw e }
                 catch (e: YoException.Replaced) { withContext(NonCancellable) { signOut(replaced = true, only = began.id) }; break }
@@ -1480,9 +1479,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun sendWidgetYo(key: String?, account: String?, latest: Boolean, tap: String? = null, unknown: Boolean = false): String? {
         val began = sessions.now ?: return null
         if (!latest && account != began.client.userId()) return null
-        // It waits for the bar's tap already.
-        if (tap != null && unsentYos.has(tap))
-            return copy(if (unsentYos.offline().isEmpty()) ProductText.NOT_SENT else ProductText.WAITING_TO_SEND)
+        // It is kept already, for the bar's tap or to go by itself; or it went from there.
+        if (tap != null) unsentYos.of(tap)?.let { return unsentSays(it) }
         // Who was the latest then is not known either.
         if (unknown && latest) return null
         val snapshot = state.value
@@ -1619,12 +1617,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         sendNow(friend, began)
     }
     /** What its bar said of it ("Sent Yo", "Waiting to Send", why it did not go), for the widget; null: nothing.
-     *  [number]: `YoUndelivered.sendNumbered`. [again]: it waited for a network; that it still does is told already. */
-    suspend fun sendNow(friend: Friend, began: Session<YoClient>, number: String? = null, again: Boolean = false): String? {
+     *  [tap]: its number for `YoUndelivered.sendNumbered`. [kept]: no new one, the next of those kept here. */
+    suspend fun sendNow(friend: Friend, began: Session<YoClient>, tap: String? = null, kept: Kept? = null): String? {
         val lock = synchronized(sending) { sending.getOrPut(friend.target) { Mutex() } }
         var said: String? = null
         lock.withLock {
             val c = clientOf(began.id) ?: return null
+            val number = if (kept == null) tap else unsentYos.begin(friend.target, kept == Kept.TAPPED) ?: return null
+            // Of one that waited for a network, that it still does is told already.
+            val again = kept == Kept.OFFLINE
             sendOnce(send = {
                 Lat.mark("send.begin")
                 val numbers = if (number == null) null else undelivered.of(c)
@@ -1639,27 +1640,36 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     is YoException.Blocked -> ProductText.BLOCKED
                     else -> null
                 }
+                // The client closed under it: opened again it goes, as without a network.
+                val reopened = e is YoException.Closed && reopenClosed()
+                if (!sessions.isNow(began)) return@sendOnce // signed out as it was: nothing is kept for the next account
                 // No network, or the hub away, and the core has it not: kept here, it goes by itself.
-                val offline = reason == null && mediaWaitOf(e) != null
+                val offline = reason == null && (reopened || mediaWaitOf(e) != null)
                 said = copy(reason ?: if (offline) ProductText.WAITING_TO_SEND else ProductText.NOT_SENT)
                 if (!offline || !again) showSent(friend, said)
                 if (e is YoException.Replaced) throw e
+                if (kept != null) {
+                    if (reason != null) unsentYos.done(friend.target) else unsentYos.stays(friend.target, offline, kept == Kept.TAPPED)
+                    markUnsent(friend.target)
+                }
                 if (e is YoException.GroupEmpty) mutable.update { it.foundEmpty(friend, leaving) }
                 else {
                     // A reason of its own is the bar's clear end; any other Yo is kept for the bar's tap ("Not Sent ·
                     // Tap to Retry"), never dropped. The banner says why.
-                    if (reason == null) keepUnsent(friend.target, number, offline)
+                    if (reason == null && kept == null) keepUnsent(friend.target, tap, offline)
                     // It waits: "Not Sent" would ask for a second one.
-                    if (wait == null && (!offline || !again)) Problems.report(Problems.problemOf(e).let {
+                    if (wait == null && (!offline || !again)) Problems.report(if (reopened) ProductProblem.WAITING else Problems.problemOf(e).let {
                         when (it) {
                             ProductProblem.FAILED -> ProductProblem.NOT_SENT
                             ProductProblem.NO_CONNECTION -> if (offline) ProductProblem.WAITING else it
                             else -> it
                         }
                     }, ::retryNow)
-                    deliverLater(c)
+                    repeater.ask()
                 }
             }, went = { events ->
+                // First of all, and nothing before it can be stopped: it is not kept any more.
+                if (kept != null && sessions.isNow(began)) { unsentYos.done(friend.target); markUnsent(friend.target) }
                 // Gone, or in the outbox, by the work's run before.
                 if (events == null || !sessions.isNow(began)) return@sendOnce
                 val went = System.currentTimeMillis()
@@ -1693,9 +1703,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun bannerTapped() { if (!Problems.retry()) retryNow() }
     /** What waits goes again now: the core's outbox, every bar's unsent Yos and media. */
     fun retryNow() {
-        val c = client ?: return
-        retrying?.cancel(); retrying = null
-        deliverLater(c); online.trySend(Unit)
+        if (client == null) return
+        repeater.now(); online.trySend(Unit)
         val targets = unsentYos.targets()
         command { targets.forEach { target -> retryYos(target) }; media.retry() }
     }
@@ -1706,17 +1715,24 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val began = sessions.now ?: return
         for (target in unsentYos.offline()) {
             val friend = state.value.friends.firstOrNull { it.target == target } ?: continue
-            val count = unsentYos.takeForNow(target) ?: continue
-            repeat(count) { sendNow(friend, began, again = true) }
-            unsentYos.save()
+            unsentYos.sendAgain(target, tapped = false) { sendNow(friend, began, kept = Kept.OFFLINE) }
         }
     }
     private suspend fun retryYos(target: String) {
         val began = sessions.now ?: return
         val friend = state.value.friends.firstOrNull { it.target == target } ?: return
-        val count = unsentYos.take(target) ?: return
-        markUnsent(target)
-        repeat(count) { sendNow(friend, began) }
+        try { unsentYos.sendAgain(target, tapped = true) { markUnsent(target); sendNow(friend, began, kept = Kept.TAPPED) } }
+        finally { markUnsent(target) }
+    }
+    /** One of [unsentYos] sent again: by itself with a network, or for a tap. */
+    enum class Kept { OFFLINE, TAPPED }
+    /** What the widget says of a Yo kept for [target]: null, it is over. */
+    private fun unsentSays(target: String): String? = synchronized(unsentYos) {
+        when {
+            target.isNotEmpty() && unsentYos.count(target) == 0 -> null
+            target in unsentYos.offline() -> copy(ProductText.WAITING_TO_SEND)
+            else -> copy(ProductText.NOT_SENT)
+        }
     }
     private fun keepUnsent(target: String, tap: String?, offline: Boolean) { unsentYos.add(target, tap, offline); markUnsent(target) }
     private fun loadUnsent() { unsentYos.load(); unsentYos.targets().forEach(::markUnsent) }
@@ -1778,30 +1794,26 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (error != null && waits == ProductText.NOT_SENT)
                 Problems.report(Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, ::retryNow)
             absorb(events, c)
-            deliverLater(c)
+            repeater.ask()
         }
     }
     /** Taken by the core, not by the hub yet (offline after sealing): "Waiting to Send" until it went. */
     private fun noteWaiting(c: YoClient) {
         if (c.waitingUnheld() > 0u) Problems.report(ProductProblem.WAITING, ::retryNow)
-        deliverLater(c)
+        repeater.ask()
     }
-    private fun deliverLater(c: YoClient) {
-        if (retrying?.isActive == true) return
-        retrying = scope.launch(Dispatchers.IO) {
-            var pause = 1000L
-            while (c === client && !state.value.update) {
-                try {
-                    val mine = unsentYos.offline().any { target -> state.value.friends.any { it.target == target } }
-                    if (c.waitingUnheld() == 0u && !mine) Problems.resolve(ProductProblem.WAITING)
-                    if (c.waiting() == 0u && !mine) break
-                    retryOffline()
-                    if (c.waiting() > 0u) absorb(c.deliver(), c)
-                } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Tried again with backoff; the banner says "Waiting to Send". */ }
-                val came = withTimeoutOrNull(pause) { network.receive() } != null
-                pause = if (came) 1000 else (pause * 2).coerceAtMost(30000)
-            }
-        }
+    /** The [repeater]'s round: false once nothing waits. What fails is tried again; the banner says "Waiting to Send". */
+    private suspend fun sendWaiting(): Boolean {
+        val c = client ?: return false
+        if (state.value.update) return false
+        try {
+            val mine = unsentYos.offline().any { target -> state.value.friends.any { it.target == target } }
+            if (c.waitingUnheld() == 0u && !mine) Problems.resolve(ProductProblem.WAITING)
+            if (c.waiting() == 0u && !mine) return false
+            retryOffline()
+            if (c.waiting() > 0u) absorb(c.deliver(), c)
+        } catch (_: YoException.Closed) { reopenClosed() }
+        return true
     }
     /** A send's end on the bar: `sent` (Yo) or a failure's words from the core. */
     fun showSent(friend: Friend, failure: String? = null, kind: ListKind = ListKind.YO) {
@@ -1849,7 +1861,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val left = groups.filter { it.left }.map { "group:${it.id}" }.toSet()
         if (left.isEmpty()) return
         mutable.update { it.withoutLeft(left) }
-        left.forEach(unsentYos::take)
+        left.forEach(unsentYos::drop)
         command { media.drop(left) }
     }
     private var storedGroupsJob: Job? = null
@@ -1889,7 +1901,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         friends = mergeGroups(friends, groups); forgetLeft(groups)
         // Removed or blocked on another device: nothing of theirs is kept.
         val listed = friends.filter { !it.blocked }.mapNotNull { it.user }.toSet()
-        state.value.friends.filter { !it.blocked && it.user !in listed }.forEach { forgetUndelivered(it.user) }
+        state.value.friends.filter { !it.blocked && it.user !in listed }.forEach { forgetUndelivered(it.user); if (it.user != null) unsentYos.drop(it.target) }
         mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
     }
     /** Whoever the core made a contact by itself (a request said yes to, a service connected, someone written to) is in
@@ -2152,7 +2164,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     suspend fun remove(friend: Friend) {
         forgetUndelivered(friend.user)
-        unsentYos.take(friend.target)
+        unsentYos.drop(friend.target)
         // Out of the core under the list's lock: a refresh running with the storage read before would put them back
         // (`keepNames`). Their Yos nobody saw go with the bar (`listFriends`).
         changes.withLock { friend.user?.let { client?.removeFriend(it); removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
@@ -2274,7 +2286,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     suspend fun verify(friend: Friend, verified: Boolean) { client?.setVerified(friend.target, verified); refreshContact(friend); media.confirmed(friend.target) }
     /** Their new key confirmed: what waited for it goes, without a tap. */
-    suspend fun confirm(friend: Friend) { client?.confirmIdentity(friend.target); refreshContact(friend); media.confirmed(friend.target); client?.let { deliverLater(it) } }
+    suspend fun confirm(friend: Friend) { client?.confirmIdentity(friend.target); refreshContact(friend); media.confirmed(friend.target); repeater.ask() }
     suspend fun icon(name: String?) {
         // The names iOS uses (its alternate icons), so the choice syncs between both.
         val aliases = mapOf<String?,String>(null to "Default", "Negative" to "Negative", "Original" to "Original", "OG2014" to "OG2014", "Lilac2015" to "Lilac2015")
@@ -2319,7 +2331,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         else vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
         doorKey = null // a recovery key shown once, gone with the account (issue #20)
         Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
-        listening?.cancel(); listening = null; retrying?.cancel(); retrying = null; storedGroupsJob?.cancel(); storedGroupsJob = null; syncing = Mutex()
+        listening?.cancel(); listening = null; repeater.stop(); storedGroupsJob?.cancel(); storedGroupsJob = null; syncing = Mutex()
         synchronized(unsentYos) { unsentYos.clear(); mediaUnsent.clear() }; Problems.clear()
         // The hub told to stop waking this phone while the state is there, confirmed (at most 10 s); else the state is
         // kept aside below and asks again until it is (`PushOff`).

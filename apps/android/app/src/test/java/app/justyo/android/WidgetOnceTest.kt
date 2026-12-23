@@ -46,7 +46,7 @@ class WidgetOnceTest {
     private suspend fun work(disk: Disk, tap: String, run: Run?, offline: Boolean, numbered: Boolean, late: Boolean = false) = withContext(Dispatchers.IO) {
         val unsent = UnsentYos(disk).also { it.load() }
         run?.step()
-        if (numbered && unsent.has(tap)) return@withContext
+        if (numbered && unsent.of(tap) != null) return@withContext
         if (late) { unsent.addUnlessGone("friend", tap) { it in disk.sent }; return@withContext }
         currentCoroutineContext().let { if (it[Job]?.isCancelled == true) throw CancellationException() } // the lock's
         sendOnce(send = {
@@ -86,7 +86,7 @@ class WidgetOnceTest {
         val disk = Disk()
         if (!cut(disk, at, cut, offline, numbered, late)) return null
         val unsent = UnsentYos(disk).also { it.load() }
-        return disk.sent.size + (unsent.take("friend") ?: 0)
+        return disk.sent.size + unsent.count("friend")
     }
 
     @Test fun aTapIsOneYoWhereverItsWorkIsCut() {
@@ -116,7 +116,7 @@ class WidgetOnceTest {
         assertFalse(UnsentYos(disk).also { it.load() }.waits("friend"))
         repeat(2) { work(disk, "not", null, offline = false, numbered = true, late = true) }
         assertEquals(listOf("went"), disk.sent)
-        assertEquals(1, UnsentYos(disk).also { it.load() }.take("friend"))
+        assertEquals(1, UnsentYos(disk).also { it.load() }.count("friend"))
     }
 
     @Test fun twoTapsAreTwo() = runBlocking {
@@ -133,8 +133,9 @@ class WidgetOnceTest {
         unsent.add("friend", "tap")
         val again = UnsentYos(disk).also { it.load() }
         assertEquals(setOf("group:ab", "friend"), again.targets().toSet())
-        assertTrue(again.has("tap") && !again.has("friend"))
-        assertEquals(2, again.take("friend"))
+        assertTrue(again.of("tap") == "friend" && again.of("friend") == null)
+        assertEquals(2, again.count("friend"))
+        again.drop("friend")
         assertFalse(UnsentYos(disk).also { it.load() }.waits("friend"))
     }
 
@@ -145,17 +146,18 @@ class WidgetOnceTest {
         kept().add("friend", null, offline = true)
         assertFalse(kept().waits("friend"))
         assertEquals(listOf("friend"), kept().offline())
-        // Yo ended in the try: still kept. The try over: as it ended.
-        assertEquals(1, kept().takeForNow("friend"))
+        // Yo ended in the try: still kept, under its number. The try over: as it ended.
+        val number = kept().begin("friend", tapped = false)
         assertEquals(listOf("friend"), kept().offline())
-        kept().also { it.takeForNow("friend"); it.save() }
+        assertEquals(number, kept().begin("friend", tapped = false))
+        kept().done("friend")
         assertEquals(emptyList<String>(), kept().targets())
         kept().add("friend", null, offline = true)
         kept().add("friend", null)
         assertTrue(kept().waits("friend") && kept().offline().isEmpty())
         kept().add("friend", null, offline = true)
         assertTrue("one failed", kept().waits("friend"))
-        assertEquals(3, kept().take("friend"))
+        assertEquals(3, kept().count("friend"))
     }
 
     /** Within the hour the core knows whether its Yo went; later it may not, and then the bar asks. */
