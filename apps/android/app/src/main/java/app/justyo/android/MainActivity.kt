@@ -27,6 +27,8 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
     internal val deviceLink = DeviceLink(viewModelScope, repository, application)
     val shares = MutableStateFlow<List<Uri>>(emptyList())
     private val shareSending = kotlinx.coroutines.sync.Mutex()
+    /** Which of [shares] went to whom ([given]): each once to a name, however often it is tapped. */
+    private val sharedTo: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     val importingShares=MutableStateFlow(false)
     val notificationsEnabled=MutableStateFlow(false)
     var deniedThisLaunch by mutableStateOf(false)
@@ -46,7 +48,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
         repository.crashes.install()
         viewModelScope.launch(Dispatchers.IO) {
             repository.state.first { !it.loading }
-            if(importShares==null) runCatching { repository.pendingShares.items() }.getOrNull()?.let { shares.value=it }
+            if(importShares==null) runCatching { repository.pendingShares.dropGiven(); repository.pendingShares.items() }.getOrNull()?.let { shares.value=it }
         }
     }
     /** yo://camera: the list opens in camera mode (as iOS's Yo Camera). */
@@ -81,7 +83,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
         val resolver = getApplication<Application>().contentResolver
         val version=++shareImportVersion
         importingShares.value=true
-        shares.value=emptyList()
+        shares.value=emptyList();sharedTo.clear()
         importShares?.cancel()
         val target=intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
         importShares=viewModelScope.launch(Dispatchers.IO) {
@@ -100,7 +102,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
                 shares.value=staged
                 importingShares.value=false
                 if(target!=null) repository.state.value.friends.firstOrNull { it.key==target && it.shortcutEligible }?.let { friend ->
-                    stage(friend,staged)
+                    stage(friend,staged,last=true)
                 }
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) { if(version==shareImportVersion) { error(shareImportError(getApplication(),e));shares.value=runCatching { repository.pendingShares.items() }.getOrDefault(emptyList()) } }
@@ -108,21 +110,28 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun cancelShares() {
-        shareImportVersion++;importShares?.cancel();shares.value=emptyList();importingShares.value=false
+        shareImportVersion++;importShares?.cancel();shares.value=emptyList();sharedTo.clear();importingShares.value=false
         repository.command { pendingShares.clear() }
     }
 
-    fun stage(friend: Friend, uris: List<Uri>, fromCamera: Boolean = false, session: Long = repository.sessionId): Job {
+    private fun given(friend: Friend, uri: Uri) = "${friend.key} $uri"
+    /** [pick] names what was picked in the library, which stays for the next name, as what was shared to Yo does (unless
+     *  this is the [last], as with a name chosen in the share sheet): uploaded once for all of them. */
+    fun stage(friend: Friend, uris: List<Uri>, fromCamera: Boolean = false, session: Long = repository.sessionId,
+        pick: String? = null, last: Boolean = false): Job {
         val context=getApplication<Application>()
         return repository.command {
             val shared = uris.isNotEmpty() && uris.all { it.scheme == "yo-share" }
-            if (shared && !shareSending.tryLock()) return@command
+            var sharedVideo = false
+            val queued = mutableListOf<String>()
+            // One name after the other, but none waits until the one before has it.
+            if (shared) shareSending.lock()
             try {
                 if (shared && !pendingShares.items().containsAll(uris)) return@command
+                val left = if (shared) uris.filter { given(friend, it) !in sharedTo } else uris
+                if (left.isEmpty()) return@command
                 click()
-                var sharedVideo = false
-                val queued = mutableListOf<String>()
-                for (uri in uris) {
+                for (uri in left) {
                     try {
                         if (sessionId != session) continue
                         val staged = if (shared) pendingShares.open(uri) else null
@@ -131,39 +140,39 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
                         val prepared = staged ?: if (isVideo) MediaFiles.video(context, uri, fromCamera = fromCamera) else MediaFiles.photo(context, uri)
                         val c = clientOf(session) ?: continue
                         queued += media.stage(c, friend.target, prepared.bytes, prepared.width, prepared.height, prepared.video,
-                            prepared.duration, held = !shared)
+                            prepared.duration, held = !shared, share = if (shared) "$uri" else pick?.let { "$it $uri" })
                         if (shared) {
                             sharedVideo = isVideo
-                            pendingShares.remove(uri)
+                            sharedTo += given(friend, uri)
+                            if (last) pendingShares.remove(uri) else pendingShares.given(uri)
                         }
                     } finally {
                         if (fromCamera && uri.scheme == "file") uri.path?.let { File(it).delete() }
                     }
                 }
-                if (shared) {
-                    shares.value = pendingShares.items()
-                    val sent = kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                        // One that waits (their new key, their update) did not go: its bar says for what.
-                        queued.all { id ->
-                            var went = media.went(id)
-                            while (sessionId == session && went == null) { kotlinx.coroutines.delay(200); went = media.went(id) }
-                            went == true
-                        } && sessionId == session
-                    } == true
-                    if (sent && queued.isNotEmpty()) {
-                        reportShortcutUsed(context, friend)
-                        val sign = if (sharedVideo) "🎥" else "📷"
-                        val name = friend.title
-                        kotlinx.coroutines.withContext(Dispatchers.Main) {
-                            android.widget.Toast.makeText(context, context.getString(R.string.share_confirmation, sign, name),
-                                android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
             } finally {
                 if (shared) {
                     shareSending.unlock()
-                    if (sessionId == session) shares.value = pendingShares.items()
+                    if (last && sessionId == session) shares.value = pendingShares.items()
+                }
+            }
+            if (shared) {
+                val sent = kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                    // One that waits (their new key, their update) did not go: its bar says for what.
+                    queued.all { id ->
+                        var went = media.went(id)
+                        while (sessionId == session && went == null) { kotlinx.coroutines.delay(200); went = media.went(id) }
+                        went == true
+                    } && sessionId == session
+                } == true
+                if (sent && queued.isNotEmpty()) {
+                    reportShortcutUsed(context, friend)
+                    val sign = if (sharedVideo) "🎥" else "📷"
+                    val name = friend.title
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        android.widget.Toast.makeText(context, context.getString(R.string.share_confirmation, sign, name),
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }

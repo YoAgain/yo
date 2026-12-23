@@ -49,7 +49,11 @@ private sealed interface Stands {
 
 private data class Outgoing(val id: String, val owner: String, val target: String, val media: YoMedia,
     val video: Boolean, val duration: Int, val held: Boolean = true, val uploaded: Boolean = false,
-    val stands: Stands = Stands.Going)
+    val stands: Stands = Stands.Going,
+    /** What was picked, when it can go to several chats: the core uploads it once for all of them (`uploadMediaShared`). */
+    val share: String? = null,
+    /** What its Yo names once uploaded, if not its own [media]: the upload it shares. */
+    val via: YoMedia? = null)
 
 /**
  * The waits between tries the hub must never see hammered: one blob was put 50 times in a row (Cloudflare, 7.12.).
@@ -157,7 +161,8 @@ class MediaQueue(
         outgoing = vault.read("outbox")?.let { data -> JSONArray(String(data)).objects().map { j ->
             Outgoing(j.getString("id"), j.getString("owner"), j.getString("target"), mediaFrom(j.getJSONObject("media")),
                 j.getBoolean("video"), j.getInt("duration"), j.getBoolean("held"), j.getBoolean("uploaded"),
-                if (j.optBoolean("failed")) Stands.Failed else if (j.optBoolean("missed")) Stands.Again(j.optInt("tries"), 0) else Stands.Going)
+                if (j.optBoolean("failed")) Stands.Failed else if (j.optBoolean("missed")) Stands.Again(j.optInt("tries"), 0) else Stands.Going,
+                j.optString("share").ifEmpty { null }, j.optJSONObject("via")?.let { mediaFrom(it) })
         } }.orEmpty()
         incoming = vault.read("received")?.let { data -> JSONArray(String(data)).objects().map { j ->
             Received(j.getString("id"), j.getString("target"), j.getString("sender"), mediaFrom(j.getJSONObject("media")),
@@ -175,7 +180,8 @@ class MediaQueue(
         vault.write("outbox", JSONArray(outgoing.map { item -> JSONObject().put("id",item.id).put("owner",item.owner)
             .put("target",item.target).put("media",mediaJson(item.media)).put("video",item.video).put("duration",item.duration)
             .put("held",item.held).put("uploaded",item.uploaded).put("missed",item.stands is Stands.Again || item.stands == Stands.Failed)
-            .put("failed",item.stands == Stands.Failed).put("tries",(item.stands as? Stands.Again)?.tries ?: 0) }).toString().toByteArray())
+            .put("failed",item.stands == Stands.Failed).put("tries",(item.stands as? Stands.Again)?.tries ?: 0)
+            .put("share",item.share).put("via",item.via?.let { mediaJson(it) }) }).toString().toByteArray())
     }
     private fun saveIn() {
         check(loaded)
@@ -188,14 +194,15 @@ class MediaQueue(
         try { vault.write(name, bytes) } catch (e: Exception) { StorageFull.failed(e); throw e }
         StorageFull.written()
     }
-    /** [c]: the account's client it was made for; never queued for another one. */
-    suspend fun stage(c: YoClient, target: String, bytes: ByteArray, width: Int, height: Int, video: Boolean = false, duration: Int = 0, held: Boolean = true): String {
+    /** [c]: the account's client it was made for; never queued for another one. [share] names what was picked, if it can go
+     *  to several chats. */
+    suspend fun stage(c: YoClient, target: String, bytes: ByteArray, width: Int, height: Int, video: Boolean = false, duration: Int = 0, held: Boolean = true, share: String? = null): String {
         load()
         check(c === client())
         val version = generation
         val sealed = sealMedia(bytes, width.toUShort(), height.toUShort())
         val thumbnail=mediaThumbnail(bytes,video)
-        val item = Outgoing(UUID.randomUUID().toString(), c.userId(), target, sealed.media, video, duration, held)
+        val item = Outgoing(UUID.randomUUID().toString(), c.userId(), target, sealed.media, video, duration, held, share = share)
         gate.withLock {
             check(c === client() && version == generation)
             keep("out-${item.id}", sealed.ciphertext)
@@ -371,6 +378,17 @@ class MediaQueue(
      *  nothing. [network], [renewal]: `networks` and `renewals` as the try began. */
     private suspend fun missed(item: Outgoing, error: Exception, version: Int, began: Session<YoClient>, network: Int, renewal: Int) {
         val c = began.client
+        // It waited here until the upload it shares was closed (at the core, nothing queued): one of its own, at once. The
+        // person hears nothing of it.
+        if (error is YoException.MediaClosed) {
+            gate.withLock {
+                if (version != generation) return
+                outgoing = outgoing.map { if (it.id == item.id) it.copy(media = mediaAgain(it.media), share = null, via = null, uploaded = false) else it }
+                saveOut(); publishPreviews()
+            }
+            nudge.trySend(Unit)
+            return
+        }
         // Its group is over (nobody else in it, or this account out of it): it can never go.
         if (groupMediaOver(error, item.target) {
                 runCatching { c.groups() }.getOrNull()?.firstOrNull { "group:${it.id}" == item.target }?.left == true
@@ -457,12 +475,16 @@ class MediaQueue(
                                 val network = networks; val renewal = renewals
                                 try {
                                     val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@withPermit
-                                    var events = emptyList<YoEvent>()
-                                    race.run { events = c.uploadMediaTo(sendTarget(item.target), item.media, data) }
+                                    // The second try beside it is always an upload of its own ([again]): if that one is there first, its Yo names [media].
+                                    var shared: uniffi.yo.SharedUpload? = null; var events = emptyList<YoEvent>()
+                                    race.run {
+                                        val own = item.share?.let { c.uploadMediaShared(sendTarget(item.target), it, item.media, data) }
+                                        events = own?.events ?: c.uploadMediaTo(sendTarget(item.target), item.media, data); shared = own
+                                    }
                                     absorb(c, events)
                                     gate.withLock {
                                         if(c === client() && version == generation) {
-                                            outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, stands=if(it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }; saveOut(); publishPreviews()
+                                            outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, via=shared?.media, stands=if(it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }; saveOut(); publishPreviews()
                                         }
                                     }
                                 } catch(e: CancellationException) { throw e } catch(e: Exception) {
@@ -480,10 +502,11 @@ class MediaQueue(
                             if (item.owner != c.userId()) continue
                             val latest = gate.withLock { outgoing.firstOrNull { it.id == item.id } }
                             if (latest == null || latest.held || !latest.uploaded || !latest.stands.due(now)) { blockedTargets += item.target; continue }
+                            val media = latest.via ?: latest.media
                             sendOnce(send = {
                                 try {
                                     c.send(sendTarget(item.target),
-                                        if (item.video) MessageKind.Video(item.media, item.duration.toUInt()) else MessageKind.Photo(item.media)) to null
+                                        if (item.video) MessageKind.Video(media, item.duration.toUInt()) else MessageKind.Photo(media)) to null
                                 } catch (e: YoException) { emptyList<YoEvent>() to (waitOf(e)?.takeIf { it.queued } ?: throw e) }
                             }, failed = { throw it }, went = { (events, wait) ->
                                 progress = true

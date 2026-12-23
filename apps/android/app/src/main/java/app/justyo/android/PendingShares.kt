@@ -40,6 +40,14 @@ internal class PendingShares(private val context: Context,private val vault: Vau
         val id=uri.schemeSpecificPart
         save(manifest().filter { it.getString("id")!=id });vault.delete("share-$id")
     }
+    /** Sent to someone: it stays for the next name as long as Yo runs, and is not offered again after it. */
+    suspend fun given(uri: Uri) = gate.withLock {
+        save(manifest().onEach { if(it.getString("id")==uri.schemeSpecificPart) it.put("given",true) })
+    }
+    suspend fun dropGiven() = gate.withLock {
+        val (given,rest)=manifest().partition { it.optBoolean("given") }
+        if(given.isNotEmpty()) { save(rest);given.forEach { vault.delete("share-${it.getString("id")}") } }
+    }
     suspend fun clear() = gate.withLock {
         val rows=manifest();save(emptyList());rows.forEach { vault.delete("share-${it.getString("id")}") }
     }

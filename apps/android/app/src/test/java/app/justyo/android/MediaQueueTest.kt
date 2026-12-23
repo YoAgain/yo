@@ -32,7 +32,7 @@ class MediaQueueTest {
     }
 
     /** `send` answers for the photo's number (its id's only byte). */
-    private class Core(private val user: String, val upload: (Int) -> Unit = { }, val answer: (Int) -> Unit) : YoClient(NoHandle) {
+    private open class Core(private val user: String, val upload: (Int) -> Unit = { }, val answer: (Int) -> Unit) : YoClient(NoHandle) {
         val asked = CopyOnWriteArrayList<Int>()
         /** The queue's looks at the account: it is running. */
         @Volatile var looks = 0
@@ -44,6 +44,10 @@ class MediaQueueTest {
         override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
             upload(media.id.first().toInt()); return emptyList()
         }
+        /** What each pick was uploaded as: the first chat's (`uploadMediaShared`). */
+        val shares = ConcurrentHashMap<String, YoMedia>()
+        override fun uploadMediaShared(target: SendTarget, share: String, media: YoMedia, ciphertext: ByteArray) =
+            SharedUpload(shares.computeIfAbsent(share) { upload(media.id.first().toInt()); media }, emptyList())
         override fun send(target: SendTarget, kind: MessageKind): List<YoEvent> {
             val photo = (kind as MessageKind.Photo).media.id.first().toInt()
             asked += photo
@@ -69,6 +73,56 @@ class MediaQueueTest {
         JSONObject().put("id", "$photo").put("owner", owner).put("target", targets?.get(at) ?: target).put("media", MediaQueue.mediaJson(media))
             .put("video", false).put("duration", 0).put("held", false).put("uploaded", uploaded).also { kept.write("out-$photo", ByteArray(1)) }
     }).toString().toByteArray())
+
+    /** One photo picked once, for these friends. */
+    private fun picked(owner: String, vararg friends: String) = kept.write("outbox", JSONArray(friends.mapIndexed { at, friend ->
+        val media = YoMedia(ByteArray(16) { (at + 1).toByte() }, ByteArray(32), ByteArray(32), 1u, 8u, 8u)
+        JSONObject().put("id", "${at + 1}").put("owner", owner).put("target", friend).put("media", MediaQueue.mediaJson(media))
+            .put("video", false).put("duration", 0).put("held", false).put("uploaded", false).put("share", "pick")
+            .also { kept.write("out-${at + 1}", ByteArray(1)) }
+    }).toString().toByteArray())
+
+    /** Picked once, for three friends: uploaded once, and each one's Yo names that. One friend who waits holds up nobody. */
+    @Test fun onePickForSeveralFriendsIsUploadedOnce() = runBlocking {
+        val uploads = CopyOnWriteArrayList<Int>()
+        val waiting = java.util.concurrent.atomic.AtomicBoolean(true)
+        val core = object : Core("A", upload = { uploads += it }, answer = { }) {
+            override fun send(target: SendTarget, kind: MessageKind): List<YoEvent> {
+                if (waiting.get() && (target as SendTarget.Contact).id == "two") throw YoException.Unconfirmed()
+                return super.send(target, kind)
+            }
+        }
+        sessions.begin(core)
+        picked("A", "one", "two", "three")
+        queue.wake()
+        until("two went") { queue.went("1") == true && queue.went("3") == true }
+        assertEquals("the second waits", false, queue.went("2"))
+        assertEquals("one upload", 1, uploads.size)
+        // Yo ended meanwhile: what it shares is known after it, too.
+        val saved = JSONArray(String(kept.all.getValue("outbox"))).getJSONObject(0)
+        assertEquals("pick", saved.getString("share"))
+        assertTrue(saved.has("via"))
+        waiting.set(false)
+        queue.confirmed("two")
+        until("the second went") { queue.went("2") == true }
+        assertEquals(1, uploads.size)
+        assertEquals("the same photo for each, once", List(3) { uploads.single() }, core.asked)
+    }
+
+    /** It waited until the upload it shares was closed: its own, under another id, and nothing said of it. */
+    @Test fun oneTooLateIsUploadedForItself() = runBlocking {
+        val uploads = CopyOnWriteArrayList<Int>()
+        val core = Core("A", upload = { uploads += it }) { if (it == 9) throw YoException.MediaClosed() }
+        core.shares["pick"] = YoMedia(ByteArray(16) { 9 }, ByteArray(32), ByteArray(32), 1u, 8u, 8u)
+        sessions.begin(core)
+        picked("A", "one")
+        queue.wake()
+        until("went") { queue.went("1") == true }
+        assertEquals(listOf("sent"), said)
+        assertNull(Problems.text.value)
+        assertEquals("the shared one, then its own", 2, core.asked.size)
+        assertEquals("one upload of its own", 1, uploads.size)
+    }
 
     private suspend fun until(what: String, done: suspend () -> Boolean) = try {
         withTimeout(10_000) { while (!done()) delay(10) }

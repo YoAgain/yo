@@ -839,7 +839,10 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     // A photo or video went out since the camera opened: its hint is not needed again until the next opening (iOS).
     var hintNeeded by remember { mutableStateOf(true) }
     // Up to ten photos and videos from the library, in order (iOS's picker); a tap on a name sends them all.
+    // They stay for the next name until closed (iOS).
     var picked by rememberSaveable(stateSaver = PickedSaver) { mutableStateOf<List<Uri>?>(null) }
+    // Names this pick: what of it goes to several names is uploaded once.
+    var pick by rememberSaveable { mutableStateOf("") }
     // Back after the process ended: the camera only with its permission still given, picked items only where they
     // can still be read (the photo picker's grant ends with the process).
     LaunchedEffect(Unit) {
@@ -876,7 +879,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
         cameraOn=result[Manifest.permission.CAMERA]==true
         if(!cameraOn) model.error(uiResources.getString(R.string.ui_allow_camera_access_in_android_settings_to_send_photos))
     }
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { picked=it.takeIf { it.isNotEmpty() }; hintEpoch++ }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { picked=it.takeIf { it.isNotEmpty() }; pick=java.util.UUID.randomUUID().toString(); hintEpoch++ }
     // The value this effect ran with: read in onDispose, the state is already the new one, and opening the camera
     // closed it again at once (the binding was dropped: a black preview, "Couldn't record video", until a flip).
     DisposableEffect(cameraOn) { val wasOn = cameraOn; onDispose { if(wasOn) camera.close() } }
@@ -964,7 +967,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
         if (cameraOn) hintNeeded = false
         when (action) {
             BarTap.StageShares -> model.stage(friend,shares)
-            BarTap.StagePicked -> { model.stage(friend,picked!!); picked=null }
+            BarTap.StagePicked -> model.stage(friend,picked!!,pick=pick)
             BarTap.TakePhoto -> {
                 val session=repo.sessionId
                 scope.launch {
