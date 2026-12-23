@@ -428,9 +428,12 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         // The first page: its title alone, centred (iOS "Yodentity"), no way back; the sheet's handle or back closes it.
         // A bottom sheet's title line, not a whole app bar: the page fits at half height.
         if (page == "Profile") Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.TopCenter) {
-            Text(stringResource(R.string.settings_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            RoundTripTitle(stringResource(R.string.settings_title), repo, MaterialTheme.typography.titleMedium, heading = true)
         } else TopAppBar(
-            title = { Text(title, maxLines = 1, onTextLayout = fitCheck(title)) },
+            title = {
+                if (page == "Account") RoundTripTitle(title, repo, LocalTextStyle.current)
+                else Text(title, maxLines = 1, onTextLayout = fitCheck(title))
+            },
             navigationIcon = {
                 // A full page over a half one is iOS's own sheet on top: it closes (✕) back to where it was opened.
                 val closes = page !in HalfPages && trail.dropLast(1).lastOrNull() in HalfPages
@@ -1211,10 +1214,9 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
 /** Status (iOS StatusPage): crashes, usage, then the server and this phone's part. Tapping the Yos row cycles its view. */
 @Composable private fun StatusPage(model: YoViewModel, s: AppState, connected: Boolean, open: (String) -> Unit) {
     val repo = model.repository
-    val res = LocalResources.current
     val context = LocalContext.current
-    var trip by remember { mutableStateOf<String?>(null) }
-    var probing by remember { mutableStateOf(false) }
+    val trip = RoundTrip.shared
+    val measuring = trip.running && trip.isOf(repo.sessions.now?.client)
     // The core moves to another node by itself: read again each second, nothing is sent.
     val node by produceState(connectedNode()) { while (true) { delay(1000); value = connectedNode() } }
     var crashOn by remember { mutableStateOf(repo.crashes.enabled) }
@@ -1306,12 +1308,11 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         Setting(stringResource(R.string.ui_hub), Icons.Default.Cloud, stringResource(if (connected) R.string.ui_connected else R.string.ui_waiting), good = connected),
         Setting(stringResource(R.string.status_connected_to), Icons.Default.Dns, server.takeIf { !largeText }, supporting = server.takeIf { largeText }),
         Setting(stringResource(R.string.ui_round_trip), Icons.Default.Speed,
-            if (probing) stringResource(R.string.ui_checking) else trip ?: stringResource(R.string.ui_not_checked), enabled = !probing, onClick = {
-                probing = true
-                repo.command {
-                    try { trip = roundTrip()?.let { "$it ms" } ?: res.getString(R.string.ui_no_reply) } finally { probing = false }
-                }
-            }),
+            when {
+                measuring -> stringResource(R.string.ui_checking)
+                !trip.measured || !trip.isOf(repo.sessions.now?.client) -> stringResource(R.string.ui_not_checked)
+                else -> trip.milliseconds?.let { "$it ms" } ?: stringResource(R.string.ui_no_reply)
+            }, enabled = !measuring, onClick = { trip.start(repo, quiet = true) }),
         // Oblivious HTTP (spec 4.1): the hub's proxy sees only IP, time and size; direct only in a measuring build.
         Setting(stringResource(R.string.ui_privacy_relay), Icons.Default.Shield,
             when (relay) { true -> "OHTTP"; false -> stringResource(R.string.ui_direct); null -> stringResource(R.string.ui_checking) },

@@ -109,7 +109,7 @@ struct AccountPage: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .principal) {
-        RoundTripTitle(name: account.username, client: accounts.client)
+        RoundTripTitle(name: account.username, dot: true, client: accounts.client)
       }
     }
     // Deleting gets the whole height, its own sheet over the settings.

@@ -194,7 +194,7 @@ struct SettingsView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         // The root's own title, in a bar laid out as a pushed page's, so a push or pop never moves it.
-        ToolbarItem(placement: .principal) { Text(verbatim: "Yodentity").font(.headline) }
+        ToolbarItem(placement: .principal) { RoundTripTitle(name: "Yodentity", client: accounts.client) }
       }
       .toolbarBackground(.hidden, for: .navigationBar)
       .scrollEdgeEffectHidden(!typeSize.isAccessibilitySize, for: .top)

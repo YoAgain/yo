@@ -1,90 +1,130 @@
+import Foundation
 import Observation
-import SwiftUI
-import UIKit
-import YoCore
 
-/// Volatile result shared by the Account title and Status. Never persisted or run automatically.
+/// The Yo to Yo round trip with PING, one for the titles and Status: at most one measurement at a time, never kept.
+/// Every tap shows at once and ends in an answer: a tap during a measurement (Status's own too) takes that one's
+/// result, one right after a result shows it again. Tested by tests/round-trip.sh.
 @Observable @MainActor final class RoundTripProbe {
-  static let shared = RoundTripProbe()
+  /// Beside the title.
+  enum Note: Equatable {
+    /// Measuring; the number that stood there until then stays, dimmed.
+    case waiting(last: UInt64?)
+    /// nil: no answer.
+    case result(UInt64?)
+  }
+
+  /// Between a result and the next measurement: about four signed requests each, of the 1200 a minute the hub takes
+  /// from a device for everything (its Yos too). Tapped without a pause, they would use them up.
+  nonisolated static let gap = Duration.seconds(1)
+  /// The core gives up after 10 s, but may wait for its turn first: said by then, whatever it still does.
+  nonisolated static let deadline = Duration.seconds(12)
+  nonisolated static let shownFor = Duration.seconds(2)
+
   private(set) var running = false
   private(set) var measured = false
   private(set) var milliseconds: UInt64?
-  private(set) var showResult = false
-  private var run = UUID()
+  private(set) var note: Note?
 
-  var value: String { milliseconds.map { "\($0) ms" } ?? (measured ? tr("No answer") : "—") }
+  /// Whose result this is: another account's client starts anew.
+  @ObservationIgnored private weak var client: AnyObject?
+  @ObservationIgnored private var run = UUID()
+  @ObservationIgnored private var tapped = false
+  @ObservationIgnored private var overdue = false
+  @ObservationIgnored private var fresh = false
+  @ObservationIgnored private var hiding: Task<Void, Never>?
+  @ObservationIgnored private let gap: Duration
+  @ObservationIgnored private let deadline: Duration
+  @ObservationIgnored private let shownFor: Duration
+  @ObservationIgnored private let sleep: @MainActor (Duration) async throws -> Void
+  /// A tap's measurement ended (the haptic, VoiceOver).
+  @ObservationIgnored private let told: (UInt64?) -> Void
 
-  /// `quiet`: Status's continuous measuring — no haptic, nothing beside the title.
-  func start(client: YoClient?, quiet: Bool = false) {
-    guard !running, let client else { return }
-    running = true
-    if !quiet { showResult = false }
+  init(
+    gap: Duration = RoundTripProbe.gap, deadline: Duration = RoundTripProbe.deadline,
+    shownFor: Duration = RoundTripProbe.shownFor,
+    sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    told: @escaping (UInt64?) -> Void = { _ in }
+  ) {
+    (self.gap, self.deadline, self.shownFor, self.sleep, self.told) = (gap, deadline, shownFor, sleep, told)
+  }
+
+  /// `quiet`: Status's continuous measuring, nothing beside the title.
+  func start(for client: AnyObject?, quiet: Bool = false, measure: @escaping @MainActor () async -> UInt64?) {
+    guard let client else {
+      guard !quiet else { return }
+      forget()
+      measured = true
+      show(nil)
+      return
+    }
+    if client !== self.client {
+      forget()
+      self.client = client
+    }
+    if quiet {
+      if !running { begin(measure) }
+    } else if overdue || (fresh && !running) {
+      show(milliseconds)
+    } else {
+      tapped = true
+      wait()
+      if !running { begin(measure) }
+    }
+  }
+
+  private func forget() {
+    run = UUID()  // what still runs is another account's: its answer counts for nothing
+    (running, measured, milliseconds) = (false, false, nil)
+    (tapped, overdue, fresh, client) = (false, false, false, nil)
+    hiding?.cancel()
+    note = nil
+  }
+
+  private func begin(_ measure: @escaping @MainActor () async -> UInt64?) {
     let token = UUID()
     run = token
+    running = true
     Task {
-      let result = try? await Hub.run { try client.roundTripProbe(target: "PING", timeoutMs: 10_000) }
+      let result = await measure()
       guard run == token else { return }
-      milliseconds = result
-      measured = true
-      running = false
-      if quiet { return }
-      UINotificationFeedbackGenerator().notificationOccurred(result == nil ? .warning : .success)
-      withAnimation(.smooth(duration: 0.25)) { showResult = true }
-      try? await Task.sleep(for: .seconds(2))
-      if run == token { withAnimation(.smooth(duration: 0.4)) { showResult = false } }
+      let late = overdue
+      (running, overdue, fresh) = (false, false, true)
+      if !late || result != nil { end(result) }
+      try? await sleep(gap)
+      if run == token { fresh = false }
+    }
+    Task {
+      try? await sleep(deadline)
+      guard run == token, running else { return }
+      overdue = true
+      end(nil)
     }
   }
-}
 
-/// The Account title: name and status dot; a tap measures, and the result shows beside the dot for two seconds.
-struct RoundTripTitle: View {
-  let name: String
-  let client: YoClient?
-  private var probe: RoundTripProbe { .shared }
-
-  var body: some View {
-    Button { probe.start(client: client) } label: {
-      // Equal empty slots left and right keep the name centred; the result fills the right slot.
-      HStack(spacing: 8) {
-        Color.clear.frame(width: 72, height: 1)
-        Text(name).font(.headline)
-        StatusPage(wordOnly: true)
-        ZStack(alignment: .leading) {
-          Color.clear.frame(width: 72, height: 1)
-          if probe.showResult {
-            Text(probe.milliseconds.map { "\($0) ms" } ?? tr("No answer"))
-              .font(.subheadline.weight(.semibold))
-              .monospacedDigit()
-              .foregroundStyle(probe.milliseconds == nil ? Color.orange : Color.green)
-              .lineLimit(1)
-              .minimumScaleFactor(0.7)
-              .frame(width: 72, alignment: .leading)
-              .transition(.opacity)
-          }
-        }
-      }
-      .lineLimit(1)
-      .minimumScaleFactor(0.6)
-      .modifier(RoundTripWaiting())
-      .frame(minHeight: 44)
-      .contentShape(Rectangle())
-    }
-    .task {
-      while !Task.isCancelled {
-        await HubTransport.warmAnonymous()
-        try? await Task.sleep(for: .seconds(20))
-      }
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(probe.showResult ? tr("%@, Yo to Yo roundtrip: %@", name, probe.value) : tr("%@, test Yo to Yo roundtrip", name))
+  private func end(_ result: UInt64?) {
+    milliseconds = result
+    measured = true
+    guard tapped else { return }
+    tapped = false
+    show(result)
+    told(result)
   }
-}
 
-struct RoundTripWaiting: ViewModifier {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  func body(content: Content) -> some View {
-    content.phaseAnimator([false, true]) { view, pulse in
-      view.opacity(RoundTripProbe.shared.running && pulse ? 0.55 : 1)
-    } animation: { _ in .easeInOut(duration: reduceMotion ? 0.3 : 0.65) }
+  private func wait() {
+    hiding?.cancel()
+    switch note {
+    case .waiting: break
+    case .result(let last): note = .waiting(last: last)
+    case nil: note = .waiting(last: nil)
+    }
+  }
+
+  private func show(_ result: UInt64?) {
+    if note != .result(result) { note = .result(result) }
+    hiding?.cancel()
+    hiding = Task {
+      guard (try? await sleep(shownFor)) != nil, !Task.isCancelled else { return }
+      note = nil
+    }
   }
 }
