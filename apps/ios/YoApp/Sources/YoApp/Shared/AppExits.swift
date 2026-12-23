@@ -18,9 +18,10 @@ enum AppExits {
 
   /// What a fault's report says of a turn the app ended in (`SharedAccess.endedNote`), only where they surely belong
   /// together: one fault in the payload's time and one such end of the app (an extension's is not counted here), and no
-  /// other end it could have been (`all`). A locked file is an end in a turn by itself. A wrong trace is worse than none.
+  /// other end it could have been (`all`), also beside a locked file: other locks than the turn's end the app so, and
+  /// leave no note. A wrong trace is worse than none.
   static func detail(_ notes: [String], of app: String, told: [Exit], all: Int, from: Date, to: Date) -> String {
-    guard told.count == 1, let fault = told.first, fault.count == 1, all == 1 || fault.code == "locked file" else { return "" }
+    guard told.count == 1, let fault = told.first, fault.count == 1, all == 1 else { return "" }
     let ends = notes.compactMap(parsed).filter { $0.at >= from && $0.at <= to && $0.who.hasPrefix(app + " at ") }
     return ends.count == 1 ? "ended in its turn: \(ends[0].who)" : ""
   }

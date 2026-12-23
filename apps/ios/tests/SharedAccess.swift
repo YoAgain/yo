@@ -125,7 +125,8 @@ func traced(_ notes: [String], _ counts: [String: Int]) -> String {
 }
 let ended = note("Yo at lib.rs:7", 100.5)
 precondition(traced([ended], ["watchdog": 1]) == "ended in its turn: Yo at lib.rs:7")
-precondition(traced([ended], ["locked file": 1, "memory pressure": 3]) == "ended in its turn: Yo at lib.rs:7")
+precondition(traced([ended], ["locked file": 1]) == "ended in its turn: Yo at lib.rs:7")
+precondition(traced([ended], ["locked file": 1, "memory pressure": 3]).isEmpty, "perhaps another lock's, the note another end's")
 precondition(traced([ended, note("YoNotify at lib.rs:9", 100.6), note("Yo at lib.rs:9", 102)], ["watchdog": 1]).hasSuffix("lib.rs:7"))
 precondition(traced([note("Yo at lib.rs:7", 99.5)], ["watchdog": 1]).isEmpty, "before the payload's time")
 precondition(traced([note("Yo at lib.rs:7", 101.5)], ["watchdog": 1]).isEmpty, "after the payload's time")
