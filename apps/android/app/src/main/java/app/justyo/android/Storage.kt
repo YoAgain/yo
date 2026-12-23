@@ -5,6 +5,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -111,6 +113,19 @@ fun atomicWrite(file: File, data: ByteArray) {
 }
 
 /**
+ * The state's last commits onto the disk: on Android they are only in the write-ahead log, which the system writes when
+ * it likes. A phone that lost its power seconds after signing in had an empty state left ("Account state missing"), and
+ * a new account's only key was gone. The database itself is never opened here: closing it would drop SQLite's locks.
+ * A sync that fails takes no sign-in back: it is as safe then as it was before.
+ */
+internal fun stateToDisk(database: File, sync: (File) -> Unit = ::syncFile) {
+    val log = File(database.path + "-wal")
+    if (log.exists()) runCatching { sync(log) }
+    database.parentFile?.let { folder -> runCatching { sync(folder) } }
+}
+private fun syncFile(file: File) = FileChannel.open(file.toPath(), StandardOpenOption.READ).use { it.force(true) }
+
+/**
  * The account's state: one SQLite database in the core's current schema. An older install's files are read once for
  * its key material (`legacy`) and removed once its sign-in is kept in the vault (`Repository.migrate`).
  */
@@ -133,6 +148,9 @@ class CoreState(context: Context, private val diagnostics: StateDiagnostics) {
 
     @Synchronized fun database(key: ByteArray): StateDb =
         db ?: StateDb.openFresh(path.path, key, diagnostics).also { db = it }
+
+    /** What the core committed is on the disk now, not some 30 s later (`stateToDisk`). */
+    fun toDisk() = stateToDisk(path)
 
     fun delete(key: ByteArray?) {
         if (key != null && exists()) runCatching { database(key).clear() }

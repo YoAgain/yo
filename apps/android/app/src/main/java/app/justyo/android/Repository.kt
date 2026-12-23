@@ -59,6 +59,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         )
     }
     private fun recordRegistration(c: YoClient) {
+        // First of all: from here on the vault says that someone is signed in, and a new account's kept secret goes.
+        file.toDisk()
         val pending = ownDevice.onRegistered(c.userId(), c.deviceKey())
         if (pending.isNotEmpty()) cleanupOwnDevice(c)
     }
