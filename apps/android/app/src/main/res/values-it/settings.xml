@@ -169,6 +169,12 @@
     <string name="settings_turn_off_passkey">Disattivare la passkey?</string>
     <string name="sign_out_unsecured">Il tuo account non è protetto. Configura dei metodi di recupero per accedervi.</string>
     <string name="status_connection">Connessione</string>
+    <string name="status_place_chicago">Chicago</string>
+    <string name="status_place_tokyo">Tokyo</string>
+    <string name="status_place_frankfurt">Francoforte</string>
+    <string name="status_shared_server">Server condiviso</string>
+    <string name="status_push_notifications">Notifiche push</string>
+    <string name="status_connected_to">Connesso a</string>
     <string name="status_crashes">Arresti</string>
     <string name="status_no_token">Nessun token</string>
     <string name="status_not_allowed">Non consentite</string>

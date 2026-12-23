@@ -50,6 +50,7 @@
 "Check that you still have your recovery key." = "복구 키를 아직 가지고 있는지 확인하세요.";
 "Checking" = "확인 중";
 "Checking…" = "확인 중…";
+"Chicago" = "시카고";
 "Clear Verification" = "인증 해제";
 "Close" = "닫기";
 "Cloud Backup" = "클라우드 백업";
@@ -63,6 +64,7 @@
 "Confirm Recovery Key" = "복구 키 확인";
 "Connected" = "연결됨";
 "Connected since %@" = "%@부터 연결됨";
+"Connected To" = "연결된 서버";
 "Connecting…" = "연결 중…";
 "Contacts" = "연락처";
 "Contacts need attention" = "연락처를 확인해야 해요";
@@ -103,6 +105,7 @@
 "Enter the recovery key you saved." = "저장해 둔 복구 키를 입력하세요.";
 "Failed" = "실패";
 "Feedback" = "피드백";
+"Frankfurt" = "프랑크푸르트";
 "Friends can’t reach you anymore." = "친구가 더 이상 연락할 수 없어요.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "친구는 이 공개 키로 나와 암호화된 채팅을 시작해요. 개인 키는 내 기기에만 있어요.";
 "Groups" = "그룹";
@@ -174,6 +177,7 @@
 "Privacy Policy" = "개인정보 처리방침";
 "Privacy Relay" = "프라이버시 릴레이";
 "Problem" = "문제";
+"Push Notifications" = "푸시 알림";
 "Quantum-Safe Sessions" = "양자 내성 세션";
 "Ready" = "준비됨";
 "Recovery Key" = "복구 키";
@@ -205,6 +209,7 @@
 "Services" = "서비스";
 "Services you connect, like IFTTT, show here." = "IFTTT 같은 연결된 서비스가 여기에 표시돼요.";
 "Set Up" = "설정됨";
+"Shared Server" = "공유 서버";
 "Show Key" = "키 보기";
 "Show or Save Recovery Key" = "복구 키 보기 또는 저장";
 "Show Recovery Key" = "복구 키 보기";
@@ -234,6 +239,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "복구 키나 패스키로 새 휴대전화에서 계정을 복구할 수 있어요.";
 "This code expired or was already used. Make a new one on the new device." = "코드가 만료됐거나 이미 사용됐어요. 새 기기에서 다시 만드세요.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "제거한 기기의 자리는 10분 뒤에 비워져요. 그때 다시 시도하세요.";
+"Tokyo" = "도쿄";
 "You already have a recovery key. A new one replaces it." = "이미 복구 키가 있어요. 새 키가 기존 키를 대체해요.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "계정에 기기가 이미 16대 있어요. 다른 기기의 Yodentity › 기기에서 하나를 제거한 뒤 다시 시도하세요.";
 "This Device" = "이 기기";

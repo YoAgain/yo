@@ -61,7 +61,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import android.view.HapticFeedbackConstants
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1213,8 +1215,8 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val context = LocalContext.current
     var trip by remember { mutableStateOf<String?>(null) }
     var probing by remember { mutableStateOf(false) }
-    var renewing by remember { mutableStateOf(false) }
-    var renewFailed by remember { mutableStateOf<String?>(null) }
+    // The core moves to another node by itself: read again each second, nothing is sent.
+    val node by produceState(connectedNode()) { while (true) { delay(1000); value = connectedNode() } }
     var crashOn by remember { mutableStateOf(repo.crashes.enabled) }
     var yosView by rememberSaveable { mutableIntStateOf(0) }
     val notifications by model.notificationsEnabled.collectAsStateWithLifecycle()
@@ -1269,14 +1271,17 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
             listOf("${s.sent + s.received}", "↑${s.sent} · ↓${s.received}", mostYos)[yosView], onClick = { yosView = (yosView + 1) % 3 }),
         Setting(stringResource(R.string.ui_friends), Icons.Default.People, s.friends.count { !it.blocked && it.group == null }.toString()),
     )
-    Section(stringResource(R.string.status_server), null,
-        Setting(stringResource(R.string.status_notifications), Icons.Default.Notifications,
-            stringResource(when {
-                !notifications -> R.string.status_not_allowed
-                ready -> R.string.status_ready
-                BuildConfig.FLOSS -> R.string.ui_waiting
-                else -> R.string.status_no_token
-            }),
+    // With large text a value goes under its title: beside it a long one left the title no room ("Ve-rbu-nd-en").
+    val largeText = LocalDensity.current.fontScale > 1.3f
+    val push = stringResource(when {
+        !notifications -> R.string.status_not_allowed
+        ready -> R.string.status_ready
+        BuildConfig.FLOSS -> R.string.ui_waiting
+        else -> R.string.status_no_token
+    })
+    Section(stringResource(R.string.status_notifications), gap = if (BuildConfig.FLOSS) 20.dp else 8.dp, rows = arrayOf(
+        Setting(stringResource(R.string.status_push_notifications), Icons.Default.Notifications,
+            push.takeIf { !largeText }, supporting = push.takeIf { largeText },
             good = if (!notifications) false else if (ready) true else null,
             onClick = if (notifications) null else { { openNotificationSettings(context) } }),
         if (!BuildConfig.FLOSS) null else Setting(stringResource(R.string.status_push_via), Icons.Default.CellTower, via,
@@ -1287,23 +1292,19 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                 else -> null
             },
             onClick = if (distributors.isEmpty()) null else { { picks++; choosing = true } }),
-        // As Signal's: a new token to the hub. What failed is said on the row as well: the red banner is under this sheet.
-        // The failure under the title: as the row's value it took the title's width ("Registrat-ion" broke in two).
-        if (BuildConfig.FLOSS) null else Setting(stringResource(R.string.settings_renew_push), supporting = renewFailed, good = renewFailed?.let { false },
-            enabled = !renewing && s.username != null, leading = {
-            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                if (renewing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Refresh, null)
-            }
-        }, onClick = {
-            renewing = true; renewFailed = null
-            repo.command {
-                try { renewPush() } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                    renewFailed = productProblemText(Problems.problemOf(e), Words)  // l10n: core (the core's problem words stay English)
-                    Problems.report(e) { command { renewPush() } }
-                } finally { renewing = false }
-            }
-        }),
+    ))
+    if (!BuildConfig.FLOSS) RenewPushButton(repo, enabled = s.username != null)
+    // The node the requests go to now (#45), else the hub's shared host.
+    val server = if (!connected) stringResource(R.string.ui_waiting) else when (val at = node) {
+        YoNode.Frankfurt -> stringResource(R.string.status_place_frankfurt)
+        YoNode.Tokyo -> stringResource(R.string.status_place_tokyo)
+        YoNode.Chicago -> stringResource(R.string.status_place_chicago)
+        is YoNode.Named -> at.name
+        null -> stringResource(R.string.status_shared_server)
+    }
+    Section(stringResource(R.string.status_server), null,
         Setting(stringResource(R.string.ui_hub), Icons.Default.Cloud, stringResource(if (connected) R.string.ui_connected else R.string.ui_waiting), good = connected),
+        Setting(stringResource(R.string.status_connected_to), Icons.Default.Dns, server.takeIf { !largeText }, supporting = server.takeIf { largeText }),
         Setting(stringResource(R.string.ui_round_trip), Icons.Default.Speed,
             if (probing) stringResource(R.string.ui_checking) else trip ?: stringResource(R.string.ui_not_checked), enabled = !probing, onClick = {
                 probing = true
@@ -1321,6 +1322,39 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     )
 }
 
+
+/** As Signal's: a new token to the hub. Loading and done on the button itself; what failed under it as well: the red
+ *  banner is under this sheet. */
+@Composable private fun RenewPushButton(repo: Repository, enabled: Boolean) {
+    val res = LocalResources.current
+    var renewing by remember { mutableStateOf(false) }
+    var renewed by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(renewed) { if (renewed) { delay(3000); renewed = false } }
+    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+        FilledTonalButton(enabled = enabled && !renewing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
+            renewing = true; renewed = false; failed = null
+            repo.command {
+                try {
+                    if (renewPush()) renewed = true else failed = res.getString(R.string.status_no_token)
+                } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    failed = productProblemText(Problems.problemOf(e), Words)  // l10n: core (the core's problem words stay English)
+                    Problems.report(e) { command { renewPush() } }
+                } finally { renewing = false }
+            }
+        }) {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                if (renewing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Icon(if (renewed) Icons.Default.Check else Icons.Default.Refresh, null)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(if (renewed) R.string.settings_done else R.string.settings_renew_push),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, textAlign = TextAlign.Center)
+        }
+        failed?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
+}
 
 @Composable private fun Monospace(text: String) {
     SelectionContainer { Text(text, Modifier.padding(vertical = 8.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }

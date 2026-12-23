@@ -50,6 +50,7 @@
 "Check that you still have your recovery key." = "Έλεγξε αν έχεις ακόμα το κλειδί ανάκτησης.";
 "Checking" = "Έλεγχος";
 "Checking…" = "Έλεγχος…";
+"Chicago" = "Σικάγο";
 "Clear Verification" = "Αφαίρεση επαλήθευσης";
 "Close" = "Κλείσιμο";
 "Cloud Backup" = "Αντίγραφο στο cloud";
@@ -63,6 +64,7 @@
 "Confirm Recovery Key" = "Επιβεβαίωση κλειδιού";
 "Connected" = "Συνδεδεμένη";
 "Connected since %@" = "Συνδεδεμένη από %@";
+"Connected To" = "Σύνδεση με";
 "Connecting…" = "Σύνδεση…";
 "Contacts" = "Επαφές";
 "Contacts need attention" = "Οι επαφές θέλουν προσοχή";
@@ -103,6 +105,7 @@
 "Enter the recovery key you saved." = "Γράψε το κλειδί ανάκτησης που αποθήκευσες.";
 "Failed" = "Απέτυχε";
 "Feedback" = "Σχόλια";
+"Frankfurt" = "Φρανκφούρτη";
 "Friends can’t reach you anymore." = "Οι φίλοι σου δεν θα σε βρίσκουν πια.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "Με αυτά τα δημόσια κλειδιά οι φίλοι σου ξεκινούν κρυπτογραφημένες συνομιλίες μαζί σου. Τα ιδιωτικά σου κλειδιά μένουν σε εσένα.";
 "Groups" = "Ομάδες";
@@ -174,6 +177,7 @@
 "Privacy Policy" = "Πολιτική απορρήτου";
 "Privacy Relay" = "Ιδιωτική αναμετάδοση";
 "Problem" = "Πρόβλημα";
+"Push Notifications" = "Ειδοποιήσεις push";
 "Quantum-Safe Sessions" = "Quantum-Safe συνεδρίες";
 "Ready" = "Έτοιμο";
 "Recovery Key" = "Κλειδί ανάκτησης";
@@ -205,6 +209,7 @@
 "Services" = "Υπηρεσίες";
 "Services you connect, like IFTTT, show here." = "Οι υπηρεσίες που συνδέεις, όπως το IFTTT, εμφανίζονται εδώ.";
 "Set Up" = "Ρυθμισμένο";
+"Shared Server" = "Κοινός διακομιστής";
 "Show Key" = "Εμφάνιση κλειδιού";
 "Show or Save Recovery Key" = "Εμφάνιση ή αποθήκευση κλειδιού ανάκτησης";
 "Show Recovery Key" = "Εμφάνιση κλειδιού ανάκτησης";
@@ -234,6 +239,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Το κλειδί ανάκτησης ή ένα passkey επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο.";
 "This code expired or was already used. Make a new one on the new device." = "Ο κωδικός έληξε ή έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Η θέση μιας συσκευής που αφαίρεσες ελευθερώνεται μετά από 10 λεπτά. Δοκίμασε ξανά τότε.";
+"Tokyo" = "Τόκιο";
 "You already have a recovery key. A new one replaces it." = "Έχεις ήδη κλειδί ανάκτησης. Ένα νέο το αντικαθιστά.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ο λογαριασμός σου έχει 16 συσκευές. Αφαίρεσε μία από την άλλη συσκευή σου στο Yodentity › Συσκευές και δοκίμασε ξανά.";
 "This Device" = "Αυτή η συσκευή";

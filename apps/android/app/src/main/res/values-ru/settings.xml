@@ -169,6 +169,12 @@
     <string name="settings_turn_off_passkey">Выключить ключ доступа?</string>
     <string name="sign_out_unsecured">Аккаунт не защищён. Настройте способы восстановления, чтобы не потерять доступ.</string>
     <string name="status_connection">Соединение</string>
+    <string name="status_place_chicago">Чикаго</string>
+    <string name="status_place_tokyo">Токио</string>
+    <string name="status_place_frankfurt">Франкфурт</string>
+    <string name="status_shared_server">Общий сервер</string>
+    <string name="status_push_notifications">Push-уведомления</string>
+    <string name="status_connected_to">Подключено к</string>
     <string name="status_crashes">Сбои</string>
     <string name="status_no_token">Нет токена</string>
     <string name="status_not_allowed">Не разрешены</string>

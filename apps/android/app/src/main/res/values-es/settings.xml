@@ -169,6 +169,12 @@
     <string name="settings_turn_off_passkey">¿Desactivar la llave de acceso?</string>
     <string name="sign_out_unsecured">Tu cuenta no está protegida. Configura formas de recuperación para acceder a tu cuenta.</string>
     <string name="status_connection">Conexión</string>
+    <string name="status_place_chicago">Chicago</string>
+    <string name="status_place_tokyo">Tokio</string>
+    <string name="status_place_frankfurt">Fráncfort</string>
+    <string name="status_shared_server">Servidor compartido</string>
+    <string name="status_push_notifications">Notificaciones push</string>
+    <string name="status_connected_to">Conectado a</string>
     <string name="status_crashes">Fallos</string>
     <string name="status_no_token">Sin token</string>
     <string name="status_not_allowed">No permitidas</string>

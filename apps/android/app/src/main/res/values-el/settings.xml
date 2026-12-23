@@ -169,6 +169,12 @@
     <string name="settings_turn_off_passkey">Απενεργοποίηση passkey;</string>
     <string name="sign_out_unsecured">Ο λογαριασμός σου δεν είναι ασφαλισμένος. Ρύθμισε τρόπους ανάκτησης για να έχεις πρόσβαση στον λογαριασμό σου.</string>
     <string name="status_connection">Σύνδεση</string>
+    <string name="status_place_chicago">Σικάγο</string>
+    <string name="status_place_tokyo">Τόκιο</string>
+    <string name="status_place_frankfurt">Φρανκφούρτη</string>
+    <string name="status_shared_server">Κοινός διακομιστής</string>
+    <string name="status_push_notifications">Ειδοποιήσεις push</string>
+    <string name="status_connected_to">Σύνδεση με</string>
     <string name="status_crashes">Crashes</string>
     <string name="status_no_token">Χωρίς token</string>
     <string name="status_not_allowed">Δεν επιτρέπονται</string>

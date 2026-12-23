@@ -1483,8 +1483,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         pushRefused.value = false
     }
 
-    suspend fun renewPush() = withContext(Dispatchers.IO) {
-        Push.token(context, renew = true)?.let { registerPush(it, again = true) }
+    /** Whether the hub took it. */
+    suspend fun renewPush(): Boolean = withContext(Dispatchers.IO) {
+        Push.token(context, renew = true)?.let { registerPush(it, again = true) } ?: false
     }
 
     suspend fun syncPush() {

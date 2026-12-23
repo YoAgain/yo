@@ -169,6 +169,12 @@
     <string name="settings_turn_off_passkey">Désactiver la clé d’accès ?</string>
     <string name="sign_out_unsecured">Ton compte n’est pas sécurisé. Configure des moyens de récupération pour accéder à ton compte.</string>
     <string name="status_connection">Connexion</string>
+    <string name="status_place_chicago">Chicago</string>
+    <string name="status_place_tokyo">Tokyo</string>
+    <string name="status_place_frankfurt">Francfort</string>
+    <string name="status_shared_server">Serveur partagé</string>
+    <string name="status_push_notifications">Notifications push</string>
+    <string name="status_connected_to">Connecté à</string>
     <string name="status_crashes">Plantages</string>
     <string name="status_no_token">Pas de jeton</string>
     <string name="status_not_allowed">Non autorisées</string>

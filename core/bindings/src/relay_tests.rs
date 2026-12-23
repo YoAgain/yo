@@ -45,11 +45,13 @@ fn the_relay_is_learned_kept_and_used_for_wrapped_requests_only() {
     let to = |host: &str| Some(host.to_owned());
 
     // None known: the shared host; its answer names the relay, kept in the app's file.
+    assert_eq!(connected_node(), None);
     let edge = Edge::new(200, 200, "hub-9.justyo.app");
     let _ = wire(edge.clone()).request("GET", "/v1/certificate", &device, &[]);
     assert_eq!(edge.seen(), [("/v1/ohttp".to_owned(), None)]);
     assert_eq!(std::fs::read_to_string(&store).unwrap().trim(), "dev.justyo.app hub-9.justyo.app");
     // Then wrapped requests go there, on both lines, by any client of the process.
+    assert_eq!(connected_node(), Some(YoNode::Named { name: "hub-9".into() }));
     let _ = wire(edge.clone()).request("GET", "/v1/certificate", &device, &[]);
     let _ = wire(edge.clone()).request("POST", "/v1/inbox/abc", &[], &[1]);
     assert_eq!(edge.seen(), vec![("/v1/ohttp".to_owned(), to("hub-9.justyo.app")); 2]);
@@ -66,9 +68,15 @@ fn the_relay_is_learned_kept_and_used_for_wrapped_requests_only() {
     assert_eq!(failing.seen(), [("/v1/ohttp".to_owned(), to("hub-9.justyo.app")), ("/v1/ohttp".to_owned(), None)]);
     let _ = wire(failing.clone()).request("POST", "/v1/inbox/abc", &[], &[1]);
     assert_eq!(failing.seen(), [("/v1/ohttp".to_owned(), None)], "resting");
+    assert_eq!(connected_node(), None, "resting: the shared host");
+    // Another node named meanwhile: there at once.
+    let moved = Edge::new(200, 200, "hub-nrt-2.justyo.app");
+    let _ = wire(moved.clone()).request("POST", "/v1/inbox/abc", &[], &[1]);
+    assert_eq!(connected_node(), Some(YoNode::Tokyo));
 
     // Never direct: the same hub sent direct (the debug override) goes to the shared host whatever is known.
     use_hub("https://dev.justyo.app".into(), true);
+    assert_eq!(connected_node(), None, "direct");
     let direct = Edge::new(200, 200, "hub-9.justyo.app");
     let _ = wire(direct.clone()).request("GET", "/v1/certificate", &device, &[]);
     let _ = wire(direct.clone()).request("GET", "/.well-known/yo-hub", &[], &[]);
@@ -85,4 +93,13 @@ fn the_relay_is_learned_kept_and_used_for_wrapped_requests_only() {
     use_relay_store(String::new());
     use_hub("https://dev.justyo.app".into(), true);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_node_is_shown_by_its_place_or_its_name() {
+    assert_eq!(YoNode::of("hub-fra-2.justyo.app"), YoNode::Frankfurt);
+    assert_eq!(YoNode::of("hub-ord.justyo.app"), YoNode::Chicago);
+    assert_eq!(YoNode::of("hub-3.justyo.app"), YoNode::Named { name: "hub-3".into() });
+    // The code is a part of its own, and only the node's name counts, not its domain.
+    assert_eq!(YoNode::of("hub-frankly.fra.example"), YoNode::Named { name: "hub-frankly".into() });
 }

@@ -554,6 +554,43 @@ fn relay_of(url: &str) -> Arc<yo_core::relay::Relay> {
     }
 }
 
+/// The node the app's wrapped requests go to now, for Settings › Status: its place if its name tells one (an airport's
+/// code: `hub-fra-2` is in Frankfurt), else the name.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum YoNode {
+    Frankfurt,
+    Tokyo,
+    Chicago,
+    Named { name: String },
+}
+
+impl YoNode {
+    /// Of a relay host, `<node>.<domain>`.
+    fn of(host: &str) -> YoNode {
+        let name = host.split('.').next().unwrap_or(host);
+        name.split('-')
+            .find_map(|part| match part {
+                "fra" => Some(YoNode::Frankfurt),
+                "nrt" => Some(YoNode::Tokyo),
+                "ord" => Some(YoNode::Chicago),
+                _ => None,
+            })
+            .unwrap_or_else(|| YoNode::Named { name: name.to_owned() })
+    }
+}
+
+/// The node requests go to now; none: the shared host (no node named yet, the named one rests after a failure, or
+/// requests go direct). Read from what the process knows: it sends nothing.
+#[uniffi::export]
+pub fn connected_node() -> Option<YoNode> {
+    let hub = HUB.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let Some((url, false)) = hub else { return None };
+    if yo_core::ohttp::pinned(&url).is_empty() {
+        return None;
+    }
+    relay_of(&url).current(std::time::Instant::now()).map(|host| YoNode::of(&host))
+}
+
 /// The app's transport as the core's: wrapped in Oblivious HTTP for a pinned hub (`use_hub`), else direct. Only the
 /// wrapped requests' lines (OHTTP posts, ticket transfers) go to the nearest node's relay host once the hub named one;
 /// a direct transport never does.

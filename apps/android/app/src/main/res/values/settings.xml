@@ -170,6 +170,12 @@
     <string name="settings_turn_off_passkey">Turn Off Passkey?</string>
     <string name="sign_out_unsecured">Your account isn’t secured. Set up recovery methods to access your account.</string>
     <string name="status_connection">Connection</string>
+    <string name="status_place_chicago">Chicago</string>
+    <string name="status_place_tokyo">Tokyo</string>
+    <string name="status_place_frankfurt">Frankfurt</string>
+    <string name="status_shared_server">Shared Server</string>
+    <string name="status_push_notifications">Push Notifications</string>
+    <string name="status_connected_to">Connected To</string>
     <string name="status_crashes">Crashes</string>
     <string name="status_no_token">No Token</string>
     <string name="status_not_allowed">Not Allowed</string>

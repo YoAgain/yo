@@ -50,6 +50,7 @@
 "Check that you still have your recovery key." = "復旧キーがまだ手元にあるか確認してください。";
 "Checking" = "確認中";
 "Checking…" = "確認中…";
+"Chicago" = "シカゴ";
 "Clear Verification" = "確認済みを解除";
 "Close" = "閉じる";
 "Cloud Backup" = "クラウドバックアップ";
@@ -63,6 +64,7 @@
 "Confirm Recovery Key" = "復旧キーを確認";
 "Connected" = "接続済み";
 "Connected since %@" = "%@から接続";
+"Connected To" = "接続先";
 "Connecting…" = "接続中…";
 "Contacts" = "連絡先";
 "Contacts need attention" = "連絡先に確認が必要です";
@@ -103,6 +105,7 @@
 "Enter the recovery key you saved." = "保存した復旧キーを入力してください。";
 "Failed" = "失敗";
 "Feedback" = "フィードバック";
+"Frankfurt" = "フランクフルト";
 "Friends can’t reach you anymore." = "友達と連絡できなくなります。";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "友達はこれらの公開鍵であなたと暗号化チャットを始めます。秘密鍵はあなたの手元に残ります。";
 "Groups" = "グループ";
@@ -174,6 +177,7 @@
 "Privacy Policy" = "プライバシーポリシー";
 "Privacy Relay" = "プライバシーリレー";
 "Problem" = "問題あり";
+"Push Notifications" = "プッシュ通知";
 "Quantum-Safe Sessions" = "耐量子セッション";
 "Ready" = "準備完了";
 "Recovery Key" = "復旧キー";
@@ -205,6 +209,7 @@
 "Services" = "サービス";
 "Services you connect, like IFTTT, show here." = "IFTTTなど接続したサービスがここに表示されます。";
 "Set Up" = "設定済み";
+"Shared Server" = "共有サーバー";
 "Show Key" = "キーを表示";
 "Show or Save Recovery Key" = "復旧キーを表示または保存";
 "Show Recovery Key" = "復旧キーを表示";
@@ -234,6 +239,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。";
 "This code expired or was already used. Make a new one on the new device." = "このコードは期限切れか使用済みです。新しいデバイスで作り直してください。";
 "The place of a device you removed is free after 10 minutes. Try again then." = "削除したデバイスの枠は10分後に空きます。そのあとでもう一度お試しください。";
+"Tokyo" = "東京";
 "You already have a recovery key. A new one replaces it." = "すでに復旧キーがあります。新しいキーに置き換わります。";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除してから、もう一度お試しください。";
 "This Device" = "このデバイス";

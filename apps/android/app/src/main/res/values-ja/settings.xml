@@ -169,6 +169,12 @@
     <string name="settings_turn_off_passkey">パスキーをオフにしますか？</string>
     <string name="sign_out_unsecured">アカウントが保護されていません。アカウントにアクセスできるよう復旧方法を設定してください。</string>
     <string name="status_connection">接続</string>
+    <string name="status_place_chicago">シカゴ</string>
+    <string name="status_place_tokyo">東京</string>
+    <string name="status_place_frankfurt">フランクフルト</string>
+    <string name="status_shared_server">共有サーバー</string>
+    <string name="status_push_notifications">プッシュ通知</string>
+    <string name="status_connected_to">接続先</string>
     <string name="status_crashes">クラッシュ</string>
     <string name="status_no_token">トークンなし</string>
     <string name="status_not_allowed">未許可</string>

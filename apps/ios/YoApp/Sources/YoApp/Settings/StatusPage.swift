@@ -35,6 +35,10 @@ struct StatusPage: View {
   @AppStorage("stats.received") private var received = 0
   @State private var crashesOn = CrashReports.on
   @State private var renewFailed: String?
+  /// When the push registration was last renewed: "Done" on its button for a moment.
+  @State private var renewed: Date?
+  /// The node requests go to now; nil: the hub's shared host.
+  @State private var node = connectedNode()
 
   /// The last answers shown at once (no "Checking" while one is known); the checks refresh them quietly.
   init(summaryOnly: Bool = false, wordOnly: Bool = false) {
@@ -109,6 +113,34 @@ struct StatusPage: View {
     }
   }
 
+  private var serverName: String {
+    switch node {
+    case .frankfurt: tr("Frankfurt")
+    case .tokyo: tr("Tokyo")
+    case .chicago: tr("Chicago")
+    case .named(let name): name
+    case nil: tr("Shared Server")
+    }
+  }
+
+  private func renewPush() async {
+    renewFailed = nil
+    renewed = nil
+    do {
+      try await Push.shared.renew(accounts)
+      let settings = await UNUserNotificationCenter.current().notificationSettings()
+      allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+      withAnimation(.smooth) { renewed = .now }
+      UINotificationFeedbackGenerator().notificationOccurred(.success)
+      AccessibilityNotification.Announcement(tr("Done")).post()
+    } catch {
+      let text = productProblemText(problem: Problems.problem(of: error), lang: .english)
+      renewFailed = text
+      AccessibilityNotification.Announcement(text).post()
+      Problems.shared.report(error) { Task { try? await Push.shared.renew(accounts) } }
+    }
+  }
+
   private var diagnostics: some View {
     Form {
       Section {
@@ -151,36 +183,44 @@ struct StatusPage: View {
         LabeledContent(tr("Data Usage"), value: tr("%@ this month", tr(usage)))
         LabeledContent(tr("Storage"), value: tr(storageTotal))
       }
-      Section(tr("Server")) {
+      Section(tr("Notifications")) {
         let token = Push.shared.registered(for: accounts.account?.userID)
         StatusRow(
-          title: tr("Notifications"),
+          title: tr("Push Notifications"),
           value: allowed.map { $0 && token ? tr("Ready") : $0 ? tr("No Token") : tr("Not Allowed") } ?? tr("Checking…"),
           check: allowed.map { $0 && token ? .ok : .waiting } ?? .open)
-        // As Signal's: a fresh token from APNs to the hub; the row above turns Ready, or the red banner says why not.
+        // As Signal's: a fresh token from APNs to the hub. In the tint, as iOS's own buttons in a list; what came of it
+        // on the row: the red banner is under this sheet.
         Button {
-          Task {
-            do {
-              renewFailed = nil
-              try await Push.shared.renew(accounts)
-              let settings = await UNUserNotificationCenter.current().notificationSettings()
-              allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
-            } catch {
-              // Said on the row as well: the red banner is under this sheet.
-              renewFailed = productProblemText(problem: Problems.problem(of: error), lang: .english)
-              Problems.shared.report(error) { Task { try? await Push.shared.renew(accounts) } }
-            }
-          }
+          Task { await renewPush() }
         } label: {
           LabeledContent {
-            if Push.shared.renewing { ProgressView().controlSize(.small) }
-            else if let renewFailed { CheckValue(value: renewFailed, check: .waiting) }
+            if Push.shared.renewing {
+              ProgressView().controlSize(.small)
+            } else if let renewFailed {
+              CheckValue(value: renewFailed, check: .waiting)
+            } else if renewed != nil {
+              CheckValue(value: tr("Done"), check: .ok)
+            }
           } label: {
             Text(tr(ProductText.renewPush.english))
           }
         }
-        .tint(Color(.label))
         .disabled(Push.shared.renewing || accounts.client == nil)
+        .accessibilityIdentifier("status.renewPush")
+        .task(id: renewed) {
+          guard renewed != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+          withAnimation(.smooth) { renewed = nil }
+        }
+      }
+      Section(tr("Server")) {
+        // The node the requests go to now (#45), else the hub's shared host.
+        StatusRow(
+          title: tr("Connected To"),
+          value: reachable.map { $0 ? serverName : tr("Offline") } ?? tr("Checking…"),
+          check: reachable.map { $0 ? .ok : .waiting } ?? .open)
+          .contentTransition(.interpolate)
+          .accessibilityIdentifier("status.connectedTo")
         // A tap cycles Round Trip, Server Ping and Sync.
         Button {
           withAnimation(.smooth) { connectionView = (connectionView + 1) % 3 }
@@ -266,6 +306,14 @@ struct StatusPage: View {
               while RoundTripProbe.shared.running && !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
               }
+              do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+          }
+          // The core moves to another node by itself: read again each second, nothing is sent.
+          .task {
+            while !Task.isCancelled {
+              let now = connectedNode()
+              if now != node { withAnimation(.smooth) { node = now } }
               do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
           }

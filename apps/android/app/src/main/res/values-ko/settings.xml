@@ -169,6 +169,12 @@
     <string name="settings_turn_off_passkey">패스키를 끌까요?</string>
     <string name="sign_out_unsecured">계정이 보호되지 않았어요. 계정에 들어갈 수 있도록 복구 방법을 설정하세요.</string>
     <string name="status_connection">연결</string>
+    <string name="status_place_chicago">시카고</string>
+    <string name="status_place_tokyo">도쿄</string>
+    <string name="status_place_frankfurt">프랑크푸르트</string>
+    <string name="status_shared_server">공유 서버</string>
+    <string name="status_push_notifications">푸시 알림</string>
+    <string name="status_connected_to">연결된 서버</string>
     <string name="status_crashes">비정상 종료</string>
     <string name="status_no_token">토큰 없음</string>
     <string name="status_not_allowed">허용 안 됨</string>

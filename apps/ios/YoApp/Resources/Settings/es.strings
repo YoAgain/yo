@@ -50,6 +50,7 @@
 "Check that you still have your recovery key." = "Comprueba que aún tienes tu clave de respaldo.";
 "Checking" = "Comprobando";
 "Checking…" = "Comprobando…";
+"Chicago" = "Chicago";
 "Clear Verification" = "Quitar verificación";
 "Close" = "Cerrar";
 "Cloud Backup" = "Copia en la nube";
@@ -63,6 +64,7 @@
 "Confirm Recovery Key" = "Confirmar clave";
 "Connected" = "Conectado";
 "Connected since %@" = "Conectado desde el %@";
+"Connected To" = "Conectado a";
 "Connecting…" = "Conectando…";
 "Contacts" = "Contactos";
 "Contacts need attention" = "Hay contactos que requieren atención";
@@ -103,6 +105,7 @@
 "Enter the recovery key you saved." = "Escribe la clave de respaldo que guardaste.";
 "Failed" = "Error";
 "Feedback" = "Comentarios";
+"Frankfurt" = "Fráncfort";
 "Friends can’t reach you anymore." = "Nadie podrá contactarte.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "Tus amigos usan estas claves públicas para iniciar chats cifrados contigo. Tus claves privadas se quedan contigo.";
 "Groups" = "Grupos";
@@ -174,6 +177,7 @@
 "Privacy Policy" = "Privacidad";
 "Privacy Relay" = "Relay privado";
 "Problem" = "Problema";
+"Push Notifications" = "Notificaciones push";
 "Quantum-Safe Sessions" = "Sesiones poscuánticas";
 "Ready" = "Listo";
 "Recovery Key" = "Clave de respaldo";
@@ -205,6 +209,7 @@
 "Services" = "Servicios";
 "Services you connect, like IFTTT, show here." = "Los servicios que conectes, como IFTTT, aparecen aquí.";
 "Set Up" = "Configurado";
+"Shared Server" = "Servidor compartido";
 "Show Key" = "Mostrar";
 "Show or Save Recovery Key" = "Mostrar o guardar la clave";
 "Show Recovery Key" = "Mostrar clave de respaldo";
@@ -234,6 +239,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "La clave de respaldo o una llave de acceso recupera tu cuenta en un teléfono nuevo.";
 "This code expired or was already used. Make a new one on the new device." = "Este código caducó o ya se usó. Crea otro en el dispositivo nuevo.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "El lugar de un dispositivo quitado queda libre a los 10 minutos. Inténtalo de nuevo entonces.";
+"Tokyo" = "Tokio";
 "You already have a recovery key. A new one replaces it." = "Ya tienes una clave de respaldo. Una nueva la reemplaza.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Tu cuenta tiene 16 dispositivos. Quita uno en tu otro dispositivo, en Yodentity › Dispositivos, e inténtalo de nuevo.";
 "This Device" = "Este dispositivo";

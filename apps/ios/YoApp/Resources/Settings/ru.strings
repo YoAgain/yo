@@ -50,6 +50,7 @@
 "Check that you still have your recovery key." = "Проверьте, что резервный ключ всё ещё у вас.";
 "Checking" = "Проверка";
 "Checking…" = "Проверка…";
+"Chicago" = "Чикаго";
 "Clear Verification" = "Снять проверку";
 "Close" = "Закрыть";
 "Cloud Backup" = "Облачная копия";
@@ -63,6 +64,7 @@
 "Confirm Recovery Key" = "Подтвердить ключ";
 "Connected" = "Подключено";
 "Connected since %@" = "Подключён с %@";
+"Connected To" = "Подключено к";
 "Connecting…" = "Подключение…";
 "Contacts" = "Контакты";
 "Contacts need attention" = "Контакты требуют внимания";
@@ -103,6 +105,7 @@
 "Enter the recovery key you saved." = "Введите сохранённый резервный ключ.";
 "Failed" = "Ошибка";
 "Feedback" = "Отзыв";
+"Frankfurt" = "Франкфурт";
 "Friends can’t reach you anymore." = "Друзья вас не найдут.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "По этим открытым ключам друзья начинают с вами зашифрованные чаты. Закрытые ключи остаются у вас.";
 "Groups" = "Группы";
@@ -174,6 +177,7 @@
 "Privacy Policy" = "Конфиденциальность";
 "Privacy Relay" = "Частный узел";
 "Problem" = "Проблема";
+"Push Notifications" = "Push-уведомления";
 "Quantum-Safe Sessions" = "Квантово-стойкие сессии";
 "Ready" = "Готово";
 "Recovery Key" = "Резервный ключ";
@@ -205,6 +209,7 @@
 "Services" = "Сервисы";
 "Services you connect, like IFTTT, show here." = "Здесь появятся подключённые сервисы, например IFTTT.";
 "Set Up" = "Настроено";
+"Shared Server" = "Общий сервер";
 "Show Key" = "Показать";
 "Show or Save Recovery Key" = "Показать или сохранить ключ";
 "Show Recovery Key" = "Показать резервный ключ";
@@ -234,6 +239,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Резервный ключ или ключ доступа вернёт аккаунт на новом телефоне.";
 "This code expired or was already used. Make a new one on the new device." = "Срок кода истёк, или он уже использован. Создайте новый на новом устройстве.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Место удалённого устройства освобождается через 10 минут. Тогда попробуйте снова.";
+"Tokyo" = "Токио";
 "You already have a recovery key. A new one replaces it." = "У вас уже есть резервный ключ. Новый его заменит.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства и попробуйте снова.";
 "This Device" = "Это устройство";
