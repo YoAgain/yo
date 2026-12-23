@@ -31,6 +31,8 @@ impl Turns {
 struct Turn(Arc<Process>, Arc<Turns>);
 
 impl yo::StateLock for Turn {
+    fn doing(&self, _: String) {}
+
     fn lock(&self) -> Result<(), yo::YoError> {
         self.0.hold();
         *self.1.owner.lock().unwrap() = Some(std::thread::current().id());
