@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Siri's example phrases in German for Info.plist's INIntentsSupported (SiriMessages.swift). App Store Connect wants
+     them in every language the app has (note 90626; dev/apple_notes.py checks it). -->
+<plist version="1.0">
+<dict>
+	<key>IntentPhrases</key>
+	<array>
+		<dict>
+			<key>IntentName</key>
+			<string>INSendMessageIntent</string>
+			<key>IntentExamples</key>
+			<array>
+				<string>Sende Mia eine Nachricht mit Yo</string>
+				<string>Schreib Mia auf Yo</string>
+			</array>
+		</dict>
+		<dict>
+			<key>IntentName</key>
+			<string>INSearchForMessagesIntent</string>
+			<key>IntentExamples</key>
+			<array>
+				<string>Lies meine Nachrichten in Yo vor</string>
+				<string>Lies die Nachrichten von Mia in Yo vor</string>
+			</array>
+		</dict>
+		<dict>
+			<key>IntentName</key>
+			<string>INSetMessageAttributeIntent</string>
+			<key>IntentExamples</key>
+			<array>
+				<string>Markiere meine Yo Nachrichten als gelesen</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

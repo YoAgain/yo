@@ -41,6 +41,7 @@ targets:
       - {path: ../../YoApp/Resources/Montserrat-Bold.ttf, buildPhase: resources}
       - {path: ../../YoApp/Resources/yo.caf, buildPhase: resources}
       - {path: ../../YoApp/Resources/de.lproj, buildPhase: resources}  # German App Shortcut phrases
+      - {path: ../../YoApp/Resources/AppIntentVocabulary.plist, buildPhase: resources}  # Siri's example phrases
       - {path: ../../YoApp/Resources/Settings, type: folder, buildPhase: resources}  # Settings' languages (#39)
       - {path: ../../YoApp/Resources/Licenses.txt, buildPhase: resources}  # dev/licenses.sh, before the build
       - {path: ../../YoApp/Resources/IconLilac2015@2x.png, buildPhase: resources}
@@ -52,6 +53,14 @@ targets:
       - {path: ../../YoApp/Resources/IconOriginal@2x.png, buildPhase: resources}
       - {path: ../../YoApp/Resources/IconOriginal@3x.png, buildPhase: resources}
       - {path: ../../YoApp/Resources/IconStandard@3x.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconLilac2015-76x76@2x~ipad.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconLilac2015-83.5x83.5@2x~ipad.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconOG2014-76x76@2x~ipad.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconOG2014-83.5x83.5@2x~ipad.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconNegative-76x76@2x~ipad.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconNegative-83.5x83.5@2x~ipad.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconOriginal-76x76@2x~ipad.png, buildPhase: resources}
+      - {path: ../../YoApp/Resources/IconOriginal-83.5x83.5@2x~ipad.png, buildPhase: resources}
       - {path: ../../YoApp/Resources/IntroTap@3x.png, buildPhase: resources}
       - {path: ../../YoApp/Resources/IntroYoBack@3x.png, buildPhase: resources}
       - {path: ../../YoApp/Resources/IntroAdd@3x.png, buildPhase: resources}

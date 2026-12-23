@@ -4,7 +4,8 @@
 # and the alternates compiled from Resources/*.icon, xtool.env's ALTERNATE_APP_ICONS) replaces ours and the other
 # icons to choose from in Appearance (CFBundleAlternateIcons with loose PNGs at the bundle root: OG2014, Lilac2015)
 # are lost. So every alternate of the built Info.plist that actool did not compile is carried over into the partial
-# one here, before it is merged; actool's own entries (CFBundleIconName) win.
+# one here, before it is merged; actool's own entries (CFBundleIconName) win. On the iPad those also get the loose
+# PNGs (152 and 167 px), which App Store Connect asks for.
 set -euo pipefail
 "${REAL_ACTOOL:?Xcode actool}" "$@"
 bundle= partial=
@@ -31,11 +32,14 @@ python3 -I - "$bundle/Info.plist" "$partial" <<'PY'
 import plistlib, sys
 built, partial = (plistlib.load(open(p, "rb")) for p in sys.argv[1:])
 for key in ("CFBundleIcons", "CFBundleIcons~ipad"):
-    # The loose PNG alternates are declared once (CFBundleIcons); the iPad's set takes the same files.
-    alternates = built.get(key, built.get("CFBundleIcons", {})).get("CFBundleAlternateIcons")
+    alternates = built.get(key, {}).get("CFBundleAlternateIcons")
     if alternates and key in partial:
         compiled = partial[key].setdefault("CFBundleAlternateIcons", {})
         for name, entry in alternates.items():
-            compiled.setdefault(name, entry)
+            if key == "CFBundleIcons~ipad":
+                entry = {**entry, **compiled.get(name, {})}
+                compiled[name] = entry
+            else:
+                compiled.setdefault(name, entry)
 plistlib.dump(partial, open(sys.argv[2], "wb"))
 PY

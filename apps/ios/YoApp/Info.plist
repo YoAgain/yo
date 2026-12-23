@@ -74,6 +74,54 @@
 			<string>AppIcon</string>
 		</dict>
 	</dict>
+	<!-- The iPad's: 76 and 83.5 pt, App Store Connect wants them for every alternate (note 90892, dev/apple_notes.py). -->
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>Negative</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>IconNegative-76x76</string>
+					<string>IconNegative-83.5x83.5</string>
+				</array>
+			</dict>
+			<key>Original</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>IconOriginal-76x76</string>
+					<string>IconOriginal-83.5x83.5</string>
+				</array>
+			</dict>
+			<key>OG2014</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>IconOG2014-76x76</string>
+					<string>IconOG2014-83.5x83.5</string>
+				</array>
+			</dict>
+			<key>Lilac2015</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>IconLilac2015-76x76</string>
+					<string>IconLilac2015-83.5x83.5</string>
+				</array>
+			</dict>
+		</dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon</string>
+			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
