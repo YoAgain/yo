@@ -29,21 +29,27 @@ internal class Reachability(
      *  or a network change fails late, and set "Offline" until the next one's answer, 25 s on. */
     private var since: Long? = null
     private var lastSuccess: Long? = null
+    /** Since when there is no network. */
+    private var lost = 0L
 
     /** A request started at [started] was answered ([ok]) or not. */
     @Synchronized fun reached(ok: Boolean, started: Long) {
         if (ok) lastSuccess = lastSuccess?.let { if (started - it > 0) started else it } ?: started
         else if (listOfNotNull(since, lastSuccess).any { started - it < 0 }) return
-        if (remote != ok) return
+        val back = ok && found(started)
+        if (remote != ok && !back) return
         remote = !ok; settle()
     }
     @Synchronized fun network(available: Boolean) {
         local = !available
+        if (!available) lost = clock()
         if (available) { since = clock(); remote = false }
         settle()
     }
-    /** The hub is there, whatever else is wrong (the phone's clock). */
-    @Synchronized fun there() { if (remote) { remote = false; settle() } }
+    /** The hub is there, whatever else is wrong (the phone's clock): a request started at [started] came to it. */
+    @Synchronized fun there(started: Long) { if (found(started) || remote) { remote = false; settle() } }
+    /** A request begun after the network went was answered: there is one, though Android did not tell. */
+    private fun found(started: Long): Boolean = (local && started - lost >= 0).also { if (it) local = false }
     @Synchronized fun foreground() {
         since = clock(); remote = false
         stop(); show(false); settle()

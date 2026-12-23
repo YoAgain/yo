@@ -72,7 +72,7 @@ internal const val PASSKEY_LIMIT = 5
                 val exclude = fresh.mapNotNull { it.credential?.takeIf { c -> c.isNotEmpty() } }
                 val id = if (confirming) withContext(Dispatchers.IO) { repo.pendingPasskey() } else try {
                     Passkeys.create(context, account.first, account.second, exclude).also { made ->
-                        withContext(Dispatchers.IO) { repo.notePasskey(made) }
+                        withContext(Dispatchers.IO) { repo.notePasskey(made, origin) }
                     }
                 } catch (_: CreateCredentialCancellationException) {
                     return@launch
@@ -92,7 +92,7 @@ internal const val PASSKEY_LIMIT = 5
                 } catch (_: GetCredentialCancellationException) {
                     return@launch
                 } catch (e: IllegalArgumentException) {
-                    withContext(Dispatchers.IO) { repo.notePasskey(null) }
+                    withContext(Dispatchers.IO) { repo.notePasskey(null, origin) }
                     problem = e.message?.takeIf { it.isNotBlank() } ?: res.getString(R.string.settings_passkey_prf_required)
                     return@launch
                 } catch (e: GetCredentialException) {
@@ -102,11 +102,11 @@ internal const val PASSKEY_LIMIT = 5
                 }
                 withContext(Dispatchers.IO) {
                     if (id == null && fresh.any { it.credential?.contentEquals(answer.credential) == true }) {
-                        repo.settlePasskey(); return@withContext // a door already
+                        repo.settlePasskey(origin); return@withContext // a door already
                     }
                     val next = repo.vaultDoors().count { it.kind.toInt() == 2 } + 1
                     repo.addPasskeyDoor(answer.prf, answer.credential, res.getString(R.string.passkey_default_numbered, next), account.second)
-                    if (id == null) repo.settlePasskey()
+                    if (id == null) repo.settlePasskey(origin)
                 }
                 refresh()
             } catch (e: CancellationException) {

@@ -23,6 +23,8 @@ internal interface YoWays<C : Any> {
     fun has(client: C, number: String): Boolean
     /** This build is too old for the hub: nothing goes. */
     val stopped: Boolean
+    /** Every step with it fails, and it counts nothing that waits. */
+    fun closed(client: C): Boolean
     /** Whether something waits in the core's outbox. [mine]: here something does. */
     fun coreWaits(client: C, mine: Boolean): Boolean
     suspend fun deliver(client: C)
@@ -80,7 +82,10 @@ internal class YoSends<C : Any>(
         var held = false
         val hold = scope.launch(on) {
             delay(HOLD_MS)
-            synchronized(under) { if (!ended && sessions.isNow(began)) { held = true; if (!unsent.hold(target, number, tap)) ways.asks(target) } }
+            val waits = synchronized(under) {
+                if (ended) null else sessions.during(began.id) { held = true; unsent.hold(target, number, tap) }
+            }
+            if (waits == false) ways.asks(target)
         }
         fun ended() { synchronized(under) { ended = true }; hold.cancel() }
         try {
@@ -91,7 +96,11 @@ internal class YoSends<C : Any>(
                 if (synchronized(under) { held } && !unsent.has(target, number)) return null
                 send(c, friend, target, number, began, tap, null, ::ended)
             }
-        } finally { ended() }
+        } finally {
+            ended()
+            // The widget's work stopped under it: held, it goes by itself, and nobody else would begin that.
+            if (synchronized(under) { held } && unsent.has(target, number)) repeater.ask()
+        }
     }
     /** In the friend's turn. */
     private suspend fun send(c: C, friend: Friend, target: String, number: String, began: Session<C>, tap: String?, kept: Kept?, ended: () -> Unit): String? {
@@ -122,32 +131,35 @@ internal class YoSends<C : Any>(
         // The client closed under it: it goes with the next one, as without a network.
         val closed = e is YoException.Closed
         if (closed) ways.reopen()
-        if (!sessions.isNow(began)) return null // signed out as it was: nothing is kept for the next account
         // This phone's clock or full storage: the same, for a while. Of any other failure to save it nothing could be said, and
         // nobody would know what to do: the bar asks.
         val phone = phoneInTheWay(e)
         val passing = closed || e is NotNow || phone != null || e !is YoException.Save && mediaWaitOf(e) != null
         // Kept first: only what is on disk may say that it waits. A reason of its own is the bar's clear end; any other Yo is
         // kept, for its time or for the bar's tap ("Not Sent · Tap to Retry"), never dropped.
-        val waits = when {
+        // Signed out as it was: nothing is kept for the next account, nor told.
+        val waits = sessions.during(began.id) { when {
             reason != null -> { unsent.done(target, number); false }
             kept != null -> unsent.stays(target, passing, kept == Kept.TAPPED, phone != null)
             else -> unsent.add(target, number, tap, passing, phone != null)
-        }
+        } } ?: return null
         ways.asks(target)
         // Of one that waited, that it still does is told already.
         val told = waits && kept == Kept.OFFLINE
-        val said = (reason ?: if (waits) ProductText.WAITING_TO_SEND else ProductText.NOT_SENT).let { if (told) null else ways.says(friend, it) }
-        if (e is YoException.GroupEmpty) { ways.nobodyIn(friend); return said }
-        phoneOver()
-        // Why. "Not Sent" for one that waits would ask for a second one; what the person has to set right for it stays said.
-        if (waits && phone != null) { phoneSaid = phone; ways.banner(phone, true) }
-        else if (wait == null && !told) ways.banner(when {
-            waits -> if (e is YoException.Network || closed || e is NotNow) ProductProblem.WAITING else Problems.problemOf(e)
-            passing && unsent.full -> ProductProblem.STORAGE_FULL
-            else -> Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
-        }, false)
-        repeater.ask()
+        var said: String? = null
+        sessions.during(began.id) {
+            said = (reason ?: if (waits) ProductText.WAITING_TO_SEND else ProductText.NOT_SENT).let { if (told) null else ways.says(friend, it) }
+            if (e is YoException.GroupEmpty) { ways.nobodyIn(friend); return@during }
+            phoneOver()
+            // Why. "Not Sent" for one that waits would ask for a second one; what the person has to set right for it stays said.
+            if (waits && phone != null) { phoneSaid = phone; ways.banner(phone, true) }
+            else if (wait == null && !told) ways.banner(when {
+                waits -> if (e is YoException.Network || closed || e is NotNow) ProductProblem.WAITING else Problems.problemOf(e)
+                passing && unsent.full -> ProductProblem.STORAGE_FULL
+                else -> Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
+            }, false)
+            repeater.ask()
+        }
         return said
     }
     private suspend fun replaced(began: Session<C>) = withContext(NonCancellable) { ways.replaced(began) }
@@ -170,6 +182,7 @@ internal class YoSends<C : Any>(
             phoneOver()
             val mine = unsent.offline().any { ways.friend(it) != null }
             val core = ways.coreWaits(began.client, mine)
+            if (ways.closed(began.client)) throw YoException.Closed()
             if (!mine && !core) return false
             for (target in unsent.offline()) retry(target, Kept.OFFLINE)
             if (core) clientOf(began)?.let { ways.deliver(it) }
@@ -182,8 +195,10 @@ internal class YoSends<C : Any>(
         val began = sessions.now ?: return
         val friend = ways.friend(kept) ?: return
         val target = friend.target
-        if (target != kept) unsent.moved(kept, target)
         val tapped = how == Kept.TAPPED
+        if (target != kept) unsent.moved(kept, target)
+        // Kept while only the name was known; the bar's tap comes with the user.
+        else if (tapped && friend.group == null && friend.name != target) unsent.moved(friend.name, target)
         try {
             unsent.sendAgain(target, tapped) {
                 if (tapped) ways.asks(target)

@@ -90,7 +90,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** A friend without a name yet. */
     private val yoUser = context.getString(R.string.yo_user)
     val transport = HubTransport(context.getString(R.string.hub_unreachable), reached = { ok, started -> connection.reached(ok, started) },
-        clockOff = { connection.clockOff() }) { mutable.update { it.copy(update = true) } }
+        clockOff = { connection.clockOff(it) }) { mutable.update { it.copy(update = true) } }
     /** "Offline" (`Reachability`), else what an action ran into (`Problems`), a tap on it tries again. */
     private inner class Connection {
         /** Told to [stuck]: a long or killed-in episode is reported. */
@@ -102,9 +102,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         /** The hub's certificate refused for its dates: reached, but the phone's clock is off. "Check Your Phone's
          *  Date & Time" instead of "Offline", until a request goes through (a tap on it opens the date settings). */
-        fun clockOff() {
+        fun clockOff(started: Long) {
             Problems.report(ProductProblem.WRONG_CLOCK)
-            hub.there()
+            hub.there(started)
         }
         fun show(): Unit = present { connectivity(it, hub.offline, Problems.text.value) }
     }
@@ -191,9 +191,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         syncVaultPasskeyState(c)
     }
     /** The passkey just made, until its door is in (`addPasskeyDoor`) or it turned out to be none to use (null): tried
-     *  again instead of making another, which would take its place. */
-    internal fun notePasskey(id: String?) {
-        if (id == null) vault.delete(PASSKEY_PENDING) else vault.write(PASSKEY_PENDING, id.toByteArray())
+     *  again instead of making another, which would take its place. Android's sheet may outlive the session [origin]. */
+    internal fun notePasskey(id: String?, origin: Long) {
+        sessions.during(origin) { if (id == null) vault.delete(PASSKEY_PENDING) else vault.write(PASSKEY_PENDING, id.toByteArray()) }
     }
     internal fun pendingPasskey(): String? = vault.read(PASSKEY_PENDING)?.decodeToString()
     /** A passkey the account has that is no door of the vault yet: one of before the vault, which only the backup of
@@ -203,7 +203,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** Asked before one is made (`RecoveryRules.asksForPasskey`): of what was before the vault this phone may know nothing. */
     internal fun asksForPasskey(): Boolean = RecoveryRules.asksForPasskey(passkeyToConfirm(), vault.has(PASSKEY_SETTLED))
     /** The passkey the account had already is a door now: none of before is left to be replaced. */
-    internal fun settlePasskey() = vault.write(PASSKEY_SETTLED, byteArrayOf(1))
+    internal fun settlePasskey(origin: Long) { sessions.during(origin) { vault.write(PASSKEY_SETTLED, byteArrayOf(1)) } }
     internal suspend fun removePasskeyDoor(id: ByteArray) = accountTurn.withLock {
         val c = checkNotNull(client)
         c.removePasskeyDoor(id)
@@ -267,17 +267,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             (runCatching { undelivered.of(client) }.getOrNull() ?: throw NotNow()).sendNumbered(sendTarget(target), MessageKind.Yo, number, client)
         override fun has(client: YoClient, number: String) = runCatching { undelivered.of(client) }.getOrNull()?.hasTap(number, client) == true
         override val stopped get() = state.value.update
+        override fun closed(client: YoClient) = client.isClosed()
         override fun coreWaits(client: YoClient, mine: Boolean): Boolean {
-            if (client.waitingUnheld() == 0u && !mine) Problems.resolve(ProductProblem.WAITING)
+            if (client.waitingUnheld() == 0u && !mine && !client.isClosed()) Problems.resolve(ProductProblem.WAITING)
             return client.waiting() > 0u
         }
         override suspend fun deliver(client: YoClient) = absorb(client.deliver(), client)
         override suspend fun reopen(): Boolean = reopenClosed()
         override suspend fun replaced(began: Session<YoClient>) { signOut(replaced = true, only = began.id) }
-        override fun friend(target: String) = state.value.friends.let { all ->
-            all.firstOrNull { it.target == target } ?: all.firstOrNull { it.group == null && it.name == target }
-        }
-        override suspend fun went(friend: Friend, events: List<YoEvent>, began: Session<YoClient>, client: YoClient, said: (String) -> Unit) = sent(friend, events, client, said)
+        override fun friend(target: String) = friendOf(target)
+        override suspend fun went(friend: Friend, events: List<YoEvent>, began: Session<YoClient>, client: YoClient, said: (String) -> Unit) = sent(friend, events, began, client, said)
         override suspend fun after(error: Exception, began: Session<YoClient>) { if (!StorageFull.failed(error)) failed(error, began.id) }
         override fun says(friend: Friend, text: ProductText) = copy(text).also { showSent(friend, it) }
         override fun asks(target: String) = markUnsent(target)
@@ -762,15 +761,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (ofAccountBefore(e, sessions.isOver(origin))) return
         // A client closed under the app (its state written by another client meanwhile): opened again, no problem then.
         if (e is YoException.Closed && reopenClosed()) return
-        if (e is YoException.Replaced) signOut(replaced = true, only = origin)
-        else if (client != null && (e is YoException || e is java.io.IOException)) Problems.report(e)
-        else mutable.update { it.copy(error = friendlyError(context,e)) }
+        if (e is YoException.Replaced) return signOut(replaced = true, only = origin)
+        fun tell() = if (client != null && (e is YoException || e is java.io.IOException)) Problems.report(e)
+            else mutable.update { it.copy(error = friendlyError(context,e)) }
+        if (ofAccountBefore(e, over = true)) sessions.during(origin, ::tell) else tell()
     }
     /** The account's contacts and settings to the hub; one not taken is said, and a tap on the banner tries again. */
     private fun store(c: YoClient) {
         try { c.writeStorage() } catch (e: Exception) {
             if (e is YoException.Replaced) throw e
-            if (c === client) Problems.report(e) { command { client?.writeStorage() } }
+            sessions.ifNow(c) { Problems.report(e) { command { client?.writeStorage() } } }
         }
     }
     private fun registrationKey(name: String) = "registration-" + usernameSkeleton(name).toByteArray().sha256Hex()
@@ -1065,7 +1065,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (vault.has(PASSKEY_NONE)) {
                     val devices = if (made is YoMigrated.Made) runCatching { c.ownDevices().size }.getOrNull() else null
                     sessions.ifNow(c) {
-                        if (RecoveryRules.noPasskeyBefore(vault.has(PASSKEY_NONE), made is YoMigrated.Made, devices)) settlePasskey()
+                        if (RecoveryRules.noPasskeyBefore(vault.has(PASSKEY_NONE), made is YoMigrated.Made, devices)) settlePasskey(sessionId)
                         vault.delete(PASSKEY_NONE)
                     }
                 }
@@ -1506,19 +1506,24 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
 
     /** Every way of the token to the hub, one at a time. */
     internal val push = PushRegistration(
-        token = { renew -> Push.token(context, renew) }, register = ::registerPush,
+        token = { renew -> Push.token(context, renew) },
+        register = { token, again ->
+            try { registerPush(token, again) } catch (e: YoException.Closed) { if (reopenClosed()) registerPush(token, again) else throw e }
+        },
         none = { if (BuildConfig.FLOSS) clearPush() },
         unsure = {
             accountTurn.withLock { registeredPush = null; pushSession.value = null }
             Push.register(context) // the work tries again until the hub has the token there is
-        })
+        }, over = sessions::isOver)
 
     /** Settings › Status, and the banner's retry: nothing while one runs. */
     fun renewPush() {
-        if (!push.begin()) return
-        command {
-            try { push.renew() } catch (e: CancellationException) { throw e } catch (e: YoException.Replaced) { throw e }
-            catch (e: Exception) { Problems.report(e) { renewPush() } }
+        val began = sessions.now ?: return
+        if (!push.begin(began.id)) return
+        command(began.id) {
+            try { push.renew(began.id) } catch (e: CancellationException) { throw e } catch (e: YoException.Replaced) { throw e }
+            catch (e: YoException.Closed) { throw e }
+            catch (e: Exception) { sessions.during(began.id) { Problems.report(e) { renewPush() } } }
         }
     }
 
@@ -1564,7 +1569,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun pushFallback(code: String, began: Session<YoClient>? = null) = changes.withLock {
         if (!inFront && (began == null || sessions.isNow(began))) {
             crashes.countNotificationFallback(code)
-            notifications.show(listOf(YoNews(FALLBACK, "$FALLBACK:${java.util.UUID.randomUUID()}", ListKind.YO)))
+            notifications.show(listOf(YoNews(FALLBACK, "$FALLBACK:${java.util.UUID.randomUUID()}", ListKind.YO)), began?.id)
         }
     }
 
@@ -1590,7 +1595,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // Gone, as far as the core still knows; else the bar's tap decides, never a second Yo by itself.
         if (unknown) {
             val c = clientOf(began.id) ?: return null
-            if (!unsentYos.addUnlessGone(friend.target, tap) { undelivered.of(c)?.hasTap(it, c) == true }) return null
+            val went = tap != null && undelivered.of(c)?.hasTap(tap, c) == true
+            if (sessions.during(began.id) { unsentYos.addUnlessGone(friend.target, tap) { went } } != true) return null
             markUnsent(friend.target)
             return copy(ProductText.NOT_SENT)
         }
@@ -1667,7 +1673,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (e is YoException.Replaced) throw e
             if (c !== client) return
             // No answer: asked again later, and the banner says why the link did nothing yet.
-            if (e is YoException.Network || e is YoException.Refused) { Problems.report(e) { command { consumeInvite() } }; return }
+            if (e is YoException.Network || e is YoException.Refused) { sessions.ifNow(c) { Problems.report(e) { command { consumeInvite() } } }; return }
             taken(); mutable.update { it.copy(error = friendlyError(context, e)) }; return
         }
         if (c !== client || state.value.pendingInvite != name) return
@@ -1716,7 +1722,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         sends.send(friend, began)
     }
     /** It is with the core: what its bar says, and what followed. */
-    private suspend fun sent(friend: Friend, events: List<YoEvent>, c: YoClient, said: (String) -> Unit) {
+    private suspend fun sent(friend: Friend, events: List<YoEvent>, began: Session<YoClient>, c: YoClient, said: (String) -> Unit) {
         val went = System.currentTimeMillis()
         Lat.mark("send.end")
         // The bar says at once whether the hub has it; what the send brought along and the bookkeeping follow.
@@ -1730,13 +1736,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         Lat.mark("sent.shown"); Lat.frame("sent")
         reportShortcutUsed(context, friend)
         noteWaiting(c)
-        recordStat(friend, true, went)
+        sessions.during(began.id) { recordStat(friend, true, went) }
         friend.user?.let { sentLater(it, c) }
         absorb(events, c)
         saveList(c)
-        if (vault.read("first-yo") == null) {
+        sessions.during(began.id) { if (vault.read("first-yo") == null) {
             vault.write("first-yo", byteArrayOf(1)); mutable.update { it.copy(firstYo = true) }
-        }
+        } }
     }
     /** The banner tapped: its problem's own retry, else everything that waits goes again now, not after its backoff. */
     fun bannerTapped() { if (!Problems.retry()) retryNow() }
@@ -1760,10 +1766,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private fun loadUnsent() { unsentYos.load(); unsentYos.targets().forEach(::markUnsent) }
     /** The bar of `target` says "Not Sent · Tap to Retry" while a Yo or media for it waits after a failed try. */
     private fun markUnsent(target: String) {
-        val friend = state.value.friends.firstOrNull { it.target == target } ?: return
+        val friend = friendOf(target) ?: return
         // Also what was kept for a friend while only the name was known.
         val on = synchronized(unsentYos) { listOf(friend.target, friend.name).any(unsentYos::waits) || friend.target in mediaUnsent }
         present { unsent(it, friend.key, on) }
+    }
+    /** By what a Yo was kept for: a user, a group, or a name, while only that was known. */
+    private fun friendOf(target: String): Friend? = state.value.friends.let { all ->
+        all.firstOrNull { it.target == target } ?: all.firstOrNull { it.group == null && it.name == target }
     }
     private fun noteUndelivered(events: List<YoEvent>, c: YoClient) = undelivered.took(events, c).also { showUndelivered() }
     /** Something else went to `target` (at least into the core's outbox): once the hub has it, the line goes. */
@@ -1814,15 +1824,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 error == null -> { listFriends(); present { notice(it, friend.key, copy(waits), false) } }
                 else -> showSent(friend, copy(waits))
             }
-            if (error != null && waits == ProductText.NOT_SENT)
+            if (error != null && waits == ProductText.NOT_SENT) sessions.ifNow(c) {
                 Problems.report(Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, retry = ::retryNow)
+            }
             absorb(events, c)
             repeater.ask()
         }
     }
     /** Taken by the core, not by the hub yet (offline after sealing): "Waiting to Send" until it went. */
     private fun noteWaiting(c: YoClient) {
-        if (c.waitingUnheld() > 0u) Problems.report(ProductProblem.WAITING, retry = ::retryNow)
+        if (c.waitingUnheld() > 0u) sessions.ifNow(c) { Problems.report(ProductProblem.WAITING, retry = ::retryNow) }
         repeater.ask()
     }
     /** A send's end on the bar: `sent` (Yo) or a failure's words from the core. */
@@ -1839,7 +1850,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             lastSent=if(sent) s.lastSent+(friend.key to uniffi.yo.productLastYoNoted(s.lastSent[friend.key], time, now)) else s.lastSent,
             lastReceived=if(sent) s.lastReceived else s.lastReceived+(friend.key to uniffi.yo.productLastYoNoted(s.lastReceived[friend.key], time, now))) }
     }
-    private val notifications = YoNotifications(context, scope)
+    private val notifications = YoNotifications(context, scope, sessions::isOver)
     /** A Yo shown on a bar while Yo is in front: the list plays its haptic (one per frame at most, as iOS). */
     val arrivals = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
@@ -2102,10 +2113,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     /** What `work` collects is notified and goes on the bars at its end, in one call: each hands back the whole list, and
-     *  after many Yos at once one per Yo took many seconds (#54). */
+     *  after many Yos at once one per Yo took many seconds (#54). Under `changes`, with the client looked at. */
     private suspend inline fun onBars(work: (MutableList<ListChange>, MutableList<YoNews>) -> Unit) {
+        val of = sessionId
         val bars = mutableListOf<ListChange>(); val news = mutableListOf<YoNews>()
-        try { work(bars, news) } finally { try { notifications.show(news) } finally { showBars(bars) } }
+        try { work(bars, news) } finally { try { notifications.show(news, of) } finally { showBars(bars) } }
     }
     private fun showBars(bars: MutableList<ListChange>) {
         if (bars.isEmpty()) return
@@ -2334,24 +2346,27 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (change != null) vault.write("synced-pending", "$change $user".toByteArray())
             if (replaced) vault.write("left", user.hexBytes())
         }
-        notifications.clear()
+        // First the end, then what there is goes: work of the session still under way keeps and shows nothing after this
+        // (`Sessions.during`, `YoShade.came`).
         val old = sessions.end(); passkeyBackup = false
+        notifications.clear()
         val removedInactive = replaced && old?.removedAsInactive() == true
         if (removedInactive) vault.write(OwnDeviceCleanup.REMOVED_INACTIVE_KEY, byteArrayOf(1))
         else vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
         doorKey = null // a recovery key shown once, gone with the account (issue #20)
         Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
         listening?.cancel(); listening = null; repeater.stop(); storedGroupsJob?.cancel(); storedGroupsJob = null; syncing = Mutex()
-        synchronized(unsentYos) { unsentYos.clear(); mediaUnsent.clear() }; Problems.clear()
+        sessions.clearing { unsentYos.clear(); Problems.clear() }
         // The hub told to stop waking this phone while the state is there, confirmed (at most 10 s); else the state is
         // kept aside below and asks again until it is (`PushOff`).
         val pushCleared = old == null ||
             withTimeoutOrNull(10_000) { scope.async(Dispatchers.IO) { old.pushOff() }.await() } == true
-        registeredPush = null; pushSession.value = null; pushRefused.value = false; push.seen()
+        registeredPush = null; pushSession.value = null; pushRefused.value = false; push.signedOut()
         old?.shutdown()
         changes.withLock {
             if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }
-            media.clear(); file.delete(vault.read("state-key"))
+            media.clear(); synchronized(unsentYos) { mediaUnsent.clear() } // it tells of its own until then
+            file.delete(vault.read("state-key"))
             synchronized(undeliveredLock) { sessions.clearing {
                 vault.clear(); passkeyBackup = false; undeliveredShown = emptySet()
                 seen.clear(); unseen.clear(); removedUsers.clear(); askedNames.clear(); clearTemporaryMedia()

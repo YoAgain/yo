@@ -59,7 +59,7 @@ internal fun openNotificationSettings(context: Context) {
 }
 
 /** Yo's notifications: `YoShade` says which and when, here they are made. In turn, never on the main thread. */
-internal class YoNotifications(private val context: Context, private val scope: CoroutineScope) : Shade {
+internal class YoNotifications(private val context: Context, private val scope: CoroutineScope, over: (Long) -> Boolean) : Shade {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val alert = "yo_alerts"
     private val silent = "yo_followups"
@@ -77,7 +77,7 @@ internal class YoNotifications(private val context: Context, private val scope: 
         ))
     }
 
-    private val shade = YoShade(this, SystemClock::elapsedRealtime)
+    private val shade = YoShade(this, over, SystemClock::elapsedRealtime)
     private val lock = Mutex()
     private var settling: Job? = null
     private var working = false
@@ -108,15 +108,17 @@ internal class YoNotifications(private val context: Context, private val scope: 
     /** Every Yo shown so far is notified, its number aside: until then the core keeps them for the next process. */
     suspend fun posted() { waits.first { !it } }
 
-    suspend fun show(yos: List<YoNews>) {
+    /** [of]: the session they came in. */
+    suspend fun show(yos: List<YoNews>, of: Long?) {
         if (yos.isEmpty() || !manager.areNotificationsEnabled()) return
         if (manager.getNotificationChannel(alert)?.importance == NotificationManager.IMPORTANCE_NONE) return
-        post { came(yos) }
+        post { came(yos, of) }
     }
     suspend fun restore(saved: JSONObject?) = post { restore(saved) }
     suspend fun save(): JSONObject = turn { save() }
     /** The threads with a notification now (a user id, or "group:" and a group id). */
     suspend fun threads(): Set<String> = turn { threads() }
+    /** After the session's end. */
     suspend fun clear() = turn { clear(); manager.cancelAll() }
     /** Whether any had one. */
     suspend fun clear(threads: Collection<String>): Boolean = post { seen(threads) }

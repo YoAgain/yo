@@ -72,6 +72,23 @@ class YoShadeTest {
         }
     }
 
+    /** Taken in for an account that signs out meanwhile: not notified after its notifications were cleared. */
+    @Test fun nothingIsNotifiedAfterTheSignOut() {
+        val sessions = Sessions<String>()
+        val shade = YoShade(android, sessions::isOver) { android.time }
+        fun yo(from: String) = listOf(YoNews(from, "$from/$from/${android.time}", ListKind.YO))
+        sessions.begin("A")
+        shade.came(yo("anna"), 1); shade.step()
+        assertEquals(listOf("anna"), android.posts)
+        sessions.end(); shade.clear()
+        shade.came(yo("ben"), 1); shade.step()
+        sessions.begin("B")
+        shade.came(yo("ben"), 1); shade.step()
+        assertEquals(listOf("anna"), android.posts)
+        shade.came(yo("carl"), 2); shade.step()
+        assertEquals(listOf("anna", "carl"), android.posts)
+    }
+
     private val android = Android()
     private var shade = YoShade(android) { android.time }
     private var sent = 0L

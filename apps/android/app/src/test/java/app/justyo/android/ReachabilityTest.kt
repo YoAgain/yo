@@ -82,6 +82,28 @@ class ReachabilityTest {
         assertFalse(hub.offline)
     }
 
+    /** Android did not tell of the network that came back: the hub's answer does. */
+    @Test fun anAnswerEndsALostNetworkAndroidDoesNotTakeBack() {
+        hub.network(false)                    // lost at 100
+        settled()
+        assertTrue(hub.offline)
+        hub.reached(true, 90)                 // begun before: says nothing of now
+        assertTrue(hub.offline)
+        hub.reached(true, 110)
+        assertFalse(hub.offline)
+        assertFalse("the inbox waits as with a network", hub.local)
+        hub.foreground()
+        settled()
+        assertFalse("nor is it back a moment later", hub.offline)
+        now = 200
+        hub.network(false)                    // lost again
+        hub.reached(true, 150)
+        settled()
+        assertTrue(hub.offline)
+        hub.there(210)                        // refused for the phone's clock alone
+        assertFalse(hub.offline)
+    }
+
     /** Why the old long poll comes back late: dropping the connections (`forgetConnections`) leaves one in use alone. */
     @Test fun droppedConnectionsKeepTheOneInUse() {
         ServerSocket(0).use { server ->

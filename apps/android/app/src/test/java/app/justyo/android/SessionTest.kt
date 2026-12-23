@@ -96,6 +96,23 @@ class SessionTest {
         assertEquals(mapOf("recovery" to "B's"), vault.toMap())
     }
 
+    /** What ends late (a passkey's sheet, a send, a banner) keeps and shows nothing for the next account; the client opened
+     *  again meanwhile is no other one. */
+    @Test fun whatEndsAfterTheSignOutLeavesNothing() {
+        val sessions = Sessions<String>()
+        val vault = java.util.concurrent.ConcurrentHashMap<String, String>()
+        sessions.begin("A")
+        val origin = sessions.origin
+        sessions.reopened("A again")
+        assertEquals("kept", sessions.during(origin) { vault["passkey-pending"] = "A's"; "kept" })
+        sessions.end(); sessions.clearing { vault.clear() }
+        assertNull(sessions.during(origin) { vault["passkey-pending"] = "A's"; "kept" })
+        sessions.begin("B")
+        assertNull(sessions.during(origin) { vault["passkey-pending"] = "A's"; "kept" })
+        assertEquals(emptyMap<String, String>(), vault.toMap())
+        assertEquals("B's", sessions.during(sessions.origin) { "B's" })
+    }
+
     @Test fun aClientOpenedAgainIsTheSameSession() {
         val sessions = Sessions<String>()
         sessions.begin("A")

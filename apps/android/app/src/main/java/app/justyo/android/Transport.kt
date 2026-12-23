@@ -18,7 +18,7 @@ class HubTransport(
     /** A request was answered or not, and when it started (System.nanoTime). */
     private val reached: (Boolean, Long) -> Unit = { _, _ -> },
     /** TLS refused the hub's certificate for its dates: the hub is there, the phone's clock is off. */
-    private val clockOff: () -> Unit = {},
+    private val clockOff: (Long) -> Unit = {},
     private val unsupported: () -> Unit,
 ) : HttpTransport {
     private val stopped = AtomicBoolean(false)
@@ -92,7 +92,7 @@ class HubTransport(
             // TLS refused the hub's certificate for its dates: the phone's clock is off (the core's `clock:`), not the
             // connection: it must not say "Offline".
             val dates = refusedForDates(e)
-            if (!attestation) { if (dates) clockOff() else reached(false, started) }
+            if (!attestation) { if (dates) clockOff(started) else reached(false, started) }
             HttpResult(0u, byteArrayOf(), if (dates) "clock: $unreachable" else unreachable, emptyList())
         }
     }

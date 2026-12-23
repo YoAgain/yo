@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -168,7 +169,9 @@ class YoSendsTest {
         }
         override fun has(client: Core, number: String) = !client.closed && !world.unreadable && number in client.saved.numbers
         override val stopped get() = false
-        override fun coreWaits(client: Core, mine: Boolean) = client.saved.outbox.isNotEmpty()
+        override fun closed(client: Core) = client.closed
+        // As the core: closed, it counts nothing.
+        override fun coreWaits(client: Core, mine: Boolean) = !client.closed && client.saved.outbox.isNotEmpty()
         override suspend fun deliver(client: Core) {
             core(client, "deliver")
             delay(50)
@@ -192,7 +195,7 @@ class YoSendsTest {
         suspend fun signOut() = withContext(NonCancellable) {
             world.note("signed out")
             val old = sessions.end()
-            sends.repeater.stop(); unsent.clear()
+            sends.repeater.stop(); sessions.clearing { unsent.clear() }
             delay(world.random.nextLong(1, 10_000)) // the hub is told first; the client is open meanwhile
             signedOut = true
             old?.closed = true
@@ -323,6 +326,58 @@ class YoSendsTest {
             val ends = ended() - this.before
             assertTrue("$tapped tapped, $ends ended, $mayBeGone may be gone", ends in tapped - mayBeGone..tapped)
         }
+    }
+
+    /** The client closed with a Yo in the core's outbox alone: it is opened again and the Yo goes. */
+    @Test fun aClosedClientsOutboxGoes() {
+        val run = Run(1); val client = run.app.sessions.now!!.client
+        client.saved.outbox += "n1" to "anna"
+        client.closed = true
+        run.app.sends.repeater.now()
+        run.time.pass(200_000) { false }
+        assertEquals(listOf("n1"), run.world.arrived.map { it.third })
+    }
+
+    /** The widget's work stopped while its Yo waited its turn: run anew it finds the Yo kept and sends none; it goes by itself. */
+    @Test fun aStoppedWidgetTapGoesByItself() {
+        val run = Run(1); val app = run.app
+        app.scope.launch(run.time) { app.sends.turn(app.friend("anna")!!).withLock { delay(2_000) } }
+        run.time.pass(1) { false }
+        val work = app.tap("anna", "t1")!!
+        run.time.pass(1_000) { false }
+        assertEquals("anna", app.unsent.of("t1"))
+        work.cancel()
+        run.time.pass(60_000) { false }
+        assertEquals(listOf("t1"), run.world.arrived.map { it.third })
+        assertEquals(0, app.all())
+    }
+
+    /** Kept by the name, of an older install; the user is known by now, and the bar's tap comes with that. */
+    @Test fun oneKeptByTheNameGoesForTheBarsTap() {
+        val run = Run(1); val app = run.app
+        app.unsent.add("name:typed", "n1", null)
+        app.known += "typed"
+        app.tapBar("typed")
+        run.time.pass(60_000) { false }
+        assertEquals(listOf("n1"), run.world.arrived.map { it.third })
+        assertEquals(0, app.all())
+    }
+
+    /** Failed just as the account signs out: it is not kept past the sign-out's clearing, and nothing is told. */
+    @Test fun aFailureInTheSignOutKeepsNothing() {
+        val run = Run(1); val app = run.app
+        run.world.hub = Says.Refuses
+        app.tap("anna")
+        val sending = kotlin.concurrent.thread(start = false) { run.time.pass(20_000) { false } }
+        app.sessions.clearing {
+            sending.start(); sending.join(500)
+            assertEquals("it waits for the sign-out", 0, app.all())
+            app.sessions.end()
+        }
+        sending.join()
+        assertEquals(0, app.all())
+        assertEquals(null, run.world.files["unsent-yos"])
+        assertEquals(emptyList<ProductProblem>(), app.banner)
     }
 
     @Test fun whateverHappensEachEndsOnce() {

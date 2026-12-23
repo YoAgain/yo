@@ -75,7 +75,7 @@ internal interface Shade {
  *
  * Not thread-safe, never waits: `step` says when it is to be called again (`YoNotifications`).
  */
-internal class YoShade(private val shade: Shade, private val now: () -> Long) {
+internal class YoShade(private val shade: Shade, private val over: (Long) -> Boolean = { false }, private val now: () -> Long) {
     private val talks = LinkedHashMap<String, YoTalk>()
     /** To be posted with a sound as soon as Android has room; to be updated once it is quiet. */
     private val fresh = LinkedHashSet<YoTalk>()
@@ -102,8 +102,10 @@ internal class YoShade(private val shade: Shade, private val now: () -> Long) {
     val waits get() = talks.values.any(::open)
     private fun open(talk: YoTalk) = talk in fresh || talk.up && !talk.stood && talk.news.isNotEmpty()
 
-    /** Yos that came together. `step` is to follow. */
-    fun came(yos: List<YoNews>) {
+    /** Yos that came together in the session [of] (null: in none): nothing once that is [over], as its sign-out clears after
+     *  its end (`clear`). `step` is to follow. */
+    fun came(yos: List<YoNews>, of: Long? = null) {
+        if (of != null && over(of)) return
         look()
         val known = talks.values.flatMapTo(HashSet(told)) { it.ids }
         val touched = LinkedHashSet<YoTalk>()

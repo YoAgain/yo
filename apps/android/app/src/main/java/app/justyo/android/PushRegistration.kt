@@ -19,6 +19,8 @@ internal class PushRegistration(
     private val none: suspend () -> Unit,
     /** A renewal failed: the token the hub has may be deleted. */
     private val unsure: suspend () -> Unit,
+    /** The session a renewal was tapped in is over. */
+    private val over: (Long) -> Boolean = { false },
 ) {
     /** The renewal of Settings › Status, kept here: the page may be left and opened again while it runs. */
     sealed interface Renewal {
@@ -33,16 +35,20 @@ internal class PushRegistration(
     private val state = MutableStateFlow<Renewal>(Renewal.Idle)
     val renewal: StateFlow<Renewal> get() = state
 
-    /** Takes the renewal, at once with the tap: false while one runs. `renew` follows. */
-    fun begin(): Boolean {
-        while (true) {
-            val now = state.value
-            if (now == Renewal.Running) return false
-            if (state.compareAndSet(now, Renewal.Running)) return true
-        }
-    }
+    /** The session whose renewal the state tells of. */
+    private var holder: Long? = null
 
-    /** Its result was shown, or is another account's by now. */
+    /** Takes the renewal for the session [of], at once with the tap: false while one runs. `renew` follows. */
+    @Synchronized fun begin(of: Long = 0): Boolean {
+        if (state.value == Renewal.Running) return false
+        holder = of; state.value = Renewal.Running
+        return true
+    }
+    @Synchronized private fun ended(of: Long, result: Renewal) { if (holder == of) state.value = result }
+    /** Signed out: one still running tells the next account nothing, and does not keep it from its own. */
+    @Synchronized fun signedOut() { holder = null; state.value = Renewal.Idle }
+
+    /** Its result was shown. */
     fun seen() = state.update { if (it == Renewal.Running) it else Renewal.Idle }
 
     /** The token there is now to the hub; the one it has then, null if none. */
@@ -54,20 +60,24 @@ internal class PushRegistration(
         now
     }
 
-    /** After `begin`. Throws what failed, for the banner. */
-    suspend fun renew() {
+    /** After `begin`. Throws what failed, for the banner; nothing once the session is over (the next one's own work has the
+     *  turn after it, with the token there is then). */
+    suspend fun renew(of: Long = 0) {
         var result: Renewal = Renewal.Idle
         try {
             turn.withLock {
+                if (over(of)) return
                 try {
                     val new = token(true)
+                    if (over(of)) return
                     result = if (new != null && register(new, true)) Renewal.Done else Renewal.Failed(null)
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    if (over(of)) return
                     result = Renewal.Failed(e)
                     unsure()
                     throw e
                 }
             }
-        } finally { state.value = result }
+        } finally { ended(of, result) }
     }
 }

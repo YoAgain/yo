@@ -29,6 +29,9 @@ class Sessions<C : Any> {
     /** [write] into what is kept, only while [client] is the one signed in; null: it is not, nothing written. For a step
      *  outside the account's turn: a sign-out clears after it (`clearing`), never between the look and the write. */
     fun <T : Any> ifNow(client: C, write: () -> T): T? = synchronized(kept) { if (now?.client === client) write() else null }
+    /** The one way for work of the session [origin] to keep or show anything once it may be over: null, and nothing done, if
+     *  it is. A sign-out ends the session first and clears after it (`clearing`), so nothing of it is left or comes later. */
+    fun <T : Any> during(origin: Long, work: () -> T): T? = synchronized(kept) { if (isOver(origin)) null else work() }
     /** What was kept for the account signed out goes (after `end`), before anything of the next one is there. */
     fun <T> clearing(clear: () -> T): T = synchronized(kept) { clear() }
 

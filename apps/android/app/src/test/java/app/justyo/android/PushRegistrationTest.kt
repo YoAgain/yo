@@ -106,6 +106,36 @@ class PushRegistrationTest {
         assertEquals(Renewal.Idle, w.push.renewal.value)
     }
 
+    /** Signed out while Google makes the token, the next account in: nothing of the first is registered, said or thrown, and
+     *  the second's own renewal runs. */
+    @Test fun aRenewalOfTheAccountBeforeLeavesNothing() = runBlocking {
+        for (fails in listOf(false, true)) {
+            val sessions = Sessions<String>()
+            val hub = ArrayList<String>()
+            var unsure = 0; var made = 0
+            lateinit var push: PushRegistration
+            push = PushRegistration({ _ ->
+                if (++made == 1) {
+                    sessions.end(); push.signedOut(); sessions.begin("B")
+                    assertTrue("not kept from its own", push.begin(2))
+                    if (fails) throw java.io.IOException("offline")
+                }
+                "t$made"
+            }, { token, _ -> hub += token; true }, {}, { unsure++ }, sessions::isOver)
+            sessions.begin("A")
+            assertTrue(push.begin(1))
+            push.renew(1)
+            assertEquals(emptyList<String>(), hub)
+            assertEquals(0, unsure)
+            assertEquals("the second's", Renewal.Running, push.renewal.value)
+            push.renew(1)
+            assertEquals("no token of the second's is deleted", 1, made)
+            push.renew(2)
+            assertEquals(listOf("t2"), hub)
+            assertEquals(Renewal.Done, push.renewal.value)
+        }
+    }
+
     @Test fun noTokenIsNotDone() = runBlocking {
         val push = PushRegistration({ null }, { _, _ -> true }, {}, {})
         push.begin(); push.renew()
