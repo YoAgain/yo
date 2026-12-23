@@ -425,6 +425,7 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
     await endsAtAWrite()
     await signedOut()
     await notOnTheDisk()
+    await noSecondTimeAfterAFullStorage()
     await thePhoneInTheWay()
     if !(await Fuzz.main()) { failed = true }
     if failed { exit(1) }
@@ -650,6 +651,24 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
       await until("both went") { app.core.taken.count == 2 && app.inbox.keptNow.isEmpty }
       await app.over()
     }
+  }
+
+  /// Gone while its line could not come off the disk: that is made up for before the core forgets its number for a new one.
+  static func noSecondTimeAfterAFullStorage() async {
+    Disk.wipe()
+    let kept = UnsentYos()
+    kept.account = "me"
+    _ = kept.add(ann.key, to: ann.target, "n1", waits: true)
+    _ = kept.add(family.key, to: family.target, "n2", waits: true)  // the last one gone, the file is, which needs no room
+    Disk.error = Disk.noRoom
+    kept.done(ann.key, "n1")
+    expect(kept.settled(), "the core knows it still")
+    expect(!kept.settled(at: Time.date.addingTimeInterval(3_600)) && kept.full, "too old by now")
+    Disk.error = nil
+    expect(kept.settled(at: Time.date.addingTimeInterval(3_600)), "written now")
+    let next = UnsentYos()
+    next.account = "me"
+    expect(next.all.map(\.number) == ["n2"], "off the disk")
   }
 
   /// The clock or the storage: the reason stays said while it waits, it goes by itself once that is right, also after a

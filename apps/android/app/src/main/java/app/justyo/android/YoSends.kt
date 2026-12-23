@@ -106,7 +106,11 @@ internal class YoSends<C : Any>(
     /** In the friend's turn. */
     private suspend fun send(c: C, friend: Friend, target: String, number: String, began: Session<C>, tap: String?, kept: Kept?, ended: () -> Unit): String? {
         var said: String? = null
-        sendOnce(send = { Lat.mark("send.begin"); ways.send(c, target, number) }, failed = { e ->
+        sendOnce(send = {
+            Lat.mark("send.begin")
+            if (!unsent.settled()) throw if (unsent.full) YoException.Save("Full") else NotNow()
+            ways.send(c, target, number)
+        }, failed = { e ->
             ended()
             said = failed(e, friend, target, number, began, tap, kept)
         }, went = { events ->

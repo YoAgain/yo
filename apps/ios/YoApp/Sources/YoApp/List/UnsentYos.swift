@@ -22,10 +22,12 @@ import Foundation
     let bars: [String: Bar]
   }
   /// Whose they are. What another account left (Yo ended in its sign-out) never goes from this one.
-  var account: String? { didSet { if account != oldValue { (now, written, tried) = (nil, [:], []) } } }
+  var account: String? { didSet { if account != oldValue { (now, written, tried, since) = (nil, [:], [], [:]) } } }
   /// Nil: not read yet.
   private var now: [String: Bar]?
   private var written: [String: Bar] = [:]
+  /// Since when there is each number of this process.
+  private var since: [String: Date] = [:]
   /// Being sent again for a tap: their bars do not ask for one. Not saved.
   private var tried: Set<UUID> = []
   /// The last write did not fit on the phone.
@@ -84,6 +86,7 @@ import Foundation
         try data.write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       }
       (written, full) = (bars, false)
+      since = since.filter { has in bars.values.contains { $0.numbers.contains(has.key) } }
       dropOld()
       return true
     } catch {
@@ -114,7 +117,10 @@ import Foundation
   func add(_ bar: UUID, to target: String, _ number: String, waits: Bool, phone: Bool = false, at time: Date = .now) -> Bool {
     keep(bar, phone: phone, at: time) { kept in
       kept.waits = waits && (kept.waits || kept.numbers.isEmpty)
-      if !kept.numbers.contains(number) { kept.numbers.append(number) }
+      if !kept.numbers.contains(number) {
+        kept.numbers.append(number)
+        since[number] = time
+      }
       kept.target = target
     }
   }
@@ -122,6 +128,7 @@ import Foundation
   /// Under way for a while: from here on it goes though Yo ends. Not on the disk, its bar asks until it went.
   func hold(_ bar: UUID, to target: String, _ number: String) {
     guard !has(bar, number) else { return }
+    since[number] = Date.now
     _ = keep(bar, phone: bars?[bar.uuidString]?.phone != nil, at: .now) { kept in
       kept.numbers.append(number)
       kept.target = target
@@ -174,6 +181,16 @@ import Foundation
       bars[bar.uuidString]?.phone = nil
       if bars[bar.uuidString]?.numbers.isEmpty == true { bars[bar.uuidString] = nil }
     }
+  }
+
+  /// The disk has none any more that is over. To be asked before a new number is taken: the core forgets old ones then, and
+  /// one read back after that would go a second time. False: it can not be written now, and one of them is that old.
+  func settled(at time: Date = .now) -> Bool {
+    let there = Set(all.map(\.number))
+    let over = Set(written.values.flatMap(\.numbers)).subtracting(there)
+    if over.isEmpty || change({ _ in }) { return true }
+    // The core knows a number for an hour at least.
+    return over.allSatisfy { since[$0].map { (0..<50 * 60).contains(time.timeIntervalSince($0)) } ?? false }
   }
 
   func trying(_ bar: UUID, _ on: Bool) {

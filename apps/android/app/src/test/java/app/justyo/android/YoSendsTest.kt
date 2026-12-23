@@ -122,11 +122,14 @@ class YoSendsTest {
         val promised = HashSet<String>()
         var standing: ProductProblem? = null
         var signedOut = false
+        /** The hub said that another device has the account. */
+        var tookOver = false
         init { if (account != null) { sessions.begin(Core(world, account)); sends.repeater.ask() } }
 
         private suspend fun core(client: Core, for0: String) {
             if (world.dead) throw Ended()
             world.asked++
+            assertTrue("asked though another device has the account", !tookOver || client.closed || sessions.now == null)
             if (world.otherFails) throw IllegalStateException(for0)
             if (client.closed) throw YoException.Closed()
         }
@@ -147,7 +150,7 @@ class YoSendsTest {
                 if (world.random.nextInt(3) == 0) { take(client, number); client.saved.outbox += number to target; world.mayEnd(); return emptyList() }
                 throw YoException.Network("no way")
             }
-            if (world.replaced) throw YoException.Replaced()
+            if (world.replaced) { tookOver = true; throw YoException.Replaced() }
             when (world.hub) {
                 Says.Refuses -> throw YoException.Refused(400u)
                 Says.NotOnYo -> { world.refused += client.account to number; throw YoException.NotOnYo() }
@@ -180,7 +183,7 @@ class YoSendsTest {
             delay(50)
             core(client, "deliver")
             if (!world.network || world.hub != Says.Takes || world.clockWrong || world.full) return
-            if (world.replaced) throw YoException.Replaced()
+            if (world.replaced) { tookOver = true; throw YoException.Replaced() }
             val outbox = client.saved.outbox
             for ((number, target) in outbox.toList()) world.arrived += Triple(client.account, target.removePrefix("name:"), number)
             outbox.clear()
@@ -306,6 +309,8 @@ class YoSendsTest {
             if (account == null) world.replaced = false
             pass(listOf(0L, 3L, 100L, 700L, 5_000L, 40_000L).random(random))
         }
+        /** One after the other, up to 9 s each at a slow hub, after the try still under way. */
+        fun enough() = 150_000L + 10_000 * app.all()
         fun settle() {
             // Offline: tried, but never in a loop.
             world.network = false; world.endsIn = -1; world.replaced = false
@@ -317,14 +322,14 @@ class YoSendsTest {
             // All is well again.
             world.apply { full = false; clockWrong = false; off = 0; unreadable = false; hub = Says.Takes; network = true }
             app.sends.repeater.now()
-            pass(150_000)
+            pass(enough())
             val now = account
             if (now == null) { assertEquals("kept after the sign-out", 0, app.all()); assertEquals(null, world.files["unsent-yos"]); return }
             assertEquals("it waits still", 0, app.all() - app.asking())
             assertEquals("the core has it still", 0, world.cores[now]?.outbox.orEmpty().size)
             assertEquals("the banner stays", null, app.standing)
             app.sends.also { app.unsent.targets().forEach(app::tapBar) }
-            pass(150_000)
+            pass(enough())
             assertEquals("\"Not Sent\" tapped, and it does not go", 0, app.all())
             val ends = ended() - this.before
             assertTrue("$tapped tapped, $ends ended, $mayBeGone may be gone", ends in tapped - mayBeGone..tapped)
@@ -364,6 +369,25 @@ class YoSendsTest {
         run.time.pass(60_000) { false }
         assertEquals(listOf("n1"), run.world.arrived.map { it.third })
         assertEquals(0, app.all())
+    }
+
+    /** Gone while the storage was full, so the disk has it still: off it before the core forgets its number for a new one. */
+    @Test fun oneOverAsTheStorageWasFullGoesNoSecondTime() {
+        val run = Run(1); val app = run.app; val world = run.world
+        app.unsent.hold("ben", "n1", null)
+        world.cores.getOrPut(1) { World.Saved() }.numbers["n1"] = run.time.now
+        world.full = true
+        app.unsent.done("ben", "n1")
+        run.time.now += 2 * 3_600_000
+        app.tap("ben", "n2"); run.time.pass(100) { false }
+        assertEquals("nothing goes before", 0, world.arrived.size)
+        world.full = false
+        run.time.pass(60_000) { false }
+        app.tapBar("ben"); app.tap("ben", "n3")
+        run.time.pass(60_000) { false }
+        run.end(); run.start()
+        run.time.pass(200_000) { false }
+        assertEquals(listOf("n2", "n3"), world.arrived.map { it.third }.sorted())
     }
 
     /** Failed just as the account signs out: it is not kept past the sign-out's clearing, and nothing is told. */

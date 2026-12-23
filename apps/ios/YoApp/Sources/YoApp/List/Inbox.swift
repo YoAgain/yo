@@ -470,6 +470,10 @@ final class Inbox {
     }
     do {
       guard let client else { throw NotNow() }
+      guard unsent.settled() else {
+        if unsent.full { throw YoError.Save(message: "Full") }
+        throw NotNow()
+      }
       if let group = friend.group {
         return YoEnd(words: try await sendToGroup(
           group, friend, client: client, accounts: accounts, friends: friends, number: number, went: done))

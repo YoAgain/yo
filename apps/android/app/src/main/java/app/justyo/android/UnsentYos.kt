@@ -26,6 +26,9 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
     private val phone = mutableMapOf<String, Long>()
     /** Those that wait and are on disk. */
     private var written = emptyMap<String, List<String>>()
+    /** All that is on disk, and since when there is each of this process. */
+    private var there = emptySet<String>()
+    private val since = HashMap<String, Long>()
     /** The last write did not fit on the phone. */
     @Volatile var full = false
         private set
@@ -49,7 +52,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
         val before = yos[target].orEmpty()
         val held = number in before
         if (!offline) this.offline -= target else if (before.isEmpty()) this.offline += target
-        if (!held) yos[target] = before + number
+        if (!held) { yos[target] = before + number; since[number] = clock() }
         note(target, tap)
         return waitsOn(target, phone)
     }
@@ -57,7 +60,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
     @Synchronized fun hold(target: String, number: String, tap: String?): Boolean {
         if (number in yos[target].orEmpty()) return target in offline
         if (target !in yos) offline += target
-        yos[target] = yos[target].orEmpty() + number
+        yos[target] = yos[target].orEmpty() + number; since[number] = clock()
         note(target, tap)
         return waitsOn(target, target in phone)
     }
@@ -99,6 +102,13 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
         if (left.isNotEmpty()) yos[target] = left else { yos.remove(target); offline -= target }
         save()
     }
+    /** The disk has none any more that is over. To be asked before a new number is taken: the core forgets old ones then, and
+     *  one read back after that would go a second time. False: it can not be written now, and one of them is that old. */
+    @Synchronized fun settled(): Boolean {
+        fun over() = there - yos.values.flatten().toSet()
+        if (over().isNotEmpty()) save()
+        return over().all { clock() - (since[it] ?: 0) in 0..KNOWN_MS }
+    }
     /** That one did not go. [offline]: it goes by itself; not where another failed meanwhile ([tapped]: all were tried, and
      *  the time [phone] may take begins anew). As [add]. */
     @Synchronized fun stays(target: String, offline: Boolean, tapped: Boolean, phone: Boolean = false): Boolean {
@@ -137,7 +147,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
     /** Signed out: off the disk at once, whatever else the sign-out still has to do. */
     @Synchronized fun clear() {
         yos.clear(); offline.clear(); taps.clear(); tried.clear(); phone.clear(); written = emptyMap()
-        try { vault.delete(NAME) } catch (e: Exception) { log("unsent not deleted: ${e::class.simpleName}") }
+        try { vault.delete(NAME); there = emptySet() } catch (e: Exception) { log("unsent not deleted: ${e::class.simpleName}") }
     }
 
     private fun save() {
@@ -147,7 +157,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
             .put(PHONE, JSONObject(phone.toMap())).toString()
         try {
             vault.write(NAME, kept.toByteArray())
-            full = false; written = offline.associateWith { yos[it].orEmpty() }
+            full = false; written = offline.associateWith { yos[it].orEmpty() }; there = yos.values.flatten().toSet(); since.keys.retainAll(there)
         } catch (e: Exception) {
             full = StorageFullGate.isFull(e)
             log("unsent not saved: ${e::class.simpleName}")
@@ -165,6 +175,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
         offline += kept.optJSONArray(OFFLINE)?.strings().orEmpty().filter { it in yos }
         kept.optJSONObject(PHONE)?.let { of -> of.keys().forEach { if (it in offline) phone[it] = of.getLong(it) } }
         kept.optJSONArray(TAPS)?.strings()?.forEach { taps[it.substringBefore(' ')] = it.substringAfter(' ', "") }
+        there = yos.values.flatten().toSet()
         // The numbers made here are on disk before one goes.
         save()
     }
@@ -181,5 +192,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
         /** As long as the core lets a Yo wait for a friend's new key, and one for a group's member (spec 3.3, 3.4). */
         const val FRIEND_MS = 24 * 3_600_000L
         const val GROUP_MS = 3 * FRIEND_MS
+        /** The core knows a number for an hour at least. */
+        const val KNOWN_MS = 50 * 60_000L
     }
 }
