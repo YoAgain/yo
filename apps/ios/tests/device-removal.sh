@@ -7,6 +7,7 @@ app="$here/../YoApp/Sources/YoApp"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$here/DeviceRemovalTest.swift" "$tmp/main.swift"
-swiftc -module-cache-path "$tmp/modules" -swift-version 6 "$app/Account/DeviceRemoval.swift" "$tmp/main.swift" \
+sed "s/^import YoCore$//" "$app/Account/DeviceRemoval.swift" > "$tmp/DeviceRemoval.swift"
+swiftc -module-cache-path "$tmp/modules" -swift-version 6 "$tmp/DeviceRemoval.swift" "$tmp/main.swift" \
   -o "$tmp/check"
 "$tmp/check"
