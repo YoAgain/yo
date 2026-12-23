@@ -82,13 +82,14 @@ final class Hub: @unchecked Sendable {
       data = Data(data.dropFirst(length))
       if lines[0].contains("/slow") { Thread.sleep(forTimeInterval: 2.5) }
       if let yo = header("x-yo") { lock.withLock { heard[yo, default: 0] += 1 } }
-      answer(fd, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+      answer(fd, lines[0].contains("/down") ? "HTTP/1.1 503 Down\r\nContent-Length: 0\r\n\r\n" : "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
     }
   }
   private func answer(_ fd: Int32, _ text: String) { _ = Array(text.utf8).withUnsafeBytes { send(fd, $0.baseAddress!, $0.count, 0) } }
 }
 signal(SIGPIPE, SIG_IGN)
 let hub = Hub()
+let up: @Sendable (URLResponse) -> Bool = { ($0 as? HTTPURLResponse).map { $0.statusCode < 500 } ?? false }
 func make(probe: Double) -> HubSessions {
   let first = hub.last + 1
   return HubSessions { hub.configuration(probe: probe, from: first) }
@@ -138,7 +139,7 @@ final class Sending: @unchecked Sendable {
 // answers ("Offline" goes), long before the old one's timeout; only with that one too are there new sessions. A Yo on
 // the dead one is cut off then, and goes again on the new: the hub has it once.
 do {
-  let sessions = make(probe: 3), probe = HubProbe(sessions)
+  let sessions = make(probe: 3), probe = HubProbe(sessions, there: up)
   hub.silence([hub.last - 1, hub.last])
   let yo = request("/yo", 60, yo: "first", body: Data("yo".utf8))
   let dead = Sending(sessions, yo)
@@ -156,7 +157,7 @@ do {
 // 2. No network, or a hub that does not answer: nothing new, nothing cut off. As it answers again, the next probe's fresh
 // connection says so at once, and the line that is still silent is given up without another whole timeout.
 do {
-  let sessions = make(probe: 2), probe = HubProbe(sessions)
+  let sessions = make(probe: 2), probe = HubProbe(sessions, there: up)
   let own = hub.last
   hub.silence(Set(own - 1...own + 9))
   let waits = Sending(sessions, request("/yo", 60, yo: "second", body: Data("yo".utf8)))
@@ -172,7 +173,7 @@ do {
 // 3. A slow network: the old line answers late, but answers. No failure told, no new sessions; and a silence from before
 // is forgotten with it.
 do {
-  let sessions = make(probe: 6), probe = HubProbe(sessions)
+  let sessions = make(probe: 6), probe = HubProbe(sessions, there: up)
   hub.silence([])
   let (renewed, told) = await ask(probe, request("/slow", 6), fresh: 1)
   precondition(!renewed && told.words == ["ok"] && sessions.generation == 1, "slow is not silent: \(told.words)")
@@ -206,13 +207,24 @@ do {
 
 // 5. Out of front (the probe's caller cancelled): no new sessions, whatever came.
 do {
-  let sessions = make(probe: 3), probe = HubProbe(sessions)
+  let sessions = make(probe: 3), probe = HubProbe(sessions, there: up)
   hub.silence([hub.last - 1, hub.last])
   let caller = Task { await ask(probe, request("/", 3), fresh: 0) }
   try? await Task.sleep(for: .seconds(1))
   caller.cancel()
   let (renewed, _) = await caller.value
   precondition(!renewed && sessions.generation == 1, "cancelled")
+}
+
+// 5b. The hub is down: the old line silent, the fresh one answered with an error (5xx). No sign of the hub: nothing is told
+// of it, no new sessions.
+do {
+  let sessions = make(probe: 2), probe = HubProbe(sessions, there: up)
+  hub.silence([hub.last - 1, hub.last])
+  for fresh in [0.5, 0] {
+    let (renewed, told) = await ask(probe, request("/down", 2), fresh: fresh)
+    precondition(!renewed && told.words == ["no"] && sessions.generation == 1, "an outage renews nothing: \(told.words)")
+  }
 }
 
 // 6. The nearest node silent, the shared name not: what is due there ends as lost after a while and goes to the shared

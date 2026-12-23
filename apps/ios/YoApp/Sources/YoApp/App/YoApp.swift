@@ -746,6 +746,8 @@ enum Reconnect {
       lastPhase = name
       StuckOffline.trail.note("phase \(name)" + (active && away ? " (back in front)" : ""))
     }
+    // Here too, not only with SwiftUI's phase: a return UIKit alone tells left it off (`HubTransport.nodes`).
+    if active, !background { HubTransport.front.store(true, ordering: .relaxed) }
     if background {
       away = true
       Availability.shared.background()

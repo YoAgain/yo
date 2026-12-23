@@ -144,7 +144,13 @@ final class HubProbe: Sendable {
   /// The sessions whose line said nothing for its whole time, and nothing since.
   private let silent = Mutex<Int?>(nil)
 
-  init(_ sessions: HubSessions) { self.sessions = sessions }
+  /// Whether an answer on the fresh connection is the hub's; its or the proxy's failing (5xx) counts as none, or an outage
+  /// had every phone take new sessions and ask anew, again and again.
+  private let there: @Sendable (URLResponse) -> Bool
+
+  init(_ sessions: HubSessions, there: @escaping @Sendable (URLResponse) -> Bool) {
+    (self.sessions, self.there) = (sessions, there)
+  }
 
   /// `told`: the old line's answer or failure; of the fresh one only an answer (it failed: nothing new). `fresh`: seconds
   /// until that one is asked. True: there are new sessions now.
@@ -158,10 +164,10 @@ final class HubProbe: Sendable {
         do { return (false, .success(try await sessions.anonymousData(for: request).1), began) }
         catch { return (false, .failure(error), began) }
       }
-      group.addTask { [sessions] in
+      group.addTask { [sessions, there] in
         guard (try? await Task.sleep(for: .seconds(fresh))) != nil else { return nil }
         let started = ContinuousClock.now
-        guard let answer = try? await sessions.freshData(for: request).1 else { return nil }
+        guard let answer = try? await sessions.freshData(for: request).1, there(answer) else { return nil }
         return (true, .success(answer), started)
       }
       defer { group.cancelAll() }

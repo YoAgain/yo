@@ -252,7 +252,9 @@ final class HubTransport: HttpTransport {
   private static let polls = Mutex<[URLSessionTask]>([])
   /// Its looks without waiting; cut off by `renewed`.
   private static let looks = Mutex<[URLSessionTask]>([])
-  private static let probe = HubProbe(sessions)
+  private static let probe = HubProbe(sessions) { response in
+    if case .failed = said(response) { false } else { true }
+  }
   /// The app is in front (never set in an extension): only there a silent nearest node is looked for.
   static let front = Atomic(false)
   private static let nodes = SilentNodes {
@@ -314,10 +316,7 @@ final class HubTransport: HttpTransport {
   private static func told(_ answer: HubProbe.Answer, started: ContinuousClock.Instant) {
     switch answer {
     case .success(let response):
-      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      // The mesh's "later" (`request`) and a refusal such as 507 are answers too (HubAnswer).
-      let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") != nil
-      switch HubAnswer.of(status: UInt16(clamping: status), retryAfter: retryAfter) {
+      switch said(response) {
       case .reached, .later: Availability.reached(started: started)
       case .failed(let hub): Availability.network(true, clock: false, started: started, hub: hub)
       }
@@ -326,6 +325,13 @@ final class HubTransport: HttpTransport {
       guard (error as? URLError)?.code != .cancelled else { return }
       Availability.network(true, clock: badDates(error as NSError), started: started)
     }
+  }
+
+  /// The mesh's "later" (`request`) and a refusal such as 507 are answers too (HubAnswer).
+  private static func said(_ response: URLResponse) -> HubAnswer {
+    let http = response as? HTTPURLResponse
+    return HubAnswer.of(status: UInt16(clamping: http?.statusCode ?? 0),
+      retryAfter: http?.value(forHTTPHeaderField: "Retry-After") != nil)
   }
 
   /// An account-free request of the app's own (the hub's `.well-known` files) on the anonymous line's warm
