@@ -216,37 +216,43 @@ class YoWidgetReceiver : YoGlanceReceiver() {
 internal class WidgetSaid(val tap: Any, val words: String)
 
 /** What [run] says of one tap stands on [bar] until the tap is over. A later tap has the bar from its first word on: an
- *  earlier one, still under way, neither writes over it nor takes it away. */
+ *  earlier one, still under way, neither writes over it nor takes it away. [redraw] gets the time it has. In all less than
+ *  8 s: Android gives the tap's broadcast 10. */
 internal suspend fun <K> kotlinx.coroutines.flow.MutableStateFlow<Map<K, WidgetSaid>>.tap(
-    bar: K, redraw: suspend () -> Unit, run: suspend (say: suspend (String) -> Unit) -> Unit) {
+    bar: K, redraw: suspend (ms: Long) -> Unit, run: suspend (say: suspend (String) -> Unit) -> Unit) {
     val tap = Any()
     var first = true
     try {
-        run { words ->
-            update { if (first || it[bar]?.tap === tap) it + (bar to WidgetSaid(tap, words)) else it }
-            first = false
-            redraw()
+        kotlinx.coroutines.withTimeoutOrNull(SAID_MS) {
+            run { words ->
+                update { if (first || it[bar]?.tap === tap) it + (bar to WidgetSaid(tap, words)) else it }
+                first = false
+                redraw(DRAW_MS)
+            }
         }
     } finally {
         update { if (it[bar]?.tap === tap) it - bar else it }
         // Also where its time ran out: else the words would stay there.
-        withContext(NonCancellable) { redraw() }
+        withContext(NonCancellable) { redraw(LAST_MS) }
     }
 }
+
+/** Longest wait before a tap for what Yo knows, longest its words stand, and longest the drawing after them, before it is
+ *  left to [WidgetDraw]. */
+internal const val KNOWN_MS = 1_000L
+private const val SAID_MS = 5_000L
+private const val LAST_MS = 1_500L
 
 /** Bars a widget tap sent a Yo to: "Sending", then how it ended ("Sent Yo", "Waiting to Send"), as the app's bar. */
 internal object WidgetSent {
     val bars = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, WidgetSaid>())
-
-    /** Longest wait for the end: a broadcast's time is 10 s, the end shown among them. */
-    private const val END_MS = 6_000L
 
     /** Sends with [send], which gives this tap's own id, and tells [say] what to show: "Sending" until that Yo ended,
      *  then its end's words for the core's moment. Never "Sent" before the hub has it, nor for another tap's Yo. */
     suspend fun follow(ends: kotlinx.coroutines.flow.Flow<Pair<java.util.UUID, String?>>, send: () -> java.util.UUID,
                        say: suspend (String) -> Unit) = kotlinx.coroutines.coroutineScope {
         val tap = send()
-        val end = async { kotlinx.coroutines.withTimeoutOrNull(END_MS) { ends.first { it.first == tap }.second } }
+        val end = async { ends.first { it.first == tap }.second }
         say(copy(ProductText.SENDING))
         end.await()?.let { say(it); kotlinx.coroutines.delay(uniffi.yo.productDisplayTiming().widgetSentSecs.toLong() * 1000) }
     }
@@ -256,11 +262,14 @@ class WidgetSend : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val key = parameters[friend] ?: return
         val picks = context.widgetPicks(GlanceAppWidgetManager(context).getAppWidgetId(glanceId), parameters[account])
-        if (!widgetTapCounts(key, picks) { context.repository.state.first { !it.loading }.widgetFriends().map { it.key } }) {
-            return YoWidget().draw(context, glanceId)
+        // Not known in time: it does not count, never a Yo to the wrong one.
+        val counts = kotlinx.coroutines.withTimeoutOrNull(KNOWN_MS) {
+            widgetTapCounts(key, picks) { context.repository.state.first { !it.loading }.widgetFriends().map { it.key } }
         }
-        // The friend's bar on every list widget says it, so each is drawn, the tapped one first.
-        WidgetSent.bars.tap(key, { YoWidget().drawAll(context, YoWidgetReceiver::class.java, glanceId) }) { say ->
+        if (counts != true) return YoWidget().draw(context, glanceId)
+        // The friend's bar on every list widget says it, so each is drawn.
+        WidgetSent.bars.tap(key, tappedFirst({ YoWidget().draw(context, glanceId, it) },
+            { YoWidget().drawAll(context, YoWidgetReceiver::class.java, but = glanceId) })) { say ->
             WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", key, parameters[account]) }, say)
         }
     }

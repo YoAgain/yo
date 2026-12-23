@@ -70,6 +70,37 @@ class WidgetTapTest {
         assertEquals(false, after)
     }
 
+    /** Yo just started, nothing can be drawn yet, several list widgets: the tap's broadcast (10 s) is let go in time. */
+    @Test fun aTapNeverOutlivesItsBroadcast() = runBlocking<Unit> {
+        val left = CopyOnWriteArrayList<String>()
+        suspend fun draw(widget: String, ms: Long) { if (!drawnWithin(ms) { delay(60_000) }) left += widget }
+        val bars = MutableStateFlow(emptyMap<String, WidgetSaid>())
+        val began = System.nanoTime()
+        bars.tap("LINA", tappedFirst({ draw("tapped", it) }, { repeat(3) { draw("other", DRAW_MS) } })) { say ->
+            WidgetSent.follow(MutableSharedFlow(), { UUID.randomUUID() }, say)
+        }
+        val took = (System.nanoTime() - began) / 1_000_000
+        assertEquals("$took ms", true, took < 8_000)
+        assertEquals("tapped", left.last())
+        assertEquals(emptyMap<String, WidgetSaid>(), bars.value)
+    }
+
+    /** The other list widgets get the friend's last state too, after the tapped one. */
+    @Test fun theOthersAreDrawnAfterTheTapped() = runBlocking<Unit> {
+        val drawn = CopyOnWriteArrayList<String>()
+        val redraw = tappedFirst({ drawn += "tapped" }, { delay(100); drawn += "other" })
+        redraw(1_000); redraw(1_000)
+        withTimeout(2_000) { while ("other" !in drawn) delay(10) }
+        delay(300)
+        assertEquals(listOf("tapped", "tapped", "other"), drawn)
+    }
+
+    /** A device without widgets: Android has no manager of them, and the update does not end Yo. */
+    @Test fun anUpdateWithoutWidgetsIsNoCrash() {
+        assertEquals(0, allWidgets { throw NullPointerException() }.size)
+        assertEquals(listOf(7, 7, 7, 7), allWidgets { intArrayOf(7) }.asList())
+    }
+
     /** Both on one bar: the first's end neither covers what the second says nor takes it away. */
     @Test fun aLaterTapKeepsTheBar() = runBlocking<Unit> {
         val bars = MutableStateFlow(emptyMap<String, WidgetSaid>())
