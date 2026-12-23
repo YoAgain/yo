@@ -224,6 +224,10 @@ final class MediaOutbox {
   @ObservationIgnored var waits: (@MainActor (String, String) -> Void)?
   /// Those in line that wait for the person to do something, told already, and for what (`ProductWait`).
   @ObservationIgnored private var waitsFor: [UUID: String] = [:]
+  /// Those a start found waiting after a failed try: told when they went, though this run told nothing of them yet.
+  @ObservationIgnored private var delayed: Set<UUID> = []
+  /// Counts the networks that came (`connected`): a try begun before one and failed after it says nothing of it.
+  @ObservationIgnored private var networks = 0
   /// A photo or video was dropped, its group (`to`) has nobody else in it.
   @ObservationIgnored var groupEmpty: (@MainActor (String) -> Void)?
   /// Events the core returned while sending go to the inbox; awaited before the next core call.
@@ -287,6 +291,7 @@ final class MediaOutbox {
     }
     items = read.filter { $0.held != true }
     for at in items.indices where items[at].offline == true { items[at].next = .distantPast }
+    delayed = Set(items.filter { $0.tries > 0 }.map(\.id))
     for gone in read where gone.held == true { try? FileManager.default.removeItem(at: Self.blob(gone.id)) }
     if named { Self.sweep(keeping: Set(items.map(\.id)).union(adding)) }
     loaded = true
@@ -410,6 +415,7 @@ final class MediaOutbox {
     for continuation in pending { continuation.resume(returning: .not) }
     items = []
     waitsFor = [:]
+    delayed = []
     loaded = wiping
     waiting = 0
     unsentTo = []
@@ -423,6 +429,7 @@ final class MediaOutbox {
     guard !over.isEmpty else { return }
     items.removeAll { over.contains($0.id) }
     unlinked.formUnion(over)
+    delayed.subtract(over)
     for id in over {
       waitsFor[id] = nil
       oneShot.removeValue(forKey: id)?.resume(returning: .not)
@@ -453,17 +460,23 @@ final class MediaOutbox {
       while let client = accounts.client, !HubTransport.unsupported {
         let uploads = Array(items.filter { $0.uploaded != true && $0.failed != true && $0.next <= .now }.prefix(Self.together))
         guard !uploads.isEmpty || !releasable().isEmpty else { break }
+        let network = networks
         let tasks = uploads.map { item in Task { await self.upload(item, client: client, generation: generation) } }
         for (item, task) in zip(uploads, tasks) {
           let outcome = await task.value
-          guard generation == self.generation, settle(item, outcome, client: client, accounts: accounts) else {
+          guard generation == self.generation,
+            settle(item, outcome, network: network, client: client, accounts: accounts)
+          else {
             return
           }
         }
         var held: Set<String> = []  // a friend whose Yo did not go: their next ones wait behind it
         for item in releasable() where !held.contains(item.to) {
+          let network = networks
           let outcome = await send(item, client: client, generation: generation)
-          guard generation == self.generation, settle(item, outcome, client: client, accounts: accounts) else {
+          guard generation == self.generation,
+            settle(item, outcome, network: network, client: client, accounts: accounts)
+          else {
             return
           }
           switch outcome {
@@ -492,9 +505,13 @@ final class MediaOutbox {
     }
   }
 
-  /// False: stop (this phone was replaced, or this build is too old).
-  private func settle(_ item: Item, _ outcome: Outcome, client: YoClient, accounts: AccountStore) -> Bool {
+  /// False: stop (this phone was replaced, or this build is too old). `network`: `networks` as the try began.
+  private func settle(
+    _ item: Item, _ outcome: Outcome, network: Int, client: YoClient, accounts: AccountStore
+  ) -> Bool {
     guard let at = items.firstIndex(where: { $0.id == item.id }) else { return true }
+    // Its connection was of the network before: it is still due, and goes again at once on the new one.
+    if case .later(.noConnection, _) = outcome, network != networks { return true }
     let told = waitsFor[item.id]
     var outcome = outcome
     if case .later(let problem, _) = outcome {
@@ -529,7 +546,7 @@ final class MediaOutbox {
     case .refused(let problem):
       Problems.shared.report(problem == .failed ? .notSent : problem, retry: retry)
     case .sent:
-      if items[at].missed == true || told != nil { wentLater?(item.to, item.kind) }
+      if items[at].missed == true || told != nil || delayed.contains(item.id) { wentLater?(item.to, item.kind) }
     default:
       break
     }
@@ -537,6 +554,7 @@ final class MediaOutbox {
     case .sent, .outbox, .dropped:
       if outcome != .dropped { passedOn?(item.to) }
       items.remove(at: at)
+      delayed.remove(item.id)
       unlinked.insert(item.id)  // its blob goes once the queue without it is written (`save`)
     case .refused:
       // Never dropped: kept until a tap on its bar (or the banner) tries it again.
@@ -591,6 +609,7 @@ final class MediaOutbox {
 
   /// A network came, or Yo is back in front: what met no connection goes now, not after its wait.
   func connected() {
+    networks += 1
     let offline = items.indices.filter { items[$0].offline == true }
     guard !offline.isEmpty else { return }
     for at in offline { items[at].next = .distantPast }

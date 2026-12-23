@@ -1315,6 +1315,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             connection.foreground()
         } else backgroundSince = android.os.SystemClock.elapsedRealtime()
         if (on) { preloadSound(); refreshSupport() }
+        if (on && client != null) command { media.connected() }
         present { foreground(it, on) }
         if (on && state.value.updating && !state.value.loading) keepResuming()
         else if (on) command {

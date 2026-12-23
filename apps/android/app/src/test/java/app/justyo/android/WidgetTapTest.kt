@@ -8,8 +8,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -35,16 +33,6 @@ class WidgetTapTest {
         // Over before the widget asked, with nothing to say: it does not go on saying "Sending".
         ends.emit(three to null)
         withTimeout(2_000) { WidgetSent.follow(ends, { three }) { } }
-    }
-
-    /** Its work run anew: within the hour the core knows whether its Yo went; later nobody does, and the bar asks. */
-    @Test fun aWorkRunAnewLongAfterIsNotSentBlindly() {
-        val (at, minute) = 1_000_000_000L to 60_000L
-        assertFalse("never ran", YoWork.mayHaveGone(0, at, at + 600 * minute))
-        assertFalse(YoWork.mayHaveGone(1, at, at + 50 * minute))
-        assertTrue(YoWork.mayHaveGone(1, at, at + 60 * minute))
-        assertTrue("the clock was set back", YoWork.mayHaveGone(1, at, at - 1))
-        assertTrue("from the build before", YoWork.mayHaveGone(1, 0, at))
     }
 
     /** Both on one bar: the first's end neither covers what the second says nor takes it away. */

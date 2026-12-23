@@ -147,6 +147,64 @@ class MediaQueueTest {
         assertEquals(listOf("WAITING_TO_SEND", "sent"), said)
     }
 
+    /** The network comes while a try is still on the one before, the photo's first or a later one: that try's end says
+     *  nothing, and it goes again at once, not after its wait. The clock stands still. */
+    @Test fun aNetworkThatComesDuringATryIsNotMissed() = runBlocking {
+        for (sends in listOf(false, true)) for (before in 0..1) {
+            said.clear()
+            val (trying, over) = CountDownLatch(1) to CountDownLatch(1)
+            val tries = java.util.concurrent.atomic.AtomicInteger()
+            val answer = { _: Int ->
+                val at = tries.getAndIncrement()
+                if (at < before) throw YoException.Network("none")
+                if (at == before) { trying.countDown(); over.await(); throw YoException.Network("the one before") }
+            }
+            sessions.begin(if (sends) Core("A", answer = answer) else Core("A", upload = answer) { })
+            line("A", 1, uploaded = sends)
+            queue.wake()
+            if (before > 0) { until("waits") { said.size == 1 }; queue.connected() }
+            trying.await()
+            queue.connected()
+            over.countDown()
+            until("went, a send $sends, $before before") { queue.went("1") == true }
+            assertEquals(before + 2, tries.get())
+            assertEquals(List(before) { "WAITING_TO_SEND" } + "sent", said)
+            sessions.end(); queue.clear(); kept.all.clear()
+        }
+    }
+
+    /** Back in front, Yo asks for what met no network at once and by itself: a network may have come unheard. */
+    @Test fun backInFrontItGoesAtOnce() {
+        val repository = java.io.File("src/main/java/app/justyo/android/Repository.kt").readText()
+        val active = repository.substringAfter("    fun active(on: Boolean) {\n").substringBefore("\n    }\n")
+        assertTrue(active, "\n        if (on && client != null) command { media.connected() }\n" in active)
+    }
+
+    /** One that waits, and one uploaded behind it, is not "Sending" on its bar; one under its undo ring or going is. */
+    @Test fun whatWaitsIsNotSending() = runBlocking {
+        var answer: Exception? = YoException.Network("gone")
+        sessions.begin(Core("A") { answer?.let { throw it } })
+        line("A", 1, 2)
+        queue.load()
+        assertEquals(listOf("1", "2"), queue.thumbnails.value["friend"]?.map { it.id })
+        queue.wake()
+        until("waits") { said == listOf("WAITING_TO_SEND") }
+        assertEquals(emptyMap<String, Any>(), queue.thumbnails.value)
+        answer = null
+        queue.connected()
+        until("both went") { queue.went("2") == true }
+        assertEquals(emptyMap<String, Any>(), queue.thumbnails.value)
+    }
+
+    /** Nothing could be saved for now: it waits, so the banner does not say "Not Sent". */
+    @Test fun whatIsTriedAgainIsNotSaidToBeNotSent() = runBlocking {
+        sessions.begin(Core("A", upload = { throw YoException.Save("busy") }) { })
+        line("A", 1, uploaded = false)
+        queue.wake()
+        until("waits") { said == listOf("WAITING_TO_SEND") }
+        assertEquals(productProblemText(ProductProblem.FAILED, Words), Problems.text.value)
+    }
+
     /** A hub that only answers errors: "Waiting to Send" up to the last try, then it waits for a tap, which sends it. */
     @Test fun aHubThatOnlyAnswersErrorsEndsInATap() = runBlocking {
         var broken = true

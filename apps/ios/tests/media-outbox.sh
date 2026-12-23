@@ -205,6 +205,43 @@ client.uploads = { _ in }
 outbox.connected()
 await until("went as a network came") { outbox.waiting == 0 && bar == ["sent"] }
 
+// Yo ended while it waited: found at the next start it goes, and its bar says so, though nothing was told before.
+client.uploads = { _ in throw YoError.Network }
+check(await camera("r", outbox) == .says("waitingToSend"), "no connection, then Yo ends")
+bar = []
+client.uploads = { _ in }
+outbox = line()
+try? await Task.sleep(for: .milliseconds(100))
+outbox.flush(accounts: accounts)
+await until("told after a start") { outbox.waiting == 0 && bar == ["sent"] }
+
+// A network comes while a try is still on the one before, its first or a later one, the upload or the Yo: that try's end
+// says nothing, and it goes again at once, not after its wait.
+for (yo, before) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
+  let over = DispatchSemaphore(value: 0)
+  let answer: (String) throws -> Void = { _ in
+    tried += 1
+    if tried <= before { throw YoError.Network }
+    if tried == before + 1 {
+      over.wait()
+      throw YoError.Network
+    }
+  }
+  (tried, bar, client.uploads, client.sends) = (0, [], yo ? { _ in } : answer, yo ? answer : { _ in })
+  let shown = Task { await camera("w", outbox) }
+  if before > 0 {
+    check(await shown.value == .says("waitingToSend"), "no connection at first")
+    outbox.connected()
+  }
+  await until("on its way") { tried == before + 1 }
+  outbox.connected()
+  over.signal()
+  await until("went on the new network, a Yo \(yo), \(before) before") { outbox.waiting == 0 && tried == before + 2 }
+  check(before > 0 ? bar == ["sent"] : await shown.value == .sent && bar.isEmpty, "said: \(bar)")
+}
+(client.uploads, client.sends) = ({ _ in }, { _ in })
+Problems.shared.told = []
+
 // A hub that only answers errors: it waits up to the last try, over a restart, then for a tap.
 client.uploads = { _ in tried += 1; throw YoError.Refused(status: 503) }
 (bar, Problems.shared.told) = ([], [])
