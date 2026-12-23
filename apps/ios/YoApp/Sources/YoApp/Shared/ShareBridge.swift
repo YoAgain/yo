@@ -37,6 +37,8 @@ enum ShareBridge {
     var original: String? = nil
     /// The original is the part chosen in the trimmer: not asked for again. Else the app looks at its length first.
     var cut: Bool? = nil
+    /// What was shared, the same for every friend it goes to: uploaded once for all of them.
+    var share: String? = nil
   }
 
   /// Without the group in the signature (Yo Dev from dev/push.sh) the container is nil and nothing is shared.
@@ -71,40 +73,40 @@ enum ShareBridge {
   }
 
   /// The media first, the note last: a share without its note is not there yet.
-  static func put(_ file: MediaFile, for friend: Friend, of owner: String) -> Share? {
+  static func put(_ file: MediaFile, for friend: Friend, of owner: String, share: String) -> Share? {
     guard let dir = outbox else { return nil }
-    let share = Share(
+    let made = Share(
       id: UUID(), owner: owner, to: friend.to, name: friend.name, kind: file.kind, width: file.width, height: file.height,
-      durationMs: file.durationMs, created: .now)
+      durationMs: file.durationMs, created: .now, share: share)
     do {
-      try file.data.write(to: media(share, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      try JSONEncoder().encode(share).write(
-        to: note(share.id, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      return share
+      try file.data.write(to: media(made, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      try JSONEncoder().encode(made).write(
+        to: note(made.id, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      return made
     } catch {
       Diagnostics.record(error)
-      try? FileManager.default.removeItem(at: media(share, in: dir))
+      try? FileManager.default.removeItem(at: media(made, in: dir))
       return nil
     }
   }
 
   /// An original the extension had no memory to convert, for the app to convert and send. Order as `put`.
   static func putOriginal(
-    _ url: URL, kind: MediaFile.Kind, cut: Bool, for friend: Friend, of owner: String
+    _ url: URL, kind: MediaFile.Kind, cut: Bool, for friend: Friend, of owner: String, share: String
   ) -> Share? {
     guard let dir = outbox else { return nil }
-    let share = Share(
+    let made = Share(
       id: UUID(), owner: owner, to: friend.to, name: friend.name, kind: kind, width: 0, height: 0, durationMs: 0,
       created: .now, original: url.pathExtension.isEmpty ? (kind == .photo ? "jpg" : "mov") : url.pathExtension,
-      cut: cut ? true : nil)
+      cut: cut ? true : nil, share: share)
     do {
-      try FileManager.default.copyItem(at: url, to: media(share, in: dir))
-      try JSONEncoder().encode(share).write(
-        to: note(share.id, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      return share
+      try FileManager.default.copyItem(at: url, to: media(made, in: dir))
+      try JSONEncoder().encode(made).write(
+        to: note(made.id, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      return made
     } catch {
       Diagnostics.record(error)
-      try? FileManager.default.removeItem(at: media(share, in: dir))
+      try? FileManager.default.removeItem(at: media(made, in: dir))
       return nil
     }
   }

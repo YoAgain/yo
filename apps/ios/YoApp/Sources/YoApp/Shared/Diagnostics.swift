@@ -172,6 +172,11 @@ enum Diagnostics {
         CountedErrors.record(domain: String(reflecting: YoError.self), place: "\(file):\(line) \(place)",
           code: name(yo), expected: true)
         return
+      case .MediaClosed:
+        // It waited until the upload it shares was closed: uploaded again for itself (`MediaOutbox`).
+        CountedErrors.record(domain: String(reflecting: YoError.self), place: "\(file):\(line) \(place)",
+          code: name(yo), expected: true)
+        return
       case .NotOnYo, .Blocked, .GroupEmpty, .Clock:
         // An answer the person is shown ("Not on Yo", blocked, the group empty, the phone's date and time): about
         // them, not a fault of the app.
@@ -336,6 +341,7 @@ enum Diagnostics {
     case .NotOnYo: "NotOnYo"
     case .Blocked: "Blocked"
     case .GroupEmpty: "GroupEmpty"
+    case .MediaClosed: "MediaClosed"
     case .Outdated: "Outdated"
     case .Unconfirmed: "Unconfirmed"
     case .Held: "Held"

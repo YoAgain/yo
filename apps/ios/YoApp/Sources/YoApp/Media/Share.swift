@@ -109,7 +109,7 @@ enum ShareInbox {
           // The share's id: taken in once even when the app ended before the note was removed.
           guard
             await outbox.send(
-              file, to: share.to, from: client, accounts: accounts, id: share.id, at: share.created)
+              file, to: share.to, from: client, accounts: accounts, id: share.id, at: share.created, share: share.share)
           else { continue }
           Stats.sentYo(to: share.name)
         } else if share.owner == owner, FileManager.default.fileExists(atPath: media.path) {

@@ -80,7 +80,7 @@ final class YoClient: Sendable {}
 @MainActor final class MediaOutbox {
   var sent: [UUID: String] = [:]
   var count = 0
-  func send(_ file: MediaFile, to: String, from: YoClient?, accounts: AccountStore, id: UUID, at: Date) async -> Bool {
+  func send(_ file: MediaFile, to: String, from: YoClient?, accounts: AccountStore, id: UUID, at: Date, share: String?) async -> Bool {
     sent[id] = String(decoding: file.data, as: UTF8.self)
     count += 1
     return true

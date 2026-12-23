@@ -162,7 +162,7 @@ extension FriendList {
             if !item.isVideo { Problems.shared.say(PhotoEncoding.unsentText(unsentPhotos.add(at: Date.now.timeIntervalSince1970))) }
             return nil
           }
-          return await stage(file, to: friend, from: client, at: at)
+          return await stage(file, to: friend, from: client, at: at, share: item.id.uuidString)
         }
       }
     } else {
@@ -281,7 +281,7 @@ extension FriendList {
 
   /// Only the prepared bytes during undo; sealing, disk storage and upload begin after it.
   func stage(
-    _ file: MediaFile, to friend: Friend, from client: YoClient?, at: Date
+    _ file: MediaFile, to friend: Friend, from client: YoClient?, at: Date, share: String? = nil
   ) async -> Prepared? {
     guard !Task.isCancelled else { return nil }
     // Taken right after a cold start: it waits a moment for the core of the same account, it is not lost.
@@ -295,7 +295,7 @@ extension FriendList {
     return Prepared(
       send: {
         guard client === accounts.client else { return .not }
-        let end = await outbox.sendOnce(file, to: friend.target, from: client, accounts: accounts, at: at)
+        let end = await outbox.sendOnce(file, to: friend.target, from: client, accounts: accounts, at: at, share: share)
         if end == .sent { Stats.sentYo(to: friend.name) }
         return end
       })

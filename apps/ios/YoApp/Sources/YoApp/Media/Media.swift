@@ -193,9 +193,13 @@ final class MediaOutbox {
     /// User id, or name before the first Yo.
     let to: String
     let kind: MediaFile.Kind
-    let media: StoredMedia
+    var media: StoredMedia
     let durationMs: UInt32
     let created: Date
+    /// What was picked, when it can go to several friends: the core uploads it once for all of them.
+    var share: String?
+    /// What its Yo names once uploaded, if not its own `media`: the upload it shares.
+    var via: StoredMedia?
     var tries = 0
     var next = Date.distantPast
     var uploaded: Bool?
@@ -355,10 +359,10 @@ final class MediaOutbox {
   }
 
   /// From `client`, the account the gesture began in. True once blob and queue are on disk. An `id` already in line
-  /// is not added again; `at` orders the Yos to each friend.
+  /// is not added again; `at` orders the Yos to each friend. `share` names what was picked, if it can go to several.
   func send(
     _ file: MediaFile, to friend: String, from client: YoClient?, accounts: AccountStore, id: UUID = UUID(),
-    at: Date = .now
+    at: Date = .now, share: String? = nil
   ) async -> Bool {
     // Signed in just now, the main thread does not have the key yet: read first, or the first photo was "Not Sent".
     _ = try? await Hub.run { try ManifestSeal.key() }
@@ -376,7 +380,7 @@ final class MediaOutbox {
     else { return false }
     let item = Item(
       id: id, owner: owner, to: friend, kind: file.kind, media: StoredMedia(sealed.media),
-      durationMs: file.durationMs, created: at)
+      durationMs: file.durationMs, created: at, share: share)
     let blob = Self.blob(item.id)
     guard await MediaStorage.write(sealed.ciphertext, to: blob, .completeFileProtectionUntilFirstUserAuthentication)
     else {
@@ -401,14 +405,14 @@ final class MediaOutbox {
   /// Camera stacks enter only after undo ends. How its first try ended: one that did not go stays in line and goes
   /// later, or at a tap, never dropped.
   func sendOnce(
-    _ file: MediaFile, to friend: String, from client: YoClient, accounts: AccountStore, at: Date
+    _ file: MediaFile, to friend: String, from client: YoClient, accounts: AccountStore, at: Date, share: String? = nil
   ) async -> SendEnd {
     guard !HubTransport.unsupported else { return .not }
     let id = UUID()
     return await withCheckedContinuation { continuation in
       oneShot[id] = continuation
       Task {
-        if !(await send(file, to: friend, from: client, accounts: accounts, id: id, at: at)) {
+        if !(await send(file, to: friend, from: client, accounts: accounts, id: id, at: at, share: share)) {
           oneShot.removeValue(forKey: id)?.resume(returning: .not)
         }
       }
@@ -530,8 +534,10 @@ final class MediaOutbox {
       items[at].busy = problem == .noConnection || problem == .tooManyTries ? nil : (items[at].busy ?? 0) + 1
       if Backoff.upload(tries: items[at].busy ?? 0) == nil { outcome = .refused(problem) }
     }
-    // What it waits for is what this try said, nothing older; one uploaded only is told by its Yo.
-    if outcome != .uploaded {
+    // What it waits for is what this try said, nothing older; one uploaded only, or to be uploaded again, is told by
+    // its Yo.
+    let under = outcome == .uploaded || outcome == .again
+    if !under {
       waitsFor[item.id] = switch outcome {
       case .held(let words): words
       case .later(_, let words): words
@@ -544,7 +550,7 @@ final class MediaOutbox {
     default: .not
     }
     // The camera's caller hears of the first try that ends: sent, or not (then it stays in line all the same).
-    if outcome != .uploaded, let caller = oneShot.removeValue(forKey: item.id) {
+    if !under, let caller = oneShot.removeValue(forKey: item.id) {
       caller.resume(returning: end)
     } else if case .says(let words) = end, told != words {
       waits?(item.to, words)
@@ -576,6 +582,9 @@ final class MediaOutbox {
       items[at].tries = 0
       (items[at].busy, items[at].offline) = (nil, nil)
       items[at].next = .distantPast
+    case .again:
+      guard let own = try? mediaAgain(media: item.media.media) else { break }
+      (items[at].media, items[at].share, items[at].via, items[at].uploaded) = (StoredMedia(own), nil, nil, nil)
     case .held:
       items[at].next = .now + Self.heldSeconds
     case .later:
@@ -608,9 +617,10 @@ final class MediaOutbox {
   /// `held`: friend blocked, or it waits (`ProductWait`, its words) and the core did not queue it; goes after
   /// `retryNow`, as the core's outbox does. `outbox`: it waits in there, never sent from here again.
   /// `later`: it failed only for now (its words) and goes by itself.
+  /// `again`: it waited here until the upload it shares was closed; one of its own now, the person hears nothing of it.
   /// `dropped`: not this account's any more (signed out, another account), or its group is over; `refused`: kept until a tap.
   private enum Outcome: Equatable {
-    case uploaded, sent, dropped, replaced, stopped
+    case uploaded, sent, again, dropped, replaced, stopped
     case held(String?)
     case outbox(String)
     case later(ProductProblem, String)
@@ -683,12 +693,21 @@ final class MediaOutbox {
     return await outcome(to: item.to, client: client) {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       guard let ciphertext = try await Self.ciphertext(blob) else { return .dropped }
-      let (events, contacts) = try await Hub.run {
-        let events = try client.uploadMediaTo(target: sendTarget(to: item.to), media: media, ciphertext: ciphertext)
-        return (events, Self.contacts(for: events, to: item.to, client: client))
+      let (via, events, contacts) = try await Hub.run {
+        let target = sendTarget(to: item.to)
+        var via: StoredMedia?
+        let events: [YoEvent]
+        if let share = item.share {
+          let shared = try client.uploadMediaShared(target: target, share: share, media: media, ciphertext: ciphertext)
+          (via, events) = (StoredMedia(shared.media), shared.events)
+        } else {
+          events = try client.uploadMediaTo(target: target, media: media, ciphertext: ciphertext)
+        }
+        return (via, events, Self.contacts(for: events, to: item.to, client: client))
       }
       await received?(events, contacts ?? [], client)
       guard generation == self.generation else { return .dropped }
+      if let at = items.firstIndex(where: { $0.id == item.id }) { items[at].via = via }  // saved as uploaded (`settle`)
       return .uploaded
     }
   }
@@ -709,7 +728,7 @@ final class MediaOutbox {
 
   private func send(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
     guard generation == self.generation else { return .dropped }
-    let media = item.media.media
+    let media = (item.via ?? item.media).media
     return await outcome(to: item.to, client: client, queues: true) {
       guard try await Hub.run({ client.userId() }) == item.owner else { return .dropped }
       let (events, after) = try await Hub.run {
@@ -732,6 +751,8 @@ final class MediaOutbox {
       return try await work()
     } catch YoError.Replaced {
       return .replaced
+    } catch YoError.MediaClosed {
+      return .again
     } catch where ProductWait.of(error) != nil {
       let wait = ProductWait.of(error)
       return queues && wait?.queued == true ? .outbox(wait?.words ?? "") : .held(wait?.words)

@@ -11,6 +11,8 @@ extension FriendList {
   /// Media from the library, shown as soon as its picture is decoded (once, at the size it is sent); the bytes it
   /// goes as are made meanwhile, off the main actor, and a tap awaits them only if they are not ready yet.
   struct Picked: Equatable {
+    /// Names this pick: sent to several friends, it is uploaded once.
+    let id = UUID()
     let image: UIImage
     let thumbnail: UIImage?
     let isVideo: Bool

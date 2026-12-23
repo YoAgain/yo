@@ -94,8 +94,10 @@ final class ShareModel {
   private var originals: [URL] = []
   private var cancelled = false
   private let stop = Stop()
+  /// With an item's place, what names it for every friend it goes to: uploaded once for all of them.
+  private let sheet = UUID().uuidString
   /// What was tapped last is in the group's outbox, for the app should this end.
-  private var keeping: Task<[(item: Shared, note: ShareNote)], Never>?
+  private var keeping: Task<[(item: Given, note: ShareNote)], Never>?
   private var trim: VideoTrim?
   /// Done was tapped while it sends: the sheet closes by itself.
   private var closing = false
@@ -259,8 +261,8 @@ final class ShareModel {
     guard canGive(to: friend), let files, let owner = list?.owner else { return }
     sending = true
     feedback[friend.to] = .sending
-    let keeping = Task {
-      let made = await files.value
+    let keeping = Task { [sheet] in
+      let made = await files.value.enumerated().map { Given(media: $1, share: "\(sheet)/\($0)") }
       return await Task.detached(priority: .userInitiated) {
         made.map { (item: $0, note: Self.keep($0, for: friend, of: owner)) }
       }.value
@@ -285,10 +287,16 @@ final class ShareModel {
     }
   }
 
+  /// What is shared, and what names it.
+  private struct Given: Sendable {
+    let media: Shared
+    let share: String
+  }
+
   /// Sealed, uploaded, then its Yo, as the app's outbox. Without the state (locked, another account, no lock within
   /// 5 s), once the hub cannot take one now or the sheet ended, that one and the rest are the app's.
   nonisolated private static func send(
-    _ items: [(item: Shared, note: ShareNote)], to friend: ShareBridge.Friend, owner: String, stop: Stop
+    _ items: [(item: Given, note: ShareNote)], to friend: ShareBridge.Friend, owner: String, stop: Stop
   ) -> ShareOutcome {
     let client = stop.isSet ? nil : Guest.open(within: 5).flatMap { ownerOf($0) == owner ? $0 : nil }
     // Their push's notification service will find them read, so their notification is written here.
@@ -298,14 +306,16 @@ final class ShareModel {
     return ShareSend.run(
       items, open: client != nil, stopped: { stop.isSet },
       send: { item, note in
-        guard let client, case .ready(let file) = item else { return .left }
+        guard let client, case .ready(let file) = item.media else { return .left }
         let sealed = try sealMedia(
           plain: file.data, width: UInt16(clamping: file.width), height: UInt16(clamping: file.height))
-        received += try client.uploadMediaTo(target: target, media: sealed.media, ciphertext: sealed.ciphertext)
+        let uploaded = try client.uploadMediaShared(
+          target: target, share: item.share, media: sealed.media, ciphertext: sealed.ciphertext)
+        received += uploaded.events
         // Offline the Yo waits in the core's outbox, sent by the app later.
         let kind: MessageKind = switch file.kind {
-        case .photo: .photo(media: sealed.media)
-        case .video: .video(media: sealed.media, durationMs: file.durationMs)
+        case .photo: .photo(media: uploaded.media)
+        case .video: .video(media: uploaded.media, durationMs: file.durationMs)
         }
         guard let events = try client.sendOnce(target: target, kind: kind, once: note) else { return .waits }
         received += events
@@ -314,11 +324,11 @@ final class ShareModel {
       }, failed: { Diagnostics.record($0) })
   }
 
-  nonisolated private static func keep(_ item: Shared, for friend: ShareBridge.Friend, of owner: String) -> ShareNote {
-    let share = switch item {
-    case .ready(let file): ShareBridge.put(file, for: friend, of: owner)
+  nonisolated private static func keep(_ item: Given, for friend: ShareBridge.Friend, of owner: String) -> ShareNote {
+    let share = switch item.media {
+    case .ready(let file): ShareBridge.put(file, for: friend, of: owner, share: item.share)
     case .original(let url, let kind, let cut):
-      ShareBridge.putOriginal(url, kind: kind, cut: cut, for: friend, of: owner)
+      ShareBridge.putOriginal(url, kind: kind, cut: cut, for: friend, of: owner, share: item.share)
     }
     guard let share, let dir = ShareBridge.outbox else {
       return ShareNote(note: URL(filePath: "/"), media: URL(filePath: "/"), kept: false)

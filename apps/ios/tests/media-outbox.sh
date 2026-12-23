@@ -22,6 +22,10 @@ struct YoMedia: Sendable { let id, key, sha256: Data; let size: UInt32; let widt
 func sealMedia(plain: Data, width: UInt16, height: UInt16) throws -> (media: YoMedia, ciphertext: Data) {
   (YoMedia(id: plain, key: Data(), sha256: Data(), size: 1, width: width, height: height), plain)
 }
+/// Under a new id: here, its name with a mark.
+func mediaAgain(media: YoMedia) throws -> YoMedia {
+  YoMedia(id: media.id + Data("+".utf8), key: media.key, sha256: media.sha256, size: media.size, width: media.width, height: media.height)
+}
 enum MessageKind { case photo(media: YoMedia), video(media: YoMedia, durationMs: UInt32) }
 struct YoEvent: Sendable {}
 struct YoContact: Sendable { let user: String; var handles: [String] = [] }
@@ -37,6 +41,17 @@ final class YoClient: @unchecked Sendable {
   func uploadMediaTo(target: String, media: YoMedia, ciphertext: Data) throws -> [YoEvent] {
     try uploads(String(decoding: media.id, as: UTF8.self))
     return []
+  }
+  /// What each pick was uploaded as: the first friend's.
+  nonisolated(unsafe) var shares: [String: YoMedia] = [:]
+  private let sharing = NSLock()
+  func uploadMediaShared(target: String, share: String, media: YoMedia, ciphertext: Data) throws -> (media: YoMedia, events: [YoEvent]) {
+    try sharing.withLock {
+      if let there = shares[share] { return (there, []) }
+      _ = try uploadMediaTo(target: target, media: media, ciphertext: ciphertext)
+      shares[share] = media
+      return (media, [])
+    }
   }
   func send(target: String, kind: MessageKind) throws -> [YoEvent] {
     guard case .photo(let media) = kind else { return [] }
@@ -138,6 +153,24 @@ ManifestSeal.read = false
 let first = await camera("0", outbox)
 check(first == .sent && client.asked == ["0"], "the first photo after a sign-in: \(first)")
 client.asked = []
+
+// One pick for three friends: uploaded once, and each one's Yo names that.
+nonisolated(unsafe) var uploaded: [String] = []
+client.uploads = { uploaded.append($0) }
+outbox = line()
+for (name, friend) in [("p1", "x"), ("p2", "y"), ("p3", "z")] {
+  let kept = await outbox.send(photo(name), to: friend, from: client, accounts: accounts, share: "pick")
+  check(kept, "kept")
+}
+await until("three went") { client.asked.count == 3 && outbox.waiting == 0 }
+check(uploaded.count == 1 && Set(client.asked) == Set(uploaded), "one upload for all: \(uploaded) \(client.asked)")
+// One that waited here until the upload was closed: its own, and nothing is said of it.
+(client.asked, uploaded, bar) = ([], [], [])
+client.sends = { if !$0.hasSuffix("+") { throw YoError.MediaClosed } }
+let late = await outbox.sendOnce(photo("p4"), to: "x", from: client, accounts: accounts, at: .now, share: "pick")
+check(late == .sent && uploaded == ["p4+"] && client.asked.last == "p4+", "\(late) \(uploaded) \(client.asked)")
+check(bar.isEmpty && Problems.shared.told.isEmpty && outbox.waiting == 0, "nothing said: \(bar)")
+(client.asked, client.uploads, client.sends) = ([], { _ in }, { _ in })
 
 // From the camera, their key changed: the first is in the core's outbox, the second waits here, the third behind it.
 nonisolated(unsafe) var confirmed = false
