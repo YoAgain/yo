@@ -244,6 +244,8 @@ are OyIP's (§3.4). In Yo:
   first one to someone, and goes once, by itself, also after a restart: the bar or the banner says "Waiting to Send",
   never "Not Sent". From Siri, a widget or the share sheet too: the app sends it when it next runs. Taking the friend
   off the list drops it; a block pauses it until the unblock. A photo or video waits in the app's line the same way.
+- One tap on an Android widget is one Yo, however often Android stops its work and runs it anew: the tap's number is saved
+  with the Yo in the outbox.
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct
   chat.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.

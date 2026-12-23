@@ -3026,6 +3026,61 @@ fn the_core_keeps_a_number_until_the_next() {
     });
 }
 
+/// A widget's Yo has a number too, and taking one makes the core forget those over an hour old: not while the file still
+/// has what went under one, or that would go a second time. The widget's goes all the same, just without.
+#[test]
+fn a_widgets_number_makes_none_forgotten_that_the_file_still_has() {
+    use yo::{SendTarget, YoUndelivered};
+    let hub = TestHub::start();
+    let (a, b, skew) = friends(&hub);
+    let to_b = || SendTarget::Contact { id: b.user_id() };
+    let paper = Paper::new();
+    let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
+    kept.took(
+        vec![YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind: MessageKind::Yo }],
+        a.clone(),
+        1,
+    );
+    let before = paper.has();
+    paper.room(0);
+    assert!(kept.queue_again(b.user_id(), a.clone()).unwrap().queued);
+    a.deliver().unwrap();
+    assert!(paper.has() == before, "gone, and the file does not know");
+    skew.store(2 * 60 * 60 * 1000, std::sync::atomic::Ordering::Relaxed);
+    assert!(kept.send_numbered(to_b(), MessageKind::Yo, "1".into(), a.clone()).unwrap().is_some());
+    // Yo starts anew with the file as it is.
+    paper.room(usize::MAX);
+    let kept = YoUndelivered::new(Some(before), a.user_id(), paper.clone(), 2);
+    kept.took(Vec::new(), a.clone(), 2);
+    assert!(kept.users().is_empty() && kept.queue_again(b.user_id(), a.clone()).is_none());
+    // With the file up to date it has its number: the same tap again sends nothing.
+    assert!(kept.send_numbered(to_b(), MessageKind::Yo, "2".into(), a.clone()).unwrap().is_some());
+    assert!(kept.send_numbered(to_b(), MessageKind::Yo, "2".into(), a.clone()).unwrap().is_none());
+    let got = drain(&b).into_iter().filter(|e| matches!(e, YoEvent::Message { kind: MessageKind::Yo, .. })).count();
+    assert_eq!(got, 3, "the one again, and a Yo for each tap");
+}
+
+/// A widget's work run anew long after its tap asks whether the Yo went, instead of asking the person: the core knows it
+/// over its hour, until it takes the next number. Asking sends nothing.
+#[test]
+fn a_widgets_tap_is_known_until_the_core_forgets_it() {
+    use yo::{SendTarget, YoUndelivered};
+    let hub = TestHub::start();
+    let (a, b, skew) = friends(&hub);
+    let to_b = || SendTarget::Contact { id: b.user_id() };
+    let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
+    let has = |tap: &str| kept.has_tap(tap.into(), a.clone());
+    assert!(!has("1"), "never sent");
+    assert!(kept.send_numbered(to_b(), MessageKind::Yo, "1".into(), a.clone()).unwrap().is_some());
+    assert!(has("1") && !has("2"));
+    skew.store(2 * 60 * 60 * 1000, std::sync::atomic::Ordering::Relaxed);
+    assert!(has("1"), "after the hour");
+    assert!(kept.send_numbered(to_b(), MessageKind::Yo, "2".into(), a.clone()).unwrap().is_some());
+    assert!(!has("1") && has("2"), "forgotten with the next");
+    let got = drain(&b).into_iter().filter(|e| matches!(e, YoEvent::Message { kind: MessageKind::Yo, .. })).count();
+    assert_eq!(got, 2);
+}
+
 /// A photo whose wait ended goes again: it is not taken for one that arrived. Sealed or as a request, once.
 #[test]
 fn a_photo_nobody_got_arrives_once_sent_again() {

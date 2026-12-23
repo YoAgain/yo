@@ -1,7 +1,7 @@
 //! Every 1:1 flow end to end through the layer the apps call (`yo::YoClient`, UniFFI), against a hub in-process:
 //! the app's HTTP and its file as callbacks, faults and crashes where the app meets them.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, YoClient, YoError, YoEvent};
 use yo_tests::{
@@ -456,6 +456,137 @@ fn a_crash_before_or_after_a_save_loses_nothing_and_shows_nothing_twice() {
     assert_eq!(yos(&a.drain(), &b.user()), 1);
     a.send_yo(b.user()).unwrap();
     assert_eq!(yos(&b.drain(), &a.user()), 1);
+}
+
+/// A process that dies at its `at`-th point: a request about to leave, its answer about to be heard, a write to the
+/// state, the end of a step. What its file held then is what the next start finds.
+struct Life {
+    app: Arc<App>,
+    file: Arc<Disk>,
+    at: usize,
+    points: AtomicUsize,
+}
+
+impl Life {
+    fn over(&self) -> bool {
+        self.points.load(Ordering::SeqCst) > self.at
+    }
+
+    /// One more point. True: dead.
+    fn point(&self) -> bool {
+        if !self.over() && self.points.fetch_add(1, Ordering::SeqCst) == self.at {
+            self.file.freeze();
+        }
+        self.over()
+    }
+}
+
+impl HttpTransport for Life {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let dead = || HttpResult { status: 0, body: Vec::new(), error: Some("dead".into()), headers: Vec::new() };
+        if self.point() {
+            return dead();
+        }
+        let answer = self.app.request(method, path, headers, body);
+        if self.point() {
+            return dead();
+        }
+        answer
+    }
+}
+
+impl yo::StateLock for Life {
+    fn lock(&self) -> Result<(), YoError> {
+        Ok(())
+    }
+
+    fn held(&self) -> bool {
+        self.point();
+        true
+    }
+
+    fn unlock(&self, _: bool) {
+        self.point();
+    }
+}
+
+/// The app's file of what nobody got, always with room.
+struct Room;
+
+impl yo::UndeliveredFile for Room {
+    fn write(&self, _: Vec<u8>) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum To {
+    Friend,
+    /// Nobody written to before: the session is opened on the way.
+    Stranger,
+    Group,
+}
+
+/// `send` runs in a process that dies at each point of it in turn, and at last in one that lives but ends before the app
+/// noted that it went. The next start does it again, as a phone's work does: it arrives once.
+fn once_wherever_it_ends(to: To, send: impl Fn(&Arc<YoClient>, yo::SendTarget, usize) -> Result<(), YoError>) {
+    let hub = TestHub::start();
+    let (mut a, mut b) = friends(&hub);
+    let group = (to == To::Group).then(|| {
+        let id = a.create_group("Night".into(), vec![b.user()]).unwrap().id;
+        b.drain();
+        b.accept_group(id.clone()).unwrap();
+        a.drain();
+        b.drain();
+        id
+    });
+    for at in 0.. {
+        assert!(at < 200, "a send has an end");
+        if to == To::Stranger {
+            (a, b) = pair(&hub);
+        }
+        let target = || match &group {
+            Some(id) => yo::SendTarget::Group { id: id.clone() },
+            None => yo::SendTarget::Contact { id: b.user() },
+        };
+        let Phone { client, app, http, file, name } = a;
+        drop(client);
+        let life = Arc::new(Life { app: app.clone(), file: file.clone(), at, points: AtomicUsize::new(0) });
+        let client = YoClient::open_db(life.clone(), file.db(), KEY.to_vec(), false, Some(life.clone())).unwrap();
+        let sent = send(&client, target(), at);
+        let died = life.over();
+        assert!(died || sent.is_ok(), "{to:?}, {at}: {sent:?}");
+        file.freeze();
+        a = Phone { client, app, http, file, name }.restart(&hub);
+        send(&a.client, target(), at).unwrap();
+        a.deliver().unwrap();
+        assert_eq!(a.waiting(), 0);
+        let got = b.drain();
+        let from_a = |e: &&YoEvent| match e {
+            YoEvent::Message { user, .. } | YoEvent::GroupMessage { user, .. } => *user == a.user(),
+            _ => false,
+        };
+        assert_eq!(got.iter().filter(from_a).count(), 1, "{to:?}, ended at {at}");
+        a.drain();
+        if !died {
+            assert!(at > 4, "points on the way");
+            return;
+        }
+    }
+}
+
+/// A widget's tap on Android is a work of its own, run anew when Yo ended in it: its number, saved with the Yo, tells the
+/// core.
+#[test]
+fn a_widgets_yo_goes_once_wherever_yo_ends() {
+    for to in [To::Friend, To::Stranger, To::Group] {
+        once_wherever_it_ends(to, |client, target, at| {
+            let kept = yo::YoUndelivered::new(None, client.user_id(), Arc::new(Room), 0);
+            kept.send_numbered(target, MessageKind::Yo, at.to_string(), client.clone()).map(|_| ())
+        });
+    }
 }
 
 /// A full phone: the received Yo cannot be saved, so the hub is never told of it and keeps it, however often it is asked

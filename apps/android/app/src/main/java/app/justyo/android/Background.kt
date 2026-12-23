@@ -79,7 +79,8 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                     else -> if (repo.registerPush(token)) Push.accepted(applicationContext, token)
                 }
                 "inbox" -> syncWithRetries(repo)
-                "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false))
+                "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
+                    unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
                 "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
                 else -> return@withContext Result.failure()
             }
@@ -127,7 +128,8 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         fun enqueue(context: Context, action: String, friend: String? = null, account: String? = null,
                     urgent: Boolean = false, expedited: Boolean = false, latest: Boolean = false): java.util.UUID {
             val builder = OneTimeWorkRequestBuilder<YoWork>()
-                .setInputData(workDataOf("action" to action, "friend" to friend, "account" to account, "urgent" to urgent, "latest" to latest))
+                .setInputData(workDataOf("action" to action, "friend" to friend, "account" to account, "urgent" to urgent, "latest" to latest,
+                    "at" to System.currentTimeMillis()))
             if (expedited) builder.setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             val manager = WorkManager.getInstance(context)
             val work = builder.build()
@@ -147,6 +149,10 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
             }
             return work.id
         }
+
+        /** A tap's work that ran before (stopped, or Yo ended in it), so long ago that the core may have forgotten its number (it
+         *  keeps one for an hour at least): without one there, nobody knows whether its Yo went. */
+        internal fun mayHaveGone(attempt: Int, at: Long, now: Long) = attempt > 0 && now - at !in 0..55 * 60_000L
 
         /** How a push's inbox pass joins the ones there ([states], null if unknown): after one running, else instead. */
         internal fun inboxPolicy(states: List<WorkInfo.State>?): ExistingWorkPolicy =

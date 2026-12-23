@@ -225,11 +225,13 @@ struct Sending<'a> {
     left: AtomicBool,
     /// A step queued something for the target.
     queued: AtomicBool,
+    /// Saved with what a step queues (`Client::for_command`).
+    number: Option<&'a str>,
 }
 
 impl<'a> Sending<'a> {
     fn new(client: &'a YoClient, target: &'a shared::Target, queued: bool) -> Self {
-        Sending { client, target, left: AtomicBool::new(false), queued: AtomicBool::new(queued) }
+        Sending { client, target, left: AtomicBool::new(false), queued: AtomicBool::new(queued), number: None }
     }
 
     /// What a send answers: with its Yo in the saved outbox it succeeded (spec 3.2), though the turn was taken back
@@ -250,7 +252,7 @@ impl shared::Locked for Sending<'_> {
     fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
         self.client.with(|c| {
             let before = waits_for(c, self.target);
-            let done = step(c);
+            let done = c.for_command(self.number, step);
             self.queued.fetch_or(waits_for(c, self.target) > before, Ordering::Relaxed);
             done
         })
@@ -1662,6 +1664,15 @@ impl YoClient {
         Ok(f(&mut *self.client(true)?))
     }
 
+    /// `send`, its Yo saved with `number` (`YoUndelivered::send_numbered`).
+    fn send_as(&self, target: SendTarget, kind: MessageKind, number: Option<&str>) -> Result<Vec<YoEvent>, YoError> {
+        self.brake.pass();
+        let content = Content::try_from(kind)?;
+        let target = target.into();
+        let sending = Sending { number, ..Sending::new(self, &target, false) };
+        sending.answer(shared::send(&sending, &target, content))
+    }
+
     /// The outbox sent without the turn; what does not go now waits for the next round.
     fn deliver_waiting(&self) -> Vec<Event> {
         match self.with(|c| c.deliver_begin()) {
@@ -1926,11 +1937,7 @@ impl YoClient {
 
     /// A Yo, with a photo or video or not. Its way to the hub does not hold the client where a session is in place.
     pub fn send(&self, target: SendTarget, kind: MessageKind) -> Result<Vec<YoEvent>, YoError> {
-        self.brake.pass();
-        let content = Content::try_from(kind)?;
-        let target = target.into();
-        let sending = Sending::new(self, &target, false);
-        sending.answer(shared::send(&sending, &target, content))
+        self.send_as(target, kind, None)
     }
 
     /// `send` for a Yo that another process may send too (`OneSend`): none when this one was not to. The sessions it

@@ -68,6 +68,14 @@ impl YoUndelivered {
         written.then_some(()).ok_or_else(|| YoError::Save { message: "undelivered".into() })
     }
 
+    /// The core forgets a number after an hour, but only as it takes a new one (`the_core_keeps_a_number_until_the_next`),
+    /// and the apps' only ones are taken here: whatever is there already is off the file first, and its event
+    /// acknowledged, or no new one is taken.
+    fn ready(&self, client: &YoClient) -> Result<(), YoError> {
+        self.settle_queued(client)?;
+        client.with(ended_unheard)?.map(|_| ()).ok_or(YoError::State)
+    }
+
     /// `again` into the outbox under its number, for the next `deliver` where a session is in place. None: it is not kept
     /// any more or there already (another tap), nothing goes.
     fn queue(&self, client: &YoClient, user: &str, again: &Again) -> Result<Option<Vec<YoEvent>>, YoError> {
@@ -105,6 +113,11 @@ impl YoUndelivered {
         let Ok(Some(ended)) = client.with(ended_unheard) else { return Vec::new() };
         gone.into_iter().filter(|user| !ended.contains(user)).collect()
     }
+}
+
+/// The core's number for a widget's tap, apart from those of `queue_again`.
+fn tap(number: &str) -> String {
+    format!("tap {number}")
 }
 
 /// Whose Yos ended (`Event::NotSent`) as the app is still to hear: handed out and not acknowledged, or kept for it by
@@ -182,11 +195,7 @@ impl YoUndelivered {
     pub fn queue_again(&self, user: String, client: Arc<YoClient>) -> Option<QueuedAgain> {
         client.brake.pass();
         let mut again = QueuedAgain { queued: false, events: Vec::new(), error: None };
-        // The core forgets a number after an hour, but only as it takes a new one (`the_core_keeps_a_number_until_the_next`),
-        // and these are the apps' only ones: whatever is there already is off the file first, and its event acknowledged, or
-        // no new one is taken.
-        let unheard = || client.with(ended_unheard)?.ok_or(YoError::State);
-        if let Err(error) = self.settle_queued(&client).and_then(|()| unheard()) {
+        if let Err(error) = self.ready(&client) {
             again.error = Some(error);
             return Some(again);
         }
@@ -216,6 +225,31 @@ impl YoUndelivered {
             }
         }
         (again.queued || again.error.is_some()).then_some(again)
+    }
+
+    /// `YoClient::send` for a Yo whose sender may run anew without knowing how far it came (Android's work of a widget
+    /// tap: stopped, or Yo ended in it). Its `number` is saved with the Yo in the outbox. None: it is or was there, nothing
+    /// goes. The core knows it for an hour at least. Without a number where none may be taken now (`ready`): the Yo goes
+    /// all the same.
+    pub fn send_numbered(
+        &self,
+        target: SendTarget,
+        kind: MessageKind,
+        number: String,
+        client: Arc<YoClient>,
+    ) -> Result<Option<Vec<YoEvent>>, YoError> {
+        let number = tap(&number);
+        if client.look(|c| c.command(&number).is_some())? {
+            return Ok(None);
+        }
+        let ready = self.ready(&client).is_ok();
+        client.send_as(target, kind, ready.then_some(&number)).map(Some)
+    }
+
+    /// Whether the Yo of `send_numbered` with `number` is or was in the outbox, as far as the core still knows: the number
+    /// may be there long after its hour. Only reads.
+    pub fn has_tap(&self, number: String, client: Arc<YoClient>) -> bool {
+        client.look(|c| c.command(&tap(&number)).is_some()).unwrap_or(false)
     }
 
     /// Removed or blocked.
