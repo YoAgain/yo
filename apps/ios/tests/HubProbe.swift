@@ -13,7 +13,7 @@ let stream = SOCK_STREAM
 // connection: the hub neither hears nor answers it, and never closes it.
 final class Hub: @unchecked Sendable {
   private let lock = NSLock()
-  private var mute: Set<Int> = [], held: [Int32] = [], heard: [String: Int] = [:], made = 0
+  private var mute: Set<Int> = [], deaf: Set<String> = [], held: [Int32] = [], heard: [String: Int] = [:], made = 0
   let port: Int
 
   init() {
@@ -49,6 +49,8 @@ final class Hub: @unchecked Sendable {
   }
   var last: Int { lock.withLock { made } }
   func silence(_ sessions: Set<Int>) { lock.withLock { mute = sessions } }
+  /// The nodes (`X-Node`) that are silent whatever the connection; "" is the shared name.
+  func silence(nodes: Set<String>) { lock.withLock { deaf = nodes } }
   func times(_ yo: String) -> Int { lock.withLock { heard[yo] ?? 0 } }
 
   private func serve(_ fd: Int32) {
@@ -68,7 +70,7 @@ final class Hub: @unchecked Sendable {
         }
       }
       let session = Int(header("x-session") ?? "") ?? 0
-      if lock.withLock({ mute.contains(session) }) { return lock.withLock { held.append(fd) } }
+      if lock.withLock({ mute.contains(session) || deaf.contains(header("x-node") ?? "") }) { return lock.withLock { held.append(fd) } }
       if header("expect") != nil { answer(fd, "HTTP/1.1 100 Continue\r\n\r\n") }
       data = Data(data[end.upperBound...])
       let length = Int(header("content-length") ?? "") ?? 0
@@ -211,6 +213,66 @@ do {
   caller.cancel()
   let (renewed, _) = await caller.value
   precondition(!renewed && sessions.generation == 1, "cancelled")
+}
+
+// 6. The nearest node silent, the shared name not: what is due there ends as lost after a while and goes to the shared
+// name, once; the long wait with it, an upload never, another node's neither. The long wait alone, or without the shared
+// name's answer, nothing ends.
+do {
+  let sessions = make(probe: 3)
+  let nodes = SilentNodes(after: 1) { (try? await sessions.freshData(for: request("/", 3))) != nil }
+  func at(_ node: String, _ path: String, yo: String? = nil, due: Bool = false, wait: Bool = false)
+    -> (Sending, SilentNodes.Asked)
+  {
+    var asked = request(path, 60, yo: yo, body: Data("yo".utf8))
+    if !node.isEmpty { asked.setValue(node, forHTTPHeaderField: "X-Node") }
+    let sending = Sending(sessions, asked)
+    return (sending, nodes.begin(sending.task, node: node, due: due, wait: wait))
+  }
+  hub.silence([])
+  hub.silence(nodes: ["near", "other"])
+  let wait = at("near", "/wait", wait: true)
+  let far = at("other", "/wait", wait: true)
+  let upload = at("near", "/upload")
+  try? await Task.sleep(for: .seconds(2.5))
+  precondition(wait.0.task.state == .running, "a long wait is silent as it should be")
+
+  hub.silence(nodes: ["near", "other", ""])
+  let offline = at("near", "/yo", yo: "fourth", due: true)
+  try? await Task.sleep(for: .seconds(2.5))
+  precondition(offline.0.task.state == .running && wait.0.task.state == .running, "no network: nothing ends")
+  offline.0.task.cancel()
+  nodes.end(offline.1)
+  precondition(!offline.1.lost, "cut off by the app is not lost")
+
+  try? await Task.sleep(for: .seconds(3))
+  hub.silence(nodes: ["near", "other"])
+  let yo = at("near", "/yo", yo: "fourth", due: true)
+  try? await Task.sleep(for: .seconds(0.8))
+  let younger = at("near", "/wait", wait: true)
+  let (gone, poll) = (await yo.0.ended(within: 3), await wait.0.ended(within: 1))
+  let both = await younger.0.ended(within: 1)
+  precondition(both && younger.1.lost, "a long wait begun after the Yo too")
+  precondition(gone && yo.1.lost, "the Yo at the silent node is lost soon")
+  precondition(poll && wait.1.lost, "and the long wait with it")
+  precondition(upload.0.task.state == .running && !upload.1.lost, "an upload goes on")
+  precondition(far.0.task.state == .running && !far.1.lost, "another node's goes on")
+  let again = at("", "/yo", yo: "fourth", due: true)
+  let went = await again.0.ended(within: 3)
+  precondition(went && again.0.status == 200 && hub.times("fourth") == 1, "at the shared name, once")
+
+  // An answer that takes its time but has begun, or comes while the shared name is asked, stays.
+  let slow = SilentNodes(after: 1) { try? await Task.sleep(for: .seconds(2.5)); return true }
+  let late = Sending(sessions, request("/slow", 60, yo: "fifth", body: Data("yo".utf8)))
+  let kept = slow.begin(late.task, node: "near", due: true, wait: false)
+  var long = request("/wait", 60, body: Data("yo".utf8))
+  long.setValue("near", forHTTPHeaderField: "X-Node")
+  let beside = Sending(sessions, long)
+  let waits = slow.begin(beside.task, node: "near", due: false, wait: true)
+  let came = await late.ended(within: 6)
+  precondition(came && late.status == 200 && !kept.lost && hub.times("fifth") == 1, "answered meanwhile")
+  try? await Task.sleep(for: .seconds(2))
+  precondition(!waits.lost && beside.task.state == .running, "the node answered: its long wait goes on")
 }
 print("hub-probe: ok")
 exit(0)

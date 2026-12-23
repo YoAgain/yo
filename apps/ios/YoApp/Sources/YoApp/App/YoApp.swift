@@ -218,6 +218,7 @@ struct YoApp: App {
       .onChange(of: Problems.shared.text) { _, _ in updateBanner() }
       .task(id: phase) {
         guard phase == .active else { return }
+        HubTransport.front.store(true, ordering: .relaxed)
         // Every 20 s; every 3 s while a request failed ("Offline" shows or is about to): it goes as soon as the hub
         // answers, also while the inbox's own request still waits.
         var last = ContinuousClock.now - .seconds(20)
@@ -748,6 +749,7 @@ enum Reconnect {
     if background {
       away = true
       Availability.shared.background()
+      HubTransport.front.store(false, ordering: .relaxed)
       HubTransport.dropPolls()
     } else if active, away {  // not after Control Center or a notification pulled over Yo: the wait goes on
       away = false

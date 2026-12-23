@@ -185,3 +185,47 @@ final class HubProbe: Sendable {
     }
   }
 }
+
+/// The nearest node silent while the hub's shared name answers (Oy spec 4.1 Relay): what is asked there waited its whole
+/// time, 60 s and more. One whose answer is due and that has not a byte after `after` seconds has the shared name asked,
+/// on a connection nobody had before. That answers: the request ends as lost, and with it all else that is as silent at
+/// this node, the inbox's long wait too, whose own silence says nothing. The core leaves the node for five minutes and
+/// asks the shared name. That does not answer: the network, not the node; nothing is done.
+final class SilentNodes: Sendable {
+  final class Asked: Sendable {
+    fileprivate let task: URLSessionTask, node: String, due: Bool, wait: Bool, began = ContinuousClock.now
+    fileprivate let ended = Atomic(false)
+    /// Ended here: for the core a lost request, not one the app cut off (`HubAnswer.told`).
+    var lost: Bool { ended.load(ordering: .acquiring) }
+    fileprivate init(_ task: URLSessionTask, _ node: String, due: Bool, wait: Bool) {
+      (self.task, self.node, self.due, self.wait) = (task, node, due, wait)
+    }
+    fileprivate var silent: Bool { task.state == .running && task.countOfBytesReceived == 0 }
+  }
+  private let after: Double
+  private let there: @Sendable () async -> Bool
+  private let asked = Mutex<[Asked]>([])
+
+  init(after: Double = 5, there: @escaping @Sendable () async -> Bool) { (self.after, self.there) = (after, there) }
+
+  /// `due`: its answer comes at once, and it may be asked twice. `wait`: the inbox's long wait. Neither: never ended here.
+  func begin(_ task: URLSessionTask, node: String, due: Bool, wait: Bool) -> Asked {
+    let one = Asked(task, node, due: due, wait: wait)
+    asked.withLock { $0.append(one) }
+    if due {
+      Task.detached { [self] in
+        try? await Task.sleep(for: .seconds(after))
+        guard one.silent, await there(), one.silent else { return }
+        // A younger one that is due has a look of its own; the long wait has none.
+        let latest = one.began + .seconds(after / 2)
+        for other in asked.withLock({ $0 }) where other.node == node && other.silent {
+          guard other.wait || other.due && other.began <= latest else { continue }
+          other.ended.store(true, ordering: .releasing)
+          other.task.cancel()
+        }
+      }
+    }
+    return one
+  }
+  func end(_ one: Asked) { asked.withLock { $0.removeAll { $0 === one } } }
+}

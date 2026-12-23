@@ -253,6 +253,29 @@ final class HubTransport: HttpTransport {
   /// Its looks without waiting; cut off by `renewed`.
   private static let looks = Mutex<[URLSessionTask]>([])
   private static let probe = HubProbe(sessions)
+  /// The app is in front (never set in an extension): only there a silent nearest node is looked for.
+  static let front = Atomic(false)
+  private static let nodes = SilentNodes {
+    guard front.load(ordering: .relaxed) else { return false }
+    var request = URLRequest(url: Hub.url, timeoutInterval: 5)
+    request.httpMethod = "HEAD"
+    let started = ContinuousClock.now
+    guard let http = try? await sessions.freshData(for: request).1 as? HTTPURLResponse,
+      HubAnswer.of(status: UInt16(clamping: http.statusCode), retryAfter: false) == .reached,
+      front.load(ordering: .relaxed) else { return false }
+    // First: what ends now says nothing about the hub.
+    Availability.reached(started: started)
+    HubTrail.note?("the nearest node is silent")
+    return true
+  }
+  /// What may be asked twice and is answered at once: a delivery (it keeps its number), a lookup, a plain read.
+  private static func due(_ method: String, _ path: String, look: Bool) -> Bool {
+    switch method {
+    case "POST": path.hasPrefix("/v1/inbox/") || path == "/v1/lookup"
+    case "GET": look || ["/v1/devices", "/v1/storage", "/v1/vault", "/v1/username/"].contains { path.hasPrefix($0) }
+    default: false
+    }
+  }
   /// New sessions after the probe found the ones of before silent: the inbox asks anew (the app).
   nonisolated(unsafe) static var renewed: (@Sendable () -> Void)?
 
@@ -427,6 +450,12 @@ final class HubTransport: HttpTransport {
     let kind = [anonymous ? "anon" : "signed", inner != nil ? "ohttp" : nil, longPoll ? "wait" : nil,
       access != nil ? "turn \(Int(request.timeoutInterval)) s" : nil].compactMap { $0 }.joined(separator: ",")
     let traced = HubTrail.started?(method, path, kind)
+    // Wrapped ones at the nearest node; a large one may only be slow on its way up.
+    let atNode = relayHost.flatMap { node in
+      inner == nil ? nil : Self.nodes.begin(task, node: node, due: body.count <= 65_536 && Self.due(method, path, look: look),
+        wait: longPoll)
+    }
+    defer { if let atNode { Self.nodes.end(atNode) } }
     do {
       if let access { try access.start(task) }
       else { task.resume() }
@@ -446,7 +475,7 @@ final class HubTransport: HttpTransport {
       _ = done.wait(timeout: .now() + 5)
     }
     if let error = answer.result.error {
-      let told = HubAnswer.told(error, failure: answer.failure, timedOut: cut)
+      let told = HubAnswer.told(error, failure: answer.failure, timedOut: cut || atNode?.lost == true)
       answer.result = HttpResult(status: 0, body: Data(), error: told, headers: [])
     }
     if let traced {
