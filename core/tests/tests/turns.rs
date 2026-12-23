@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use yo::{HttpResult, HttpTransport, MessageKind, SendTarget, YoClient, YoEvent};
-use yo_tests::{random_u64, username, Disk, Fault, Http, Process, TestHub};
+use yo_tests::{random_u64, username, AppClient, Disk, Fault, Http, Process, TestHub};
 
 /// The turns taken so far, each with the requests made in it ("POST v1/inbox/ack").
 #[derive(Default)]
@@ -87,13 +87,29 @@ fn watched(hub: &TestHub) -> Watched {
 
 /// A new account on `disk`.
 fn registered(hub: &TestHub, disk: &Arc<Disk>) -> Watched {
+    account(hub, disk, username(random_u64() % 1_000_000_000), None)
+}
+
+/// An account on `disk`: a new one, or (`secret`) one moved to a new phone.
+fn account(hub: &TestHub, disk: &Arc<Disk>, name: String, secret: Option<Vec<u8>>) -> Watched {
     let (http, turns, disk) = (Http::new(hub.url()), Arc::new(Turns::default()), disk.clone());
     let line = Arc::new(Line(http.clone(), turns.clone()));
     let lock: Arc<dyn yo::StateLock> = Arc::new(Turn(Process::new(&disk), turns.clone()));
-    let name = username(random_u64() % 1_000_000_000);
     let (key, token) = (vec![7; 32], String::new());
-    let client =
-        YoClient::register_username_db(line, disk.db(), key, Some(lock), name, None, None, None, None, 0, token, None);
+    let client = YoClient::register_username_db(
+        line,
+        disk.db(),
+        key,
+        Some(lock),
+        name,
+        secret,
+        None,
+        None,
+        None,
+        0,
+        token,
+        None,
+    );
     let client = client.unwrap();
     client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
     client.set_zk_params(yo_tests::zk_params()).unwrap();
@@ -235,4 +251,96 @@ fn an_ack_that_fails_in_front_does_not_take_the_turn() {
         a.client.sync(0).unwrap();
         assert_eq!(acks(&a.turns.since().1), 0, "{status}: all told");
     }
+}
+
+/// A turn that is refused from its `left`th on, `long` times.
+struct Refused {
+    process: Arc<Process>,
+    left: std::sync::atomic::AtomicI64,
+    long: std::sync::atomic::AtomicI64,
+}
+
+const NEVER: i64 = i64::MAX / 2;
+
+impl Refused {
+    fn from(&self, left: i64, long: i64) {
+        self.long.store(long, std::sync::atomic::Ordering::SeqCst);
+        self.left.store(left, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn busy() -> yo::YoError {
+    yo::YoError::Network { message: "the turn is not to be had".into() }
+}
+
+impl yo::StateLock for Refused {
+    fn lock(&self) -> Result<(), yo::YoError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let left = self.left.fetch_sub(1, SeqCst);
+        if left <= 0 && left > -self.long.load(SeqCst) {
+            return Err(busy());
+        }
+        self.process.hold();
+        Ok(())
+    }
+
+    fn held(&self) -> bool {
+        yo::StateLock::held(self.process.as_ref())
+    }
+
+    fn unlock(&self, _: bool) {
+        self.process.release();
+    }
+}
+
+fn refusing(who: &Watched, guest: bool) -> (Arc<YoClient>, Arc<Refused>) {
+    let lock = Arc::new(Refused { process: Process::new(&who.disk), left: NEVER.into(), long: 0.into() });
+    let turn: Arc<dyn yo::StateLock> = lock.clone();
+    let line = Arc::new(Line(who.http.clone(), Arc::default()));
+    let client = YoClient::open_db(line, who.disk.db(), vec![7; 32], guest, Some(turn)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    client.set_zk_params(yo_tests::zk_params()).unwrap();
+    (client, lock)
+}
+
+/// A Yo that waits goes out and the hub names the friend's new phone: the inbox is read before the old one goes. Then
+/// the turn is refused (the background time is over). The app lives on, and what was read shows in it, once.
+#[test]
+fn a_turn_refused_after_a_delivery_that_read_the_inbox_hides_no_yo() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    let mut b = b;
+    let (app, turn) = refusing(&a, false);
+    app.sync(0).unwrap();
+    app.acknowledge_events();
+    let (user, name) = (b.client.user_id(), b.client.username().unwrap());
+    let mut wrong = Vec::new();
+    for front in [false, true] {
+        for long in [1, NEVER] {
+            for left in 0..8 {
+                let case = format!("front {front}, {long} from the {left}th");
+                a.http.fault("/v1/", Fault::Answer(500));
+                _ = app.send(SendTarget::Contact { id: user.clone() }, MessageKind::Yo);
+                a.http.faults.lock().unwrap().clear();
+                yo_to(&b, &a);
+                b = account(&hub, &Disk::new(), name.clone(), Some(b.client.account_secret()));
+                turn.from(left, long);
+                let came = if front { app.maintenance() } else { app.sync(0) };
+                let mut shown = came.map_or(0, |events| yos(&events));
+                turn.from(NEVER, 0);
+                for _ in 0..4 {
+                    shown += yos(&app.sync(0).unwrap());
+                }
+                if shown != 1 {
+                    wrong.push(format!("{case}: {shown} of 1"));
+                }
+                b.client.maintenance().unwrap();
+                assert!(yos(&b.client.sync(0).unwrap()) <= 1);
+                yo_to(&b, &a);
+                assert_eq!(yos(&app.sync(0).unwrap()), 1, "{case}: the new phone");
+                app.acknowledge_events();
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

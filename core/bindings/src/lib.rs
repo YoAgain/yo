@@ -1816,16 +1816,25 @@ impl YoClient {
                 delivered.extend(received);
                 Ok(delivered)
             }
-            Err(error) => Err(self.not_lost(&delivered, error)),
+            Err(error) => self.came(delivered, error),
         }
     }
 
-    /// What a step handed out before it failed is not lost with it: the next call hands it out again.
-    fn not_lost(&self, handed: &[Event], error: YoError) -> YoError {
-        if !handed.is_empty() {
-            _ = self.with(|c| c.hand_back(handed));
+    /// What came before a step failed. It is saved as handed out, so it is handed out: to take that back needs the turn
+    /// again, which may be just what was refused (iOS's background time over), and the hub is told of it with the next
+    /// call: then it would show only after a restart. The trouble comes back with the next call, if it lasts. Not for
+    /// an account that went away (`Closed`), and a device replaced must know (`Replaced`).
+    fn came(&self, handed: Vec<Event>, error: YoError) -> Result<Vec<Event>, YoError> {
+        match error {
+            YoError::Closed => Err(error),
+            YoError::Replaced => {
+                // Not taken back: they show after a restart. The hub takes no word of this device any more.
+                _ = self.with(|c| c.hand_back(&handed));
+                Err(error)
+            }
+            _ if handed.is_empty() => Err(error),
+            _ => Ok(handed),
         }
-        error
     }
 
     /// Tells the hub what was received and saved, without the turn: on a slow network that request alone kept the other
@@ -2410,7 +2419,7 @@ impl YoClient {
         };
         match rest {
             Ok(events) => received.extend(events),
-            Err(error) => return Err(self.not_lost(&received, error)),
+            Err(error) => return events(Ok(self.came(received, error)?)),
         }
         // What the maintenance queued (receipts, a profile key for contacts).
         received.extend(self.deliver_waiting());
