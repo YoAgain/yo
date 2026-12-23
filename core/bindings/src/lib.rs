@@ -3,8 +3,9 @@
 /// The transport, the keychain item and the generic helpers are the client core's (namespace `oy`).
 pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
 use std::collections::HashSet;
+use std::panic::Location;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Instant;
 use yo_core::backup::{Door, PasskeyDoor};
 use yo_core::bots::Friend as FriendInfo;
@@ -183,6 +184,14 @@ pub trait StateLock: Send + Sync {
     fn held(&self) -> bool;
     /// Gives it back. `saved`: the state was written in the turn (the other processes may want to look).
     fn unlock(&self, saved: bool);
+    /// What the turn is at now, told as it begins and as it goes on: places in the code only ("lib.rs:12 waits for
+    /// lib.rs:34"), for the report of a turn held long.
+    fn doing(&self, step: String);
+}
+
+/// A place in the code as reports name it: the file's name and the line.
+fn place(at: &Location<'_>) -> String {
+    format!("{}:{}", at.file().rsplit(['/', '\\']).next().unwrap_or_default(), at.line())
 }
 
 /// The turn held, given back when dropped (also when the step panics), saying whether the step wrote.
@@ -479,8 +488,13 @@ impl YoClient {
 }
 
 /// The turn for a step that writes from the start (opening, registering), before its store is known.
+#[track_caller]
 fn first_turn(lock: &Option<Arc<dyn StateLock>>) -> Result<Option<Turn<'_>>, YoError> {
-    lock.as_deref().map(|lock| Turn::take(lock, None)).transpose()
+    let turn = lock.as_deref().map(|lock| Turn::take(lock, None)).transpose()?;
+    if let Some(turn) = &turn {
+        turn.lock.doing(place(Location::caller()));
+    }
+    Ok(turn)
 }
 
 /// The hub the app talks to (`use_hub`): over Oblivious HTTP to its pinned key (spec 4.1) unless direct.
@@ -1621,6 +1635,8 @@ pub struct YoClient {
     client: Mutex<Client>,
     /// For fetching media without the client's lock, so a fetch never waits behind a network call.
     transport: Arc<dyn yo_core::Transport>,
+    /// Who took `client` last: what a step waits for.
+    taken_by: Mutex<&'static Location<'static>>,
     /// Each step takes in what another process wrote first.
     shared: Shared,
     /// The state went away under this client (`client`).
@@ -1638,6 +1654,7 @@ impl YoClient {
         Arc::new(YoClient {
             transport: client.transport(),
             client: Mutex::new(client),
+            taken_by: Mutex::new(Location::caller()),
             shared,
             closed: AtomicBool::new(false),
             probe: Mutex::new(()),
@@ -1652,8 +1669,33 @@ impl YoClient {
 
     /// The client unless closed; with `catch_up`, on the database's current state. A client whose state is gone or
     /// another account's is closed: it stops saving and every step fails with `Closed`.
+    #[track_caller]
     fn client(&self, catch_up: bool) -> Result<MutexGuard<'_, Client>, YoError> {
-        let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        self.client_telling(catch_up, |_| ())
+    }
+
+    /// The client's mutex, noting who has it; behind another step, `doing` is told which.
+    #[track_caller]
+    fn taken(&self, doing: impl Fn(&str)) -> MutexGuard<'_, Client> {
+        let by = || self.taken_by.lock().unwrap_or_else(PoisonError::into_inner);
+        let client = match self.client.try_lock() {
+            Ok(client) => client,
+            Err(TryLockError::Poisoned(client)) => client.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                let other = place(*by());
+                doing(&format!(" waits for {other}"));
+                self.client.lock().unwrap_or_else(PoisonError::into_inner)
+            }
+        };
+        *by() = Location::caller();
+        client
+    }
+
+    /// `client`, saying what it is at.
+    #[track_caller]
+    fn client_telling(&self, catch_up: bool, doing: impl Fn(&str)) -> Result<MutexGuard<'_, Client>, YoError> {
+        let mut client = self.taken(&doing);
+        doing(" reads the state");
         if self.closed.load(Ordering::Relaxed) {
             return Err(YoError::Closed);
         }
@@ -1672,13 +1714,22 @@ impl YoClient {
     }
 
     /// One step that may write. The turn comes before the client's mutex, so local readers run while the writer waits.
+    #[track_caller]
     fn with<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
+        let at = Location::caller();
         if self.closed.load(Ordering::Relaxed) {
             return Err(YoError::Closed);
         }
         let shared = &self.shared;
         let _turn = shared.lock.as_deref().map(|lock| Turn::take(lock, Some(shared.store.clone()))).transpose()?;
-        Ok(f(&mut *self.client(true)?))
+        let doing = |what: &str| {
+            if let Some(lock) = shared.lock.as_deref() {
+                lock.doing(place(at) + what);
+            }
+        };
+        let mut client = self.client_telling(true, doing)?;
+        doing("");
+        Ok(f(&mut client))
     }
 
     /// `send`, its Yo saved with `number` (`YoUndelivered::send_numbered`).
@@ -1765,11 +1816,13 @@ impl YoClient {
     }
 
     /// A step that only reads the last committed state, without the turn.
+    #[track_caller]
     fn look<T>(&self, f: impl FnOnce(&Client) -> T) -> Result<T, YoError> {
         Ok(f(&*self.client(true)?))
     }
 
     /// `look` for what reads contacts or friends on demand: `State` when a read failed (the answer may be short).
+    #[track_caller]
     fn read_whole<T>(&self, f: impl FnOnce(&Client) -> T) -> Result<T, YoError> {
         self.look(|c| {
             let answer = f(c);
@@ -1778,13 +1831,15 @@ impl YoClient {
     }
 
     /// Process-local settings: neither the turn nor the database.
+    #[track_caller]
     fn configure<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
         Ok(f(&mut *self.client(false)?))
     }
 
     /// What never changes once registered (the user id, the account key): also for the main thread.
+    #[track_caller]
     fn read<T>(&self, f: impl FnOnce(&Client) -> T) -> T {
-        f(&self.client.lock().unwrap_or_else(PoisonError::into_inner))
+        f(&self.taken(|_| ()))
     }
 }
 
@@ -1793,6 +1848,7 @@ impl yo_core::shared::Locked for YoClient {
     type Content = Content;
     type Error = YoError;
 
+    #[track_caller]
     fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
         self.with(step)
     }
@@ -1877,7 +1933,7 @@ impl YoClient {
 
     /// Signed out: the client stops after the step under way and every later step fails with `Closed`.
     pub fn close(&self) {
-        let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut client = self.taken(|_| ());
         client.stop_persisting();
         self.closed.store(true, Ordering::Relaxed);
     }

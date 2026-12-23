@@ -71,6 +71,48 @@ for place in ["GET v1/keys", "POST v1/inbox", "POST v1/inbox", "PUT v1/groups", 
 precondition(busy.made == "3 POST v1/inbox, 2 GET v1/keys, 1 PUT v1/groups", busy.made)
 busy.finish()
 
+// It tells the step it was longest at and whether it worked or waited. While it is held the lock's file names both, for
+// one that waits in vain; given back, the file is empty.
+let long = SharedAccess.take(url)!
+long.doing("lib.rs:1 waits for lib.rs:2")
+usleep(1_100_000)
+long.doing("lib.rs:1")
+func mark() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "?" }
+precondition(mark().hasSuffix(" lib.rs:1"), mark())
+precondition(long.story.hasSuffix(", 1 s at lib.rs:1 waits for lib.rs:2") && long.story.hasPrefix("cpu 0.0 s"), long.story)
+let other = SharedAccess.Lifetime()
+let waited = DispatchSemaphore(value: 0)
+DispatchQueue.global().async {
+  other.run { precondition(SharedAccess.take(url, within: 0.05) == nil) }
+  waited.signal()
+}
+waited.wait()
+precondition(SharedAccess.keptBy?.hasPrefix("kept by check for ") == true && SharedAccess.keptBy!.hasSuffix(" s, at lib.rs:1"),
+  SharedAccess.keptBy ?? "nobody")
+long.finish()
+precondition(mark().isEmpty, mark())
+// Taken back: empty as well, and a step told later writes nothing into the next one's.
+let taken = SharedAccess.take(url)!
+taken.doing("lib.rs:3")
+background.expire()
+taken.doing("lib.rs:4")
+precondition(mark().isEmpty, mark())
+taken.finish()
+// A process killed in its turn: the next one says so, once.
+try "YoNotify 5 lib.rs:7".write(to: url, atomically: false, encoding: .utf8)
+let after = SharedAccess.take(url)!
+precondition(after.endedInTurn == "YoNotify at lib.rs:7", after.endedInTurn ?? "nothing")
+after.finish()
+let again = SharedAccess.take(url)!
+precondition(again.endedInTurn == nil)
+again.finish()
+
+// Why iOS ended Yo: what is a fault is a problem, what has a report of its own is not, none is told of no end.
+precondition(AppExits.told(["watchdog": 0, "locked file": 2, "abnormal": 1], front: false) == [
+  .init(place: "in the background", code: "abnormal", count: 1, expected: true),
+  .init(place: "in the background", code: "locked file", count: 2, expected: false),
+])
+
 // A sign-in makes many requests in a row in one turn, and no other process waits for it: a slow hub gets longer. Once
 // Yo leaves the front (or its background time ends) the lock is free at once all the same, whatever budget is left:
 // never a lock held into the suspension (0xdead10cc). The next turn has the short budget again.

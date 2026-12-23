@@ -1,5 +1,6 @@
 // Crash reports from MetricKit, sent anonymously by default (off under Status › Send Crashes) by the random install id,
-// without the account (POST /v1/help/crash, inside OHTTP): build, iOS, crash kind and sanitized frames (binary offsets), nothing of
+// without the account (POST /v1/help/crash, inside OHTTP): build, iOS, crash kind and sanitized frames (binary offsets), and
+// how often iOS ended Yo for which reason (`AppExits`); nothing of
 // Yos, names or photos.
 import Foundation
 import MetricKit
@@ -50,6 +51,27 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
     guard !started else { return }; started = true
     Diagnostics.shareReportsChoice()
     MXMetricManager.shared.add(self)
+  }
+
+  /// Once a day: why iOS ended Yo (`AppExits`), counted for the day it is told.
+  nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
+    for exits in payloads.compactMap(\.applicationExitMetrics) {
+      let (front, behind) = (exits.foregroundExitData, exits.backgroundExitData)
+      let told = AppExits.told([
+        "watchdog": front.cumulativeAppWatchdogExitCount, "memory limit": front.cumulativeMemoryResourceLimitExitCount,
+        "abnormal": front.cumulativeAbnormalExitCount,
+      ], front: true) + AppExits.told([
+        "watchdog": behind.cumulativeAppWatchdogExitCount, "memory limit": behind.cumulativeMemoryResourceLimitExitCount,
+        "cpu limit": behind.cumulativeCPUResourceLimitExitCount, "abnormal": behind.cumulativeAbnormalExitCount,
+        "locked file": behind.cumulativeSuspendedWithLockedFileExitCount,
+        "background task": behind.cumulativeBackgroundTaskAssertionTimeoutExitCount,
+      ], front: false)
+      for exit in told {
+        for _ in 0..<min(exit.count, 20) {
+          CountedErrors.record(domain: "AppExit", place: exit.place, code: exit.code, expected: exit.expected)
+        }
+      }
+    }
   }
 
   nonisolated func didReceive(_ payloads: [MXDiagnosticPayload]) {

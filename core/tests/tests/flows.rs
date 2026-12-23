@@ -498,6 +498,8 @@ impl HttpTransport for Life {
 }
 
 impl yo::StateLock for Life {
+    fn doing(&self, _: String) {}
+
     fn lock(&self) -> Result<(), YoError> {
         Ok(())
     }

@@ -131,6 +131,8 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
 
   func held() -> Bool { Self.access?.holds == true }
 
+  func doing(step: String) { Self.access?.doing(step) }
+
   func unlock(saved: Bool) {
     Self.give()
     if saved { StateChanged.post() }

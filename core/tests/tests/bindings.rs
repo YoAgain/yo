@@ -1243,6 +1243,8 @@ fn a_refused_shared_turn_can_be_retried() {
         unlocks: AtomicUsize,
     }
     impl yo::StateLock for Retry {
+        fn doing(&self, _: String) {}
+
         fn lock(&self) -> Result<(), yo::YoError> {
             if self.refused.load(Ordering::Relaxed) {
                 return Err(yo::YoError::Network { message: "background time ended".into() });
@@ -1302,6 +1304,8 @@ fn a_turn_taken_back_writes_nothing_and_the_next_step_starts_from_the_database()
         revoked: AtomicBool,
     }
     impl yo::StateLock for Revocable {
+        fn doing(&self, _: String) {}
+
         fn lock(&self) -> Result<(), yo::YoError> {
             yo::StateLock::lock(self.process.as_ref())
         }
@@ -2056,6 +2060,8 @@ fn a_v2_link_goes_on_after_a_lost_answer() {
 /// An iPhone's main thread, which never gets the turn.
 struct NoTurn;
 impl yo::StateLock for NoTurn {
+    fn doing(&self, _: String) {}
+
     fn lock(&self) -> Result<(), yo::YoError> {
         Err(yo::YoError::State)
     }
@@ -3229,4 +3235,67 @@ fn too_old_it_goes_without_another_one() {
     assert!(read.users().is_empty() && read.due(), "the file still has it");
     assert!(kept.took(Vec::new(), a, late) && kept.users().is_empty() && !kept.due());
     assert!(!String::from_utf8(paper.has()).unwrap().contains(&user));
+}
+
+/// Holds one request once armed, until let go.
+struct Gated(App, Mutex<Option<std::sync::mpsc::Receiver<()>>>, Mutex<std::sync::mpsc::Sender<()>>);
+impl HttpTransport for Gated {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let armed = self.1.lock().unwrap().take();
+        if let Some(go) = armed {
+            self.2.lock().unwrap().send(()).unwrap();
+            go.recv().unwrap();
+        }
+        self.0.request(method, path, headers, body)
+    }
+}
+
+/// A turn that is always had, writing down what its steps are at.
+struct Told(Mutex<Vec<String>>, Mutex<std::sync::mpsc::Sender<()>>);
+impl yo::StateLock for Told {
+    fn lock(&self) -> Result<(), yo::YoError> {
+        Ok(())
+    }
+    fn held(&self) -> bool {
+        true
+    }
+    fn unlock(&self, _: bool) {}
+    fn doing(&self, step: String) {
+        let waits = step.contains(" waits for ");
+        self.0.lock().unwrap().push(step);
+        if waits {
+            self.1.lock().unwrap().send(()).unwrap();
+        }
+    }
+}
+
+/// A turn held long names its step, and the one it waits for: places in the code, nothing else.
+#[test]
+fn a_turn_says_which_step_it_is_at() {
+    use std::sync::mpsc::channel;
+    let hub = TestHub::start();
+    let disk = Disk::new();
+    drop(client(&hub, &username(random_u64() % 1_000_000_000), "A", disk.clone()));
+    let ((asks, asked), (go, gone), (waits, waited)) = (channel(), channel(), channel());
+    let slow = Arc::new(Gated(App(Http::new(hub.url())), Mutex::new(None), Mutex::new(asks)));
+    let told = Arc::new(Told(Mutex::default(), Mutex::new(waits)));
+    disk.thaw();
+    let c = YoClient::open_db(slow.clone(), disk.db(), vec![7; 32], false, Some(told.clone())).unwrap();
+    told.0.lock().unwrap().clear();
+    *slow.1.lock().unwrap() = Some(gone);
+    std::thread::scope(|s| {
+        s.spawn(|| c.own_devices().unwrap());
+        asked.recv().unwrap();
+        s.spawn(|| c.own_devices().unwrap());
+        waited.recv_timeout(std::time::Duration::from_secs(20)).expect("the step says it waits");
+        go.send(()).unwrap();
+    });
+    let told = told.0.lock().unwrap();
+    let at = &told[1];
+    let line = at.strip_prefix("lib.rs:").expect("the file alone, no path");
+    assert!(line.parse::<u32>().is_ok(), "{at}");
+    let reads = format!("{at} reads the state");
+    assert_eq!(*told, [reads.clone(), at.clone(), format!("{at} waits for {at}"), reads, at.clone()]);
 }

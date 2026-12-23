@@ -63,6 +63,8 @@ impl File {
 }
 
 impl yo::StateLock for File {
+    fn doing(&self, _: String) {}
+
     fn lock(&self) -> Result<(), YoError> {
         Ok(())
     }

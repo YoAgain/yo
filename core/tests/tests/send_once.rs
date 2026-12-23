@@ -67,6 +67,8 @@ impl HttpTransport for Phone {
 struct Turn(Arc<Process>, Arc<AtomicBool>, Arc<Disk>);
 
 impl yo::StateLock for Turn {
+    fn doing(&self, _: String) {}
+
     fn lock(&self) -> Result<(), YoError> {
         match self.1.load(SeqCst) {
             true => Err(YoError::Network { message: "shared storage is not available now".into() }),

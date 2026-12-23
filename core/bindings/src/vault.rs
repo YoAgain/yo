@@ -151,8 +151,9 @@ pub fn vault_mode(transport: Arc<dyn HttpTransport>) -> Result<YoVaultMode, YoEr
 impl YoClient {
     /// What this device knows of the vault, read without the turn: the main thread never gets one, and an answer that
     /// failed must not become "no vault". Not readable now, or closed: as this client holds it.
+    #[track_caller]
     fn known<T>(&self, f: impl Fn(&Client) -> T) -> T {
-        self.look(&f).unwrap_or_else(|_| f(&self.client.lock().unwrap_or_else(PoisonError::into_inner)))
+        self.look(&f).unwrap_or_else(|_| f(&self.taken(|_| ())))
     }
 }
 
