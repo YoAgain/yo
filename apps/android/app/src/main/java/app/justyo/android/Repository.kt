@@ -109,6 +109,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         fun show(): Unit = present { connectivity(it, hub.offline, Problems.text.value) }
     }
     private val connection by lazy { Connection() }
+    /** "Offline" tapped, as iOS (`Reconnect.now`): new connections and the inbox asked at once, whatever it waited for. Its
+     *  round takes the core's outbox along; nothing is sent a second time, and no "Not Sent" goes without its own tap. */
+    fun reconnect() = transport.reconnect { client?.hurry(); online.trySend(Unit); listen() }
     /** A stuck "Offline" reported with the trail of the way to the hub. */
     val stuck by lazy {
         StuckOffline(context, crashes, scope).also { stuck ->

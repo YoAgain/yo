@@ -22,9 +22,7 @@ class HubTransport(
     private val unsupported: () -> Unit,
 ) : HttpTransport {
     private val stopped = AtomicBoolean(false)
-    // Separate pools: anonymous deliveries must carry no connection history from identified requests.
-    private val signed = plain(0)
-    private val anonymous = plain(1)
+    private val lines: HubLines = HubLines { plain(it) }
     // The hub holds a sync up to 25 s without a byte: OkHttp's default 10-s read timeout cut every one of them, so the
     // listener only backed off (up to 30 s between tries) and Status said "Waiting". The call timeout bounds it instead.
     // HTTP/2 pings every 15 s: a connection the network dropped silently (a NAT that forgot it, a suspended phone) fails
@@ -33,8 +31,11 @@ class HubTransport(
     // pool (5 minutes idle) and pings stay the way for the floss build and until then.
     private fun plain(line: Int) = OkHttpClient.Builder().callTimeout(70, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS)
-        .addInterceptor { chain -> Quic.interceptor(line)?.intercept(chain) ?: chain.proceed(chain.request()) }
+        .addInterceptor { chain -> quic(line)?.intercept(chain) ?: chain.proceed(chain.request()) }
         .followRedirects(false).followSslRedirects(false).build()
+    /** Cronet keeps connections of its own, which nothing here can close: OkHttp's new ones for a minute after a tap on
+     *  "Offline". */
+    private fun quic(line: Int) = if (lines.renewedWithin(60_000)) null else Quic.interceptor(line)
     override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult {
         // A request wrapped in Oblivious HTTP (the core's `use_hub`): its connection and the request inside, for this
         // app only, never sent; the status inside comes by `opened`.
@@ -51,7 +52,9 @@ class HubTransport(
         val started = System.nanoTime()
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
-            val request = hubRequest(Hub.url, method, path, headers, body, YO_APP_WIRE)
+            val asked = inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path)
+            val request = HubLines.mark(hubRequest(Hub.url, method, path, headers, body, YO_APP_WIRE), asked[0], asked[1])
+            val (signed, anonymous) = lines.signed to lines.anonymous
             val identified = headers.any { it.name.equals("yo-device", true) }
             val client = when (line) {
                 null -> if (!identified && anonymousRequest(method, path)) anonymous else signed
@@ -59,8 +62,7 @@ class HubTransport(
                 else -> signed
             }
             val kind = listOfNotNull(if (client === anonymous) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
-            traced = (inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path))
-                .let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
+            traced = asked.let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
             client.newCall(request.build()).execute().use { response ->
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
@@ -105,18 +107,19 @@ class HubTransport(
      *  done before returning, for a caller off the main thread whose next request must not take an old one. */
     fun forgetConnections(now: Boolean = false) {
         HubTrail.note?.invoke("connections dropped")
-        val evict = { listOf(signed, anonymous).forEach { it.connectionPool.evictAll() } }
-        if (now) runCatching(evict) else offMain(evict)
+        if (now) runCatching { lines.forget() } else offMain { lines.forget() }
     }
+    /** "Offline" tapped (`HubLines.renew`): new connections, then [ready], then the inbox's look from before ends. */
+    fun reconnect(ready: () -> Unit) = offMain { if (lines.renew(ready)) HubTrail.note?.invoke("reconnect: tapped") }
     /** An account-free GET of the app's own (the hub's `.well-known` files) on the anonymous line's warm connection:
      *  its status and text, never a connection of its own. Blocking: off the main thread. */
     fun publicGet(path: String, seconds: Long): Pair<Int, String> {
         require(path.startsWith("/") && !path.startsWith("//"))
-        val client = anonymous.newBuilder().callTimeout(seconds, TimeUnit.SECONDS).build()
+        val client = lines.anonymous.newBuilder().callTimeout(seconds, TimeUnit.SECONDS).build()
         val request = Request.Builder().url(Hub.url.trimEnd('/') + path).header("Yo-App", YO_APP_WIRE).build()
         return client.newCall(request).execute().use { it.code to it.body.string() }
     }
-    fun close() = offMain { listOf(signed, anonymous).forEach { it.dispatcher.cancelAll(); it.connectionPool.evictAll() } }
+    fun close() = offMain { lines.close() }
     private fun offMain(work: () -> Unit) { thread(name = "yo-connections") { runCatching(work) } }
     companion object {
         const val MAX_ANSWER = 11 * 1024 * 1024

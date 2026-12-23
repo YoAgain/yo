@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Rect
@@ -1236,7 +1237,8 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
                 // "Check Your Phone's Date & Time": the system's date settings, in Yo's task (Back comes back here).
                 val clockText = remember { productProblemText(ProductProblem.WRONG_CLOCK, Words) }
                 ConnectionBanner(s.banner.orEmpty(), onRetry = {
-                    if (s.banner == clockText) runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_DATE_SETTINGS)) }
+                    if (s.banner == "Offline") repo.reconnect()
+                    else if (s.banner == clockText) runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_DATE_SETTINGS)) }
                     else repo.bannerTapped()
                 })
             }
@@ -1571,7 +1573,8 @@ internal class RowActions {
     }
 }
 
-/** iOS's top line: Amethyst, a red dot, Montserrat; "Offline" with its dots going, a failure tappable to try again. */
+/** iOS's top line: Amethyst, a red dot, Montserrat; "Offline" with its dots going (tap: connect again), a failure
+ *  tappable to try again. A button for TalkBack. */
 @Composable private fun ConnectionBanner(text: String, onRetry: () -> Unit) {
     val offline = text == "Offline"
     val dots by produceState(0, offline) { while (offline) { delay(450); value = (value + 1) % 4 } }
@@ -1579,7 +1582,7 @@ internal class RowActions {
     Row(
         // TalkBack says it when it comes or changes ("No Connection", "Waiting to Send"), as a sighted user sees it.
         Modifier.heightIn(min = 44.dp)
-            .then(if (offline) Modifier else Modifier.clickable(onClick = onRetry))
+            .clickable(role = Role.Button, onClick = onRetry)
             .padding(horizontal = 18.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

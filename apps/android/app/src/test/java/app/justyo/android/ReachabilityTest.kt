@@ -54,6 +54,23 @@ class ReachabilityTest {
         assertEquals(25uL, hub.inboxWait(false))
     }
 
+    /** The timer's end and the return at once: ended while it waited for the lock, the old timer says nothing, and a new
+     *  failure has its whole time. */
+    @Test fun aTimerEndedAsItRanOutSaysNothing() {
+        val slow = Reachability(CoroutineScope(Dispatchers.Default), after = 400, clock = { now }) { shown += it }
+        slow.reached(false, 110)
+        synchronized(slow) {
+            Thread.sleep(700)                 // run out, and waiting for the lock
+            now = 200
+            slow.foreground()
+            slow.reached(false, 210)
+        }
+        Thread.sleep(150)
+        assertFalse("not before its time", slow.offline)
+        Thread.sleep(600)
+        assertTrue(slow.offline)
+    }
+
     @Test fun noNetworkStaysOfflineBackInFront() {
         hub.network(false)
         settled()

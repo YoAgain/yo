@@ -22,6 +22,8 @@ internal class Reachability(
     @Volatile var offline = false
         private set
     private var pending: Job? = null
+    /** Counts the timers begun and ended: one cancelled as it ran out may still wait for the lock ([late]). */
+    private var timer = 0
     /** Back in front or on another network, and the start of the newest request that was answered: a failure of a
      *  request from before either is its old connection's and says nothing. The long poll from before a return
      *  or a network change fails late, and set "Offline" until the next one's answer, 25 s on. */
@@ -44,18 +46,19 @@ internal class Reachability(
     @Synchronized fun there() { if (remote) { remote = false; settle() } }
     @Synchronized fun foreground() {
         since = clock(); remote = false
-        pending?.cancel(); pending = null
-        show(false); settle()
+        stop(); show(false); settle()
     }
     /** How long the inbox may wait at the hub: not at all while the last try [failed] or the hub counts as not reached
      *  (as iOS), so "Offline" goes with the hub's first answer, not at the end of a 25 s wait. */
     fun inboxWait(failed: Boolean): ULong = if (failed || remote) 0u else 25u
 
     private fun settle() {
-        if (!local && !remote) { pending?.cancel(); pending = null; show(false); return }
+        if (!local && !remote) { stop(); show(false); return }
         if (offline || pending?.isActive == true) return
-        pending = scope.launch { delay(after); late() }
+        val mine = ++timer
+        pending = scope.launch { delay(after); late(mine) }
     }
-    @Synchronized private fun late() = show(local || remote)
+    private fun stop() { timer++; pending?.cancel(); pending = null }
+    @Synchronized private fun late(mine: Int) { if (mine == timer) show(local || remote) }
     private fun show(now: Boolean) { if (offline != now) { offline = now; changed(now) } }
 }
