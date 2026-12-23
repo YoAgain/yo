@@ -918,6 +918,7 @@ final class Inbox {
         failed = false
         failures = 0
         limited = 0
+        if client === accounts.client { accounts.hubTook() }
         lastSync = .now
         Perf.mark("listen.events \(events.count)")
         if !events.isEmpty { MediaStorage.hasRoom() }
@@ -951,6 +952,7 @@ final class Inbox {
           Diagnostics.recordUnreported(error)
           // A Yo not saved for want of room stays at the hub: said, and fetched again.
           if Problems.problem(of: error) == .storageFull { MediaStorage.noRoom() }
+          await accounts.hubRefused(error, client: client)
         }
         // The hub's limit (`429`): a growing wait (`Backoff.limited`). Else the first failure is tried again soon,
         // before "Offline" shows; later ones about every 5 s (`Backoff.inbox`).
@@ -1058,6 +1060,7 @@ final class Inbox {
       }
       AccountStore.ownDevice.markFetched(userID: client.userId(), deviceKey: client.deviceKey())
       guard client === accounts.client else { return nil }
+      accounts.hubTook()
       await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
       await clearSeen(client: client)
       if !events.isEmpty { fetchMedia(client: client) }

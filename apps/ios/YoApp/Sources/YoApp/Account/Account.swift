@@ -536,6 +536,66 @@ final class AccountStore {
     return (response as? HTTPURLResponse)?.statusCode == 200
   }
 
+  // MARK: A device the hub no longer takes (HubRefusals)
+
+  enum Refused { case canSignIn, needsKey }
+  /// Said over the list (`AccountAlert`), with the way back; nothing of the account goes by itself.
+  private(set) var refused: Refused?
+  /// "Not Now": until Yo comes to the front again.
+  private(set) var refusedLater = false
+  func refusedNotNow() { refusedLater = true }
+  func refusedAskAgain() { refusedLater = false }
+
+  private static let refusalsKey = "account.hubRefusals"
+  @ObservationIgnored private lazy var refusals: HubRefusals? = UserDefaults.standard.data(forKey: Self.refusalsKey)
+    .flatMap { try? JSONDecoder().decode(HubRefusals.self, from: $0) }
+
+  private func keepRefusals(_ now: HubRefusals?) {
+    refusals = now
+    UserDefaults.standard.set(now.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.refusalsKey)
+  }
+
+  /// The hub answered this device's own request: whatever it refused before is over.
+  func hubTook() {
+    if refusals != nil { keepRefusals(nil) }
+    if refused != nil { refused = nil }
+    if refusedLater { refusedLater = false }
+  }
+
+  /// The inbox failed with `error`: a 401 left after the core signed anew counts, anything else says nothing.
+  func hubRefused(_ error: any Error, client: YoClient) async {
+    guard case YoError.Refused(401) = error, client === self.client, let account else { return }
+    var now = refusals.flatMap { $0.user == account.userID ? $0 : nil } ?? HubRefusals(user: account.userID)
+    now.refused(at: .now)
+    keepRefusals(now)
+    guard refused == nil, now.lasts(at: .now), await Self.hubAnswers(),
+      client === self.client, refusals == now
+    else { return }
+    accountLog.error("the hub no longer takes this device")
+    refused = SyncedAccount.load(account.userID) == nil ? .needsKey : .canSignIn
+  }
+
+  /// "Sign In Again", tapped: the hub is asked once more first, and only with the account's item in the iCloud
+  /// Keychain does this device's state go for a new one.
+  func signInAgain() async {
+    guard refused == .canSignIn, let client, let account else { return }
+    do {
+      _ = try await Hub.run(reportErrors: false) { try client.ownDevices() }
+      return hubTook()
+    } catch YoError.Refused(401) {
+    } catch {
+      refusedLater = true  // not now (offline, the hub away): said again when Yo comes back
+      return
+    }
+    guard client === self.client, self.account == account else { return }
+    guard let item = SyncedAccount.load(account.userID) else {
+      refused = .needsKey
+      return
+    }
+    reset()
+    _ = await Diagnostics.attempt({ try await restore(synced: item) })
+  }
+
   private(set) var brokenWhy = ""
 
   nonisolated private static func missing() -> String {
@@ -1810,6 +1870,7 @@ final class AccountStore {
     vaultRecoveryKeyConfirmed = false
     broken = false
     hubDown = false
+    hubTook()
     updateStalled = false
     restored = false
     storing = nil

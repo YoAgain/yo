@@ -9,6 +9,8 @@ import UIKit
     var title: String
     var message: String
     var button: String
+    /// A second button that only closes it.
+    var later: String?
   }
 
   static let shared = AccountAlert()
@@ -34,6 +36,17 @@ import UIKit
         message: "Yo couldn’t finish updating your account on this device. Nothing is lost. Check your connection and try again.",
         button: "Try Again")
     }
+    if let refused = accounts.refused, !accounts.refusedLater {
+      let what = "Yo’s server no longer accepts this device, so Yos don’t go out or arrive here. Nothing on this device was deleted."
+      return refused == .canSignIn
+        ? Content(
+          title: "Signed Out by the Server", message: "\(what) Sign in again to keep using Yo.",
+          button: "Sign In Again", later: "Not Now")
+        : Content(
+          title: "Signed Out by the Server",
+          message: "\(what) To keep using Yo, sign out in Settings, then sign in with your passkey, recovery key or another device.",
+          button: "OK")
+    }
     return nil
   }
 
@@ -53,11 +66,26 @@ import UIKit
     window.makeKeyAndVisible()
     let alert = UIAlertController(title: content.title, message: content.message, preferredStyle: .alert)
     let broken = accounts.broken
+    let refused = broken || accounts.updateStalled ? nil : accounts.refused
+    if let later = content.later {
+      alert.addAction(UIAlertAction(title: later, style: .cancel) { [weak self, weak accounts] _ in
+        self?.hide()
+        accounts?.refusedNotNow()
+      })
+    }
     alert.addAction(UIAlertAction(title: content.button, style: .default) { [weak self, weak accounts] _ in
       self?.hide()
       guard let accounts else { return }
       Task { @MainActor in
-        if broken { await accounts.recover() } else { accounts.retryUpdate() }
+        if broken {
+          await accounts.recover()
+        } else if refused == .canSignIn {
+          await accounts.signInAgain()
+        } else if refused != nil {
+          accounts.refusedNotNow()
+        } else {
+          accounts.retryUpdate()
+        }
         self?.update(accounts)
       }
     })

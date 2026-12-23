@@ -172,6 +172,10 @@
     <string name="block_too">Block %1$s too? You won’t get their Yos.</string>
     <string name="block_action_name">Block %1$s</string>
     <string name="not_now">Not Now</string>
+    <string name="refused_title">Signed Out by the Server</string>
+    <string name="refused_sign_in">Yo’s server no longer accepts this device, so Yos don’t go out or arrive here. Nothing on this device was deleted. Sign in again to keep using Yo.</string>
+    <string name="refused_needs_key">Yo’s server no longer accepts this device, so Yos don’t go out or arrive here. Nothing on this device was deleted. To keep using Yo, sign out in Settings, then sign in with your passkey, recovery key or another device.</string>
+    <string name="refused_again">Sign In Again</string>
     <string name="rename_name">Rename %1$s</string>
     <string name="leave_name">Leave %1$s?</string>
     <string name="remove_name">Remove %1$s?</string>

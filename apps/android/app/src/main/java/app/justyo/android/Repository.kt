@@ -1406,6 +1406,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
         } else transport.foreground(false)
         if (on) { preloadSound(); refreshSupport() }
+        else if (state.value.refusedLater) mutable.update { it.copy(refusedLater = false) }
         if (on && client != null) command { media.connected() }
         present { foreground(it, on) }
         if (on && state.value.updating && !state.value.loading) keepResuming()
@@ -1429,6 +1430,42 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         listen()
     }
 
+    private val refusalsKept by lazy { context.getSharedPreferences("hub-refusals", Context.MODE_PRIVATE) }
+    /** The hub answered this device's own request: whatever it refused before is over. */
+    private fun hubTook() {
+        if (refusalsKept.contains("now")) refusalsKept.edit { remove("now") }
+        if (state.value.refused != null) mutable.update { it.copy(refused = null, refusedLater = false) }
+    }
+    /** The inbox failed with [e]: a 401 left after the core signed anew counts, anything else says nothing. */
+    private suspend fun hubRefused(e: Exception, c: YoClient) {
+        if (e !is YoException.Refused || e.status.toInt() != 401 || c !== client) return
+        val user = c.userId(); val time = System.currentTimeMillis()
+        val now = (HubRefusals.of(refusalsKept.getString("now", null))?.takeIf { it.user == user } ?: HubRefusals(user)).refused(time)
+        refusalsKept.edit { putString("now", now.text()) }
+        if (state.value.refused != null || !now.lasts(time)) return
+        val answers = try { transport.publicGet("/.well-known/yo-hub", 8).first == 200 }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+        if (!answers) return
+        val way = if (savedAccountOf(c) != null) Refused.CAN_SIGN_IN else Refused.NEEDS_KEY
+        sessions.ifNow(c) { mutable.update { it.copy(refused = way) } }
+    }
+    private suspend fun savedAccountOf(c: YoClient): SyncedItem? = savedAccount()?.takeIf {
+        it.userId.hex().equals(c.userId(), ignoreCase = true) && (it.accountKey.isNotEmpty() || syncedItemDoor(it) != null)
+    }
+    fun refusedNotNow() = mutable.update { it.copy(refusedLater = true) }
+    /** "Sign In Again", tapped: the hub is asked once more first, and only with the account's item in Block Store does
+     *  this device's state go for a new one. */
+    internal suspend fun signInAgain() {
+        val began = sessions.now ?: return
+        val c = began.client
+        refusedNotNow() // offline or the hub away: said again when Yo comes back
+        try { c.ownDevices(); return hubTook() } catch (e: YoException.Refused) { if (e.status.toInt() != 401) throw e }
+        val item = savedAccountOf(c)
+        if (item == null) { mutable.update { it.copy(refused = Refused.NEEDS_KEY, refusedLater = false) }; return }
+        signOut(only = began.id)
+        if (client == null) signInSaved(item)
+    }
+
     @Synchronized private fun listen() {
         if (!(foreground || state.value.keepConnection)) {
             listening?.cancel()
@@ -1449,6 +1486,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         // Shown first, saved right after (`saveReceived`); unsaved, nothing is acknowledged at the hub.
                         val events = try { c.syncUnsaved(connection.hub.inboxWait(failed)) } catch (e: Exception) { failed = true; throw e }
                         failed = false
+                        if (c === client) hubTook()
                         ownDevice.markFetched(c.userId(), c.deviceKey())
                         Lat.mark("sync.got ${events.size}")
                         val wake = if (events.isNotEmpty() && state.value.keepConnection && !inFront)
@@ -1474,6 +1512,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 catch (e: YoException.Closed) { if (!reopenClosed()) withTimeoutOrNull(waits.next(foreground, network = !connection.hub.local)) { online.receive() } }
                 catch (e: Exception) {
                     StorageFull.failed(e) // a Yo not saved stays at the hub: said, and fetched again
+                    hubRefused(e, c)
                     val limited = e is YoException.Refused && e.status.toInt() == 429
                     withTimeoutOrNull(waits.next(foreground, limited, !connection.hub.local)) { online.receive() }
                 }
@@ -2363,6 +2402,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val removedInactive = replaced && old?.removedAsInactive() == true
         if (removedInactive) vault.write(OwnDeviceCleanup.REMOVED_INACTIVE_KEY, byteArrayOf(1))
         else vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+        hubTook()
         doorKey = null // a recovery key shown once, gone with the account (issue #20)
         Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
         listening?.cancel(); listening = null; repeater.stop(); storedGroupsJob?.cancel(); storedGroupsJob = null; syncing = Mutex()

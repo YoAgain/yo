@@ -317,6 +317,7 @@ struct YoApp: App {
         .onChange(of: phase, initial: true) { _, phase in
           // First, so what goes out on the return goes on fresh connections.
           Reconnect.phase(active: phase == .active, background: phase == .background)
+          if phase == .background { accounts.refusedAskAgain() }
           guard phase == .active else { return }
           accounts.client?.hurry()
           WatchLink.shared.refresh()
