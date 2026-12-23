@@ -669,6 +669,31 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
     let next = UnsentYos()
     next.account = "me"
     expect(next.all.map(\.number) == ["n2"], "off the disk")
+    await sendAgainTakesNoNumberBefore()
+  }
+
+  /// "Send Again" of what nobody got takes a new number too: a Yo that went unheard is off the disk first, or it does not go.
+  static func sendAgainTakesNoNumberBefore() async {
+    Disk.wipe()
+    let app = App(YoClient(.Save(message: "Io/1")))
+    _ = await app.send(ann)
+    _ = await app.send(family)
+    let went = Inbox.nextOnDisk(ann.key)
+    app.core.taken.append(went)
+    Time.now += 7_200
+    func refused() async -> Bool? {
+      var end: Bool?
+      Task { do { try await app.inbox.ready(app.accounts.client!, app.accounts); end = false } catch { end = true } }
+      for _ in 0..<1000 where end == nil { await Time.pass(0.01) }
+      return end
+    }
+    Disk.error = Disk.noRoom
+    let full = await refused()
+    expect(full == true && Inbox.numbersOnDisk().contains(went), "it can not be written")
+    Disk.error = nil
+    let written = await refused()
+    expect(written == false && Inbox.keptOnDisk() == 1 && !Inbox.numbersOnDisk().contains(went), "off the disk")
+    await app.over()
   }
 
   /// The clock or the storage: the reason stays said while it waits, it goes by itself once that is right, also after a

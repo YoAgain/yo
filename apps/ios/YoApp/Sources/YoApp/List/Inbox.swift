@@ -470,10 +470,7 @@ final class Inbox {
     }
     do {
       guard let client else { throw NotNow() }
-      guard unsent.settled() else {
-        if unsent.full { throw YoError.Save(message: "Full") }
-        throw NotNow()
-      }
+      try written()
       if let group = friend.group {
         return YoEnd(words: try await sendToGroup(
           group, friend, client: client, accounts: accounts, friends: friends, number: number, went: done))
@@ -645,6 +642,18 @@ final class Inbox {
     phoneOver()
   }
 
+  private func written() throws {
+    guard !unsent.settled() else { return }
+    if unsent.full { throw YoError.Save(message: "Full") }
+    throw NotNow()
+  }
+
+  /// Before the core takes a new number by another way ("Send Again"), as before each Yo here. Throws: not now.
+  private func ready(_ client: YoClient, _ accounts: AccountStore) async throws {
+    await settle(client, accounts)
+    try written()
+  }
+
   /// Sends what is kept again after 2 s, then less and less often (up to 30 s), at once when a network comes
   /// (`reconnect`), until nothing waits. `start`: the core opened, also after it had closed.
   func resendKept(from start: Bool = false, accounts: AccountStore, friends: Friends) {
@@ -744,6 +753,11 @@ final class Inbox {
   func sendAgain(_ friend: Friend, asRequest: Bool, accounts: AccountStore, friends: Friends) async -> String? {
     let failed = productText(text: .notSent, lang: .english)
     guard let user = friend.user, let client = accounts.client else { return failed }
+    do { try await ready(client, accounts) } catch {
+      Problems.shared.report(unsent.full ? .storageFull : .notSent)
+      return failed
+    }
+    guard client === accounts.client else { return nil }
     guard let again = await undelivered.queueAgain(user, client: client), client === accounts.client else { return nil }
     do {
       let (events, contacts, waits) = try await Hub.run {

@@ -108,7 +108,7 @@ internal class YoSends<C : Any>(
         var said: String? = null
         sendOnce(send = {
             Lat.mark("send.begin")
-            if (!unsent.settled()) throw if (unsent.full) YoException.Save("Full") else NotNow()
+            written()
             ways.send(c, target, number)
         }, failed = { e ->
             ended()
@@ -179,6 +179,10 @@ internal class YoSends<C : Any>(
     private fun settle(c: C) {
         for ((target, numbers) in unsent.numbers()) for (number in numbers) if (ways.has(c, number)) { unsent.done(target, number); ways.asks(target) }
     }
+
+    private fun written() { if (!unsent.settled()) throw if (unsent.full) YoException.Save("Full") else NotNow() }
+    /** Before the core takes a new number by another way ("Send Again"), as before each Yo here. Throws: not now. */
+    fun ready(c: C) { settle(c); written() }
 
     /** The [repeater]'s: false once nothing waits. What fails is tried again; the banner says "Waiting to Send". */
     private suspend fun round(): Boolean {

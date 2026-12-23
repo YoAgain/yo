@@ -1807,6 +1807,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         click()
         val lock = sends.turn(friend)
         lock.withLock {
+            fun failed(error: Exception) = sessions.ifNow(c) {
+                Problems.report(Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, retry = ::retryNow)
+            }
+            try { sends.ready(c) } catch (e: Exception) { showSent(friend, copy(ProductText.NOT_SENT)); failed(e); return }
             // None: nothing was left to send (a tap before this one, another device).
             val again = undelivered.of(c)?.queueAgain(user, c) ?: return
             if (c !== client) return
@@ -1824,9 +1828,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 error == null -> { listFriends(); present { notice(it, friend.key, copy(waits), false) } }
                 else -> showSent(friend, copy(waits))
             }
-            if (error != null && waits == ProductText.NOT_SENT) sessions.ifNow(c) {
-                Problems.report(Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }, retry = ::retryNow)
-            }
+            if (error != null && waits == ProductText.NOT_SENT) failed(error)
             absorb(events, c)
             repeater.ask()
         }

@@ -380,14 +380,30 @@ class YoSendsTest {
         app.unsent.done("ben", "n1")
         run.time.now += 2 * 3_600_000
         app.tap("ben", "n2"); run.time.pass(100) { false }
-        assertEquals("nothing goes before", 0, world.arrived.size)
+        assertEquals("the core is not asked before", 0, world.asked)
         world.full = false
-        run.time.pass(60_000) { false }
-        app.tapBar("ben"); app.tap("ben", "n3")
+        app.tap("anna", "n3")
         run.time.pass(60_000) { false }
         run.end(); run.start()
+        run.app.tapBar("ben")
         run.time.pass(200_000) { false }
         assertEquals(listOf("n2", "n3"), world.arrived.map { it.third }.sorted())
+    }
+
+    /** "Send Again" of what nobody got takes a new number too: what went before is off the disk first, or it does not go. */
+    @Test fun sendAgainTakesNoNumberBeforeTheDiskIsMade() {
+        val run = Run(1); val app = run.app; val world = run.world
+        app.unsent.add("ben", "n1", null)
+        // It went as Yo ended, before that was heard.
+        world.cores.getOrPut(1) { World.Saved() }.numbers["n1"] = run.time.now
+        run.time.now += 2 * 3_600_000
+        val core = app.sessions.now!!.client
+        world.full = true
+        val refused = runCatching { app.sends.ready(core) }.exceptionOrNull()
+        assertTrue("$refused", refused is YoException.Save)
+        world.full = false
+        app.sends.ready(core)
+        assertEquals("off the disk", emptyMap<String, List<String>>(), UnsentYos(world, { run.time.now }) {}.also { it.load() }.numbers())
     }
 
     /** Failed just as the account signs out: it is not kept past the sign-out's clearing, and nothing is told. */
