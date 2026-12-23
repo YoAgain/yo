@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The ways back once the vault is here, on Linux: a passkey of before the vault is asked, not replaced by a new one; one
-# made and not tried to the end is tried again, by the kind it is; the recovery key saved before the vault is noted there,
-# and no other. The real steps of Account.swift (`refreshVault` to `confirmVaultPasskey`) and RecoveryRules.
+# made and not tried to the end is tried again, by the kind it is; the recovery key counts as the person's only once saved on
+# its screen or typed. The real steps of Account.swift (`refreshVault` to `confirmVaultPasskey`) and RecoveryRules.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source="$here/../YoApp/Sources/YoApp/Account"

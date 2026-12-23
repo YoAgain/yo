@@ -28,6 +28,9 @@ final class YoClient: @unchecked Sendable {
     if offline { throw Locked() }
     for i in doors.indices where doors[i].kind == kind { doors[i].confirmed = true }
   }
+  func recoveryKeyDoorCurrent(recoveryKey: String) -> Bool {
+    doors.contains { $0.kind == 1 && $0.id == Data(recoveryKey.utf8) }
+  }
   func addPasskeyDoor(prf: Data, credential: Data, name: String) throws -> Data {
     doors.append(YoVaultDoor(kind: 2, id: prf, createdMs: 50, credential: credential))
     return prf
@@ -39,6 +42,7 @@ enum Diagnostics {
   static func failure(_ e: AccountError) -> AccountError { e }
   static func expected(_ e: AccountError) -> AccountError { e }
 }
+enum RecoveryCode { static func parse(_ typed: String) -> String? { typed.isEmpty ? nil : typed } }
 enum BackupRecord { static let prfSalt = Data([0]) }
 struct Kept { var mayBeHeld = false; var saved: String?; var staged: String? }
 enum RecoveryWords { static func read() throws -> Kept { Kept() }; static func delete() {} }
@@ -85,7 +89,7 @@ struct Account { var userID = Data([1]); var byPasskey = false; var passkeyAuth:
 // STEPS
 }
 
-let names = ["recovery.saved", "recovery.confirming", "passkey.pending", "passkey.taken"]
+let names = ["recovery.saved", "recovery.confirming", "passkey.pending", "passkey.taken", "passkey.settled"]
 @MainActor func phone(_ prepare: (Store) -> Void = { _ in }, saved: Bool? = nil, keep: Bool = false) -> Store {
   if !keep { names.forEach(UserDefaults.standard.removeObject) }
   if let saved { UserDefaults.standard.set(saved, forKey: "recovery.saved") }
@@ -93,7 +97,7 @@ let names = ["recovery.saved", "recovery.confirming", "passkey.pending", "passke
   prepare(store)
   return store
 }
-func key(_ id: UInt8, made: UInt64) -> YoVaultDoor { YoVaultDoor(kind: 1, id: Data([id]), createdMs: made) }
+func key(_ id: String, made: UInt64) -> YoVaultDoor { YoVaultDoor(kind: 1, id: Data(id.utf8), createdMs: made) }
 let keychain = YoVaultDoor(kind: 3, id: Data([3]), createdMs: 5)
 @MainActor func before(_ store: Store) {
   store.account = Account(byPasskey: true, passkeyAuth: true)
@@ -103,13 +107,30 @@ let keychain = YoVaultDoor(kind: 3, id: Data([3]), createdMs: 5)
 // A passkey of before the vault: shown, asked as it is, and none made that would take its place.
 var store = phone(before)
 await store.refreshVault()
-check(store.passkeyToConfirm, "the list says nothing of it")
+check(store.passkeyToConfirm && store.asksForPasskey, "the list says nothing of it")
 try await store.confirmVaultPasskey()
 check(store.passkeys.made == 0 && store.passkeys.asked[0].only == nil, "asked, not made")
 check(store.vaultPasskeys.first?.credential == Data([7]) && !store.passkeyToConfirm, "its door, under its own id")
+check(!store.asksForPasskey && !phone(keep: true).asksForPasskey, "asked once is enough")
 store.client!.doors = []
 await store.refreshVault()
 check(!store.passkeyToConfirm, "removed later: none to confirm")
+
+// Nothing known of before (signed in on this phone after the move): asked before one is made; one that is a door already
+// gets no second.
+store = phone { $0.passkeys.held = Data([7]) }
+await store.refreshVault()
+check(!store.passkeyToConfirm && store.asksForPasskey, "none claimed, but asked")
+store.client!.doors = [YoVaultDoor(kind: 2, id: Data([1]), createdMs: 1, credential: Data([7]))]
+await store.refreshVault()
+try await store.confirmVaultPasskey()
+check(store.client!.doors.count == 1 && !store.asksForPasskey, "twice the same door")
+
+// No question only for an account that began here and that this phone moved as its only device.
+check(RecoveryRules.noPasskeyBefore(none: true, moved: true, devices: 1), "surely none")
+for (none, moved, devices) in [(true, true, 2), (true, true, nil), (true, false, 1), (false, true, 1)] as [(Bool, Bool, Int?)] {
+  check(!RecoveryRules.noPasskeyBefore(none: none, moved: moved, devices: devices), "not sure, but not asked")
+}
 
 // Another account's passkey picked: no door.
 store = phone(before)
@@ -131,16 +152,31 @@ for securityKey in [false, true] {
   check(again.passkeys.made == 0 && again.vaultPasskeys.count == 1 && !again.passkeyToConfirm, "its door")
 }
 
-// The recovery key: what the vault notes, made up for where this phone knows better.
-for (saved, made, confirmed) in [(true, 5, true), (false, 5, false), (nil, 5, false), (true, 8, false)] as [(Bool?, UInt64, Bool)] {
-  store = phone({ $0.client!.doors = [key(1, made: made), keychain] }, saved: saved)
+// A recovery key that came with the vault, from 1.0.3 at once or by way of 1.1.0-RC1: whatever this phone said of it, it
+// is not confirmed. Typed, it is, as it is; another one is not.
+for saved in [true, false, nil] as [Bool?] {
+  store = phone({ $0.client!.doors = [key("mine", made: 5), keychain] }, saved: saved)
   await store.refreshVault()
-  check(store.vaultRecoveryKeyConfirmed == confirmed, "saved \(String(describing: saved)), made \(made)")
+  check(!store.vaultRecoveryKeyConfirmed, "said by nobody, saved \(String(describing: saved))")
+  check(!RecoveryRules.keySaved(vault: true, confirmed: store.vaultRecoveryKeyConfirmed, saved: store.wordsSaved, onScreen: false),
+    "its screen says Saved")
+  for wrong in ["", "other"] {
+    let ok = try await store.confirmRecoveryKey(wrong)
+    check(!ok && !store.vaultRecoveryKeyConfirmed, "another key confirms it")
+  }
+  let ok = try await store.confirmRecoveryKey("mine")
+  check(ok && store.vaultRecoveryKeyConfirmed && store.client!.doors.filter { $0.kind == 1 }.map(\.id) == [Data("mine".utf8)], "typed")
 }
+// Turned off on another device: its screen follows the vault. A new key on the screen: whether it was saved from there.
+check(RecoveryRules.keySaved(vault: true, confirmed: true, saved: false, onScreen: false), "confirmed on another device")
+check(RecoveryRules.keySaved(vault: false, confirmed: false, saved: true, onScreen: true), "no vault")
+check(!RecoveryRules.keySaved(vault: true, confirmed: true, saved: false, onScreen: true), "a new one, not saved yet")
+check(!RecoveryRules.keySaved(vault: false, confirmed: false, saved: true, onScreen: false), "not on this phone")
+
 // Saved on its screen without a connection: noted at the next start, unless another key took its place.
 for replaced in [false, true] {
   store = phone {
-    $0.client!.doors = [key(1, made: 8), keychain]
+    $0.client!.doors = [key("1", made: 8), keychain]
     $0.client!.offline = true
   }
   store.markWordsSaved(true)
@@ -148,7 +184,7 @@ for replaced in [false, true] {
   for _ in 0..<100 { await Task.yield() }
   check(!store.vaultRecoveryKeyConfirmed, "not there yet")
   store.client!.offline = false
-  if replaced { store.client!.doors = [key(2, made: 9), keychain] }
+  if replaced { store.client!.doors = [key("2", made: 9), keychain] }
   await store.refreshVault()
   check(store.vaultRecoveryKeyConfirmed == !replaced, "replaced \(replaced)")
 }

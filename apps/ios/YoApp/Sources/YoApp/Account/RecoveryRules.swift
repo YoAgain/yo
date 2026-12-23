@@ -31,14 +31,24 @@ enum RecoveryRules {
     vault ? confirmed : secured && saved && here
   }
 
-  /// Whether the vault's note that the person has the key is made up for: for the one saved on its screen here (`noted`,
-  /// its door), whose note did not get there; and for the one saved before the vault (`savedBefore`), whose door came
-  /// with it, in the moment a keychain door was made. Any other may be another device's that nobody has seen.
-  static func confirms(
-    confirmed: Bool, door: Data, made: UInt64, noted: Data?, savedBefore: Bool, keychains: [UInt64]
-  ) -> Bool {
-    !confirmed && (door == noted || savedBefore && keychains.contains(made))
+  /// Whether the vault's note that the person has the key is made up for: only for the one saved on its screen here
+  /// (`noted`, its door), whose note did not get there. That a key came with the vault says nothing: `recovery.saved` is
+  /// true as well after a sign-out, for an account signed in by a way that shows no key. The person types such a one
+  /// (`confirmRecoveryKey`).
+  static func confirms(confirmed: Bool, door: Data, noted: Data?) -> Bool { !confirmed && door == noted }
+
+  /// Whether the key's screen says "Saved". `onScreen`: the key is there, else only the vault's note tells.
+  static func keySaved(vault: Bool, confirmed: Bool, saved: Bool, onScreen: Bool) -> Bool {
+    onScreen ? saved : vault && confirmed
   }
+
+  /// Whether to ask for a passkey the account has already before one is made, which may take its place. Only where there
+  /// surely is none (`noPasskeyBefore`, or it was asked: `settled`) nothing is asked.
+  static func asksForPasskey(toConfirm: Bool, settled: Bool) -> Bool { toConfirm || !settled }
+
+  /// Whether the account surely had no passkey before its vault: it began here without one (`none`) and this phone moved
+  /// it (`moved`) as its only device (`devices`; nil: not known). Another device may have made one.
+  static func noPasskeyBefore(none: Bool, moved: Bool, devices: Int?) -> Bool { none && moved && devices == 1 }
 
   /// A passkey the account has that is no door of the vault yet: one of before the vault, which only the backup of
   /// before knows, or one made here and not tried to the end (`pending`). `taken`: the vault had passkeys already.

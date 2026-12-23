@@ -60,6 +60,7 @@
 "Confirm" = "Επιβεβαίωση";
 "Confirm it once so it keeps bringing your account back." = "Επιβεβαίωσέ το μία φορά, ώστε να συνεχίσει να επαναφέρει τον λογαριασμό σου.";
 "Confirm New Key" = "Επιβεβαίωση νέου κλειδιού";
+"Confirm Recovery Key" = "Επιβεβαίωση κλειδιού";
 "Connected" = "Συνδεδεμένη";
 "Connected since %@" = "Συνδεδεμένη από %@";
 "Connecting…" = "Σύνδεση…";
@@ -93,11 +94,13 @@
 "Disconnect" = "Αποσύνδεση";
 "Disconnect %@?" = "Αποσύνδεση %@;";
 "Disconnecting…" = "Αποσύνδεση…";
+"Do You Already Have a Passkey?" = "Έχεις ήδη passkey;";
 "Done" = "Τέλος";
 "Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "Κάθε passkey μπορεί να επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο. Πρόσθεσε ένα σε κάθε κλειδί ασφαλείας ή διαχειριστή κωδικών πρόσβασης που χρησιμοποιείς.";
 "Encrypted Friends" = "Κρυπτογραφημένοι φίλοι";
 "Encryption" = "Κρυπτογράφηση";
 "End-to-end encrypted" = "Κρυπτογράφηση από άκρο σε άκρο";
+"Enter the recovery key you saved." = "Γράψε το κλειδί ανάκτησης που αποθήκευσες.";
 "Failed" = "Απέτυχε";
 "Feedback" = "Σχόλια";
 "Friends can’t reach you anymore." = "Οι φίλοι σου δεν θα σε βρίσκουν πια.";
@@ -225,11 +228,11 @@
 "That isn’t a current Yo link code." = "Αυτός δεν είναι έγκυρος κωδικός σύνδεσης Yo.";
 "That isn’t a friend’s code." = "Αυτός δεν είναι κωδικός φίλου.";
 "That isn’t a Yo code." = "Αυτός δεν είναι κωδικός Yo.";
+"That isn’t your current recovery key." = "Αυτό δεν είναι το τρέχον κλειδί ανάκτησής σου.";
 "The passkey is removed, but no new recovery key was made: %@" = "Το passkey αφαιρέθηκε, αλλά δεν δημιουργήθηκε νέο κλειδί ανάκτησης: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "Το κλειδί ανάκτησης ή ένα passkey επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο.";
 "This code expired or was already used. Make a new one on the new device." = "Ο κωδικός έληξε ή έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Η θέση μιας συσκευής που αφαίρεσες ελευθερώνεται μετά από 10 λεπτά. Δοκίμασε ξανά τότε.";
-"You Already Have a Passkey" = "Έχεις ήδη passkey";
 "You already have a recovery key. A new one replaces it." = "Έχεις ήδη κλειδί ανάκτησης. Ένα νέο το αντικαθιστά.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ο λογαριασμός σου έχει 16 συσκευές. Αφαίρεσε μία από την άλλη συσκευή σου στο Yodentity › Συσκευές και δοκίμασε ξανά.";
 "This Device" = "Αυτή η συσκευή";

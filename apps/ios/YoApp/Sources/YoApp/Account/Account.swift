@@ -234,6 +234,29 @@ final class AccountStore {
   private var passkeyTaken = UserDefaults.standard.bool(forKey: "passkey.taken") {
     didSet { UserDefaults.standard.set(passkeyTaken, forKey: "passkey.taken") }
   }
+  /// The account began on this phone, and no passkey was made here since; until the vault is here.
+  private var passkeyNone = UserDefaults.standard.bool(forKey: "passkey.none") {
+    didSet { UserDefaults.standard.set(passkeyNone, forKey: "passkey.none") }
+  }
+  /// No passkey of before the vault is left that a new one could take the place of: there was none, or it was confirmed.
+  private var passkeySettled = UserDefaults.standard.bool(forKey: "passkey.settled") {
+    didSet { UserDefaults.standard.set(passkeySettled, forKey: "passkey.settled") }
+  }
+  var asksForPasskey: Bool { RecoveryRules.asksForPasskey(toConfirm: passkeyToConfirm, settled: passkeySettled) }
+
+  /// The person has the vault's recovery key: typed, it is noted there; none is made. False: it is not that one.
+  func confirmRecoveryKey(_ typed: String) async throws -> Bool {
+    guard let key = RecoveryCode.parse(typed) else { return false }
+    let current = try await hub { client in
+      try client.vaultSync()
+      guard client.recoveryKeyDoorCurrent(recoveryKey: key) else { return false }
+      try client.confirmDoor(kind: 1)
+      return true
+    }
+    await refreshVault()
+    return current
+  }
+
   var passkeyToConfirm: Bool {
     RecoveryRules.passkeyToConfirm(
       vault: hasVault, doors: vaultPasskeys.count, before: account?.byPasskey == true && account?.passkeyAuth == true,
@@ -617,8 +640,6 @@ final class AccountStore {
       return
     }
     let noted = UserDefaults.standard.data(forKey: Self.confirming)
-    // Only where it was said: a phone signed in anew has the default, not a key someone saw.
-    let savedBefore = UserDefaults.standard.object(forKey: "recovery.saved") as? Bool == true
     guard let state = try? await Hub.run({ () -> VaultState in
       guard client.hasVault() else {
         return VaultState(hasVault: false, passkeys: [], recoveryKeyConfirmed: false)
@@ -626,9 +647,7 @@ final class AccountStore {
       if sync { try? client.vaultSync() }
       var doors = client.vaultDoors()
       if let key = doors.first(where: { $0.kind == 1 }),
-        RecoveryRules.confirms(
-          confirmed: key.confirmed, door: key.id, made: key.createdMs, noted: noted, savedBefore: savedBefore,
-          keychains: doors.filter { $0.kind == 3 }.map(\.createdMs)),
+        RecoveryRules.confirms(confirmed: key.confirmed, door: key.id, noted: noted),
         (try? client.confirmDoor(kind: 1)) != nil
       { doors = client.vaultDoors() }
       return VaultState(
@@ -680,10 +699,15 @@ final class AccountStore {
       throw Diagnostics.expected(AccountError.noPRF)
     }
     guard pending != nil || answer.userID == account.userID else { throw Diagnostics.expected(AccountError.noBackup) }
+    if pending == nil, vaultPasskeys.contains(where: { $0.credential == answer.credentialID }) {
+      passkeySettled = true  // a door already
+      return
+    }
     try await hub { client in
       let next = client.vaultDoors().filter { $0.kind == 2 }.count + 1
       _ = try client.addPasskeyDoor(prf: prf, credential: answer.credentialID, name: "Passkey \(next)")
     }
+    if pending == nil { passkeySettled = true }
     pendingPasskey = nil
     await refreshVault()
   }
@@ -759,6 +783,12 @@ final class AccountStore {
       // One the hub never had stays until it is saved (`rescueWords`, its screen): someone may hold it.
       if let kept = try? RecoveryWords.read(), !kept.mayBeHeld { RecoveryWords.delete() }
       SyncedAccount.dropRecoveryKey(account.userID, inVault: inVault)
+      if passkeyNone {
+        let moved = if case .some(.made) = made { true } else { false }
+        let devices = moved ? try await ask(client) { try $0.ownDevices().count } : nil
+        if RecoveryRules.noPasskeyBefore(none: passkeyNone, moved: moved, devices: devices) { passkeySettled = true }
+        passkeyNone = false
+      }
     }
     await refreshVault()
   }
@@ -880,6 +910,7 @@ final class AccountStore {
     NewAccountKey.forget(username)
     wordsSaved = false
     passkeyTurnedOff = false
+    passkeyNone = true
   }
 
   // MARK: Securing the name (spec 2.4)
@@ -890,6 +921,7 @@ final class AccountStore {
     let made = try await passkeys.make(name: Self.passkeyName(account), userID: account.userID)
     guard self.account?.userID == account.userID else { throw CancellationError() }
     newPasskey = made.credential
+    passkeyNone = false
   }
 
   /// Serialises backup changes: two at once would each put a record over the other's.
@@ -1749,10 +1781,10 @@ final class AccountStore {
     newPasskey = nil
     passkeyTurnedOff = false
     wordsSaved = true
-    // Not said of the next account (`refreshVault`): the default says the same.
-    UserDefaults.standard.removeObject(forKey: "recovery.saved")
     pendingPasskey = nil
     passkeyTaken = false
+    passkeySettled = false
+    passkeyNone = false
     Availability.shared.local = false
     // Else the same account signed in again (recovery, replaced) sends the outbox's items without their files.
     wiping()

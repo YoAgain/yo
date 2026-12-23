@@ -60,6 +60,7 @@
 "Confirm" = "Confirmar";
 "Confirm it once so it keeps bringing your account back." = "Confirme uma vez para que ela continue recuperando sua conta.";
 "Confirm New Key" = "Confirmar nova chave";
+"Confirm Recovery Key" = "Confirmar chave";
 "Connected" = "Conectado";
 "Connected since %@" = "Conectado desde %@";
 "Connecting…" = "Conectando…";
@@ -93,11 +94,13 @@
 "Disconnect" = "Desconectar";
 "Disconnect %@?" = "Desconectar %@?";
 "Disconnecting…" = "Desconectando…";
+"Do You Already Have a Passkey?" = "Você já tem uma chave de acesso?";
 "Done" = "OK";
 "Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "Cada chave de acesso pode recuperar sua conta num celular novo. Adicione uma em cada chave de segurança ou gerenciador de senhas que você usa.";
 "Encrypted Friends" = "Amigos criptografados";
 "Encryption" = "Criptografia";
 "End-to-end encrypted" = "Criptografia de ponta a ponta";
+"Enter the recovery key you saved." = "Digite a chave de backup que você salvou.";
 "Failed" = "Falhou";
 "Feedback" = "Feedback";
 "Friends can’t reach you anymore." = "Amigos não te acham mais.";
@@ -225,11 +228,11 @@
 "That isn’t a current Yo link code." = "Isso não é um código de vínculo do Yo válido.";
 "That isn’t a friend’s code." = "Isso não é o código de um amigo.";
 "That isn’t a Yo code." = "Isso não é um código do Yo.";
+"That isn’t your current recovery key." = "Essa não é sua chave de backup atual.";
 "The passkey is removed, but no new recovery key was made: %@" = "A chave de acesso foi removida, mas nenhuma chave de backup nova foi criada: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "A chave de backup ou uma chave de acesso recupera sua conta num celular novo.";
 "This code expired or was already used. Make a new one on the new device." = "Este código expirou ou já foi usado. Crie outro no dispositivo novo.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "O lugar de um dispositivo removido fica livre após 10 minutos. Tente de novo depois disso.";
-"You Already Have a Passkey" = "Você já tem uma chave de acesso";
 "You already have a recovery key. A new one replaces it." = "Você já tem uma chave de backup. Uma nova substitui a atual.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Sua conta tem 16 dispositivos. Remova um no seu outro dispositivo em Yodentity › Dispositivos e tente de novo.";
 "This Device" = "Este dispositivo";

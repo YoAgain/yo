@@ -60,6 +60,7 @@
 "Confirm" = "確認";
 "Confirm it once so it keeps bringing your account back." = "一度確認すると、これからもアカウントを復元できます。";
 "Confirm New Key" = "新しいキーを確認";
+"Confirm Recovery Key" = "復旧キーを確認";
 "Connected" = "接続済み";
 "Connected since %@" = "%@から接続";
 "Connecting…" = "接続中…";
@@ -93,11 +94,13 @@
 "Disconnect" = "接続解除";
 "Disconnect %@?" = "%@の接続を解除しますか？";
 "Disconnecting…" = "接続解除中…";
+"Do You Already Have a Passkey?" = "パスキーはすでにありますか？";
 "Done" = "完了";
 "Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "どのパスキーでも新しいデバイスでアカウントを復旧できます。お使いのセキュリティキーやパスワードマネージャーに追加してください。";
 "Encrypted Friends" = "暗号化済みの友達";
 "Encryption" = "暗号化";
 "End-to-end encrypted" = "エンドツーエンドで暗号化";
+"Enter the recovery key you saved." = "保存した復旧キーを入力してください。";
 "Failed" = "失敗";
 "Feedback" = "フィードバック";
 "Friends can’t reach you anymore." = "友達と連絡できなくなります。";
@@ -225,11 +228,11 @@
 "That isn’t a current Yo link code." = "有効なYoのリンクコードではありません。";
 "That isn’t a friend’s code." = "友達のコードではありません。";
 "That isn’t a Yo code." = "Yoのコードではありません。";
+"That isn’t your current recovery key." = "現在の復旧キーではありません。";
 "The passkey is removed, but no new recovery key was made: %@" = "パスキーは削除されましたが、新しい復旧キーは作成されませんでした：%@";
 "The recovery key or a passkey brings your account back on a new phone." = "復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。";
 "This code expired or was already used. Make a new one on the new device." = "このコードは期限切れか使用済みです。新しいデバイスで作り直してください。";
 "The place of a device you removed is free after 10 minutes. Try again then." = "削除したデバイスの枠は10分後に空きます。そのあとでもう一度お試しください。";
-"You Already Have a Passkey" = "パスキーはすでにあります";
 "You already have a recovery key. A new one replaces it." = "すでに復旧キーがあります。新しいキーに置き換わります。";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除してから、もう一度お試しください。";
 "This Device" = "このデバイス";

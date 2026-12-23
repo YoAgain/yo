@@ -27,7 +27,7 @@ struct PasskeysPage: View {
     Form {
       Section {
         Button {
-          if accounts.passkeyToConfirm { askingWhich = true } else { Task { await add() } }
+          if accounts.asksForPasskey { askingWhich = true } else { Task { await add() } }
         } label: {
           HStack {
             Label(tr("Add Passkey"), systemImage: "plus").labelStyle(Tile(.amethyst))
@@ -118,7 +118,7 @@ struct PasskeysPage: View {
     .accessibilityIdentifier("passkeys.page")
     .task { await accounts.refreshVault(sync: true) }
     .refreshable { await accounts.refreshVault(sync: true) }
-    .alert(tr("You Already Have a Passkey"), isPresented: $askingWhich) {
+    .alert(tr("Do You Already Have a Passkey?"), isPresented: $askingWhich) {
       Button(tr("Confirm")) { Task { await add(confirming: true) } }
       Button(tr("Create New")) { Task { await add() } }
       Button(tr("Cancel"), role: .cancel) {}

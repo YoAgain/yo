@@ -140,6 +140,9 @@ struct RecoveryKeySheet: View {
   @State private var problem: String?
 
   @State private var confirmingNew = false
+  /// The key the account has, typed: it counts from then on, and none is made.
+  @State private var typingKey = false
+  @State private var typed = ""
   /// The key would take another's place: asked, then the step it was for goes on.
   @State private var replacing: Replacing?
   /// A step begun in one turn of the screen ends with it: left or gone, nothing is shown or handed over any more.
@@ -153,7 +156,12 @@ struct RecoveryKeySheet: View {
   private var accountHasKey: Bool {
     accounts.hasVault ? accounts.vaultHasRecoveryKey : accounts.account?.secured == true
   }
-  private var saved: Bool { hasKey && accounts.wordsSaved && (accounts.hasVault || words.count == 64) }
+  private var saved: Bool {
+    hasKey
+      && RecoveryRules.keySaved(
+        vault: accounts.hasVault, confirmed: accounts.vaultRecoveryKeyConfirmed, saved: accounts.wordsSaved,
+        onScreen: words.count == 64)
+  }
   /// The vault keeps the key on no phone (issue #20), and a passkey may have brought the account back without it: it
   /// cannot be shown again, only replaced by a new one, shown once.
   private var onlyNew: Bool { hasKey && words.count != 64 }
@@ -189,6 +197,13 @@ struct RecoveryKeySheet: View {
         if saved {
           Button(Self.createNew, systemImage: "arrow.triangle.2.circlepath") { confirmingNew = true }
             .accessibilityIdentifier("recovery.createNew")
+        } else if accounts.hasVault {
+          Button(tr("Confirm Recovery Key"), systemImage: "checkmark.circle") {
+            typed = ""
+            typingKey = true
+          }
+          .disabled(busy)
+          .accessibilityIdentifier("recovery.confirm")
         }
       } else {
         if saved {
@@ -211,6 +226,15 @@ struct RecoveryKeySheet: View {
       Text(tr("Your saved recovery key will stop working. The new one is shown once: save it right away."))
     }
     .replacingAlert($replacing)
+    .alert(tr("Confirm Recovery Key"), isPresented: $typingKey) {
+      TextField(tr("Recovery Key"), text: $typed)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+      Button(tr("Confirm")) { Task { await confirmTyped() } }
+      Button(tr("Cancel"), role: .cancel) { typed = "" }
+    } message: {
+      Text(tr("Enter the recovery key you saved."))
+    }
     .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: saved)
     .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: showingKey)
     // Hidden again when Yo leaves the screen, so the app switcher's snapshot does not show it.
@@ -246,7 +270,7 @@ struct RecoveryKeySheet: View {
 
   /// A key already saved shows or goes out again only after Face ID, once per screen.
   private func allowed(_ reason: String) async -> Bool {
-    guard saved, !authorized else { return true }
+    guard saved || onlyNew, !authorized else { return true }
     authorized = (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
     return authorized
   }
@@ -289,6 +313,21 @@ struct RecoveryKeySheet: View {
       if await stillHere(began) { showingKey = true }
     } catch {
       if !Passkeys.isCancellation(error) { problem = Problems.words(for: error) }
+    }
+  }
+
+  private func confirmTyped() async {
+    problem = nil
+    guard !busy else { return }
+    busy = true
+    defer {
+      busy = false
+      typed = ""
+    }
+    do {
+      if try await !accounts.confirmRecoveryKey(typed) { problem = tr("That isn’t your current recovery key.") }
+    } catch {
+      problem = Problems.words(for: error)
     }
   }
 

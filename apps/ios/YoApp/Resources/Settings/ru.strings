@@ -60,6 +60,7 @@
 "Confirm" = "Подтвердить";
 "Confirm it once so it keeps bringing your account back." = "Подтвердите его один раз, чтобы он и дальше возвращал аккаунт.";
 "Confirm New Key" = "Подтвердить ключ";
+"Confirm Recovery Key" = "Подтвердить ключ";
 "Connected" = "Подключено";
 "Connected since %@" = "Подключён с %@";
 "Connecting…" = "Подключение…";
@@ -93,11 +94,13 @@
 "Disconnect" = "Отключить";
 "Disconnect %@?" = "Отключить %@?";
 "Disconnecting…" = "Отключение…";
+"Do You Already Have a Passkey?" = "У вас уже есть ключ доступа?";
 "Done" = "Готово";
 "Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "Каждый ключ доступа может вернуть аккаунт на новом телефоне. Добавьте по одному в каждый ключ безопасности или менеджер паролей.";
 "Encrypted Friends" = "Друзья с шифрованием";
 "Encryption" = "Шифрование";
 "End-to-end encrypted" = "Сквозное шифрование";
+"Enter the recovery key you saved." = "Введите сохранённый резервный ключ.";
 "Failed" = "Ошибка";
 "Feedback" = "Отзыв";
 "Friends can’t reach you anymore." = "Друзья вас не найдут.";
@@ -225,11 +228,11 @@
 "That isn’t a current Yo link code." = "Это не действующий код привязки Yo.";
 "That isn’t a friend’s code." = "Это не код друга.";
 "That isn’t a Yo code." = "Это не код Yo.";
+"That isn’t your current recovery key." = "Это не ваш текущий резервный ключ.";
 "The passkey is removed, but no new recovery key was made: %@" = "Ключ доступа удалён, но новый резервный ключ не создан: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "Резервный ключ или ключ доступа вернёт аккаунт на новом телефоне.";
 "This code expired or was already used. Make a new one on the new device." = "Срок кода истёк, или он уже использован. Создайте новый на новом устройстве.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Место удалённого устройства освобождается через 10 минут. Тогда попробуйте снова.";
-"You Already Have a Passkey" = "У вас уже есть ключ доступа";
 "You already have a recovery key. A new one replaces it." = "У вас уже есть резервный ключ. Новый его заменит.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства и попробуйте снова.";
 "This Device" = "Это устройство";

@@ -60,6 +60,7 @@
 "Confirm" = "Bestätigen";
 "Confirm it once so it keeps bringing your account back." = "Bestätige ihn einmal, damit er deinen Account weiter zurückholt.";
 "Confirm New Key" = "Neuen Schlüssel bestätigen";
+"Confirm Recovery Key" = "Recovery Key bestätigen";
 "Connected" = "Verbunden";
 "Connected since %@" = "Verbunden seit %@";
 "Connecting…" = "Verbinde …";
@@ -93,11 +94,13 @@
 "Disconnect" = "Trennen";
 "Disconnect %@?" = "%@ trennen?";
 "Disconnecting…" = "Trenne …";
+"Do You Already Have a Passkey?" = "Hast du schon einen Passkey?";
 "Done" = "Fertig";
 "Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "Jeder Passkey bringt deinen Account auf einem neuen Telefon zurück. Füge auf jedem Sicherheitsschlüssel oder Passwort-Manager einen hinzu.";
 "Encrypted Friends" = "Verschlüsselte Freunde";
 "Encryption" = "Verschlüsselung";
 "End-to-end encrypted" = "Ende-zu-Ende-verschlüsselt";
+"Enter the recovery key you saved." = "Gib den Recovery Key ein, den du gespeichert hast.";
 "Failed" = "Fehlgeschlagen";
 "Feedback" = "Feedback";
 "Friends can’t reach you anymore." = "Für Freunde unerreichbar.";
@@ -225,11 +228,11 @@
 "That isn’t a current Yo link code." = "Das ist kein aktueller Yo-Link-Code.";
 "That isn’t a friend’s code." = "Das ist kein Code eines Freundes.";
 "That isn’t a Yo code." = "Das ist kein Yo-Code.";
+"That isn’t your current recovery key." = "Das ist nicht dein aktueller Recovery Key.";
 "The passkey is removed, but no new recovery key was made: %@" = "Der Passkey ist entfernt, aber es wurde kein neuer Recovery Key erstellt: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "Der Recovery Key oder ein Passkey bringt deinen Account auf ein neues Telefon zurück.";
 "This code expired or was already used. Make a new one on the new device." = "Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuche es dann noch einmal.";
-"You Already Have a Passkey" = "Du hast schon einen Passkey";
 "You already have a recovery key. A new one replaces it." = "Du hast schon einen Recovery Key. Ein neuer ersetzt ihn.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuche es dann noch einmal.";
 "This Device" = "Dieses Gerät";
