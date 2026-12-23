@@ -71,13 +71,21 @@ impl HttpTransport for Line {
 
 /// An account whose turns are watched, as iOS's app: its database, its transport.
 struct Watched {
+    disk: Arc<Disk>,
     client: Arc<YoClient>,
     http: Arc<Http>,
     turns: Arc<Turns>,
 }
 
 fn watched(hub: &TestHub) -> Watched {
-    let (http, turns, disk) = (Http::new(hub.url()), Arc::new(Turns::default()), Disk::new());
+    let watched = registered(hub, &Disk::new());
+    watched.client.maintenance().unwrap();
+    watched
+}
+
+/// A new account on `disk`.
+fn registered(hub: &TestHub, disk: &Arc<Disk>) -> Watched {
+    let (http, turns, disk) = (Http::new(hub.url()), Arc::new(Turns::default()), disk.clone());
     let line = Arc::new(Line(http.clone(), turns.clone()));
     let lock: Arc<dyn yo::StateLock> = Arc::new(Turn(Process::new(&disk), turns.clone()));
     let name = username(random_u64() % 1_000_000_000);
@@ -87,8 +95,17 @@ fn watched(hub: &TestHub) -> Watched {
     let client = client.unwrap();
     client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
     client.set_zk_params(yo_tests::zk_params()).unwrap();
-    client.maintenance().unwrap();
-    Watched { client, http, turns }
+    Watched { disk, client, http, turns }
+}
+
+/// The notification service on the account's database: a client of its own, its turns watched.
+fn service_of(who: &Watched) -> (Arc<YoClient>, Arc<Turns>) {
+    let turns = Arc::new(Turns::default());
+    let line = Arc::new(Line(who.http.clone(), turns.clone()));
+    let lock: Arc<dyn yo::StateLock> = Arc::new(Turn(Process::new(&who.disk), turns.clone()));
+    let client = YoClient::open_db(line, who.disk.db(), vec![7; 32], true, Some(lock)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    (client, turns)
 }
 
 fn yo_to(from: &Watched, to: &Watched) {
@@ -152,6 +169,65 @@ fn an_ack_that_fails_goes_again_and_no_yo_comes_twice() {
         yo_to(&b, &a);
         assert_eq!(yos(&a.client.sync(0).unwrap()), 1, "{status}: the next one, once");
         assert_eq!(yos(&a.client.sync(0).unwrap()), 0);
+        assert_eq!(yos(&a.client.sync(0).unwrap()), 0);
+        a.turns.since();
+        a.client.sync(0).unwrap();
+        assert_eq!(acks(&a.turns.since().1), 0, "{status}: all told");
+    }
+}
+
+/// Signed out, or another account on the same database, while a process still runs on the old one (the notification
+/// service between two looks at the inbox, the app's client not closed yet): it sends nothing for that account any more.
+#[test]
+fn a_client_whose_account_went_away_tells_the_hub_nothing() {
+    let hub = TestHub::start();
+    for switched in [false, true] {
+        let (a, b) = friends(&hub);
+        yo_to(&b, &a);
+        assert_eq!(yos(&a.client.sync(0).unwrap()), 1);
+        yo_to(&b, &a);
+        let (service, asked) = service_of(&a);
+        assert_eq!(yos(&service.sync(0).unwrap()), 1);
+        a.turns.since();
+        asked.since();
+        a.disk.db().clear().unwrap();
+        let other = switched.then(|| registered(&hub, &a.disk));
+        let word = a.disk.word();
+        for front in [false, true] {
+            let went = if front { a.client.maintenance() } else { service.sync(0) };
+            assert!(
+                matches!(went, Err(yo::YoError::Closed)),
+                "switched {switched}, front {front}: {:?}",
+                went.map(|e| e.len())
+            );
+        }
+        for (turns, outside) in [a.turns.since(), asked.since()] {
+            assert_eq!((turns.concat(), outside), (vec![], vec![]), "switched {switched}: asked for the old account");
+        }
+        assert_eq!(a.disk.word(), word, "switched {switched}: nothing saved over it");
+        drop(other);
+    }
+}
+
+/// The app comes back in front and the hub does not take the acknowledgement now: it is not tried again under the turn,
+/// and the Yo that waits shows all the same, once.
+#[test]
+fn an_ack_that_fails_in_front_does_not_take_the_turn() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    for (status, faults) in [(500, 1), (429, 1), (401, 2)] {
+        yo_to(&b, &a);
+        assert_eq!(yos(&a.client.sync(0).unwrap()), 1);
+        yo_to(&b, &a);
+        a.turns.since();
+        (0..faults).for_each(|_| a.http.fault("/v1/inbox/ack", Fault::Answer(status)));
+        assert_eq!(yos(&a.client.maintenance().unwrap()), 1, "{status}: the one that waits, once");
+        let (turns, outside) = a.turns.since();
+        assert_eq!(acks(&turns.concat()), 0, "{status}: under a turn: {turns:?}");
+        assert_eq!(acks(&outside), faults, "{status}: {outside:?}");
+        assert_eq!(yos(&a.client.maintenance().unwrap()), 0, "{status}: known");
+        assert!(acks(&a.turns.since().1) > 0, "{status}: told now");
+        a.client.sync(0).unwrap();
         assert_eq!(yos(&a.client.sync(0).unwrap()), 0);
         a.turns.since();
         a.client.sync(0).unwrap();

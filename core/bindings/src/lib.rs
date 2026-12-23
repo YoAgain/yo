@@ -1698,22 +1698,70 @@ impl YoClient {
         }
     }
 
+    /// One look at the inbox, with the work due before it.
+    fn receive_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<Event>, YoError> {
+        let (wait, deliveries) = self.with(|c| c.sync_begin_shared_no_ack(wait_s))??;
+        // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
+        // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
+        // long turn is one iOS may suspend the app in (0xdead10cc). What does not go now waits for the next sync.
+        // A fetch that does not wait (a push's pass) sends it beside the inbox's request, not before: the receipt for the
+        // last Yo no longer holds up the new one (a round trip, ~150 ms on a phone). A long poll sends it first, so what
+        // it delivered is not held for the poll's seconds.
+        let (mut delivered, response) = if wait_s == 0 {
+            std::thread::scope(|scope| {
+                let delivering = deliveries.map(|deliveries| scope.spawn(|| shared::deliver(self, deliveries)));
+                let response = wait.send();
+                let delivered = delivering.and_then(|delivering| delivering.join().ok()?.ok()).unwrap_or_default();
+                (delivered, response)
+            })
+        } else {
+            let delivered = match deliveries {
+                Some(deliveries) => shared::deliver(self, deliveries).unwrap_or_default(),
+                None => Vec::new(),
+            };
+            (delivered, wait.send())
+        };
+        let end =
+            |c: &mut Client| if unsaved { c.sync_end_unsaved(&wait, response) } else { c.sync_end(&wait, response) };
+        match self.with(end).and_then(|received| Ok(received?)) {
+            Ok(received) => {
+                delivered.extend(received);
+                Ok(delivered)
+            }
+            Err(error) => Err(self.not_lost(&delivered, error)),
+        }
+    }
+
+    /// What a step handed out before it failed is not lost with it: the next call hands it out again.
+    fn not_lost(&self, handed: &[Event], error: YoError) -> YoError {
+        if !handed.is_empty() {
+            _ = self.with(|c| c.hand_back(handed));
+        }
+        error
+    }
+
     /// Tells the hub what was received and saved, without the turn: on a slow network that request alone kept the other
-    /// process and every step here waiting. Only ids of a save that stands are named (`ack_begin`), so nothing of the
-    /// state is needed; what the hub's answer does not come for stays named and goes again, and what the hub sends again
-    /// meanwhile is known by its bytes.
-    fn acknowledge_inbox(&self) -> Result<(), YoError> {
+    /// process and every step here waiting. Only ids of a save that stands are named (`ack_begin`), so nothing is
+    /// written; what the hub's answer does not come for stays named and goes again, and what the hub sends again
+    /// meanwhile is known by its bytes. A client whose account was signed out or switched meanwhile (another process
+    /// did) is closed before it tells anything. Whether all was told.
+    fn acknowledge_inbox(&self) -> Result<bool, YoError> {
         let mut signed_again = false;
-        while let Some(ack) = self.configure(|c| c.ack_begin())? {
+        while let Some(ack) = self.current(|c| c.ack_begin())? {
             let answer = ack.send();
             // As the core's other signed requests: a `401` is signed anew once (by the hub's time, if it told it).
             let refused = matches!(&answer, Ok(response) if response.status == 401);
-            let taken = self.configure(|c| c.ack_end(&ack, answer))??;
+            let taken = self.current(|c| c.ack_end(&ack, answer))??;
             if !taken && !(refused && !std::mem::replace(&mut signed_again, true)) {
-                break;
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// A step in memory only, on the last committed state, without the turn: nothing of it is saved.
+    fn current<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
+        Ok(f(&mut *self.client(true)?))
     }
 
     /// A step that only reads the last committed state, without the turn.
@@ -2243,42 +2291,7 @@ impl YoClient {
     fn sync_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<YoEvent>, YoError> {
         // Before the inbox is asked, or it would hand out the same again.
         self.acknowledge_inbox()?;
-        let (wait, deliveries) = self.with(|c| c.sync_begin_shared_no_ack(wait_s))??;
-        // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
-        // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
-        // long turn is one iOS may suspend the app in (0xdead10cc). What does not go now waits for the next sync.
-        // A fetch that does not wait (a push's pass) sends it beside the inbox's request, not before: the receipt for the
-        // last Yo no longer holds up the new one (a round trip, ~150 ms on a phone). A long poll sends it first, so what
-        // it delivered is not held for the poll's seconds.
-        let (mut delivered, response) = if wait_s == 0 {
-            std::thread::scope(|scope| {
-                let delivering = deliveries.map(|deliveries| scope.spawn(|| shared::deliver(self, deliveries)));
-                let response = wait.send();
-                let delivered = delivering.and_then(|delivering| delivering.join().ok()?.ok()).unwrap_or_default();
-                (delivered, response)
-            })
-        } else {
-            let delivered = match deliveries {
-                Some(deliveries) => shared::deliver(self, deliveries).unwrap_or_default(),
-                None => Vec::new(),
-            };
-            (delivered, wait.send())
-        };
-        let end =
-            |c: &mut Client| if unsaved { c.sync_end_unsaved(&wait, response) } else { c.sync_end(&wait, response) };
-        match self.with(end).and_then(|received| Ok(received?)) {
-            Ok(received) => {
-                delivered.extend(received);
-                events(Ok(delivered))
-            }
-            Err(error) => {
-                // What the delivery handed out is not lost with the inbox: the next call hands it out again.
-                if !delivered.is_empty() {
-                    _ = self.with(|c| c.hand_back(&delivered));
-                }
-                Err(error)
-            }
-        }
+        events(Ok(self.receive_round(wait_s, unsaved)?))
     }
 
     /// Writes a change of the friends, blocks or settings to the hub now, not with the inbox's next answer.
@@ -2291,17 +2304,20 @@ impl YoClient {
     /// unread) and the app's own steps with it.
     pub fn maintenance(&self) -> Result<Vec<YoEvent>, YoError> {
         self.brake.pass();
-        self.acknowledge_inbox()?;
+        let told = self.acknowledge_inbox()?;
         let mut received = self.deliver_waiting();
-        match self.with(|c| c.keep_bots().and_then(|()| c.maintenance_shared())).and_then(|events| Ok(events?)) {
+        let rest = match told {
+            true => self.with(|c| c.keep_bots().and_then(|()| c.maintenance_shared())).and_then(|events| Ok(events?)),
+            // The core's maintenance would tell the hub again, under the turn. A look at the inbox does not, and what is
+            // due after it comes with the next one: the Yos show all the same.
+            false => self
+                .with(|c| c.keep_bots())
+                .and_then(|kept| kept.map_err(Into::into))
+                .and_then(|()| self.receive_round(0, false)),
+        };
+        match rest {
             Ok(events) => received.extend(events),
-            Err(error) => {
-                // What the delivery handed out is not lost with the rest: the next call hands it out again.
-                if !received.is_empty() {
-                    _ = self.with(|c| c.hand_back(&received));
-                }
-                return Err(error);
-            }
+            Err(error) => return Err(self.not_lost(&received, error)),
         }
         // What the maintenance queued (receipts, a profile key for contacts).
         received.extend(self.deliver_waiting());
