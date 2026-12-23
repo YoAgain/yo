@@ -32,6 +32,7 @@ mod sealed;
 mod security;
 mod send_once;
 mod sessions;
+mod shared_media;
 mod simulation;
 mod storage;
 

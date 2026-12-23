@@ -60,6 +60,10 @@ pub enum YoError {
     /// A Yo to a group with no other member left: nobody to send it to (leave it instead).
     #[error("the group is empty")]
     GroupEmpty,
+    /// The upload this photo or video shares with other chats is closed (`upload_media_shared`). Nothing was queued:
+    /// `media_again`, `upload_media_to`, and its Yo with that. Never told to the person.
+    #[error("the shared upload is closed")]
+    MediaClosed,
     /// The contact's app is too old: the Yo waits in the outbox until it is updated.
     #[error("the contact must update Yo")]
     Outdated,
@@ -107,6 +111,7 @@ impl From<yo_core::Error> for YoError {
             E::NoSuchAccount => YoError::NotOnYo,
             E::Blocked => YoError::Blocked,
             E::GroupEmpty => YoError::GroupEmpty,
+            E::MediaClosed => YoError::MediaClosed,
             E::Outdated => YoError::Outdated,
             E::Unconfirmed => YoError::Unconfirmed,
             E::Replaced => YoError::Replaced,
@@ -849,6 +854,19 @@ pub struct LeavingGroup {
 pub fn seal_media(plain: Vec<u8>, width: u16, height: u16) -> Result<SealedMedia, YoError> {
     let (media, ciphertext) = yo_core::media::seal(&plain, width, height)?;
     Ok(SealedMedia { media: media.into(), ciphertext })
+}
+
+/// What `upload_media_shared` did: `media` is what the Yo names, this chat's own or the one shared.
+#[derive(uniffi::Record)]
+pub struct SharedUpload {
+    pub media: YoMedia,
+    pub events: Vec<YoEvent>,
+}
+
+/// The same sealed photo or video for an upload of its own, after `YoError::MediaClosed`: under a new id.
+#[uniffi::export]
+pub fn media_again(media: YoMedia) -> Result<YoMedia, YoError> {
+    Ok(yo_core::media::again(&media.try_into()?).into())
 }
 
 /// Whether an error means "later", not "never" (spec 3.2, `yo_core::retry_later`).
@@ -1733,6 +1751,10 @@ pub struct YoClient {
     devices: Mutex<Option<HashSet<(u8, u64)>>>,
     /// Handed out by a step whose call failed then (`failed_after`).
     not_handed: Mutex<Vec<Event>>,
+    /// Whose turn it is to upload what goes to several chats (`upload_media_shared`).
+    sharing: shared::Turns,
+    /// What this device's acknowledgements of photos and videos are tagged with (`ack_media`).
+    ack_key: yo_core::media::AckKey,
 }
 
 /// Whose device the client is, as its last step left it.
@@ -1796,6 +1818,8 @@ impl YoClient {
         Arc::new(YoClient {
             device: Mutex::new(Device::of(&client)),
             transport: client.transport(),
+            ack_key: client.ack_key(),
+            sharing: Default::default(),
             client: Mutex::new(client),
             taken_by: Mutex::new(Location::caller()),
             shared,
@@ -1909,7 +1933,7 @@ impl YoClient {
             // or had it, put back only where nothing of it was saved:
             // - `Ok`: saved, whatever came after. `Outdated`: comes only after the save, it waits for their update.
             // - What may go later (`retry_later`): once it is saved the core keeps this to itself (`Ok`, sent again from the
-            //   outbox), so it came before. `GroupEmpty`: found before anything is made.
+            //   outbox), so it came before. `GroupEmpty`, `MediaClosed`: found before anything is made.
             // - `Unconfirmed` comes before the save or after it: the outbox says which.
             // - Any other comes before the save and after it alike (`NotOnYo`: no such account, or the hub refusing the
             //   delivery): left taken, told, never sent again.
@@ -1927,7 +1951,9 @@ impl YoClient {
                                 once.queued();
                                 return Err(YoError::Held);
                             }
-                            Err(yo_core::Error::GroupEmpty | yo_core::Error::Unconfirmed) => once.put_back(),
+                            Err(
+                                yo_core::Error::GroupEmpty | yo_core::Error::Unconfirmed | yo_core::Error::MediaClosed,
+                            ) => once.put_back(),
                             Err(e) if yo_core::retry_later(e) => once.put_back(),
                             Err(_) => {}
                         }
@@ -2474,6 +2500,22 @@ impl YoClient {
         }
     }
 
+    /// `upload_media_to` for what is picked once and sent to several chats, `share` naming it (another one for each pick):
+    /// the first chat's is uploaded and goes at once, the others' Yos name the same file at the hub, which keeps it until
+    /// all of them have it (Oy spec 4.3). With a hub from before, or twice to one chat: an upload of its own.
+    pub fn upload_media_shared(
+        &self,
+        target: SendTarget,
+        share: String,
+        media: YoMedia,
+        ciphertext: Vec<u8>,
+    ) -> Result<SharedUpload, YoError> {
+        let media = media.try_into()?;
+        let (media, received) =
+            shared::upload_shared(self, &self.sharing, &target.into(), &share, &media, &ciphertext)?;
+        Ok(SharedUpload { media: media.into(), events: events(Ok(received))? })
+    }
+
     /// Whether an extension's last `sync` left Yos at the hub (it takes in up to a hundred a call): `sync` again for
     /// the rest, as long as there is time. The same after a part (`sync_part`): the next are more of the same, and make
     /// no sound of their own.
@@ -2984,10 +3026,10 @@ impl YoClient {
         Ok(yo_core::media::fetch_open(self.transport.as_ref(), &media.try_into()?)?)
     }
 
-    /// Acknowledges a blob only after its decrypted file is durably stored.
+    /// Acknowledges a blob only after its decrypted file is durably stored. Again after a lost answer: counted once.
     pub fn ack_media(&self, id: Vec<u8>) -> Result<(), YoError> {
         let id = id.try_into().map_err(|_| protocol("blob id"))?;
-        Ok(yo_core::media::ack(self.transport.as_ref(), &id)?)
+        Ok(yo_core::media::ack_once(self.transport.as_ref(), &self.ack_key, &id)?)
     }
 
     pub fn groups(&self) -> Result<Vec<GroupView>, YoError> {

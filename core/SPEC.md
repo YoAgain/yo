@@ -403,7 +403,9 @@ hub prekeys and several hubs (the split fetch) are OyIP's.
 ### 4.3 Storage
 
 **Configured, extended** ([OyIP §4.3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#43-storage)). Blobs are
-kept until fetched, at most `blob_days` (14 in Yo's section, §4.4). Storage is OyIP's record with OyIP's fields, and two
+kept until fetched, at most `blob_days` (14 in Yo's section, §4.4). What is picked once from the library or shared to
+Yo and sent to several chats is one blob (OyIP §4.3, "One upload for several chats"): the first Yo goes at once, a minute
+after the last the app names how many fetches it is for. A photo or video from the camera is a blob for its chat alone. Storage is OyIP's record with OyIP's fields, and two
 of Yo's (an app's field, OyIP §4.3): `"b": { "<user id>": [true, ms] }`, the friends that are bots, so a device linked
 later shows them so too (never taken back); and `"s": { "<user id>": [{ "n": name, "c": connected, "w": waiting link code,
 "x": refused, "e": ending code, "s": connected since (ms) }, ms] }`, the services connected (§3.5). Photos and videos are
