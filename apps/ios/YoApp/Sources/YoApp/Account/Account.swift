@@ -356,12 +356,12 @@ final class AccountStore {
   func openNow(wake: Bool = false) {
     guard client == nil else { return }
     guard !opening else {
-      if wake { openPause?.cancel() }
+      if wake { openRetry.wake() }
       return
     }
     Task { await open() }
   }
-  @ObservationIgnored private var openPause: Task<Void, Never>?
+  @ObservationIgnored private let openRetry = OpenRetry()
 
   /// The core, opened now if it is not open: awaited up to `seconds` while `still` holds (a cold start, a push).
   func clientSoon(seconds: Int, while still: () -> Bool = { true }) async -> YoClient? {
@@ -431,7 +431,7 @@ final class AccountStore {
       await migrate()
       if updating { return }
     }
-    var pause = 1.0
+    openRetry.start()
     var tries = 0
     var unavailableSince: ContinuousClock.Instant?
     var unavailableTries = 0
@@ -493,13 +493,8 @@ final class AccountStore {
           unavailableTries = 0
         }
         accountLog.notice("open: not now: \(String(describing: error), privacy: .public)")
-        StuckOffline.trail.note("account open: not now (\(StuckOffline.kind(of: error))), again in \(Int(pause)) s")
-        let seconds = pause
-        let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(seconds)) }
-        openPause = wait
-        await wait.value
-        openPause = nil
-        pause = min(pause * 2, 30)
+        StuckOffline.trail.note("account open: not now (\(StuckOffline.kind(of: error))), again in \(Int(openRetry.next)) s")
+        await openRetry.wait()
       }
     }
   }
