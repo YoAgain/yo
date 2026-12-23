@@ -240,8 +240,8 @@ final class Inbox {
     joining?.cancel()
     joining = nil
     deviceLinked = false
-    unsent = [:]  // the account's Yos kept to send again: not the next account's
-    KeptYos.clear()
+    unsent.clear()  // the account's Yos kept to send again: not the next account's
+    phoneOver()
     undelivered.clear()
     resending?.cancel()
     resending = nil
@@ -295,30 +295,57 @@ final class Inbox {
   // MARK: The hub
 
   /// A Yo through the hub (spec 3.2): nil when it went, else what the bar says instead. A friend's Yos go in the order
-  /// tapped (a burst waits here, not in threads blocked on the core); Yos to other friends go meanwhile.
+  /// tapped (a burst waits here, not in threads blocked on the core); Yos to other friends go meanwhile. It has one number
+  /// from here to its end, with the core or as "Not Sent": whatever ends or closes in between, it goes once (`UnsentYos`).
   func send(to friend: Friend, accounts: AccountStore, friends: Friends) async -> String? {
-    let key = Username.skeleton(friend.name)
-    let before = lastSend[key]
-    let tapped = accounts.client
+    look(accounts)
     let account = accounts.account?.userID
-    let this = Task { () async -> YoEnd in
-      _ = await before?.value
-      // A Yo waiting here never goes from the next account; the same one's client may be another, opened again.
-      var client = tapped === accounts.client || accounts.account?.userID == account ? accounts.client : nil
-      // Tapped right after a cold start: the Yo waits up to 5 s for the core to open, same account only.
-      if client == nil, let account {
-        let soon = await accounts.clientSoon(seconds: 5) { accounts.account?.userID == account }
-        if accounts.account?.userID == account { client = soon }
+    let number = UUID().uuidString
+    let end = await Task { () async -> YoEnd in
+      let failed = YoEnd(words: productText(text: .notSent, lang: .english))
+      // Slow (no answer, a dead connection, one before it): Yo may end before it does.
+      let hold = Task {
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled, account != nil, accounts.account?.userID == account else { return }
+        holding.insert(number)
+        unsent.hold(friend.key, to: friend.target, number)
       }
-      guard let client else { return YoEnd(words: productText(text: .notSent, lang: .english)) }
-      return await sendNow(to: friend, client: client, accounts: accounts, friends: friends)
-    }
-    lastSend[key] = this
-    let end = await this.value
-    if lastSend[key] == this { lastSend[key] = nil }
+      await take(turn: friend.key)
+      defer {
+        hold.cancel()
+        holding.remove(number)
+        ended[number] = nil
+        give(turn: friend.key)
+      }
+      // One waiting here never goes from the next account; the same one's client may be another, opened again.
+      guard account != nil, accounts.account?.userID == account else { return failed }
+      // Held as it waited here, it went with the others: told already.
+      if holding.contains(number), !unsent.has(friend.key, number) { return YoEnd(words: ended[number] ?? nil) }
+      // Tapped right after a cold start: up to 5 s for the core to open.
+      var client = accounts.client
+      if client == nil { client = await accounts.clientSoon(seconds: 5) { accounts.account?.userID == account } }
+      guard accounts.account?.userID == account else { return failed }
+      await settle(client, accounts)
+      guard accounts.account?.userID == account else { return failed }
+      if client !== accounts.client { client = accounts.client }
+      return await sendNow(to: friend, client: client, number: number, accounts: accounts, friends: friends) { hold.cancel() }
+    }.value
     report(end, of: friend, accounts: accounts, friends: friends)
     return end.words
   }
+
+  /// One Yo at a time to a friend, tapped now or kept from before.
+  @ObservationIgnored private var turns: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+  private func take(turn key: UUID) async {
+    guard turns[key] != nil else { return turns[key] = [] }
+    await withCheckedContinuation { turns[key]?.append($0) }
+  }
+  private func give(turn key: UUID) {
+    if turns[key]?.isEmpty != false { turns[key] = nil } else { turns[key]?.removeFirst().resume() }
+  }
+  /// The numbers of those tapped that are slow, and how one of them ended that went with the kept ones.
+  @ObservationIgnored private var holding: Set<String> = []
+  @ObservationIgnored private var ended: [String: String?] = [:]
 
   /// How a Yo ended: `words` on its bar (nil: "Sent Yo"), `problem` why, for the banner. `kept`: it did not go and waits
   /// here (`unsent`).
@@ -328,7 +355,7 @@ final class Inbox {
     var kept = false
   }
 
-  /// The banner says why a Yo did not go.
+  /// The banner says why a Yo did not go. What the person has to set right for one that waits stays said for as long.
   private func report(_ end: YoEnd, of friend: Friend, accounts: AccountStore, friends: Friends) {
     // Their old app: the bar says "Needs Update" and the Yo waits for it; nothing failed here. A group nobody else is
     // in: the list asks to delete it, a "Not Sent · Tap to Retry" beside that would only fail again (as Android).
@@ -338,13 +365,25 @@ final class Inbox {
       words != Self.requestWaiting || end.kept, words != Self.confirmNewKey
     else { return }
     let retry: (@MainActor () -> Void)?
-    if unsent[friend.key] != nil || delivering != nil {
+    if unsent.count(friend.key) > 0 || delivering != nil {
       retry = { self.resume(accounts: accounts, friends: friends) }
     } else { retry = nil }
-    Problems.shared.report(end.problem ?? .notSent, retry: retry)
+    let phone = end.kept && words == Self.requestWaiting && end.problem.map(Problems.ofPhone) == true
+    phoneOver()
+    if phone {
+      if let said = phoneSaid, said != end.problem { Problems.shared.resolve(said) }
+      phoneSaid = end.problem
+    }
+    Problems.shared.report(end.problem ?? .notSent, stays: phone, retry: retry)
   }
 
-  @ObservationIgnored private var lastSend: [String: Task<YoEnd, Never>] = [:]
+  /// What the banner says of this phone for as long as a kept Yo waits for it.
+  @ObservationIgnored private var phoneSaid: ProductProblem?
+  private func phoneOver() {
+    guard let said = phoneSaid, !unsent.phoneInTheWay else { return }
+    phoneSaid = nil
+    Problems.shared.resolve(said)
+  }
 
   enum Lookup {
     /// The name as its owner writes it ("YoGPT").
@@ -412,20 +451,34 @@ final class Inbox {
   /// It waits in the outbox until their new key is confirmed (`Held`), or was not queued beside one that does.
   static let confirmNewKey = productText(text: .confirmNewKey, lang: .english)
 
-  /// `number`: one kept here that goes again (`KeptYos.number`).
+  /// Nobody can give a number now: the account signed out, its client was opened again, or its file does not read.
+  private struct NotNow: Error {}
+
+  /// In the friend's turn. `again`: one of those kept, `tapped`: for a tap on its bar. `over`: it ended, one way or the other.
   private func sendNow(
-    to friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends, number: String? = nil
+    to friend: Friend, client: YoClient?, number: String, again: Bool = false, tapped: Bool = false,
+    accounts: AccountStore, friends: Friends, over: () -> Void = {}
   ) async -> YoEnd {
     let account = accounts.account?.userID
     let notSent = productText(text: .notSent, lang: .english)
+    /// With the core, or it never goes.
+    func done() {
+      over()
+      guard account != nil, accounts.account?.userID == account else { return }
+      unsent.done(friend.key, number)
+      phoneOver()
+    }
     do {
+      guard let client else { throw NotNow() }
       if let group = friend.group {
         return YoEnd(words: try await sendToGroup(
-          group, friend, client: client, accounts: accounts, friends: friends, number: number))
+          group, friend, client: client, accounts: accounts, friends: friends, number: number, went: done))
       }
-      return YoEnd(words: try await sendToFriend(friend, client: client, accounts: accounts, friends: friends, number: number))
+      return YoEnd(words: try await sendToFriend(
+        friend, client: client, accounts: accounts, friends: friends, number: number, went: done))
     } catch YoError.NotOnYo where friend.group == nil {
-      if let user = friend.user, let contact = try? await Hub.run({ try client.contact(user: user) }),
+      done()
+      if let user = friend.user, let client, let contact = try? await Hub.run({ try client.contact(user: user) }),
         client === accounts.client
       {
         noteContact(contact, client: client)
@@ -433,46 +486,67 @@ final class Inbox {
       }
       return YoEnd(words: productText(text: .notOnYo, lang: .english), problem: .notOnYo)
     } catch YoError.GroupEmpty {
+      done()
       return YoEnd(words: Self.groupEmpty)  // nobody left in it: the list offers to delete it
     } catch YoError.Blocked where friend.group == nil {
+      done()
       return YoEnd(words: productText(text: .blocked, lang: .english), problem: .blocked)
     } catch where ProductWait.of(error) != nil {
+      done()
       // One app is too old: the Yo waits in the outbox until they update.
       if case YoError.Outdated = error { deliverLater(accounts: accounts, friends: friends) }
       return YoEnd(words: ProductWait.of(error)?.words)
-    } catch YoError.Replaced {
-      accounts.replaced(client)
-      return YoEnd(words: notSent, kept: number != nil)
     } catch {
-      // Not now, and the core has it not (no network for a first Yo; past the hub's limit only a name; the client closed
-      // under it, and opened again): kept, retried. Without a network it waits, and its bar says that.
-      var wait = ProductWait.media(error)
+      over()
+      if case YoError.Replaced = error, let client { accounts.replaced(client) }
+      if case YoError.Closed = error { _ = await accounts.reopenClosed() }
+      // Signed out: nothing is kept for the next account.
+      guard account != nil, accounts.account?.userID == account else { return YoEnd(words: notSent) }
       var problem = Problems.problem(of: error)
-      if wait != nil, problem == .noConnection { problem = .waiting }
-      if case YoError.Closed = error, await accounts.reopenClosed() { (wait, problem) = (productWaitToSend(), .waiting) }
-      let later = wait != nil || (error as? YoError).map { retryLater(error: $0) } == true
-      guard later, account != nil, accounts.account?.userID == account else {
-        Perf.mark("send.refused \(error)")
-        return YoEnd(words: notSent, problem: problem)
+      // This phone's clock or full storage: it waits as without a network, for a while. Of any other failure to save it
+      // nothing could be said, and nobody would know what to do: the bar asks.
+      let phone = Problems.ofPhone(problem)
+      let passing: Bool
+      switch error {
+      // Its client closed under it, or was another's by then: it goes with the one there is next.
+      case is NotNow, YoError.Closed, YoError.Replaced: (passing, problem) = (true, .waiting)
+      case YoError.Save:
+        passing = phone || Self.busy(error)
+        if passing, !phone { problem = .waiting }
+      // No network, or the hub away, and the core has it not.
+      default: passing = phone || ProductWait.media(error) != nil
       }
-      keepAndRetry(friend, failed: wait == nil, again: number != nil, accounts: accounts, friends: friends)
-      return YoEnd(words: wait?.words ?? notSent, problem: problem, kept: true)
+      if !passing { Perf.mark("send.refused \(error)") }
+      // Kept first: only what is on the disk may say that it waits. Any other is kept for a tap on its bar ("Not Sent · Tap
+      // to Retry"), never dropped.
+      let waits = again
+        ? unsent.stays(friend.key, waits: passing, tapped: tapped, phone: phone)
+        : unsent.add(friend.key, to: friend.target, number, waits: passing, phone: phone)
+      if waits, problem == .noConnection { problem = .waiting }
+      if passing, !waits { problem = unsent.full ? .storageFull : problem == .waiting ? .noConnection : problem }
+      resendKept(accounts: accounts, friends: friends)
+      return YoEnd(words: waits ? Self.requestWaiting : notSent, problem: problem, kept: true)
     }
   }
 
-  /// With a `number` it goes once only: none of it, no events, where the core had it before Yo ended.
+  /// The state was another process's for a moment: soon over.
+  private static func busy(_ error: Error) -> Bool {
+    if case YoError.Save(let message) = error { message == "Busy" || message == "TurnEnded" } else { false }
+  }
+
+  /// Under its number, never without: none of it, no events, where the core had it before.
   private nonisolated static func send(
-    _ target: SendTarget, _ number: String?, _ numbers: YoUndelivered?, _ client: YoClient
+    _ target: SendTarget, _ number: String, _ numbers: YoUndelivered, _ client: YoClient
   ) throws -> [YoEvent] {
-    guard let number, let numbers else { return try client.send(target: target, kind: .yo) }
-    return try numbers.sendNumbered(target: target, kind: .yo, number: number, client: client) ?? []
+    try numbers.sendNumbered(target: target, kind: .yo, number: number, client: client) ?? []
   }
 
   /// What its bar says though it went.
   private func sendToGroup(
-    _ group: String, _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends, number: String?
+    _ group: String, _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends, number: String, went done: () -> Void
   ) async throws -> String? {
-    let numbers = number == nil ? nil : await undelivered.numbers(client)
+    guard let numbers = await undelivered.numbers(client), client === accounts.client else { throw NotNow() }
+    let account = accounts.account?.userID
     let (events, contacts, waits, waiting, unheld) = try await Hub.run {
       let events = try Self.send(.group(id: group), number, numbers, client)
       return (
@@ -480,7 +554,12 @@ final class Inbox {
         client.waiting(), client.waitingUnheld())
     }
     let went = Date.now
-    guard client === accounts.client else { return nil }
+    done()  // first of all: it is not kept any more
+    guard client === accounts.client else {  // signed out meanwhile: nothing of it stays
+      // Or opened again: the outbox is the same.
+      if waiting > 0, account != nil, accounts.account?.userID == account { deliverLater(accounts: accounts, friends: friends) }
+      return nil
+    }
     noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
     await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
     Stats.sentYo(to: friend.name, at: went)
@@ -497,9 +576,10 @@ final class Inbox {
 
   /// What its bar says though it went.
   private func sendToFriend(
-    _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends, number: String?
+    _ friend: Friend, client: YoClient, accounts: AccountStore, friends: Friends, number: String, went done: () -> Void
   ) async throws -> String? {
-    let numbers = number == nil ? nil : await undelivered.numbers(client)
+    guard let numbers = await undelivered.numbers(client), client === accounts.client else { throw NotNow() }
+    let account = accounts.account?.userID
     let target = friend.user ?? friend.name
     let friendUser = friend.user
     let friendSkeleton = friendUser == nil ? Username.skeleton(friend.name) : nil
@@ -525,7 +605,12 @@ final class Inbox {
       }
     }
     let went = Date.now
-    guard client === accounts.client else { return nil }  // signed out meanwhile: nothing of it stays
+    done()  // first of all: it is not kept any more
+    guard client === accounts.client else {  // signed out meanwhile: nothing of it stays
+      // Or opened again: the outbox is the same.
+      if waiting > 0, account != nil, accounts.account?.userID == account { deliverLater(accounts: accounts, friends: friends) }
+      return nil
+    }
     noteWaiting(waiting, unheld: unheld, accounts: accounts, friends: friends)
     if friend.user == nil, let targetContact {
       _ = friends.friend(user: targetContact.user, handles: targetContact.handles)
@@ -536,61 +621,53 @@ final class Inbox {
     return waits?.words
   }
 
-  /// Yos that met "not now" before the core could keep them, by friend. Sent again (`sendKept`) each stays here, on disk
-  /// too, until it ended.
-  @ObservationIgnored private var unsent: [UUID: (friend: Friend, count: Int, failed: Bool)] = [:] {
-    didSet {
-      let failed = Set(unsent.filter(\.value.failed).keys)
-      if failed != unsentBars { unsentBars = failed }
-    }
-  }
+  /// Yos that are not with the core.
+  @ObservationIgnored private let unsent = UnsentYos()
   /// The bars with a Yo kept here that failed, not for the network: they say "Not Sent · Tap to Retry".
   private(set) var unsentBars: Set<UUID> = []
   /// How a kept Yo ended, for its bar (nil: "Sent Yo"): nobody waits for the answer as after a tap.
   @ObservationIgnored var keptEnded: ((Friend, String?) -> Void)?
   @ObservationIgnored private var resending: Task<Void, Never>?
-  /// The friends whose kept Yos go right now.
-  @ObservationIgnored private var underWay: Set<UUID> = []
-  @ObservationIgnored private var keptRead = false
   /// What nobody got: "Not Delivered".
   let undelivered = UndeliveredYos()
 
-  /// What was kept when Yo ended, once and before anything new: later they are in `unsent`.
-  private func readKept(_ friends: Friends) {
-    guard !keptRead else { return }
-    keptRead = true
-    for (key, count) in KeptYos.all {
-      if let friend = friends.all.first(where: { $0.key == key }) { unsent[key] = (friend, count, false) }
-    }
+  /// The bars follow what is kept, from the first look on.
+  private func look(_ accounts: AccountStore) {
+    if let account = accounts.account?.userID, unsent.account != account { unsent.account = account }
+    unsent.changed = { [weak self] bars in if self?.unsentBars != bars { self?.unsentBars = bars } }
+  }
+
+  /// Those kept here that the core has: Yo ended before it was heard. All of them before the first new number, which makes
+  /// the core forget those over an hour old: one forgotten would go a second time.
+  private func settle(_ client: YoClient?, _ accounts: AccountStore) async {
+    guard let client, !unsent.all.isEmpty, let numbers = await undelivered.numbers(client) else { return }
+    let all = unsent.all
+    let there = (try? await Hub.run { all.map { numbers.hasTap(number: $0.number, client: client) } }) ?? []
+    guard client === accounts.client else { return }
+    for (kept, there) in zip(all, there) where there { unsent.done(kept.bar, kept.number) }
+    phoneOver()
   }
 
   /// Sends what is kept again after 2 s, then less and less often (up to 30 s), at once when a network comes
-  /// (`reconnect`). `again`: it was kept already, only how it stands is new.
-  private func keepAndRetry(_ friend: Friend, failed: Bool, again: Bool, accounts: AccountStore, friends: Friends) {
-    readKept(friends)
-    if again {
-      unsent[friend.key]?.failed = failed
-    } else {
-      // One that failed before keeps the bar asking.
-      let before = unsent[friend.key]
-      unsent[friend.key] = (friend, (before?.count ?? 0) + 1, failed || before?.failed == true)
-      KeptYos.add(friend.key)
-    }
-    resendKept(accounts: accounts, friends: friends)
-  }
-
-  /// What is kept goes, also from before Yo ended (`start`: the core opened).
+  /// (`reconnect`), until nothing waits. `start`: the core opened, also after it had closed.
   func resendKept(from start: Bool = false, accounts: AccountStore, friends: Friends) {
-    readKept(friends)
-    guard resending == nil, !unsent.isEmpty else { return }
+    look(accounts)
+    if start { deliverKept(accounts: accounts, friends: friends) }
+    guard !unsent.waiting.isEmpty else { return }
+    if start { wake() }
+    guard resending == nil else { return }
     resending = Task {
       var pause = start ? 0.1 : 2.0
-      while !unsent.isEmpty {
+      while !unsent.waiting.isEmpty {
         let before = networks
         await rest(pause)
         guard !Task.isCancelled else { return }  // signed out: `forgetMedia` cleared it, there may be the next one
-        guard accounts.client != nil else { break }  // opened again, it begins again
-        for key in Array(unsent.keys) {
+        // None for a moment: it is opened again.
+        guard accounts.client != nil else {
+          pause = min(max(pause, 1) * 2, 5)
+          continue
+        }
+        for key in unsent.waiting {
           await sendKept(key, tapped: false, accounts: accounts, friends: friends)
           guard !Task.isCancelled else { return }
         }
@@ -600,29 +677,47 @@ final class Inbox {
     }
   }
 
-  /// The Yos kept for a bar go, one after the other, until one does not. Each has a number the core saves with it: sent
-  /// again after Yo ended in its try, none goes twice.
+  /// What waited in the core's outbox when Yo ended: nobody asked for it since.
+  private func deliverKept(accounts: AccountStore, friends: Friends) {
+    guard let client = accounts.client else { return }
+    Task {
+      guard let waiting = try? await Hub.run({ client.waiting() }), waiting > 0, accounts.account != nil else { return }
+      deliverLater(accounts: accounts, friends: friends)
+    }
+  }
+
+  /// The Yos kept for a bar go, one after the other, until one does not.
   private func sendKept(_ key: UUID, tapped: Bool, accounts: AccountStore, friends: Friends) async {
-    guard underWay.insert(key).inserted else { return }  // they go already
-    defer { underWay.remove(key) }
-    var left = unsent[key]?.count ?? 0
-    while left > 0, let kept = unsent[key], let client = accounts.client {
-      left -= 1
-      guard friends.all.contains(where: { $0.key == key }) else {  // removed
-        unsent[key] = nil
-        return KeptYos.drop(key)
+    let account = accounts.account?.userID
+    if tapped { unsent.trying(key, true) }
+    defer { if tapped { unsent.trying(key, false) } }
+    for _ in 0..<unsent.count(key) {
+      guard let friend = friends.all.first(where: { $0.key == key }) else {  // removed
+        unsent.drop { bar, _ in bar == key }
+        return phoneOver()
       }
+      await take(turn: key)
+      defer { give(turn: key) }
+      await settle(accounts.client, accounts)
+      guard account != nil, accounts.account?.userID == account, let number = unsent.begin(key, tapped: tapped) else { return }
+      let asked = !unsent.waiting.contains(key)
       let end = await sendNow(
-        to: kept.friend, client: client, accounts: accounts, friends: friends, number: KeptYos.number(key))
-      guard let now = unsent[key] else { return }  // signed out, or out of the group
+        to: friend, client: accounts.client, number: number, again: true, tapped: tapped, accounts: accounts, friends: friends)
+      guard account == accounts.account?.userID else { return }  // signed out
+      if holding.contains(number) { ended[number] = .some(end.words) }
       if end.kept {
-        // That one that waits still does is told already.
-        if tapped || now.failed && !kept.failed { tell(end, of: kept.friend, accounts: accounts, friends: friends) }
+        // That one that waits still does is told already, but for what the person has to set right.
+        let waits = end.words == Self.requestWaiting
+        if tapped || !waits && !asked {
+          tell(end, of: friend, accounts: accounts, friends: friends)
+        } else if waits, end.problem.map(Problems.ofPhone) == true {
+          report(end, of: friend, accounts: accounts, friends: friends)
+        } else {
+          phoneOver()
+        }
         return
       }
-      unsent[key] = now.count > 1 ? (now.friend, now.count - 1, now.failed) : nil
-      KeptYos.done(key)
-      tell(end, of: kept.friend, accounts: accounts, friends: friends)
+      tell(end, of: friend, accounts: accounts, friends: friends)
     }
   }
 
@@ -681,9 +776,8 @@ final class Inbox {
 
   /// Yos kept for groups this account is out of go.
   func dropUnsent(to gone: Set<String>) {
-    guard unsent.values.contains(where: { gone.contains($0.friend.target) }) else { return }
-    for kept in unsent.values where gone.contains(kept.friend.target) { KeptYos.drop(kept.friend.key) }
-    unsent = unsent.filter { !gone.contains($0.value.friend.target) }
+    unsent.drop { _, target in gone.contains(target) }
+    phoneOver()
   }
 
   /// Yos the hub did not take yet (its per-sender rate, spec 4.1, or no network): sent again from the core's outbox
@@ -694,14 +788,24 @@ final class Inbox {
     delivering = Task {
       var pause = 1.0
       var before = UInt32.max
-      while let client = accounts.client, !Task.isCancelled, !HubTransport.unsupported {  // too old: nothing goes
+      while accounts.account != nil, !Task.isCancelled, !HubTransport.unsupported {  // too old: nothing goes
         deliverAgain = false
         let network = networks
         await rest(pause)
-        guard let (events, contacts, waiting, unheld) = try? await Hub.run({
-          let events = try client.deliver()
-          return (events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld())
-        }) else {
+        // None for a moment: it is opened again.
+        guard let client = accounts.client else {
+          pause = min(pause * 2, 5)
+          continue
+        }
+        let (events, contacts, waiting, unheld): ([YoEvent], [YoContact], UInt32, UInt32)
+        do {
+          (events, contacts, waiting, unheld) = try await Hub.run {
+            let events = try client.deliver()
+            return (events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld())
+          }
+        } catch {
+          if case YoError.Replaced = error { accounts.replaced(client) }
+          if case YoError.Closed = error { _ = await accounts.reopenClosed() }
           pause = networks != network ? 1 : min(pause * 2, 30)
           continue
         }
@@ -722,11 +826,9 @@ final class Inbox {
 
   /// What the core held for a friend goes now: their new key confirmed (spec 2.3), or unblocked.
   func resume(accounts: AccountStore, friends: Friends) {
-    readKept(friends)
-    let keys = Array(unsent.keys)
-    for key in keys where !underWay.contains(key) { unsent[key]?.failed = false }  // its bar asks no more, until it ended
+    look(accounts)
     Task {
-      for key in keys { await sendKept(key, tapped: true, accounts: accounts, friends: friends) }
+      for key in unsent.targets { await sendKept(key, tapped: true, accounts: accounts, friends: friends) }
       resendKept(accounts: accounts, friends: friends)
     }
     deliverLater(accounts: accounts, friends: friends)
@@ -884,8 +986,7 @@ final class Inbox {
   func reconnect() {
     retryNow = true
     napping?.cancel()
-    networks += 1
-    for rest in rests.values { rest.cancel() }
+    wake()
   }
 
   /// Counts the networks that came, and the waits between tries of what waits for one: over when it comes.
@@ -897,6 +998,11 @@ final class Inbox {
     rests[id] = rest
     await withTaskCancellationHandler { await rest.value } onCancel: { rest.cancel() }
     rests[id] = nil
+  }
+  /// What waits for a network or the hub is tried now: one came, or the hub answers again.
+  func wake() {
+    networks += 1
+    for rest in rests.values { rest.cancel() }
   }
 
   /// A wait `reconnect` can end early.
@@ -1332,54 +1438,5 @@ private final class InboxSounds: @unchecked Sendable {
         players[Int(slot)].play()
       }
     }
-  }
-}
-
-/// Yos the core could not take without a network (the first to a friend), by their bar: they wait over a restart too, each
-/// until it ended.
-enum KeptYos {
-  private static let name = "yos.kept", numbers = "yos.kept.numbers"
-
-  static var all: [UUID: Int] {
-    let kept = UserDefaults.standard.dictionary(forKey: name) as? [String: Int] ?? [:]
-    return Dictionary(uniqueKeysWithValues: kept.compactMap { key, count in UUID(uuidString: key).map { ($0, count) } })
-  }
-
-  static func add(_ bar: UUID) { set(bar, (all[bar] ?? 0) + 1) }
-
-  /// One ended: the core has it, or it never goes.
-  static func done(_ bar: UUID) {
-    number(bar, nil)
-    set(bar, (all[bar] ?? 0) - 1)
-  }
-
-  static func drop(_ bar: UUID) {
-    number(bar, nil)
-    set(bar, 0)
-  }
-
-  /// The number of the one that goes next, the same until it ended (`YoUndelivered.sendNumbered`).
-  static func number(_ bar: UUID) -> String {
-    if let kept = (UserDefaults.standard.dictionary(forKey: numbers) as? [String: String])?[bar.uuidString] { return kept }
-    let new = UUID().uuidString
-    number(bar, new)
-    return new
-  }
-
-  static func clear() {
-    UserDefaults.standard.removeObject(forKey: name)
-    UserDefaults.standard.removeObject(forKey: numbers)
-  }
-
-  private static func number(_ bar: UUID, _ number: String?) {
-    var kept = UserDefaults.standard.dictionary(forKey: numbers) as? [String: String] ?? [:]
-    kept[bar.uuidString] = number
-    UserDefaults.standard.set(kept, forKey: numbers)
-  }
-
-  private static func set(_ bar: UUID, _ count: Int) {
-    var kept = UserDefaults.standard.dictionary(forKey: name) as? [String: Int] ?? [:]
-    kept[bar.uuidString] = count > 0 ? count : nil
-    if kept.isEmpty { clear() } else { UserDefaults.standard.set(kept, forKey: name) }
   }
 }

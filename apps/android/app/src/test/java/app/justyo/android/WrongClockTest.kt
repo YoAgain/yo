@@ -29,4 +29,25 @@ class WrongClockTest {
         assertTrue(Problems.standing(ProductProblem.NO_CONNECTION))
         assertFalse(Problems.standing(ProductProblem.FAILED))
     }
+
+    /** Why a Yo waits, over that it waits; and what is this phone's own. */
+    @Test fun theBannerSaysWhatThePersonCanSetRight() {
+        for (own in listOf(ProductProblem.WRONG_CLOCK, ProductProblem.STORAGE_FULL)) {
+            Problems.clear()
+            var retried = 0
+            Problems.report(own, stays = true) { retried++ }
+            Problems.report(ProductProblem.WAITING) { retried += 10 }
+            assertEquals(productProblemText(own, Words), Problems.text.value)
+            assertTrue(Problems.retry()); assertEquals(1, retried)
+            Problems.report(ProductProblem.NOT_SENT)
+            assertEquals(productProblemText(ProductProblem.NOT_SENT, Words), Problems.text.value)
+            Problems.resolve(ProductProblem.NOT_SENT); Problems.resolve(own)
+            assertEquals(productProblemText(ProductProblem.WAITING, Words), Problems.text.value)
+        }
+        Problems.clear()
+        assertEquals(ProductProblem.WRONG_CLOCK, phoneInTheWay(YoException.Clock()))
+        assertEquals(ProductProblem.STORAGE_FULL, phoneInTheWay(YoException.Save("Full")))
+        assertNull(phoneInTheWay(YoException.Save("Io/1")))
+        assertNull(phoneInTheWay(YoException.Network("x")))
+    }
 }

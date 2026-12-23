@@ -8,9 +8,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+/** With a number made for it. */
+internal fun UnsentYos.add(target: String, tap: String?, offline: Boolean = false, phone: Boolean = false) =
+    add(target, tap ?: java.util.UUID.randomUUID().toString(), tap, offline, phone)
+internal fun UnsentYos.done(target: String) = begin(target, tapped = true)?.let { done(target, it) }
 
 /** The Yos kept here go once each, wherever Yo ends, whoever stops the try, and however many try at once. The steps are
  *  the app's (`Repository.sendNow` with `kept`), its core a stand-in that saves a number with the Yo in one write. */
@@ -22,12 +28,14 @@ class UnsentYosTest {
     private class Disk : Secrets {
         val files = mutableMapOf<String, ByteArray>()
         override fun read(name: String) = files[name]
-        override fun write(name: String, value: ByteArray) { files[name] = value }
+        var full = false
+        override fun write(name: String, value: ByteArray) { if (full) throw java.io.IOException("ENOSPC"); files[name] = value }
         override fun delete(name: String) { files.remove(name) }
         override fun names() = files.keys.toList()
         /** The core's outbox: the numbers in it, or that were. */
         val sent = mutableListOf<String>()
-        fun kept() = UnsentYos(this).also { it.load() }
+        var time = 1_000_000_000L
+        fun kept() = UnsentYos(this, { time }) {}.also { it.load() }
     }
     /** The app since it started: what it holds in memory. [cutAt]: that step is its last. */
     private class App(val disk: Disk, var hub: Hub, var cutAt: Int = -1, val cut: Cut = Cut.Ended) {
@@ -141,6 +149,58 @@ class UnsentYosTest {
             assertEquals(0, app.unsent.count(TO))
             assertTrue(app.unsent.offline().isEmpty() && !app.unsent.waits(TO))
         }
+    }
+
+    /** What is not on disk is gone with the process: it never says that it waits. */
+    @Test fun whatCouldNotBeSavedAsks() {
+        val disk = Disk()
+        val unsent = disk.kept()
+        disk.full = true
+        for (phone in listOf(false, true)) assertFalse(unsent.add(TO, null, offline = true, phone))
+        assertTrue(unsent.full && unsent.waits(TO) && unsent.offline().isEmpty())
+        disk.full = false
+        assertEquals("gone with the process", 0, disk.kept().count(TO))
+        // Room again, and tapped without a network: now it waits, over a restart too.
+        assertTrue(unsent.stays(TO, offline = true, tapped = true))
+        assertTrue(!unsent.full && !unsent.phoneInTheWay())
+        assertEquals(2, disk.kept().count(TO))
+        assertEquals(listOf(TO), disk.kept().offline())
+        // One the disk has goes on waiting though nothing can be written now; one more does not.
+        disk.full = true
+        assertTrue(unsent.stays(TO, offline = true, tapped = false))
+        assertFalse(unsent.add(TO, null, offline = true))
+    }
+
+    /** For this phone itself (its clock, its storage) a Yo waits a day, one to a group three, over restarts; then it asks. */
+    @Test fun thePhoneIsWaitedForSoLong() = runBlocking {
+        val day = 24 * 3_600_000L
+        for ((to, most) in listOf(TO to day, "group:$TO" to 3 * day)) {
+            val disk = Disk()
+            val start = disk.time
+            assertTrue(disk.kept().add(to, null, offline = true, phone = true))
+            disk.time = start + most - 1
+            assertTrue("$to waits", disk.kept().stays(to, offline = true, tapped = false, phone = true))
+            disk.time = start + most
+            val unsent = disk.kept()
+            assertFalse("$to asks", unsent.stays(to, offline = true, tapped = false, phone = true))
+            assertTrue(unsent.waits(to) && !unsent.phoneInTheWay() && disk.kept().waits(to))
+            // A tap begins it anew.
+            assertTrue(unsent.stays(to, offline = true, tapped = true, phone = true))
+            disk.time += most - 1
+            assertTrue(unsent.stays(to, offline = true, tapped = false, phone = true))
+        }
+    }
+
+    /** The clock set right goes by years: that is no time waited, and what waits for a network has no end here. */
+    @Test fun aCorrectedClockIsNoWait() {
+        val disk = Disk()
+        val unsent = disk.kept()
+        unsent.add(TO, null, offline = true, phone = true)
+        disk.time -= 1_000_000L
+        assertTrue("set back", unsent.stays(TO, offline = true, tapped = false, phone = true))
+        disk.time += 400 * 24 * 3_600_000L
+        assertTrue("right now, no network", unsent.stays(TO, offline = true, tapped = false))
+        assertTrue("wrong once more: from now on", unsent.stays(TO, offline = true, tapped = false, phone = true))
     }
 
     /** A widget's tap says how its own friend's Yo stands, not another's. */

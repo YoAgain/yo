@@ -1,0 +1,199 @@
+package app.justyo.android
+
+import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import uniffi.yo.ProductProblem
+import uniffi.yo.ProductText
+import uniffi.yo.YoException
+
+/** What a Yo needs around it ([Repository]; a test's hub, disk and clock). */
+internal interface YoWays<C : Any> {
+    /** Under its number; what the core handed over with it. Null: the core has or had it, nothing goes. Throws [NotNow] while
+     *  no number can be taken: never without one. */
+    suspend fun send(client: C, target: String, number: String): List<uniffi.yo.YoEvent>?
+    /** The core has or had that one. Only reads. */
+    fun has(client: C, number: String): Boolean
+    /** This build is too old for the hub: nothing goes. */
+    val stopped: Boolean
+    /** Whether something waits in the core's outbox. [mine]: here something does. */
+    fun coreWaits(client: C, mine: Boolean): Boolean
+    suspend fun deliver(client: C)
+    /** The client closed: true, one is open again. */
+    suspend fun reopen(): Boolean
+    /** Another device has the account. */
+    suspend fun replaced(began: Session<C>)
+    /** By what a Yo was kept for: a user, a group, a name. */
+    fun friend(target: String): Friend?
+    /** It is with the core. [said]: what the bar says of it. */
+    suspend fun went(friend: Friend, events: List<uniffi.yo.YoEvent>, began: Session<C>, client: C, said: (String) -> Unit)
+    /** What followed on a Yo that went failed. */
+    suspend fun after(error: Exception, began: Session<C>)
+    /** It did not go: what the bar says instead, and whether it did before. */
+    fun says(friend: Friend, text: ProductText): String
+    /** Whether the bar asks for a tap is looked at again. */
+    fun asks(target: String)
+    fun banner(problem: ProductProblem, stays: Boolean)
+    fun bannerOver(problem: ProductProblem)
+    fun nobodyIn(group: Friend)
+}
+
+/** The core can give no number now: the account signed out, or what it keeps does not read. */
+internal class NotNow : Exception()
+
+/**
+ * Every Yo from this phone, from the tap to its end: with the core, or "Not Sent". It has one number all the way ([UnsentYos]),
+ * so whatever ends or closes in between it goes once; and it is on disk before anybody is told that it waits.
+ */
+internal class YoSends<C : Any>(
+    private val sessions: Sessions<C>, private val unsent: UnsentYos, private val scope: CoroutineScope,
+    private val ways: YoWays<C>, private val on: CoroutineDispatcher = Dispatchers.IO,
+) {
+    /** Sends what waits, with the client that is open then. */
+    val repeater = Repeater(scope, on) { round() }
+    /** A friend's Yos go one after the other: by the bar, their target is another once more than their name is known. */
+    private val sending = HashMap<String, Mutex>()
+    fun turn(friend: Friend) = synchronized(sending) { sending.getOrPut(friend.key) { Mutex() } }
+    /** One of those kept, sent again: by itself with a network, or for a tap. */
+    enum class Kept { OFFLINE, TAPPED }
+    private fun clientOf(began: Session<C>) = sessions.now?.takeIf { it.id == began.id }?.client
+
+    /** What its bar said of it ("Sent Yo", "Waiting to Send", why it did not go), for the widget; null: nothing.
+     *  [tap]: the widget's, its number too. [kept]: no new one, the next of those kept for [target]. */
+    suspend fun send(friend: Friend, began: Session<C>, tap: String? = null, kept: Kept? = null, target: String = friend.target): String? {
+        if (kept != null) return turn(friend).withLock {
+            val c = clientOf(began) ?: return null
+            settle(c)
+            send(c, friend, target, unsent.begin(target, kept == Kept.TAPPED) ?: return null, began, null, kept) {}
+        }
+        val number = tap ?: UUID.randomUUID().toString()
+        // Slow (no answer, a dead connection, one before it): Yo may end before it does.
+        val under = Any()
+        var ended = false
+        var held = false
+        val hold = scope.launch(on) {
+            delay(HOLD_MS)
+            synchronized(under) { if (!ended && sessions.isNow(began)) { held = true; if (!unsent.hold(target, number, tap)) ways.asks(target) } }
+        }
+        fun ended() { synchronized(under) { ended = true }; hold.cancel() }
+        try {
+            return turn(friend).withLock {
+                val c = clientOf(began) ?: return null
+                settle(c)
+                // Held as it waited here, it went with the others.
+                if (synchronized(under) { held } && !unsent.has(target, number)) return null
+                send(c, friend, target, number, began, tap, null, ::ended)
+            }
+        } finally { ended() }
+    }
+    /** In the friend's turn. */
+    private suspend fun send(c: C, friend: Friend, target: String, number: String, began: Session<C>, tap: String?, kept: Kept?, ended: () -> Unit): String? {
+        var said: String? = null
+        sendOnce(send = { Lat.mark("send.begin"); ways.send(c, target, number) }, failed = { e ->
+            ended()
+            said = failed(e, friend, target, number, began, tap, kept)
+        }, went = { events ->
+            // First of all, and nothing before it can be stopped: it is not kept any more.
+            ended()
+            if (sessions.isNow(began)) { unsent.done(target, number); ways.asks(target); phoneOver() }
+            // Gone, or in the outbox, by a try before.
+            if (events != null && sessions.isNow(began)) ways.went(friend, events, began, c) { said = it }
+        }, after = { e -> if (e is YoException.Replaced) replaced(began) else ways.after(e, began) }, anew = tap != null)
+        return said
+    }
+
+    private suspend fun failed(e: Exception, friend: Friend, target: String, number: String, began: Session<C>, tap: String?, kept: Kept?): String? {
+        if (!sessions.isNow(began)) return null
+        if (e is YoException.Replaced) { replaced(began); return null }
+        val wait = waitOf(e)
+        val reason = wait?.text ?: when (e) {
+            is YoException.NotOnYo -> ProductText.NOT_ON_YO
+            is YoException.GroupEmpty -> ProductText.GROUP_EMPTY
+            is YoException.Blocked -> ProductText.BLOCKED
+            else -> null
+        }
+        // The client closed under it: it goes with the next one, as without a network.
+        val closed = e is YoException.Closed
+        if (closed) ways.reopen()
+        if (!sessions.isNow(began)) return null // signed out as it was: nothing is kept for the next account
+        // This phone's clock or full storage: the same, for a while. Of any other failure to save it nothing could be said, and
+        // nobody would know what to do: the bar asks.
+        val phone = phoneInTheWay(e)
+        val passing = closed || e is NotNow || phone != null || e !is YoException.Save && mediaWaitOf(e) != null
+        // Kept first: only what is on disk may say that it waits. A reason of its own is the bar's clear end; any other Yo is
+        // kept, for its time or for the bar's tap ("Not Sent · Tap to Retry"), never dropped.
+        val waits = when {
+            reason != null -> { unsent.done(target, number); false }
+            kept != null -> unsent.stays(target, passing, kept == Kept.TAPPED, phone != null)
+            else -> unsent.add(target, number, tap, passing, phone != null)
+        }
+        ways.asks(target)
+        // Of one that waited, that it still does is told already.
+        val told = waits && kept == Kept.OFFLINE
+        val said = (reason ?: if (waits) ProductText.WAITING_TO_SEND else ProductText.NOT_SENT).let { if (told) null else ways.says(friend, it) }
+        if (e is YoException.GroupEmpty) { ways.nobodyIn(friend); return said }
+        phoneOver()
+        // Why. "Not Sent" for one that waits would ask for a second one; what the person has to set right for it stays said.
+        if (waits && phone != null) { phoneSaid = phone; ways.banner(phone, true) }
+        else if (wait == null && !told) ways.banner(when {
+            waits -> if (e is YoException.Network || closed || e is NotNow) ProductProblem.WAITING else Problems.problemOf(e)
+            passing && unsent.full -> ProductProblem.STORAGE_FULL
+            else -> Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
+        }, false)
+        repeater.ask()
+        return said
+    }
+    private suspend fun replaced(began: Session<C>) = withContext(NonCancellable) { ways.replaced(began) }
+
+    /** What the banner says of this phone for as long as a kept Yo waits for it. */
+    @Volatile private var phoneSaid: ProductProblem? = null
+    private fun phoneOver() { if (!unsent.phoneInTheWay()) phoneSaid?.let { phoneSaid = null; ways.bannerOver(it) } }
+
+    /** Those kept here that the core has: Yo ended, or the work was stopped, before it was heard. All of them before the first new number, which makes the
+     *  core forget those over an hour old: one forgotten would go a second time. */
+    private fun settle(c: C) {
+        for ((target, numbers) in unsent.numbers()) for (number in numbers) if (ways.has(c, number)) { unsent.done(target, number); ways.asks(target) }
+    }
+
+    /** The [repeater]'s: false once nothing waits. What fails is tried again; the banner says "Waiting to Send". */
+    private suspend fun round(): Boolean {
+        val began = sessions.now ?: return false
+        if (ways.stopped) return false
+        try {
+            phoneOver()
+            val mine = unsent.offline().any { ways.friend(it) != null }
+            val core = ways.coreWaits(began.client, mine)
+            if (!mine && !core) return false
+            for (target in unsent.offline()) retry(target, Kept.OFFLINE)
+            if (core) clientOf(began)?.let { ways.deliver(it) }
+        } catch (_: YoException.Closed) { ways.reopen() } catch (_: YoException.Replaced) { replaced(began); return false }
+        return true
+    }
+    /** A tap: what waits for one at [target] goes now, no new Yo. */
+    suspend fun retry(target: String) = retry(target, Kept.TAPPED)
+    private suspend fun retry(kept: String, how: Kept) {
+        val began = sessions.now ?: return
+        val friend = ways.friend(kept) ?: return
+        val target = friend.target
+        if (target != kept) unsent.moved(kept, target)
+        val tapped = how == Kept.TAPPED
+        try {
+            unsent.sendAgain(target, tapped) {
+                if (tapped) ways.asks(target)
+                send(ways.friend(target) ?: friend, began, kept = how, target = target)
+            }
+        } finally { if (tapped) ways.asks(target) }
+    }
+
+    private companion object {
+        /** Most Yos are with the core long before: nothing is written for them. */
+        const val HOLD_MS = 500L
+    }
+}

@@ -17,7 +17,13 @@ import YoCore
   /// How long a problem that does not go by itself stays.
   static let seconds = 6.0
 
-  func report(_ problem: ProductProblem, retry: (@MainActor () -> Void)? = nil) {
+  /// Of this phone itself (its clock, its full storage): only the person can set it right.
+  static func ofPhone(_ problem: ProductProblem) -> Bool { problem == .wrongClock || problem == .storageFull }
+
+  /// `stays`: until `resolve`, for something that waits for it.
+  func report(_ problem: ProductProblem, stays: Bool = false, retry: (@MainActor () -> Void)? = nil) {
+    // Why something waits, rather than that it does.
+    if problem == .waiting, let shown, Self.ofPhone(shown), expiry == nil { return }
     if retry != nil || shown != problem { self.retry = retry }
     let message = problem == .storageFull
       ? productText(text: .storageFullIPhone, lang: .english) : productProblemText(problem: problem, lang: .english)
@@ -29,7 +35,7 @@ import YoCore
     expiry?.cancel()
     expiry = nil
     // These stay until the hub answers again.
-    guard problem != .noConnection, problem != .serverUnreachable else { return }
+    guard problem != .noConnection, problem != .serverUnreachable, !stays else { return }
     expiry = Task {
       try? await Task.sleep(for: .seconds(Self.seconds))
       guard !Task.isCancelled else { return }

@@ -255,8 +255,8 @@ impl YoUndelivered {
 
     /// `YoClient::send` for a Yo whose sender may run anew without knowing how far it came (Android's work of a widget
     /// tap: stopped, or Yo ended in it). Its `number` is saved with the Yo in the outbox. None: it is or was there, nothing
-    /// goes. The core knows it for an hour at least. Without a number where none may be taken now (`ready`): the Yo goes
-    /// all the same.
+    /// goes. The core knows it for an hour at least. Where none may be taken now (`ready`) nothing goes: without its number
+    /// the next try would send it a second time.
     pub fn send_numbered(
         &self,
         target: SendTarget,
@@ -268,8 +268,8 @@ impl YoUndelivered {
         if client.look(|c| c.command(&number).is_some())? {
             return Ok(None);
         }
-        let ready = self.ready(&client).is_ok();
-        client.send_as(target, kind, ready.then_some(&number)).map(Some)
+        self.ready(&client).map_err(|_| YoError::Save { message: "undelivered".into() })?;
+        client.send_as(target, kind, Some(&number)).map(Some)
     }
 
     /// Whether the Yo of `send_numbered` with `number` is or was in the outbox, as far as the core still knows: the number

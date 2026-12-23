@@ -1,0 +1,345 @@
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package app.justyo.android
+
+import java.util.PriorityQueue
+import kotlin.coroutines.CoroutineContext
+import kotlin.random.Random
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.yo.ProductProblem
+import uniffi.yo.ProductText
+import uniffi.yo.YoEvent
+import uniffi.yo.YoException
+
+/** The app's own way of a Yo ([YoSends], [UnsentYos], [Repeater], [Sessions]) through whatever may happen, in random order:
+ *  only the hub with the core's saved state, the clock, the disk and the client are stand-ins. Each tapped Yo ends once, at
+ *  its friend or as "Not Sent"; none twice, none after the sign-out or for another account; with all well again none waits. */
+class YoSendsTest {
+    /** Time that passes at once, and whatever is ready in a random order. */
+    private class Clockwork(val random: Random) : CoroutineDispatcher(), Delay {
+        var now = 1_700_000_000_000L
+        private val ready = ArrayList<Runnable>()
+        private class Timer(val at: Long, val order: Long, val run: Runnable) { var off = false }
+        private val timers = PriorityQueue<Timer>(compareBy({ it.at }, { it.order }))
+        private var order = 0L
+        override fun dispatch(context: CoroutineContext, block: Runnable) { ready += block }
+        private fun at(ms: Long, run: Runnable) = Timer(now + ms, order++, run).also { timers += it }
+        override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+            at(timeMillis) { with(continuation) { resumeUndispatched(Unit) } }
+        }
+        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle {
+            val timer = at(timeMillis, block)
+            return DisposableHandle { timer.off = true }
+        }
+        /** All that happens in the next [ms]; [steps]: no more than that, a loop without a pause never ends. */
+        fun pass(ms: Long, steps: Int = 200_000, over: () -> Boolean) {
+            val end = now + ms
+            var left = steps
+            while (!over()) {
+                check(left-- > 0) { "a loop without a pause" }
+                if (ready.isNotEmpty()) { ready.removeAt(random.nextInt(ready.size)).run(); continue }
+                val next = timers.peek()
+                if (next == null || next.at > end) { now = end; return }
+                timers.poll()
+                if (!next.off) { now = maxOf(now, next.at); next.run.run() }
+            }
+        }
+        fun forgetAll() { ready.clear(); timers.clear() }
+    }
+
+    /** Yo ended here. */
+    private class Ended : Error()
+    private enum class Says { Takes, Refuses, NotOnYo, Blocked, Busy, Limit }
+
+    /** What stays over Yo's end: the disk, the core's saved state of each account, the hub. */
+    private class World(val random: Random, val time: Clockwork) : Secrets {
+        var network = true; var hub = Says.Takes; var full = false; var clockWrong = false; var unreadable = false; var otherFails = false
+        var replaced = false
+        /** The phone's clock is off by this. */
+        var off = 0L
+        val files = HashMap<String, ByteArray>()
+        /** Which of the coming writes ends Yo; -1: none. */
+        var endsIn = -1
+        var dead = false
+        fun mayEnd() {
+            if (dead) throw Ended()
+            if (endsIn >= 0 && endsIn-- == 0) { dead = true; throw Ended() }
+        }
+        override fun read(name: String) = files[name]
+        override fun write(name: String, value: ByteArray) { mayEnd(); if (full) throw java.io.IOException("ENOSPC"); files[name] = value; mayEnd() }
+        override fun delete(name: String) { mayEnd(); files.remove(name); mayEnd() }
+        override fun names() = files.keys.toList()
+
+        /** The core's state: numbers with their time, and what waits for the hub. */
+        class Saved { val numbers = HashMap<String, Long>(); val outbox = ArrayList<Pair<String, String>>() }
+        val cores = HashMap<Int, Saved>()
+        val arrived = ArrayList<Triple<Int, String, String>>()
+        /** Told why it never goes. */
+        val refused = HashSet<Pair<Int, String>>()
+        var asked = 0
+        val trail = ArrayList<String>()
+        fun note(what: String) { trail += "${time.now % 100_000_000}: $what" }
+    }
+
+    private class Core(val world: World, val account: Int) {
+        var closed = false
+        val saved get() = world.cores.getOrPut(account) { World.Saved() }
+    }
+
+    /** Yo since it started. */
+    private class App(val world: World, val account: Int?) : YoWays<Core> {
+        val failures = ArrayList<Throwable>()
+        val job = SupervisorJob()
+        val scope = CoroutineScope(world.time + job + CoroutineExceptionHandler { _, e -> if (e !is Ended) failures += e })
+        val sessions = Sessions<Core>()
+        val unsent = UnsentYos(world, { world.time.now + world.off }) {}.also { it.load() }
+        val sends = YoSends(sessions, unsent, scope, this, world.time)
+        /** The name only: its user comes with the first that went. */
+        val known = HashSet<String>()
+        val banner = ArrayList<ProductProblem>()
+        /** Told to go by themselves. */
+        val promised = HashSet<String>()
+        var standing: ProductProblem? = null
+        var signedOut = false
+        init { if (account != null) { sessions.begin(Core(world, account)); sends.repeater.ask() } }
+
+        private suspend fun core(client: Core, for0: String) {
+            if (world.dead) throw Ended()
+            world.asked++
+            if (world.otherFails) throw IllegalStateException(for0)
+            if (client.closed) throw YoException.Closed()
+        }
+        override suspend fun send(client: Core, target: String, number: String): List<YoEvent>? {
+            if (sessions.now?.client !== client) throw NotNow()
+            if (world.unreadable) throw NotNow()
+            core(client, target)
+            if (number in client.saved.numbers) return null
+            if (world.full) throw YoException.Save("Full")
+            // The turn at the hub: at once, slow, or on a connection that died.
+            delay(if (world.network) listOf(5L, 80L, 900L, 9_000L)[world.random.nextInt(4)] else listOf(1L, 300L, 15_000L, 70_000L)[world.random.nextInt(4)])
+            core(client, target)
+            if (signedOut && sessions.now == null) throw YoException.Closed()
+            if (world.clockWrong) throw YoException.Clock()
+            if (!world.network) {
+                // One with a session waits in the core, the first to somebody does not.
+                if (world.random.nextInt(3) == 0) { take(client, number); client.saved.outbox += number to target; world.mayEnd(); return emptyList() }
+                throw YoException.Network("no way")
+            }
+            if (world.replaced) throw YoException.Replaced()
+            when (world.hub) {
+                Says.Refuses -> throw YoException.Refused(400u)
+                Says.NotOnYo -> { world.refused += client.account to number; throw YoException.NotOnYo() }
+                Says.Blocked -> { world.refused += client.account to number; throw YoException.Blocked() }
+                Says.Busy -> throw YoException.Refused(503u)
+                Says.Limit -> throw YoException.Refused(429u)
+                Says.Takes -> {}
+            }
+            world.mayEnd()
+            take(client, number); world.arrived += Triple(client.account, target.removePrefix("name:"), number)
+            world.note("arrived $target $number")
+            world.mayEnd()
+            if (world.random.nextInt(4) == 0) delay(200)
+            return emptyList()
+        }
+        /** Saved with the Yo; a new one makes the core forget those over an hour old. */
+        private fun take(client: Core, number: String) {
+            assertTrue("sent after the sign-out", !signedOut)
+            val now = world.time.now
+            client.saved.numbers.values.removeIf { now - it > 3_600_000 }
+            client.saved.numbers[number] = now
+        }
+        override fun has(client: Core, number: String) = !client.closed && !world.unreadable && number in client.saved.numbers
+        override val stopped get() = false
+        override fun coreWaits(client: Core, mine: Boolean) = client.saved.outbox.isNotEmpty()
+        override suspend fun deliver(client: Core) {
+            core(client, "deliver")
+            delay(50)
+            core(client, "deliver")
+            if (!world.network || world.hub != Says.Takes || world.clockWrong || world.full) return
+            if (world.replaced) throw YoException.Replaced()
+            val outbox = client.saved.outbox
+            for ((number, target) in outbox.toList()) world.arrived += Triple(client.account, target.removePrefix("name:"), number)
+            outbox.clear()
+            world.mayEnd()
+        }
+        override suspend fun reopen(): Boolean {
+            val c = sessions.now?.client ?: return false
+            if (!c.closed) return true
+            delay(world.random.nextLong(1, 400))
+            if (world.random.nextInt(3) == 0 || sessions.now?.client !== c) return false
+            sessions.reopened(Core(world, c.account)); sends.repeater.now()
+            return true
+        }
+        override suspend fun replaced(began: Session<Core>) { if (sessions.isNow(began)) signOut() }
+        suspend fun signOut() = withContext(NonCancellable) {
+            world.note("signed out")
+            val old = sessions.end()
+            sends.repeater.stop(); unsent.clear()
+            delay(world.random.nextLong(1, 10_000)) // the hub is told first; the client is open meanwhile
+            signedOut = true
+            old?.closed = true
+        }
+        override fun friend(target: String): Friend? {
+            val name = target.removePrefix("name:")
+            if (name !in FRIENDS && !target.startsWith("group:")) return null
+            if (target.startsWith("group:")) return Friend(key = target, name = target, color = 0, group = target.removePrefix("group:"))
+            return Friend(key = name, name = "name:$name", color = 0, user = name.takeIf { it != "typed" || it in known })
+        }
+        override suspend fun went(friend: Friend, events: List<YoEvent>, began: Session<Core>, client: Core, said: (String) -> Unit) {
+            said("sent"); yield()
+            known += friend.name.removePrefix("name:")
+            if (world.random.nextInt(8) == 0) throw YoException.Save("the list")
+        }
+        override suspend fun after(error: Exception, began: Session<Core>) {}
+        override fun says(friend: Friend, text: ProductText): String {
+            val kept = unsent.numbers()[friend.target].orEmpty() + unsent.numbers()[friend.name].orEmpty()
+            if (text == ProductText.WAITING_TO_SEND) promised += kept else promised -= kept.toSet()
+            world.note("${friend.target}: $text"); return text.name
+        }
+        override fun asks(target: String) {}
+        override fun banner(problem: ProductProblem, stays: Boolean) { banner += problem; if (stays) standing = problem }
+        override fun bannerOver(problem: ProductProblem) { if (standing == problem) standing = null }
+        override fun nobodyIn(group: Friend) {}
+
+        fun tap(target: String, tap: String? = null) = sessions.now?.let { began ->
+            scope.launch(world.time) { sends.send(friend(target)!!, began, tap) }
+        }
+        fun tapBar(target: String) = scope.launch(world.time) { sends.retry(target) }
+        fun all() = unsent.targets().sumOf(unsent::count)
+        fun asking() = unsent.targets().filter { it !in unsent.offline() }.sumOf(unsent::count)
+    }
+
+    private class Run(seed: Int) {
+        val random = Random(seed)
+        val time = Clockwork(random)
+        val world = World(random, time)
+        var app = App(world, 1)
+        var account: Int? = 1
+        /** Taps of the account in now, and those that may be gone: Yo ended right after them, or their "Not Sent" was all. */
+        var tapped = 0
+        var mayBeGone = 0
+        var recent = ArrayList<Long>()
+        var before = 0
+
+        fun ended() = (world.arrived.filter { it.first == account }.map { it.third } + world.refused.filter { it.first == account }.map { it.second }).toSet().size
+        /** Yo ends here: what says that it waits is on disk, but for the last half second. */
+        fun end() {
+            val young = recent.count { time.now - it <= 600 }
+            val disk = UnsentYos(world, { 0 }) {}.let { kept ->
+                val was = world.dead; world.dead = true // reads only
+                runCatching { kept.load() }; world.dead = was; kept
+            }
+            val there = disk.numbers().values.flatten().toSet() + account?.let { world.cores[it]?.numbers?.keys }.orEmpty()
+            val gone = app.unsent.numbers().values.flatten() - there
+            assertEquals("told to wait, and not on disk", emptyList<String>(), gone.filter { it in app.promised })
+            // In the sign-out what is kept goes first: the account may be there still, its Yos not.
+            mayBeGone += if (account != null && app.sessions.now == null) tapped else young + gone.size
+            world.note("Yo ended")
+            app.job.cancel(); world.dead = true; time.forgetAll()
+        }
+        fun start() {
+            world.dead = false; world.endsIn = -1
+            app = App(world, account); recent.clear()
+            world.note("Yo starts")
+        }
+        fun pass(ms: Long) {
+            time.pass(ms) { world.dead }
+            app.failures.firstOrNull()?.let { throw it }
+            if (world.dead) { end(); time.now += random.nextLong(0, 2 * 3_600_000); start() }
+            if (account != null && app.sessions.now == null) { account = null }
+            check()
+        }
+        fun check() {
+            val now = account ?: return
+            val mine = world.arrived.filter { it.first == now }
+            assertEquals("twice", mine.size, mine.map { it.third }.toSet().size)
+            assertTrue("$tapped tapped, ${mine.size} arrived", mine.size <= before + tapped)
+        }
+        fun step() {
+            when (random.nextInt(24)) {
+                in 0..6 -> if (account != null && app.sessions.now != null) repeat(random.nextInt(1, 4)) {
+                    app.tap(TARGETS.random(random))?.let { tapped++; recent += time.now; world.note("tap") }
+                }
+                7 -> app.unsent.targets().randomOrNull(random)?.let { app.tapBar(it) }
+                8, 9 -> { world.network = !world.network; if (world.network) app.sends.repeater.now() }
+                10 -> app.sends.repeater.now()
+                11 -> world.endsIn = random.nextInt(0, 9)
+                12 -> { end(); time.now += listOf(0L, 5_000L, 2 * 3_600_000L).random(random); start() }
+                13, 14 -> app.sessions.now?.client?.closed = true
+                15 -> world.unreadable = !world.unreadable
+                16 -> world.full = !world.full
+                17 -> { world.clockWrong = !world.clockWrong; world.off = if (world.clockWrong) random.nextLong(-9, 9) * 86_400_000L else 0 }
+                18 -> world.hub = Says.entries.random(random)
+                19 -> world.hub = Says.Takes
+                20 -> if (random.nextInt(4) == 0) when {
+                    account == null -> { account = random.nextInt(1, 3); tapped = 0; mayBeGone = 0; before = ended(); world.cores.remove(account); app.job.cancel(); time.forgetAll(); start() }
+                    random.nextBoolean() -> { val a = app; a.scope.launch(time) { a.signOut() }; pass(1) }
+                    else -> world.replaced = true
+                }
+                21 -> pass(random.nextLong(1, 40) * 3_600_000L / 2)
+                else -> {}
+            }
+            if (account == null) world.replaced = false
+            pass(listOf(0L, 3L, 100L, 700L, 5_000L, 40_000L).random(random))
+        }
+        fun settle() {
+            // Offline: tried, but never in a loop.
+            world.network = false; world.endsIn = -1; world.replaced = false
+            pass(200_000)
+            val before = world.asked
+            pass(3_600_000)
+            val most = 40 * 3600 / 30 * 2
+            assertTrue("${world.asked - before} tries in an hour offline", world.asked - before <= most)
+            // All is well again.
+            world.apply { full = false; clockWrong = false; off = 0; unreadable = false; hub = Says.Takes; network = true }
+            app.sends.repeater.now()
+            pass(150_000)
+            val now = account
+            if (now == null) { assertEquals("kept after the sign-out", 0, app.all()); assertEquals(null, world.files["unsent-yos"]); return }
+            assertEquals("it waits still", 0, app.all() - app.asking())
+            assertEquals("the core has it still", 0, world.cores[now]?.outbox.orEmpty().size)
+            assertEquals("the banner stays", null, app.standing)
+            app.sends.also { app.unsent.targets().forEach(app::tapBar) }
+            pass(150_000)
+            assertEquals("\"Not Sent\" tapped, and it does not go", 0, app.all())
+            val ends = ended() - this.before
+            assertTrue("$tapped tapped, $ends ended, $mayBeGone may be gone", ends in tapped - mayBeGone..tapped)
+        }
+    }
+
+    @Test fun whateverHappensEachEndsOnce() {
+        val first = System.getProperty("yo.seed")?.toIntOrNull() ?: Random.nextInt(1, 1_000_000_000)
+        val runs = System.getProperty("yo.runs")?.toIntOrNull() ?: 3000
+        println("YoSendsTest: seeds $first to ${first + runs - 1}")
+        val bad = ArrayList<String>()
+        for (seed in first until first + runs) {
+            val run = Run(seed)
+            try { repeat(run.random.nextInt(5, 40)) { run.step() }; run.settle() }
+            catch (e: Throwable) { bad += "seed $seed: $e\n   " + run.world.trail.takeLast(12).joinToString("\n   ") }
+        }
+        assertTrue("${bad.size} of $runs, the first:\n" + bad.take(3).joinToString("\n"), bad.isEmpty())
+    }
+
+    private companion object {
+        val FRIENDS = listOf("anna", "ben", "typed")
+        val TARGETS = listOf("anna", "ben", "typed", "group:one")
+    }
+}

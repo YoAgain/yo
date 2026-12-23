@@ -1,6 +1,7 @@
 package app.justyo.android
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Sends what waits again after a second, then less and less often (up to 30 s), until a [round] says nothing waits any
  *  more. One at a time; whoever [ask]s while it is about to end is not missed: it looks once more. */
-internal class Repeater(private val scope: CoroutineScope, private val round: suspend () -> Boolean) {
+internal class Repeater(private val scope: CoroutineScope, private val on: CoroutineDispatcher = Dispatchers.IO, private val round: suspend () -> Boolean) {
     private var job: Job? = null
     private var asked = false
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -21,7 +22,7 @@ internal class Repeater(private val scope: CoroutineScope, private val round: su
         asked = true
         if (job?.isActive == true) return
         lateinit var mine: Job
-        mine = scope.launch(Dispatchers.IO, CoroutineStart.LAZY) { loop { mine } }
+        mine = scope.launch(on, CoroutineStart.LAZY) { loop { mine } }
         job = mine
         mine.start()
     }

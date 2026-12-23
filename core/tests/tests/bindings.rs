@@ -3084,7 +3084,7 @@ fn the_core_keeps_a_number_until_the_next() {
 }
 
 /// A widget's Yo has a number too, and taking one makes the core forget those over an hour old: not while the file still
-/// has what went under one, or that would go a second time. The widget's goes all the same, just without.
+/// has what went under one, or that would go a second time. The widget's waits: without its number it could go twice.
 #[test]
 fn a_widgets_number_makes_none_forgotten_that_the_file_still_has() {
     use yo::{SendTarget, YoUndelivered};
@@ -3104,7 +3104,8 @@ fn a_widgets_number_makes_none_forgotten_that_the_file_still_has() {
     a.deliver().unwrap();
     assert!(paper.has() == before, "gone, and the file does not know");
     skew.store(2 * 60 * 60 * 1000, std::sync::atomic::Ordering::Relaxed);
-    assert!(kept.send_numbered(to_b(), MessageKind::Yo, "1".into(), a.clone()).unwrap().is_some());
+    let refused = kept.send_numbered(to_b(), MessageKind::Yo, "1".into(), a.clone());
+    assert!(matches!(refused, Err(yo::YoError::Save { .. })) && !kept.has_tap("1".into(), a.clone()));
     // Yo starts anew with the file as it is.
     paper.room(usize::MAX);
     let kept = YoUndelivered::new(Some(before), a.user_id(), paper.clone(), 2);
@@ -3114,7 +3115,7 @@ fn a_widgets_number_makes_none_forgotten_that_the_file_still_has() {
     assert!(kept.send_numbered(to_b(), MessageKind::Yo, "2".into(), a.clone()).unwrap().is_some());
     assert!(kept.send_numbered(to_b(), MessageKind::Yo, "2".into(), a.clone()).unwrap().is_none());
     let got = drain(&b).into_iter().filter(|e| matches!(e, YoEvent::Message { kind: MessageKind::Yo, .. })).count();
-    assert_eq!(got, 3, "the one again, and a Yo for each tap");
+    assert_eq!(got, 2, "the one again, and a Yo for the tap with a number");
 }
 
 /// A widget's work run anew long after its tap asks whether the Yo went, instead of asking the person: the core knows it

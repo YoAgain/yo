@@ -272,7 +272,11 @@ struct YoApp: App {
       }
       .task { Launch.later { ShareInbox.publish(accounts.shareList(friends)) } }
       // The hub answers again though no other network came: what waited for it goes.
-      .onChange(of: Availability.shared.offline) { _, offline in if !offline { outbox.connected(sure: false) } }
+      .onChange(of: Availability.shared.offline) { _, offline in
+        guard !offline else { return }
+        outbox.connected(sure: false)
+        inbox.wake()
+      }
       .onChange(of: accounts.client == nil, initial: true) { _, none in
         guard !none, let client = accounts.client else { return }
         Perf.mark("app.client")
