@@ -116,7 +116,22 @@ fn a_limit_is_no_network_failure() {
     assert!(crate::product::product_wait_of(&limited).is_none());
     let held = crate::product::product_media_wait_of(&YoError::Held).expect("as a Yo");
     assert!(held.queued);
-    assert!(crate::product::product_media_wait_of(&YoError::Refused { status: 503 }).is_none());
+}
+
+/// What an app's line of photos and videos tries again by itself waits to be sent; what is refused, or needs a newer app,
+/// does not.
+#[test]
+fn media_that_is_tried_again_waits() {
+    let text = |error: &YoError| crate::product::product_media_wait_of(error).map(|wait| wait.text);
+    let refused = |status| YoError::Refused { status };
+    let gone = || YoError::Network { message: "gone".into() };
+    for passing in [gone(), YoError::Save { message: "Full".into() }, refused(408), refused(503), refused(507)] {
+        assert_eq!(text(&passing), Some(yo_ui::Text::WaitingToSend), "{passing:?}");
+        assert!(crate::product::product_wait_of(&passing).is_none(), "a Yo is never told that: {passing:?}");
+    }
+    for over in [refused(400), refused(413), refused(426), YoError::Blocked, YoError::NotOnYo] {
+        assert_eq!(text(&over), None, "{over:?}");
+    }
 }
 
 /// One test at a time that sets the global hub (`use_hub`): another test's answers must not go wrapped meanwhile.

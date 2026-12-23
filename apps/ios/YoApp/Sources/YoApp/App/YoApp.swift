@@ -159,6 +159,7 @@ struct YoApp: App {
     }
     Reconnect.inbox = { inbox.reconnect() }
     Reconnect.accounts = { accounts.openNow(wake: true) }
+    Reconnect.outbox = { outbox.connected() }
     HubTransport.answered = { Problems.hubAnswered() }
     Reconnect.watchPath()
     Reconnect.watchScenes()
@@ -681,6 +682,8 @@ enum Reconnect {
   static var inbox: (() -> Void)?
   /// The account's state opened again at once if a try to open it waits for its next round (`AccountStore.openNow`).
   static var accounts: (() -> Void)?
+  /// Photos and videos that met no connection go (`MediaOutbox.connected`).
+  static var outbox: (() -> Void)?
   /// Out of front (or not in front yet: a launch in the background for a push or a widget): the first time in front
   /// reconnects.
   private static var away = true
@@ -759,6 +762,7 @@ enum Reconnect {
     HubTransport.reconnect()
     inbox?()
     accounts?()
+    outbox?()
     // A sign-out the hub did not confirm: asked again now, in front or on a network (`PushOff`).
     if PushOff.pending { Task.detached(priority: .utility) { PushOff.retry() } }
   }

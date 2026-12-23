@@ -246,6 +246,11 @@ are OyIP's (§3.4). In Yo:
   off the list drops it; a block pauses it until the unblock. A photo or video waits in the app's line the same way.
 - One tap on an Android widget is one Yo, however often Android stops its work and runs it anew: the tap's number is saved
   with the Yo in the outbox.
+- A photo or video that could not go for now says "Waiting to Send" and is tried again by itself: without a connection
+  for as long as it takes, and at once when a network comes; past the hub's limit the same. "Not Sent · Tap to Retry" it
+  says only once the hub refused it, or answered eight tries in a row with an error of its own.
+- Yo ended in the middle of sending a photo or video never makes two of it: its blob's id is saved with the message in the
+  outbox.
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct
   chat.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.

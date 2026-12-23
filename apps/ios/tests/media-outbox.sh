@@ -81,12 +81,19 @@ enum ManifestSeal {
   static func write(_ data: Data, to file: URL) -> Bool { (try? data.write(to: file)) != nil }
 }
 enum Diagnostics { static func recordUnreported(_: Error, place: String) {} }
-enum ProductProblem: Equatable { case failed, notSent, noConnection, tooManyTries }
+enum ProductProblem: Equatable { case failed, notSent, noConnection, tooManyTries, serverUnreachable }
 @MainActor final class Problems {
   static let shared = Problems()
   var told: [ProductProblem] = []
   func report(_ problem: ProductProblem, retry: (@MainActor () -> Void)? = nil) { told.append(problem) }
-  nonisolated static func problem(of error: Error) -> ProductProblem { if case YoError.Network = error { .noConnection } else { .failed } }
+  nonisolated static func problem(of error: Error) -> ProductProblem {
+    switch error as? YoError {
+    case .Network: .noConnection
+    case .Refused(429): .tooManyTries
+    case .Refused(503): .serverUnreachable
+    default: .failed
+    }
+  }
 }
 @MainActor enum LeaveGroup { static func mediaOver(_: YoError, to: String, left: () async -> Bool) async -> Bool { false } }
 enum Username { static func skeleton(_ name: String) -> String { name } }
@@ -169,33 +176,76 @@ await until("went") { outbox.waiting == 0 && client.asked == ["o"] }
 client.sends = { _ in throw YoError.Outdated }
 check(await camera("q", outbox) == .says("needsUpdate") && outbox.waiting == 0, "the core's")
 
-// Confirmed, but then no connection: one behind it did not go; it does not wait for a key any more.
+// Confirmed, but then no connection: it does not wait for a key any more, and says so; one behind it waits with it.
 client.uploads = { _ in }
 client.sends = { _ in throw YoError.Unconfirmed }
 check(await camera("c", outbox) == .says("confirmNewKey"), "waits")
 client.sends = { _ in throw YoError.Network }
-client.asked = []
+(client.asked, bar) = ([], [])
 outbox.retryNow()
 await until("tried again") { client.asked == ["c"] && Problems.shared.told == [.noConnection] }
-check(await camera("d", outbox) == .not, "behind one that did not go")
+check(bar == ["waitingToSend"], "for what it waits now: \(bar)")
+check(await camera("d", outbox) == .says("waitingToSend"), "behind it")
 client.sends = { _ in }
 outbox.retryNow()
 await until("both went") { outbox.waiting == 0 }
 Problems.shared.told = []
 
-// Past the hub's limit (429): it waits for the hub, also one that failed before; never "Not Sent", told once it went.
+// No connection: it waits, never "Not Sent", however often it is tried, and goes as a network comes.
+nonisolated(unsafe) var tried = 0
+client.uploads = { _ in tried += 1; throw YoError.Network }
+bar = []
+check(await camera("n", outbox) == .says("waitingToSend"), "no connection")
+for tries in 2...(2 * Backoff.uploadTries) {
+  outbox.connected()
+  await until("try \(tries)") { tried == tries && Problems.shared.told.count == tries }
+}
+check(outbox.waiting == 1 && outbox.unsentTo.isEmpty && bar.isEmpty, "still waits: \(outbox.unsentTo) \(bar)")
+client.uploads = { _ in }
+outbox.connected()
+await until("went as a network came") { outbox.waiting == 0 && bar == ["sent"] }
+
+// A hub that only answers errors: it waits up to the last try, over a restart, then for a tap.
+client.uploads = { _ in tried += 1; throw YoError.Refused(status: 503) }
+(bar, Problems.shared.told) = ([], [])
+check(await camera("e", outbox) == .says("waitingToSend") && outbox.unsentTo.isEmpty, "the hub is busy")
+let index = folder.appending(path: "outbox.json")
+@MainActor func startedAgain(busy: Int) async throws -> MediaOutbox {
+  var saved = try JSONSerialization.jsonObject(with: Data(contentsOf: index)) as! [[String: Any]]
+  (saved[0]["busy"], saved[0]["next"]) = (busy, 0)
+  try JSONSerialization.data(withJSONObject: saved).write(to: index)
+  let outbox = line()
+  try await Task.sleep(for: .milliseconds(100))
+  outbox.flush(accounts: accounts)
+  return outbox
+}
+tried = 0
+outbox = try await startedAgain(busy: Backoff.uploadTries - 2)
+await until("the last but one") { bar == ["waitingToSend"] && tried == 1 }
+check(outbox.unsentTo.isEmpty, "tried again by itself")
+outbox = try await startedAgain(busy: Backoff.uploadTries - 1)
+await until("the last") { outbox.unsentTo == ["a"] && tried == 2 }
+outbox.connected()
+outbox.flush(accounts: accounts)
+try? await Task.sleep(for: .milliseconds(100))
+check(tried == 2 && bar == ["waitingToSend"], "waits for the tap: \(tried) \(bar)")
+client.uploads = { _ in }
+outbox.retryNow(to: "a")
+await until("the tap sent it") { outbox.waiting == 0 && outbox.unsentTo.isEmpty && bar == ["waitingToSend", "sent"] }
+
+// Past the hub's limit (429): it waits for the hub, also one that met no connection before, and says it once.
 client.uploads = { _ in throw YoError.Network }
-check(await camera("l", outbox) == .not && outbox.unsentTo == ["a"], "no connection first")
+check(await camera("l", outbox) == .says("waitingToSend") && outbox.unsentTo.isEmpty, "no connection first")
 client.uploads = { _ in throw YoError.Refused(status: 429) }
 Problems.shared.told = []
 bar = []
 outbox.retryNow()
-await until("limited") { bar == ["waitingToSend"] }
-check(outbox.unsentTo.isEmpty && Problems.shared.told == [.tooManyTries], "waits: \(outbox.unsentTo) \(Problems.shared.told)")
+await until("limited") { Problems.shared.told == [.tooManyTries] }
+check(outbox.unsentTo.isEmpty && bar.isEmpty, "waits: \(outbox.unsentTo) \(bar)")
 check(await camera("m", outbox) == .says("waitingToSend") && outbox.unsentTo.isEmpty, "from the camera")
 client.uploads = { _ in }
 outbox.retryNow()
-await until("went after the limit") { outbox.waiting == 0 && bar == ["waitingToSend", "sent", "sent"] }
+await until("went after the limit") { outbox.waiting == 0 && bar == ["sent", "sent"] }
 Problems.shared.told = []
 
 // Failures stay failures.

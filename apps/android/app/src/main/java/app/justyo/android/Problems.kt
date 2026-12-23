@@ -7,7 +7,7 @@ import uniffi.yo.*
 
 /** What a send that ended with [error] waits for (the core's one mapping, as iOS and the watches); null: it failed. */
 internal fun waitOf(error: Throwable): ProductWait? = (error as? YoException)?.let(::productWaitOf)
-/** The same for a photo or video in line here, which goes by itself: also past the hub's limit (`429`). */
+/** The same for a photo or video in line here, which goes by itself: also what failed only for now. */
 internal fun mediaWaitOf(error: Throwable): ProductWait? = (error as? YoException)?.let(::productMediaWaitOf)
 
 /**

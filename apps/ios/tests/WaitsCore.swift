@@ -21,8 +21,10 @@ public func productWaitOf(error: YoError) -> ProductWait? {
   }
 }
 public func productMediaWaitOf(error: YoError) -> ProductWait? {
-  if case .Refused(429) = error { return ProductWait(text: .waitingToSend, short: .waitingToSend, queued: false) }
-  return productWaitOf(error: error)
+  switch error {
+  case .Network, .Refused(429), .Refused(503): ProductWait(text: .waitingToSend, short: .waitingToSend, queued: false)
+  default: productWaitOf(error: error)
+  }
 }
 public func retryLater(error: YoError) -> Bool {
   switch error {

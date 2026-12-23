@@ -129,6 +129,47 @@ class MediaQueueTest {
         assertEquals(listOf(1, 1), uploads)
     }
 
+    /** Without a network it never is "Not Sent", however often it was tried, and goes as one comes, not after its wait. */
+    @Test fun aPhotoWithoutANetworkGoesAsOneComes() = runBlocking {
+        var offline = true
+        val uploads = CopyOnWriteArrayList<Int>()
+        sessions.begin(Core("A", upload = { uploads += it; if (offline) throw YoException.Network("gone") }) { })
+        line("A", 1, uploaded = false)
+        queue.wake()
+        for (tries in 1..Backoff.UPLOAD_TRIES * 2) {
+            until("try $tries") { uploads.size == tries && queue.went("1") == false }
+            if (tries < Backoff.UPLOAD_TRIES * 2) queue.connected()
+        }
+        assertEquals("told once", listOf("WAITING_TO_SEND"), said)
+        offline = false
+        queue.connected()
+        until("went") { queue.went("1") == true }
+        assertEquals(listOf("WAITING_TO_SEND", "sent"), said)
+    }
+
+    /** A hub that only answers errors: "Waiting to Send" up to the last try, then it waits for a tap, which sends it. */
+    @Test fun aHubThatOnlyAnswersErrorsEndsInATap() = runBlocking {
+        var broken = true
+        val uploads = CopyOnWriteArrayList<Int>()
+        sessions.begin(Core("A", upload = { uploads += it; if (broken) throw YoException.Refused(503.toUShort()) }) { })
+        line("A", 1, uploaded = false)
+        // Two tries are left as Yo starts.
+        val saved = JSONArray(String(kept.all.getValue("outbox")))
+        saved.getJSONObject(0).put("missed", true).put("tries", Backoff.UPLOAD_TRIES - 2)
+        kept.write("outbox", saved.toString().toByteArray())
+        queue.wake()
+        until("waits") { said == listOf("WAITING_TO_SEND") }
+        android.os.SystemClock.now += Backoff.waitMs(Backoff.UPLOAD_TRIES) + 1
+        until("its last") { said == listOf("WAITING_TO_SEND", "unsent true") }
+        android.os.SystemClock.now += Backoff.waitMs(Backoff.UPLOAD_TRIES) + 1
+        queue.connected(); queue.wake(); delay(1_500)
+        assertEquals("not by itself any more", 2, uploads.size)
+        broken = false
+        queue.retry("friend")
+        until("went") { queue.went("1") == true }
+        assertEquals(listOf("WAITING_TO_SEND", "unsent true", "sent", "unsent false").sorted(), said.sorted())
+    }
+
     /** The core took it, the hub did not yet (no network, a limit): whoever shared it is not told that it went. */
     @Test fun oneInTheOutboxOnlyHasNotGone() = runBlocking {
         val core = Core("A") { }.also { it.waits = true }
@@ -156,7 +197,7 @@ class MediaQueueTest {
      *  4 s later. */
     private suspend fun rests(core: Core): Boolean { delay(3_000); val before = core.looks; delay(5_000); return core.looks == before }
 
-    /** It waited, was asked again and met no connection: that is a try to repeat, not one that waits; and it goes. */
+    /** It waited for their key, was asked again and met no connection: it waits for that now, says so, and goes. */
     @Test fun aWaitOverIsNoWait() = runBlocking {
         var answer: Exception? = YoException.Unconfirmed()
         val core = Core("A") { answer?.let { throw it } }
@@ -167,8 +208,7 @@ class MediaQueueTest {
         answer = YoException.Network("gone")
         android.os.SystemClock.now += Backoff.CONFIRM_MS + 1
         queue.wake()
-        until("a failed try") { "unsent true" in said }
-        assertNull("on its way again", queue.went("1"))
+        until("told what it waits for now") { said == listOf("CONFIRM_NEW_KEY", "WAITING_TO_SEND") }
         answer = null
         android.os.SystemClock.now += Backoff.waitMs(1) + 1
         until("went by itself") { queue.went("1") == true }

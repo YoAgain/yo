@@ -442,6 +442,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         retryPushOff()
                         if (client != null && state.value.pendingInvite != null) command { consumeInvite() }
                         if (foreground && client != null) media.wake()
+                        if (client != null) command { media.connected() }
                     }
                     override fun onLost(network: android.net.Network) {
                         HubTrail.note?.invoke("network lost")

@@ -28,18 +28,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 private sealed interface Stands {
     /** On its way, nothing against it so far. */
     data object Going : Stands
-    /** A try failed, the `tries`-th; again from `next` on. */
+    /** The hub was there but busy or broken, or nothing could be saved, the `tries`-th time in a row; again by itself from
+     *  `next` on, until its last try (`Backoff`). 0: tapped after it had [Failed], its bar says so until that try ends. */
     data class Again(val tries: Int, val next: Long) : Stands
     /** Nothing failed: for their new key or their update ([waitOf]), told on the bar; looked at again from `next` on.
      *  Not saved: told again after a restart. */
     data class Waits(val next: Long) : Stands
-    /** The hub's limit (`429`), no failed try: told on the bar, goes by itself; again from `next` on, never for a tap. */
-    data class Limited(val tries: Int, val next: Long) : Stands
+    /** No connection ([offline]) or the hub's limit (`429`), nothing against it: goes by itself, again from `next` on or
+     *  as a network comes ([MediaQueue.connected]), however long it takes; never for a tap. */
+    data class Limited(val tries: Int, val next: Long, val offline: Boolean = false) : Stands
     /** The hub refused it for good, or its last try went (`Backoff`): kept until a tap. */
     data object Failed : Stands
 
     fun due(time: Long) = when (this) { Going -> true; is Again -> next <= time; is Waits -> next <= time; is Limited -> next <= time; Failed -> false }
-    val missed get() = this is Again || this is Failed
+    /** "Not Sent · Tap to Retry". */
+    val missed get() = this is Failed || this is Again && tries == 0
+    /** "Waiting to Send": it goes by itself. */
+    val later get() = this is Limited || this is Again && tries > 0
 }
 
 private data class Outgoing(val id: String, val owner: String, val target: String, val media: YoMedia,
@@ -48,8 +53,8 @@ private data class Outgoing(val id: String, val owner: String, val target: Strin
 
 /**
  * The waits between tries the hub must never see hammered: one blob was put 50 times in a row (Cloudflare, 7.12.).
- * As iOS's `Backoff`: an upload that may go later waits 30 s, doubling to half an hour, and after its last try a tap;
- * a received photo's fetch the same, without an end.
+ * As iOS's `Backoff`: an upload that may go later waits 30 s, doubling to half an hour; one the hub answered with an
+ * error each time waits for a tap after its last try. A received photo's fetch the same, without an end.
  */
 internal object Backoff {
     const val UPLOAD_TRIES = 8
@@ -58,7 +63,7 @@ internal object Backoff {
     /** The wait (ms) after the `tries`-th failed try. */
     fun waitMs(tries: Int): Long = (30_000L shl (tries - 1).coerceIn(0, 6)).coerceAtMost(1_800_000L)
     fun givesUp(tries: Int) = tries >= UPLOAD_TRIES
-    /** The hub's limit (`429`) is no failed try: it waits longer each time as well, but never for a tap. */
+    /** No connection and the hub's limit (`429`) are no failed try: it waits longer each time as well, never for a tap. */
     fun limitedTries(tries: Int) = (tries + 1).coerceAtMost(UPLOAD_TRIES - 1)
 }
 data class UndoStack(
@@ -149,7 +154,7 @@ class MediaQueue(
         check(loaded)
         vault.write("outbox", JSONArray(outgoing.map { item -> JSONObject().put("id",item.id).put("owner",item.owner)
             .put("target",item.target).put("media",mediaJson(item.media)).put("video",item.video).put("duration",item.duration)
-            .put("held",item.held).put("uploaded",item.uploaded).put("missed",item.stands.missed)
+            .put("held",item.held).put("uploaded",item.uploaded).put("missed",item.stands is Stands.Again || item.stands == Stands.Failed)
             .put("failed",item.stands == Stands.Failed).put("tries",(item.stands as? Stands.Again)?.tries ?: 0) }).toString().toByteArray())
     }
     private fun saveIn() {
@@ -237,7 +242,7 @@ class MediaQueue(
     suspend fun went(id: String): Boolean? = gate.withLock {
         val item = outgoing.firstOrNull { it.id == id } ?: return@withLock id in arrived
         val upTo = outgoing.filter { it.target == item.target && it.owner == item.owner }.takeWhile { it.id != id } + item
-        if (upTo.any { it.stands is Stands.Waits || it.stands is Stands.Limited || it.stands == Stands.Failed }) false else null
+        if (upTo.any { it.stands is Stands.Waits || it.stands.later || it.stands == Stands.Failed }) false else null
     }
     /** Under [gate]: what waits for `target`'s key asks again now, and says so again: something new goes there. */
     private fun again(target: String) = outgoing.map { if (it.stands is Stands.Waits && it.target == target) it.copy(stands = Stands.Going) else it }
@@ -324,9 +329,21 @@ class MediaQueue(
         retry(target)
         nudge.trySend(Unit); wake()
     }
-    /** A try that failed: kept on disk in any case. One that may go later (no connection, the hub busy) is tried again
-     *  with backoff; one the hub refused waits for a tap. The bar says "Not Sent · Tap to Retry", the banner why. One
-     *  whose key is to be confirmed first did not fail: it keeps its place. With the session it [began] in over, nothing. */
+    /** A network came: what met none goes now, not after its wait. */
+    suspend fun connected() {
+        load()
+        val offline = { o: Outgoing -> (o.stands as? Stands.Limited)?.offline == true }
+        gate.withLock {
+            if (outgoing.none(offline)) return
+            outgoing = outgoing.map { if (offline(it)) it.copy(stands = (it.stands as Stands.Limited).copy(next = 0)) else it }
+        }
+        nudge.trySend(Unit); wake()
+    }
+    /** A try that failed: kept on disk in any case. One that may go later is tried again with backoff, its bar says "Waiting
+     *  to Send": without a connection or past the hub's limit for as long as it takes, with a hub that only answers errors
+     *  up to its last try. That one, and one the hub refused, waits for a tap: "Not Sent · Tap to Retry". The banner says
+     *  why. One whose key is to be confirmed first did not fail: it keeps its place. With the session it [began] in over,
+     *  nothing. */
     private suspend fun missed(item: Outgoing, error: Exception, version: Int, began: Session<YoClient>) {
         val c = began.client
         // Its group is over (nobody else in it, or this account out of it): it can never go.
@@ -337,33 +354,37 @@ class MediaQueue(
             if (error is YoException.GroupEmpty && session() == began.id) groupEmpty?.invoke(item.target)
             return
         }
-        mediaWaitOf(error)?.let { wait ->
-            val limited = wait.text == ProductText.WAITING_TO_SEND
+        val problem = Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
+        mediaWaitOf(error)?.let waits@{ wait ->
+            val later = wait.text == ProductText.WAITING_TO_SEND
             val told = gate.withLock {
                 val latest = outgoing.firstOrNull { it.id == item.id }
                 if (version != generation || session() != began.id || latest == null) return
                 val now = SystemClock.elapsedRealtime()
-                val stands = if (!limited) Stands.Waits(now + Backoff.CONFIRM_MS)
-                    else Backoff.limitedTries((latest.stands as? Stands.Limited)?.tries ?: 0).let { Stands.Limited(it, now + Backoff.waitMs(it)) }
+                val stands: Stands = when {
+                    !later -> Stands.Waits(now + Backoff.CONFIRM_MS)
+                    problem == ProductProblem.NO_CONNECTION || problem == ProductProblem.TOO_MANY_TRIES ->
+                        Backoff.limitedTries((latest.stands as? Stands.Limited)?.tries ?: 0).let {
+                            Stands.Limited(it, now + Backoff.waitMs(it), problem == ProductProblem.NO_CONNECTION)
+                        }
+                    else -> (((latest.stands as? Stands.Again)?.tries ?: 0) + 1).let {
+                        if (Backoff.givesUp(it)) return@waits
+                        Stands.Again(it, now + Backoff.waitMs(it))
+                    }
+                }
                 outgoing = outgoing.map { if (it.id != item.id) it else it.copy(stands = stands) }
                 saveOut(); publishUnsent()
                 // Here, as below.
-                if (limited) Problems.report(ProductProblem.TOO_MANY_TRIES) { scope.launch { retry() } }
-                latest.stands::class == stands::class
+                if (later) Problems.report(problem) { scope.launch { retry() } }
+                // One found at the start (its `next` 0) was told only before that: again.
+                if (later) latest.stands.later && (latest.stands as? Stands.Again)?.next != 0L else latest.stands is Stands.Waits
             }
             if (!told) waiting?.invoke(item.target, wait.text)
             return
         }
-        val problem = Problems.problemOf(error).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
-        val passing = productProblemPassing(problem)
         gate.withLock {
             if (version != generation || session() != began.id) return
-            // One that may go later is tried again with a growing wait; after its last try it waits for a tap.
-            outgoing = outgoing.map {
-                if (it.id != item.id) it
-                else (((it.stands as? Stands.Again)?.tries ?: 0) + 1).let { tries -> it.copy(stands = if (!passing || Backoff.givesUp(tries))
-                    Stands.Failed else Stands.Again(tries, SystemClock.elapsedRealtime() + Backoff.waitMs(tries))) }
-            }
+            outgoing = outgoing.map { if (it.id != item.id) it else it.copy(stands = Stands.Failed) }
             saveOut(); publishUnsent()
             // Here, not after: a sign-out's `clear` waits for the gate, and the banner's own clear follows it.
             Problems.report(problem) { scope.launch { retry() } }

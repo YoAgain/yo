@@ -180,9 +180,9 @@ struct StoredMedia: Codable, Sendable {
 }
 
 /// Outgoing media, kept on disk until the hub has the blob and the Yo is sent; none is given up, also not one from the
-/// camera: a try that failed keeps it (across restarts too), its bar says "Not Sent · Tap to Retry" (`unsentTo`) and
-/// the banner why (`Problems`); "not now" tries again by itself, a refusal waits for the tap. Uploads run a few
-/// side by side without holding the core; the Yos to each friend go in the order taken, each once its upload and
+/// camera: a try that failed keeps it (across restarts too), the banner says why (`Problems`). "Not now" tries again by
+/// itself, its bar says "Waiting to Send"; a refusal waits for the tap ("Not Sent · Tap to Retry", `unsentTo`). Uploads
+/// run a few side by side without holding the core; the Yos to each friend go in the order taken, each once its upload and
 /// those before it are done. A Yo resent after a crash goes once: the core knows its blob's id.
 @MainActor @Observable
 final class MediaOutbox {
@@ -205,8 +205,12 @@ final class MediaOutbox {
     var singleAttempt: Bool?
     /// Refused for good once: waits for a tap (`retryNow`), never dropped.
     var failed: Bool?
-    /// A try of it did not go: its bar says so until it went.
+    /// Refused, and not tried since the tap to an end: its bar says "Not Sent · Tap to Retry".
     var missed: Bool?
+    /// Tries in a row the hub answered with an error of its own: after the last (`Backoff`) it waits for a tap.
+    var busy: Int?
+    /// Its last try met no connection: it goes as a network comes (`connected`).
+    var offline: Bool?
   }
 
   private(set) var waiting = 0
@@ -282,6 +286,7 @@ final class MediaOutbox {
       }
     }
     items = read.filter { $0.held != true }
+    for at in items.indices where items[at].offline == true { items[at].next = .distantPast }
     for gone in read where gone.held == true { try? FileManager.default.removeItem(at: Self.blob(gone.id)) }
     if named { Self.sweep(keeping: Set(items.map(\.id)).union(adding)) }
     loaded = true
@@ -489,36 +494,41 @@ final class MediaOutbox {
   /// False: stop (this phone was replaced, or this build is too old).
   private func settle(_ item: Item, _ outcome: Outcome, client: YoClient, accounts: AccountStore) -> Bool {
     guard let at = items.firstIndex(where: { $0.id == item.id }) else { return true }
-    let told = waitsFor[item.id] != nil
+    let told = waitsFor[item.id]
+    var outcome = outcome
+    if case .later(let problem, _) = outcome {
+      // No connection and the hub's limit say nothing against it: tried for as long as it takes.
+      items[at].offline = problem == .noConnection
+      items[at].busy = problem == .noConnection || problem == .tooManyTries ? nil : (items[at].busy ?? 0) + 1
+      if Backoff.upload(tries: items[at].busy ?? 0) == nil { outcome = .refused(problem) }
+    }
     // What it waits for is what this try said, nothing older; one uploaded only is told by its Yo.
     if outcome != .uploaded {
       waitsFor[item.id] = switch outcome {
       case .held(let words): words
-      case .limited(let words): words
+      case .later(_, let words): words
       default: nil
       }
     }
     let end: SendEnd = switch outcome {
     case .sent: .sent
-    case .outbox(let words), .held(let words?), .limited(let words): .says(words)
+    case .outbox(let words), .held(let words?), .later(_, let words): .says(words)
     default: .not
     }
     // The camera's caller hears of the first try that ends: sent, or not (then it stays in line all the same).
     if outcome != .uploaded, let caller = oneShot.removeValue(forKey: item.id) {
       caller.resume(returning: end)
-    } else if case .says(let words) = end, !told {
+    } else if case .says(let words) = end, told != words {
       waits?(item.to, words)
     }
     let retry: @MainActor () -> Void = { [weak self] in self?.retryNow() }
     switch outcome {
-    case .later(let problem):
+    case .later(let problem, _):
       Problems.shared.report(problem, retry: retry)
-    case .limited:
-      Problems.shared.report(.tooManyTries, retry: retry)
     case .refused(let problem):
       Problems.shared.report(problem == .failed ? .notSent : problem, retry: retry)
     case .sent:
-      if items[at].missed == true || told { wentLater?(item.to, item.kind) }
+      if items[at].missed == true || told != nil { wentLater?(item.to, item.kind) }
     default:
       break
     }
@@ -534,20 +544,12 @@ final class MediaOutbox {
     case .uploaded:
       items[at].uploaded = true
       items[at].tries = 0
+      (items[at].busy, items[at].offline) = (nil, nil)
       items[at].next = .distantPast
-    case .later:
-      items[at].missed = true
-      items[at].tries += 1
-      // Tried again with a growing wait (`Backoff`); after its last try it waits for a tap, as one refused.
-      if let wait = Backoff.upload(tries: items[at].tries) {
-        items[at].next = .now + wait
-      } else {
-        items[at].failed = true
-      }
     case .held:
       items[at].next = .now + Self.heldSeconds
-    case .limited:
-      // No failed try: it waits longer each time and goes by itself, never "Not Sent" nor for a tap.
+    case .later:
+      // It waits longer each time and goes by itself, never "Not Sent" nor for a tap.
       items[at].missed = nil
       items[at].tries = Backoff.limitedTries(items[at].tries)
       items[at].next = .now + (Backoff.upload(tries: items[at].tries) ?? 1800)
@@ -573,19 +575,26 @@ final class MediaOutbox {
 
   /// `held`: friend blocked, or it waits (`ProductWait`, its words) and the core did not queue it; goes after
   /// `retryNow`, as the core's outbox does. `outbox`: it waits in there, never sent from here again.
-  /// `limited`: past the hub's limit (`429`), it goes by itself.
+  /// `later`: it failed only for now (its words) and goes by itself.
   /// `dropped`: not this account's any more (signed out, another account), or its group is over; `refused`: kept until a tap.
   private enum Outcome: Equatable {
     case uploaded, sent, dropped, replaced, stopped
     case held(String?)
-    case limited(String)
     case outbox(String)
-    case later(ProductProblem)
+    case later(ProductProblem, String)
     case refused(ProductProblem)
   }
 
   /// A local re-check only; nothing goes to the hub.
   private static let heldSeconds: TimeInterval = 60
+
+  /// A network came, or Yo is back in front: what met no connection goes now, not after its wait.
+  func connected() {
+    let offline = items.indices.filter { items[$0].offline == true }
+    guard !offline.isEmpty else { return }
+    for at in offline { items[at].next = .distantPast }
+    if let accounts { flush(accounts: accounts) }
+  }
 
   /// A friend unblocked or their new key confirmed, or a tap on a bar that says "Not Sent · Tap to Retry" (`to`: only
   /// that recipient's).
@@ -593,6 +602,7 @@ final class MediaOutbox {
     for at in items.indices where to == nil || items[at].to == to {
       items[at].next = .distantPast
       items[at].failed = nil
+      items[at].busy = nil
       items[at].tries = 0
     }
     save()
@@ -682,8 +692,6 @@ final class MediaOutbox {
       return try await work()
     } catch YoError.Replaced {
       return .replaced
-    } catch YoError.Refused(429) {
-      return .limited(ProductWait.media(YoError.Refused(status: 429))?.words ?? "")
     } catch where ProductWait.of(error) != nil {
       let wait = ProductWait.of(error)
       return queues && wait?.queued == true ? .outbox(wait?.words ?? "") : .held(wait?.words)
@@ -691,8 +699,8 @@ final class MediaOutbox {
       return .stopped  // this build too old: kept, for the build after it
     } catch YoError.Blocked {
       return .held(nil)  // kept until they are unblocked, never dropped
-    } catch let error as YoError where retryLater(error: error) {
-      return .later(Problems.problem(of: error))
+    } catch where ProductWait.media(error) != nil {
+      return .later(Problems.problem(of: error), ProductWait.media(error)?.words ?? "")
     } catch let error as YoError {
       let left = {
         let groups = try? await Hub.run { try client.groups() }

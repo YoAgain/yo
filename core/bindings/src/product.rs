@@ -183,13 +183,15 @@ pub fn product_wait_of(error: &crate::YoError) -> Option<ProductWait> {
     }
 }
 
-/// `product_wait_of` for a photo or video in an app's own line, which goes on with it by itself: also one the hub's limit
-/// (`429`) held. A Yo is never told that by its error: past the limit the core queued it, or it did not go.
+/// `product_wait_of` for a photo or video in an app's own line, which goes on with it by itself: also what failed only for
+/// now (no connection, the hub busy or its limit, nothing saved; not an app too old). A Yo is never told that by its
+/// error: the core queued it, or it did not go.
 #[uniffi::export]
 pub fn product_media_wait_of(error: &crate::YoError) -> Option<ProductWait> {
-    let limited = matches!(error, crate::YoError::Refused { status: 429 });
+    let too_old = matches!(error, crate::YoError::Refused { status: 426 });
+    let passing = !too_old && (crate::retry_later(error) || product_problem_of(error).passing());
     let text = Text::WaitingToSend;
-    limited.then_some(ProductWait { text, short: text, queued: false }).or_else(|| product_wait_of(error))
+    passing.then_some(ProductWait { text, short: text, queued: false }).or_else(|| product_wait_of(error))
 }
 
 /// In the outbox and gone by itself, nothing for anyone to do (`YoClient::send_waits`).
