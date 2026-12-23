@@ -687,7 +687,8 @@ fn a_delivery_names_the_devices_or_gets_them() {
     let (mut looker, _, _) = account(&hub);
     let who = b.user_id().to_owned();
     let path = api::deliver_path(&user_id(&who));
-    let deliver = |hash: &[u8]| raw(&hub, "POST", &path, &delivery(hash), copy(junk(3)));
+    let deliver_to = |hash: &[u8], device: u8| raw(&hub, "POST", &path, &delivery(hash), copies(&[device], &junk(3)));
+    let deliver = |hash: &[u8]| deliver_to(hash, 1);
     let (code, body) = deliver(&[0; 32]);
     assert_eq!(code, status::CONFLICT);
     let devices: api::Devices = decode(&body).unwrap();
@@ -705,7 +706,9 @@ fn a_delivery_names_the_devices_or_gets_them() {
     assert_eq!(now.account_key, devices.account_key);
     assert_eq!(now.devices.len(), 1);
     assert_ne!(now.devices[0].key, devices.devices[0].key);
-    assert_eq!(deliver(&oyip::net::devices::hash(&now.account_key, &now.keys())).0, status::ACCEPTED);
+    // Its number is another: that of the phone before rests.
+    let hash_now = oyip::net::devices::hash(&now.account_key, &now.keys());
+    assert_eq!(deliver_to(&hash_now, now.devices[0].id).0, status::ACCEPTED);
     assert_eq!(phone.sync(0).unwrap(), vec![], "junk, dropped");
     phone.delete_account().unwrap();
     assert_eq!(deliver(&hash).0, status::NOT_FOUND);

@@ -106,6 +106,7 @@ fn a_number_given_to_another_device_is_never_removed() {
 
     // The first goes another way, and a phone of the account takes its number.
     c2.remove_device(c1.device_number()).unwrap();
+    hub.hub.numbers_rested();
     let mut phone = Client::register_username(http.clone(), "Reassigned", Some(secret), None, Push::none()).unwrap();
     assert_eq!(phone.device_number(), c1.device_number(), "the test's point: the number is given again");
 
