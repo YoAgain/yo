@@ -1145,10 +1145,11 @@ fn leaving_asks_who_else_is_in_the_group() {
     let id = a.create_group("FAMILY".into(), Vec::new()).unwrap().id;
     assert!(matches!(a.leaving_group(id.clone()).unwrap().how, GroupLeaving::Alone));
 
+    // The group is in the account's storage before the other device reads it.
+    a.write_storage().unwrap();
     let secret = a.account_secret().try_into().unwrap();
     let push = oyip::net::api::Push::none();
     let mut other = yo_core::Client::register_username(Http::new(hub.url()), &name, Some(secret), None, push).unwrap();
-    a.write_storage().unwrap();
     other.maintenance().unwrap();
     other.fetch_stored_group(&id).unwrap();
     let mut mia = yo_tests::register(Http::new(hub.url()), &mia, None);

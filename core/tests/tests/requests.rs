@@ -57,6 +57,15 @@ fn friends(a: &mut Client, b: &mut Client, b_name: &str) {
     settle(&mut [a, b]);
 }
 
+/// `ms` later for `c`: its clock, and what waits in memory.
+fn later(c: &mut Client, ms: u64) {
+    c.set_clock(Arc::new(move || oy_hub::now_ms() + ms));
+    c.pass_time_for_tests(ms);
+}
+
+const MINUTE: u64 = 60 * 1000;
+const HOUR: u64 = 60 * MINUTE;
+
 fn config(edit: impl FnOnce(&mut Config)) -> Config {
     let mut config = Config::for_tests();
     edit(&mut config);
@@ -285,10 +294,12 @@ fn a_request_past_its_bucket_waits_its_retry_after_and_holds_no_one_else() {
     assert_eq!(yos(&b.sync(0).unwrap(), &s), 1, "the fourth");
 }
 
+/// A block makes a new key. The other contacts are told it before the hub refuses the old one, so none is locked out;
+/// the blocked one's Yo waits with them, never signed instead, and B sees nothing of it.
 #[test]
 fn a_blocked_contact_loses_sealed_delivery_at_once_the_others_keep_it() {
     let hub = TestHub::start();
-    let (mut a, _, _) = account(&hub, "ALICE");
+    let (mut a, ha, _) = account(&hub, "ALICE");
     let (mut b, hb, pb) = account(&hub, "BOB");
     let (mut c, hc, _) = account(&hub, "CAROL");
     friends(&mut a, &mut b, &pb);
@@ -298,14 +309,8 @@ fn a_blocked_contact_loses_sealed_delivery_at_once_the_others_keep_it() {
     hc.fault(&api::deliver_path(&user_id(b.user_id())), Fault::Answer(503));
     c.send_yo(&pb).unwrap();
     assert_eq!(c.waiting(), 1);
-    // The block takes the old key at once: the blocked one is refused, then goes as a request, taken by the hub and
-    // dropped unseen by B's device.
-    hb.fault(api::ACCESS_KEY, Fault::Answer(503));
     let before = hb.sent.lock().unwrap().len();
     b.set_blocked(a.user_id(), true).unwrap();
-    assert!(b.deliver_begin().unwrap().is_empty());
-    assert!(!hb.sent.lock().unwrap()[before..].iter().any(|(_, p, _)| p.starts_with("/v1/inbox/")));
-    let before = hb.sent.lock().unwrap().len();
     b.maintenance().unwrap();
     {
         let sent = hb.sent.lock().unwrap();
@@ -313,55 +318,70 @@ fn a_blocked_contact_loses_sealed_delivery_at_once_the_others_keep_it() {
         let published = after.iter().position(|(m, p, _)| m == "PUT" && p == api::ACCESS_KEY).unwrap();
         let path = api::deliver_path(&user_id(c.user_id()));
         let delivered = after.iter().position(|(m, p, _)| m == "POST" && p == &path).unwrap();
-        assert!(published < delivered);
+        assert!(delivered < published, "C has the new key before the hub refuses the old one");
+        let blocked = api::deliver_path(&user_id(a.user_id()));
+        assert!(!after.iter().any(|(_, p, _)| p == &blocked), "nothing to the blocked one");
     }
+    let (signed, _) = kinds(&ha, &b);
     a.send_yo(&pb).unwrap();
-    a.sync(0).unwrap();
-    a.after_sync().unwrap();
-    assert_eq!(a.waiting(), 0);
+    for _ in 0..2 {
+        a.sync(0).unwrap();
+        a.after_sync().unwrap();
+    }
+    assert_eq!((a.outbox_view().len(), a.dropped()), (1, 0), "it waits: {:?}", a.drop_reasons());
+    assert_eq!(kinds(&ha, &b).0, signed, "never signed instead");
     assert_eq!(yos(&b.sync(0).unwrap(), &a), 0);
-    // C back: the waiting Yo goes first with the old key, refused, kept; the inbox brings the new key, and it goes
-    // again, sealed.
-    let (_, sealed) = kinds(&hc, &b);
+    // C back: the inbox brings the new key, and the waiting Yo goes, sealed.
+    let (signed, _) = kinds(&hc, &b);
     c.maintenance().unwrap();
     assert_eq!((c.waiting(), c.dropped()), (0, 0), "{:?}", c.drop_reasons());
-    assert!(kinds(&hc, &b).1 >= sealed + 2, "refused once, then taken");
     assert_eq!(yos(&b.sync(0).unwrap(), &c), 1);
     c.send_yo(&pb).unwrap();
     assert_eq!(yos(&b.sync(0).unwrap(), &c), 1);
+    assert_eq!(kinds(&hc, &b).0, signed, "never signed");
 }
 
+/// A new key that does not reach a contact (C's inbox full for a while): the hub is told it after the contacts, so C's
+/// Yo with the old one is still taken. It is told a minute later all the same (someone is blocked): from then on C's
+/// Yo waits for the key, never signed instead (that would name C), and goes by itself once it is here.
 #[test]
-fn a_contact_without_the_new_key_goes_as_a_request_and_is_no_request_to_the_recipient() {
+fn a_contact_without_the_new_key_waits_for_it_and_is_never_signed() {
     let hub = TestHub::start();
     let (mut a, _, _) = account(&hub, "ALICE");
     let (mut b, hb, pb) = account(&hub, "BOB");
     let (mut c, hc, _) = account(&hub, "CAROL");
     friends(&mut a, &mut b, &pb);
     friends(&mut c, &mut b, &pb);
-    // The new key does not reach C (its inbox full for a while): C's Yo with the old one is refused, then it goes
-    // signed, the requests' way. A fault answers one request: several, as B tries the key again at once (Oy 0.7.0).
-    for _ in 0..10 {
+    // A fault answers one request: enough for every try.
+    for _ in 0..50 {
         hb.fault(&api::deliver_path(&user_id(c.user_id())), Fault::Answer(507));
     }
     b.set_blocked(a.user_id(), true).unwrap();
+    b.maintenance().unwrap();
     let (signed, _) = kinds(&hc, &b);
+    c.send_yo(&pb).unwrap();
+    assert_eq!(c.waiting(), 0, "the old key still goes");
+    assert_eq!(yos(&b.sync(0).unwrap(), &c), 1);
+    later(&mut b, 2 * MINUTE);
+    b.maintenance().unwrap();
     c.send_yo(&pb).unwrap();
     c.sync(0).unwrap();
     c.after_sync().unwrap();
+    assert_eq!((c.waiting(), c.dropped()), (1, 0), "{:?}", c.drop_reasons());
+    assert!(c.request_held(b.user_id()) && c.waiting_unheld() == 0, "B's row says it, no banner");
+    assert_eq!(yos(&b.sync(0).unwrap(), &c), 0);
+    // C's inbox takes it again: the key comes, and the Yo goes by itself, sealed, once.
+    assert!(!hb.faults.lock().unwrap().is_empty(), "refused until now");
+    hb.faults.lock().unwrap().clear();
+    later(&mut b, 2 * HOUR);
+    b.maintenance().unwrap();
+    settle(&mut [&mut c]);
     assert_eq!((c.waiting(), c.dropped()), (0, 0), "{:?}", c.drop_reasons());
-    assert!(kinds(&hc, &b).0 > signed, "sent as a request");
-    // B knows C as a contact: shown as a Yo of a contact, not a request.
     assert_eq!(yos(&b.sync(0).unwrap(), &c), 1);
     assert_eq!(accepted(&b, &c), Some(true));
-    // The key comes later (C's inbox takes it again); from then on sealed again.
-    hb.faults.lock().unwrap().clear();
-    b.after_sync().unwrap();
-    settle(&mut [&mut c]);
-    let (_, sealed) = kinds(&hc, &b);
     c.send_yo(&pb).unwrap();
-    assert_eq!(kinds(&hc, &b).1, sealed + 1);
     assert_eq!(yos(&b.sync(0).unwrap(), &c), 1);
+    assert_eq!(kinds(&hc, &b).0, signed, "never signed");
 }
 
 #[test]
@@ -433,11 +453,11 @@ fn the_access_key_comes_from_the_profile_key_and_a_block_replaces_it() {
     assert_eq!(yo_tests::deliver_raw_with(&hub.url(), b.user_id(), Some(&new), envelope), 202);
 }
 
-/// A contact that missed a new key heals with its first identified Yo (spec 3.3): A blocks C, its new key never
-/// reaches B, B sends A 15 Yos with a request bucket of 3: the first goes identified (a request), A sends its key
-/// back at once, the rest go sealed. All arrive.
+/// A contact that missed a new key gets it again (spec 3.3): A blocks C, its new key never reaches B, B sends A 15 Yos.
+/// All wait, none goes signed. A was not heard answered, so its key goes again by itself, and all 15 arrive, each once,
+/// sealed.
 #[test]
-fn a_contact_that_missed_the_new_key_heals_with_its_first_identified_yo() {
+fn a_contact_that_missed_the_new_key_gets_it_again_and_all_that_waited_goes() {
     let limits = |c: &mut Config| c.limits.requests_per_pair = 3;
     let hub = TestHub::start_with(config(limits), "127.0.0.1:0");
     let (mut a, ha, pa) = account(&hub, "ALICE");
@@ -451,27 +471,31 @@ fn a_contact_that_missed_the_new_key_heals_with_its_first_identified_yo() {
     a.sync(0).unwrap();
     a.after_sync().unwrap();
     let (signed, sealed) = kinds(&hb, &a);
-    let mut shown = 0;
-    for i in 0..15 {
+    for _ in 0..15 {
         b.send_yo(&pa).unwrap();
-        if i % 3 == 2 {
-            shown += yos(&a.sync(0).unwrap(), &b);
-            a.after_sync().unwrap();
-            b.sync(0).unwrap();
-            b.after_sync().unwrap();
-        }
     }
     for _ in 0..2 {
         b.sync(0).unwrap();
         b.after_sync().unwrap();
-        shown += yos(&a.sync(0).unwrap(), &b);
+        assert_eq!(yos(&a.sync(0).unwrap(), &b), 0);
         a.after_sync().unwrap();
     }
+    assert_eq!((b.waiting(), b.dropped()), (15, 0), "{:?}", b.drop_reasons());
+    assert!(kinds(&hb, &a).1 - sealed <= 2, "the refused key is not tried for each");
+    // A while later A's phone tells its key again, and B is back in the same day.
+    later(&mut a, 2 * HOUR);
+    let mut shown = 0;
+    for _ in 0..3 {
+        a.maintenance().unwrap();
+        b.sync(0).unwrap();
+        b.after_sync().unwrap();
+        shown += yos(&a.sync(0).unwrap(), &b);
+    }
     assert_eq!((b.waiting(), b.dropped()), (0, 0), "{:?}", b.drop_reasons());
-    assert_eq!(shown, 15);
+    assert_eq!(shown, 15, "each once");
     let (signed_now, sealed_now) = kinds(&hb, &a);
-    assert!(signed_now - signed <= 3, "{} identified", signed_now - signed);
-    assert!(sealed_now - sealed >= 12, "the rest sealed: {}", sealed_now - sealed);
+    assert_eq!(signed_now, signed, "never signed");
+    assert!(sealed_now - sealed >= 15, "{}", sealed_now - sealed);
 }
 
 /// A key missed comes with the next Yo too (spec 3.3, as Signal's every message carries it).
@@ -511,34 +535,43 @@ fn an_unblocked_contact_gets_the_current_key() {
 }
 
 /// A `403` to a delivery that showed a key never drops it, also a second time (two new keys one after the other):
-/// only a request's `403` does.
+/// only a request's `403` does. Both Yos wait for the key and arrive once, sealed.
 #[test]
 fn a_second_stale_key_drops_nothing() {
     let hub = TestHub::start();
     let (mut a, ha, pa) = account(&hub, "ALICE");
-    let (mut b, _, pb) = account(&hub, "BOB");
+    let (mut b, hb, pb) = account(&hub, "BOB");
     let (c, _, _) = account(&hub, "CAROL");
     let (d, _, _) = account(&hub, "DAVE");
     friends(&mut a, &mut b, &pb);
+    let (signed, _) = kinds(&hb, &a);
     // Two new keys; neither reaches B.
-    ha.fault(&api::deliver_path(&user_id(b.user_id())), Fault::Answer(400));
-    a.set_blocked(c.user_id(), true).unwrap();
-    b.send_yo(&pa).unwrap();
-    ha.fault(&api::deliver_path(&user_id(b.user_id())), Fault::Answer(400));
-    a.set_blocked(d.user_id(), true).unwrap();
-    b.send_yo(&pa).unwrap();
+    for other in [&c, &d] {
+        ha.fault(&api::deliver_path(&user_id(b.user_id())), Fault::Answer(400));
+        a.set_blocked(other.user_id(), true).unwrap();
+        a.maintenance().unwrap();
+        b.send_yo(&pa).unwrap();
+        b.sync(0).unwrap();
+        b.after_sync().unwrap();
+    }
+    assert_eq!((b.waiting(), b.dropped()), (2, 0), "{:?}", b.drop_reasons());
+    assert_eq!(yos(&a.sync(0).unwrap(), &b), 0);
+    later(&mut a, 2 * HOUR);
     let mut shown = 0;
     for _ in 0..3 {
+        a.maintenance().unwrap();
         b.sync(0).unwrap();
         b.after_sync().unwrap();
         shown += yos(&a.sync(0).unwrap(), &b);
-        a.after_sync().unwrap();
     }
     assert_eq!((b.waiting(), b.dropped()), (0, 0), "{:?}", b.drop_reasons());
-    assert_eq!(shown, 2);
+    assert_eq!(shown, 2, "each once");
+    assert_eq!(kinds(&hb, &a).0, signed, "never signed");
 }
 
-/// A warm app send recovers immediately, even with no concurrent inbox poll.
+/// A warm app send with a contact's old key: with the new one in the inbox it goes in the same go, even with no
+/// concurrent inbox poll. Without it (lost on the way, or the hub refuses what is here) it waits, is never signed
+/// instead, and arrives once when the key is there or taken again.
 #[test]
 fn warm_send_recovers_a_rotated_access_key() {
     for (lost_update, refusal) in [(false, None), (true, None), (false, Some(401)), (false, Some(403))] {
@@ -552,6 +585,7 @@ fn warm_send_recovers_a_rotated_access_key() {
             hb.fault(&api::deliver_path(&user_id(a.user_id())), Fault::Answer(400));
         }
         b.set_blocked(c.user_id(), true).unwrap();
+        b.maintenance().unwrap();
         assert_ne!(b.access_key_for_tests(), old_key);
         let to = b.user_id().to_owned();
         let path = api::deliver_path(&user_id(&to));
@@ -560,7 +594,7 @@ fn warm_send_recovers_a_rotated_access_key() {
             ha.fault(&path, Fault::Answer(status));
             ha.fault(&path, Fault::Answer(status));
         }
-        let before = kinds(&ha, &b);
+        let (signed, _) = kinds(&ha, &b);
         let pending = a.send_begin(&to, Content::Yo).expect("warm session");
         let mut sent = a.send_end(&pending, pending.send());
         loop {
@@ -572,12 +606,22 @@ fn warm_send_recovers_a_rotated_access_key() {
                 }
             }
         }
-        assert_eq!(a.waiting(), 0, "lost update: {lost_update}");
-        assert_eq!(yos(&b.sync(0).unwrap(), &a), 1);
-        assert_eq!(a.dropped(), 0, "{:?}", a.drop_reasons());
+        let case = format!("lost update: {lost_update}, refused: {refusal:?}");
+        let mut shown = yos(&b.sync(0).unwrap(), &a);
         if lost_update || refusal.is_some() {
-            assert!(kinds(&ha, &b).0 > before.0, "falls back to a signed request");
+            assert_eq!((a.waiting(), shown), (1, 0), "{case}: it waits");
+            later(&mut a, 2 * HOUR);
+            later(&mut b, 2 * HOUR);
+            for _ in 0..3 {
+                b.maintenance().unwrap();
+                a.sync(0).unwrap();
+                a.after_sync().unwrap();
+                shown += yos(&b.sync(0).unwrap(), &a);
+            }
         }
+        assert_eq!((a.waiting(), a.dropped()), (0, 0), "{case}: {:?}", a.drop_reasons());
+        assert_eq!(shown, 1, "{case}: once");
+        assert_eq!(kinds(&ha, &b).0, signed, "{case}: never signed");
     }
 }
 
@@ -595,21 +639,27 @@ fn a_recoverable_access_refusal_keeps_the_outbox_in_order() {
     }
     assert_eq!(a.waiting(), 2);
 
-    // Only the first envelope is refused. Its signed fallback needs to go before
-    // the second envelope, which the hub would otherwise accept in this round.
+    // Only the first envelope is refused, though its key is right: the second, which the hub would take in this round,
+    // waits behind it. The key is tried again in a while, and both go in order, sealed.
+    let (signed, _) = kinds(&ha, &b);
     ha.fault(&path, Fault::Answer(403));
     a.sync(0).unwrap();
-    assert_eq!(a.waiting(), 0);
-    let received: Vec<_> = b
-        .sync(0)
-        .unwrap()
-        .into_iter()
-        .filter_map(|event| match event {
+    let texts = |events: Vec<Event>| -> Vec<String> {
+        let tag = |event| match event {
             Event::Message { content, .. } => yo_tests::tag_of(&content),
             _ => None,
-        })
-        .collect();
+        };
+        events.into_iter().filter_map(tag).collect()
+    };
+    let mut received = texts(b.sync(0).unwrap());
+    later(&mut a, 2 * HOUR);
+    for _ in 0..2 {
+        a.sync(0).unwrap();
+        received.extend(texts(b.sync(0).unwrap()));
+    }
+    assert_eq!((a.waiting(), a.dropped()), (0, 0), "{:?}", a.drop_reasons());
     assert_eq!(received, ["first", "second"]);
+    assert_eq!(kinds(&ha, &b).0, signed, "never signed");
 }
 
 /// Spec 3.4, 4.3: a group accepted before the hub has this account's commitment is joined in the account's storage

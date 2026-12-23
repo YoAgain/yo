@@ -124,6 +124,16 @@ fn clock(ms: i64) -> yo_core::Clock {
     std::sync::Arc::new(move || wall().saturating_add_signed(ms))
 }
 
+/// How often `of` asked for a sender certificate.
+fn certificates(of: &Http) -> usize {
+    of.sent.lock().unwrap().iter().filter(|(_, p, _)| p == oyip::net::api::CERTIFICATE).count()
+}
+
+/// Whether each envelope is sealed.
+fn sealed(envelopes: &[Vec<u8>]) -> Vec<bool> {
+    envelopes.iter().map(|e| e[0] == oyip::seal::envelope::SEALED).collect()
+}
+
 fn pair(hub: &TestHub, tag: &str) -> (Client, Client, std::sync::Arc<Http>, std::sync::Arc<Http>) {
     let n = random_u64() % 100_000;
     let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
@@ -232,30 +242,35 @@ fn a_certificate_for_another_identity_is_refused() {
     refused_with(&mut a, &mut b, wrong);
 }
 
-/// A certificate is fetched again before it expires (less than 2 h left), not after: every Yo stays sealed.
+/// A certificate is fetched again long before it expires (3 h old, whenever the hub is asked anyway), not after: every
+/// Yo stays sealed, also while the hub gives none for most of a day.
 #[test]
 fn the_certificate_is_refreshed_before_it_expires() {
     let hub = TestHub::start();
     let (mut a, mut b, ha, _) = pair(&hub, "Ref");
     let first = a.sender_certificate_for_tests().unwrap();
+    a.set_clock(clock((2 * HOUR) as i64));
+    a.maintenance().unwrap();
+    assert!(a.sender_certificate_for_tests().unwrap() == first, "2 h: still the first");
     a.set_clock(clock((20 * HOUR) as i64));
+    ha.fault(oyip::net::api::CERTIFICATE, yo_tests::Fault::Answer(503));
     a.maintenance().unwrap();
-    assert_eq!(a.sender_certificate_for_tests().unwrap(), first, "20 h: still the first");
-    a.set_clock(clock((22 * HOUR) as i64));
-    a.maintenance().unwrap();
-    assert_ne!(a.sender_certificate_for_tests().unwrap(), first, "22 h: a new one");
+    assert!(a.sender_certificate_for_tests().unwrap() == first, "20 h, none to be had: the first is still good");
+    let before = delivered(&ha, b.user_id()).len();
     a.send(b.user_id(), yo_tests::tagged("sealed".into())).unwrap();
     assert_eq!(texts(&mut b), ["sealed"]);
-    assert_eq!(
-        delivered(&ha, b.user_id()).last().unwrap()[0],
-        oyip::seal::envelope::SEALED,
-        "the Yo after the refresh"
-    );
+    a.set_clock(clock((20 * HOUR + 61_000) as i64));
+    a.maintenance().unwrap();
+    assert!(a.sender_certificate_for_tests().unwrap() != first, "a new one");
+    a.send(b.user_id(), yo_tests::tagged("after".into())).unwrap();
+    assert_eq!(texts(&mut b), ["after"]);
+    let sent = sealed(&delivered(&ha, b.user_id())[before..]);
+    assert!(sent.len() >= 2 && sent.iter().all(|sealed| *sealed), "{sent:?}");
 }
 
-/// Offline for 31 days (its certificate long expired): what goes first (a receipt, a Yo) goes at once, identified;
-/// the certificate is fetched after it, and the next goes sealed. What a contact sealed 20 days ago with a certificate good then still
-/// opens (checked at the time the hub took it).
+/// Offline for 31 days (its certificate long expired): what goes first (a receipt, a Yo) fetches a certificate and goes
+/// at once, sealed. What a contact sealed 20 days ago with a certificate good then still opens (checked at the time the
+/// hub took it).
 #[test]
 fn back_after_a_month_offline() {
     let hub = TestHub::start();
@@ -266,16 +281,16 @@ fn back_after_a_month_offline() {
         shift(c, ms);
         c.maintenance().unwrap();
     }
-    // Eleven days on, A writes; its certificate is from then: the first goes identified, the next sealed.
+    // Eleven days on, A writes; its certificate is from then: a new one first, both sealed.
     hub.hub.shift_clock(-20 * DAY as i64);
     shift(&mut a, -20 * DAY as i64);
-    let before = delivered(&ha, b.user_id()).len();
+    let (before, asked) = (delivered(&ha, b.user_id()).len(), certificates(&ha));
     a.send(b.user_id(), yo_tests::tagged("one".into())).unwrap();
     a.send(b.user_id(), yo_tests::tagged("two".into())).unwrap();
-    let firsts = |sent: &[Vec<u8>]| sent.iter().map(|e| e[0]).collect::<Vec<_>>();
-    let to_b = firsts(&delivered(&ha, b.user_id())[before..]);
-    assert_eq!((to_b[0], *to_b.last().unwrap()), (oyip::VERSION, oyip::seal::envelope::SEALED), "{to_b:?}");
-    // Today: B, offline since, receives both (the sealed one with a certificate that expired 19 days ago).
+    assert_eq!((a.waiting(), certificates(&ha)), (0, asked + 1), "one certificate for both");
+    let to_b = sealed(&delivered(&ha, b.user_id())[before..]);
+    assert!(to_b.len() >= 2 && to_b.iter().all(|sealed| *sealed), "{to_b:?}");
+    // Today: B, offline since, receives both (sealed with a certificate that expired 19 days ago).
     hub.hub.shift_clock(0);
     shift(&mut b, 0);
     let before = delivered(&hb, a.user_id()).len();
@@ -284,8 +299,8 @@ fn back_after_a_month_offline() {
     b.send(a.user_id(), yo_tests::tagged("again".into())).unwrap();
     shift(&mut a, 0);
     assert_eq!(texts(&mut a), ["back", "again"]);
-    let to_a = firsts(&delivered(&hb, a.user_id())[before..]);
-    assert_eq!((to_a[0], *to_a.last().unwrap()), (oyip::VERSION, oyip::seal::envelope::SEALED), "{to_a:?}");
+    let to_a = sealed(&delivered(&hb, a.user_id())[before..]);
+    assert!(to_a.len() >= 2 && to_a.iter().all(|sealed| *sealed), "{to_a:?}");
     assert_eq!(a.dropped() + b.dropped(), 0, "{:?} {:?}", a.drop_reasons(), b.drop_reasons());
 }
 
@@ -308,45 +323,44 @@ fn clocks_hours_off_still_seal() {
     assert!(delivered(&hb, a.user_id())[sent_b..].iter().all(|e| e[0] == oyip::seal::envelope::SEALED));
 }
 
-/// The hub answers the certificate request with an error: the Yo goes at once, identified (signed), and B shows it as
-/// its contact's, not as a request; once the hub gives one again, Yos go sealed.
+/// The hub answers the certificate request with an error: the Yo is taken and waits, it never goes identified (that
+/// names its sender); once the hub gives one again it goes by itself, sealed, once.
 #[test]
-fn without_a_certificate_a_yo_goes_identified() {
+fn without_a_certificate_a_yo_waits_and_goes_sealed_once() {
     let hub = TestHub::start();
     let (mut a, mut b, ha, _) = pair(&hub, "Idf");
     a.set_sender_certificate_for_tests(None);
     ha.fault(oyip::net::api::CERTIFICATE, yo_tests::Fault::Answer(500));
-    a.send(b.user_id(), yo_tests::tagged("identified".into())).unwrap();
-    let events: Vec<Event> = (0..3).flat_map(|_| b.sync(0).unwrap()).collect();
-    assert!(events.iter().any(
-        |e| matches!(e, Event::Message { content, .. } if yo_tests::tag_of(content).as_deref() == Some("identified"))
-    ));
-    assert!(!events.iter().any(|e| matches!(e, Event::NewChat { .. })), "a contact's, no request");
-    assert!(b.contacts().iter().any(|c| c.user == a.user_id() && c.accepted));
-    let to_b = delivered(&ha, b.user_id());
-    assert_eq!(to_b.last().unwrap()[0], oyip::VERSION);
+    let before = delivered(&ha, b.user_id()).len();
+    a.send(b.user_id(), yo_tests::tagged("waits".into())).expect("taken");
     assert!(a.sender_certificate_for_tests().is_none(), "the hub refused it");
-    // A minute on, the hub gives one: the next Yo after it goes sealed.
+    assert_eq!(a.waiting_unheld(), 1, "the app says that it waits");
+    assert!(texts(&mut b).is_empty());
+    assert_eq!(delivered(&ha, b.user_id()).len(), before, "nothing went");
+    // A minute on, the hub gives one: the Yo goes, and the next after it, each once.
     a.set_clock(clock(61_000));
     a.maintenance().unwrap();
-    a.send(b.user_id(), yo_tests::tagged("sealed".into())).unwrap();
-    assert_eq!(texts(&mut b), ["sealed"]);
-    assert_eq!(delivered(&ha, b.user_id()).last().unwrap()[0], oyip::seal::envelope::SEALED);
+    a.send(b.user_id(), yo_tests::tagged("next".into())).unwrap();
+    assert_eq!((a.waiting(), a.dropped()), (0, 0), "{:?}", a.drop_reasons());
+    assert_eq!(texts(&mut b), ["waits", "next"]);
+    let sent = sealed(&delivered(&ha, b.user_id())[before..]);
+    assert!(sent.len() >= 2 && sent.iter().all(|sealed| *sealed), "{sent:?}");
 }
 
-/// A clock set back after the certificate came does not stretch its day: noticed, the next Yo goes identified, a new
-/// certificate is fetched, the one after goes sealed again.
+/// A clock set back after the certificate came does not stretch its day: noticed, a new certificate is fetched first, and
+/// all goes sealed.
 #[test]
 fn a_clock_set_back_is_noticed() {
     let hub = TestHub::start();
     let (mut a, mut b, ha, _) = pair(&hub, "Back");
     a.set_clock(clock((12 * HOUR) as i64));
+    a.maintenance().unwrap();
     a.send(b.user_id(), yo_tests::tagged("noon".into())).unwrap();
     a.set_clock(clock((6 * HOUR) as i64));
-    let before = delivered(&ha, b.user_id()).len();
+    let (before, asked) = (delivered(&ha, b.user_id()).len(), certificates(&ha));
     a.send(b.user_id(), yo_tests::tagged("morning".into())).unwrap();
     a.send(b.user_id(), yo_tests::tagged("later".into())).unwrap();
+    assert_eq!(certificates(&ha), asked + 1, "a new one, once");
     assert_eq!(texts(&mut b), ["noon", "morning", "later"]);
-    let firsts: Vec<u8> = delivered(&ha, b.user_id())[before..].iter().map(|e| e[0]).collect();
-    assert_eq!(firsts, [oyip::VERSION, oyip::seal::envelope::SEALED]);
+    assert_eq!(sealed(&delivered(&ha, b.user_id())[before..]), [true, true]);
 }

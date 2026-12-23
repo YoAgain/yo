@@ -46,13 +46,17 @@ fn a_passing_refusal_does_not_drop_a_first_message() {
     let mut b = register(hb.clone(), &pb, None);
     a.send_yo(&pb).unwrap();
     // B's check of A's identity hits a rate limit: the first message is kept on B's device for later (spec 3.2),
-    // the inbox goes on.
+    // the inbox goes on. Nobody is asked for a minute; then it comes, once.
     hb.fault("/v1/lookup", Fault::Answer(429));
     assert_eq!(yos(&b.sync(0).unwrap()), 0);
+    assert_eq!(yos(&b.sync(0).unwrap()), 0, "not asked again within the limit's time");
+    assert_eq!(b.deferred(), 1);
+    b.pass_time_for_tests(60_000);
     let events = b.sync(0).unwrap();
     assert!(events.contains(&Event::NewChat { user: user_of(&pa) }));
     assert_eq!(yos(&events), 1);
-    assert_eq!(b.dropped(), 0, "{:?}", b.drop_reasons());
+    assert_eq!((b.deferred(), b.dropped()), (0, 0), "{:?}", b.drop_reasons());
+    assert_eq!(yos(&b.sync(0).unwrap()), 0);
 }
 
 #[test]

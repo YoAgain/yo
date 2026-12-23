@@ -86,11 +86,15 @@ fn a_group_yo_reaches_every_member_also_without_their_profile_key() {
 }
 
 /// Added, removed, renamed, left: everyone in it before and after fetches the new revision; who is out sees the group
-/// as left, gets nothing more and cannot change it.
+/// as left, gets nothing more and cannot change it. Ben and Dana, strangers, said yes: he tells of his leaving sealed on
+/// the group's endorsements, never signed.
 #[test]
 fn members_come_and_go_and_who_is_out_gets_nothing() {
     let hub = TestHub::start();
-    let mut p = people(&hub, 4);
+    let base = random_u64() % 1_000_000_000;
+    let lines: Vec<_> = (0..4).map(|_| Http::new(hub.url())).collect();
+    let mut p: Vec<Client> =
+        (0..4u64).map(|i| register(lines[i as usize].clone(), &username(base + i * 7), None)).collect();
     let [a, b, c, d] = p.as_mut_slice() else { unreachable!() };
     let (id, _) = a.create_group("CREW", &[b.user_id().to_owned(), c.user_id().to_owned()]).unwrap();
     take(b);
@@ -114,14 +118,23 @@ fn members_come_and_go_and_who_is_out_gets_nothing() {
     assert!(c.add_to_group(&id, &[c.user_id().to_owned()]).is_err());
     // Dana renames it, Ben leaves.
     d.rename_group(&id, "GANG").unwrap();
-    take(b);
+    for _ in 0..2 {
+        for x in [&mut *b, &mut *d] {
+            x.accept_group(&id).unwrap();
+            take(x);
+        }
+        take(a);
+    }
+    let named = signed_to(&lines[1], a) + signed_to(&lines[1], d);
+    let before = view(d, &id).revision;
     b.leave_group(&id).unwrap();
+    assert_eq!(signed_to(&lines[1], a) + signed_to(&lines[1], d), named, "his leaving names nobody");
     take(a);
     take(d);
     assert!(view(b, &id).left);
     for x in [&*a, &*d] {
         let g = view(x, &id);
-        assert_eq!((g.name.as_str(), g.revision, g.members.clone()), ("GANG", 5, ids(&[a, d])));
+        assert_eq!((g.name.as_str(), g.revision, g.members.clone()), ("GANG", before + 1, ids(&[a, d])));
     }
 }
 
@@ -188,13 +201,17 @@ fn a_group_has_twenty_members_at_most() {
     assert!(a.groups().is_empty());
 }
 
-/// The last member leaving ends the group at the hub, without an error.
+/// The last member leaving ends the group at the hub, without an error. Who left before had said yes: the word of it goes
+/// sealed on the group's endorsement (who did not is not heard of, never told signed).
 #[test]
 fn the_last_member_can_leave() {
     let hub = TestHub::start();
     let mut p = people(&hub, 2);
     let [a, b] = p.as_mut_slice() else { unreachable!() };
     let (id, _) = a.create_group("PAIR", &[b.user_id().to_owned()]).unwrap();
+    take(b);
+    b.accept_group(&id).unwrap();
+    take(a);
     take(b);
     b.leave_group(&id).unwrap();
     take(a);

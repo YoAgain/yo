@@ -242,10 +242,25 @@ fn transcripts_reach_every_own_device() {
 /// without looking the contact up.
 #[test]
 fn a_transcript_names_a_contact_the_other_device_does_not_know_yet() {
+    transcript_names_a_contact(true);
+}
+
+/// The same where the other device made the account's profile key, linked before the first one ran: C is a stranger
+/// still, so it does not look C up to tell it the key.
+#[test]
+fn a_transcript_names_a_contact_to_the_device_that_made_the_profile_key() {
+    transcript_names_a_contact(false);
+}
+
+fn transcript_names_a_contact(first_made_the_key: bool) {
     let hub = TestHub::start_with(config(), "127.0.0.1:0");
     let n = yo_tests::random_u64() % 1_000_000_000;
     let (an, cn) = (yo_tests::username(n), yo_tests::username(n + 1));
     let mut a1 = yo_tests::register(Http::new(hub.url()), &an, None);
+    // The first phone made the account's profile key, as one that ran before another is linked; else the other one does.
+    if first_made_the_key {
+        a1.maintenance().unwrap();
+    }
     let h2 = Http::new(hub.url());
     let mut a2 = yo_tests::new_phone(h2.clone(), &an, &a1);
     a2.maintenance().unwrap();
@@ -279,6 +294,10 @@ fn a_transcript_names_a_contact_the_other_device_does_not_know_yet() {
         .filter(|(m, p, body)| m == "POST" && p == oyip::net::api::LOOKUP && contains(body, id.value.as_slice()))
         .count();
     assert_eq!(asked, 0, "no lookup of C by its user id");
+    // Nor anything sent to C: its request is A1's Yo, once.
+    let path = oyip::net::api::deliver_path(&yo_tests::user_id(&user));
+    assert_eq!(h2.sent.lock().unwrap().iter().filter(|(_, p, _)| *p == path).count(), 0, "nothing to C");
+    assert!(c.sync(0).unwrap().iter().all(|e| !matches!(e, Event::Message { .. })), "the Yo once");
 }
 
 fn hex(text: &str) -> Vec<u8> {

@@ -90,10 +90,9 @@ fn a_session_out_of_step_heals_by_a_decryption_error() {
     let mut a = by_name(ha.clone(), &format!("Ret{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("Ter{n}"));
     let early = b.saved();
-    // The kind of each copy in the last envelope one posted to the other.
-    let kinds = |http: &Http, to: &Client| -> Vec<u8> {
-        let last = posted(http, to.user_id()).pop().unwrap();
-        let (opened, _) = yo_core::sealed::testing::open(&to.account_secret(), &last).unwrap();
+    // The kind of each copy in an envelope.
+    let kinds_of = |envelope: &[u8], to: &Client| -> Vec<u8> {
+        let (opened, _) = yo_core::sealed::testing::open(&to.account_secret(), envelope).unwrap();
         let payload: oyip::seal::envelope::Payload = oyip::decode(&opened).unwrap();
         payload.copies.iter().map(|c| c.kind).collect()
     };
@@ -124,8 +123,10 @@ fn a_session_out_of_step_heals_by_a_decryption_error() {
     )));
     a.sync(0).unwrap();
     a.after_sync().unwrap();
-    // A's session archived: what goes again starts a new one.
-    assert_eq!(kinds(&ha, &b), [oyip::seal::envelope::KIND_PREKEY]);
+    // B has A as a friend from the storage and told A its key first: that started a new session, ahead of the decryption
+    // error. What goes again goes on it.
+    assert_eq!(kinds_of(&posted(&hb, a.user_id())[0], &a), [oyip::seal::envelope::KIND_PREKEY]);
+    assert_eq!(kinds_of(&posted(&ha, b.user_id()).pop().unwrap(), &b), [oyip::seal::envelope::KIND_MESSAGE]);
     let mut recovered = texts(&b.sync(0).unwrap());
     for _ in 0..4 {
         b.after_sync().unwrap();
@@ -159,13 +160,23 @@ fn access_refresh_fetches_a_session_archived_while_reading_the_inbox() {
     assert_eq!(b.dropped(), 1);
     b.after_sync().unwrap();
 
-    // Reading B's decryption error during access-key recovery archives A's session.
+    // Reading B's decryption error during access-key recovery archives A's session. The Yo refused waits for the key,
+    // which is tried again in a while; made for the session of before, it does not open and goes again on the new one.
     let path = oyip::net::api::deliver_path(&yo_tests::user_id(b.user_id()));
     ha.fault(&path, Fault::Answer(403));
     a.send(b.user_id(), text("next send")).unwrap();
-    assert_eq!(a.waiting(), 0);
     assert!(!a.contacts().iter().any(|contact| contact.user == b.user_id() && contact.outdated));
     let mut received = texts(&b.sync(0).unwrap());
+    a.set_clock(Arc::new(|| oy_hub::now_ms() + 2 * 3600 * 1000));
+    a.sync(0).unwrap();
+    assert_eq!((a.waiting(), a.dropped()), (0, 0), "{:?}", a.drop_reasons());
+    received.extend(texts(&b.sync(0).unwrap()));
+    for _ in 0..2 {
+        b.after_sync().unwrap();
+        a.sync(0).unwrap();
+        a.after_sync().unwrap();
+        received.extend(texts(&b.sync(0).unwrap()));
+    }
     received.sort();
     assert_eq!(received, ["needs resend", "next send"]);
 }

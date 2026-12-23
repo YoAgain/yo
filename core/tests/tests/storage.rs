@@ -113,14 +113,15 @@ fn two_writers_merge_and_converge() {
     // Another writer of the account (a second device, later; here by hand, with the same key) writes on top of the
     // hub's version: a friend of its own, Leo renamed, the icon back to the default.
     let user = yo_core::state::unhex(a.user_id()).unwrap();
-    let mut theirs = storage::open(&a.account_secret(), &user, stored(&mut a).data.as_slice()).unwrap();
+    let api::Storage { version, data } = stored(&mut a);
+    let mut theirs = storage::open(&a.account_secret(), &user, data.as_slice()).unwrap();
     let later = oy_hub::now_ms() + 1000;
     theirs.friends.entry("22".repeat(16)).or_default().name = storage::Field { value: Some("Mia".into()), at: later };
     theirs.friends.get_mut(&"11".repeat(16)).unwrap().name = storage::Field { value: Some("Leon".into()), at: later };
     theirs.icon = storage::Field { value: None, at: later };
-    theirs.version = 2; // as the hub will store it
+    theirs.version = version + 1; // as the hub will store it
     let body = oyip::encode(&api::Storage {
-        version: 1,
+        version,
         data: storage::seal(&a.account_secret(), &user, &theirs).unwrap().into(),
     });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &body).unwrap().status, status::NO_CONTENT);
@@ -129,7 +130,7 @@ fn two_writers_merge_and_converge() {
     a.set_friend(&"11".repeat(16), Some("Leo".into()), Some(5)).unwrap();
     a.maintenance().unwrap();
     let at_hub = stored(&mut a);
-    assert_eq!(at_hub.version, 3);
+    assert_eq!(at_hub.version, version + 2);
     let merged: Storage = storage::open(&a.account_secret(), &user, at_hub.data.as_slice()).unwrap();
     let name_of = |u: &str| merged.friends[&u.repeat(16)].name.value.clone();
     assert_eq!(
@@ -140,15 +141,17 @@ fn two_writers_merge_and_converge() {
     assert_eq!(merged.icon.value, None);
     assert_eq!(a.friends().len(), 3, "A has the merge too");
     // A stale write of the version before is refused with the current one.
-    let stale = oyip::encode(&api::Storage { version: 2, data: vec![1; 100].into() });
+    let stale = oyip::encode(&api::Storage { version: version + 1, data: vec![1; 100].into() });
     let response = a.signed_for_tests("PUT", api::STORAGE, &stale).unwrap();
     assert_eq!(response.status, status::CONFLICT);
-    assert_eq!(oyip::decode::<api::Storage>(&response.body).unwrap().version, 3);
+    assert_eq!(oyip::decode::<api::Storage>(&response.body).unwrap().version, version + 2);
     // Too large, or empty: refused.
-    let large =
-        oyip::encode(&api::Storage { version: 3, data: vec![1; oyip::net::limits::MAX_STORAGE_LEN + 1].into() });
+    let large = oyip::encode(&api::Storage {
+        version: version + 2,
+        data: vec![1; oyip::net::limits::MAX_STORAGE_LEN + 1].into(),
+    });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &large).unwrap().status, status::TOO_LARGE);
-    let empty = oyip::encode(&api::Storage { version: 3, data: Vec::new().into() });
+    let empty = oyip::encode(&api::Storage { version: version + 2, data: Vec::new().into() });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &empty).unwrap().status, status::BAD_REQUEST);
 }
 
@@ -175,9 +178,9 @@ fn a_replayed_storage_is_not_taken() {
     let mut a = by_name(&hub, &name, None);
     a.set_app_icon(Some("Negative".into())).unwrap();
     a.maintenance().unwrap();
-    // The hub (or someone at it) puts the old blob, sealed as version 1, under version 2.
-    let old = stored(&mut a).data;
-    let body = oyip::encode(&api::Storage { version: 1, data: old });
+    // The hub (or someone at it) puts the old blob under the next version.
+    let api::Storage { version, data } = stored(&mut a);
+    let body = oyip::encode(&api::Storage { version, data });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &body).unwrap().status, status::NO_CONTENT);
     let new = by_name(&hub, &name, Some(a.account_secret()));
     assert_eq!(new.app_icon(), None, "not taken: sealed as another version");
@@ -194,7 +197,8 @@ fn a_storage_that_does_not_open_is_left_standing() {
     let mut a = by_name(&hub, &name, None);
     a.set_app_icon(Some("Negative".into())).unwrap();
     a.maintenance().unwrap();
-    let body = oyip::encode(&api::Storage { version: 1, data: vec![7; 1024].into() });
+    let version = stored(&mut a).version;
+    let body = oyip::encode(&api::Storage { version, data: vec![7; 1024].into() });
     assert_eq!(a.signed_for_tests("PUT", api::STORAGE, &body).unwrap().status, status::NO_CONTENT);
     // As the answer to a write (a 409 to the phone that wrote before it): left standing too.
     a.set_app_icon(Some("Other".into())).unwrap();
@@ -232,7 +236,7 @@ fn a_hub_restored_from_a_backup_takes_the_storage_again() {
     a.maintenance().unwrap();
     a.set_app_icon(Some("Other".into())).unwrap();
     a.maintenance().unwrap();
-    assert_eq!(stored(&mut a).version, 3);
+    assert_eq!(stored(&mut a).version, older.version + 2);
 
     let restore = |version: Option<u64>| match version {
         Some(version) => db.execute(
@@ -241,10 +245,10 @@ fn a_hub_restored_from_a_backup_takes_the_storage_again() {
         ),
         None => db.execute("DELETE FROM account_storage WHERE user_id = ?1", [&user]),
     };
-    restore(Some(1)).unwrap();
+    restore(Some(older.version)).unwrap();
     a.set_friend(&friend(2), Some("Mo".into()), None).unwrap();
     a.maintenance().unwrap();
-    assert_eq!(stored(&mut a).version, 2, "written over the hub's version");
+    assert_eq!(stored(&mut a).version, older.version + 1, "written over the hub's version");
     assert!(a.storage_saved_at().is_some());
 
     restore(None).unwrap();

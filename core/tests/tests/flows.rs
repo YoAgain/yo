@@ -178,6 +178,13 @@ fn yo_times(events: &[YoEvent], from: &str) -> Vec<u64> {
         .collect()
 }
 
+/// How many deliveries to a user went signed by the device, naming it to the hub.
+fn signed(http: &Http, to: &str) -> usize {
+    let path = oyip::net::api::deliver_path(&yo_tests::user_id(to));
+    let named = |hs: &[(String, String)]| hs.iter().any(|(n, _)| n == oyip::net::request::HEADER_DEVICE);
+    http.recorded.lock().unwrap().iter().filter(|(_, p, hs, _)| *p == path && named(hs)).count()
+}
+
 /// The envelopes posted to a user's inbox, in order, whether the hub got them or not.
 fn posted(http: &Http, to: &str) -> Vec<Vec<u8>> {
     let path = oyip::net::api::deliver_path(&yo_tests::user_id(to));
@@ -652,17 +659,23 @@ fn a_blocked_friend_is_not_heard_and_not_written_to() {
     let hub = TestHub::start();
     let (a, b) = friends(&hub);
     b.set_blocked(a.user(), true).unwrap();
+    let before = signed(&a.http, &b.user());
     a.send_yo(b.user()).unwrap();
     assert_eq!(yos(&b.drain(), &a.user()), 0, "not heard");
     assert!(matches!(b.send_yo(a.user()), Err(YoError::Blocked)));
     assert_eq!(yos(&a.drain(), &b.user()), 0);
-    // B's old key refused, A's Yo went again as a request: not heard either.
+    // B's old key refused, A's Yo waits, as nobody told A: never signed instead, not heard either.
     assert_eq!(yos(&b.drain(), &a.user()), 0, "not heard as a request");
     assert!(b.contacts().iter().any(|c| c.user == a.user() && c.blocked));
     assert!(b.friends().iter().any(|f| f.user == a.user() && f.blocked), "kept in the storage");
     b.set_blocked(a.user(), false).unwrap();
+    b.drain();
+    // B's key comes to A again: what waited goes, and what comes after, each once.
+    a.drain();
     a.send_yo(b.user()).unwrap();
-    assert_eq!(yos(&b.drain(), &a.user()), 1, "heard again, only what came after");
+    assert_eq!(yos(&b.drain(), &a.user()), 2, "heard again");
+    assert_eq!(yos(&b.drain(), &a.user()), 0);
+    assert_eq!(signed(&a.http, &b.user()), before, "never signed");
     b.send_yo(a.user()).unwrap();
     assert_eq!(yos(&a.drain(), &b.user()), 1);
 }
