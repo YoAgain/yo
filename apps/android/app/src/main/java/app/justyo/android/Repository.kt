@@ -89,42 +89,30 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     /** A friend without a name yet. */
     private val yoUser = context.getString(R.string.yo_user)
-    val transport = HubTransport(context.getString(R.string.hub_unreachable), reached = { connection.reached(it) },
+    val transport = HubTransport(context.getString(R.string.hub_unreachable), reached = { ok, started -> connection.reached(ok, started) },
         clockOff = { connection.clockOff() }) { mutable.update { it.copy(update = true) } }
-    /** Offline as iOS says it: no network, or the hub not reached, for 4 s on end (a first second without is nothing);
-     *  else what an action ran into (`Problems`), a tap on it tries again. */
+    /** "Offline" (`Reachability`), else what an action ran into (`Problems`), a tap on it tries again. */
     private inner class Connection {
-        @Volatile var local = false
-        @Volatile var remote = false
         /** Told to [stuck]: a long or killed-in episode is reported. */
-        @Volatile var offline = false
-            set(value) { field = value; stuck.offline(value) }
-        private var pending: Job? = null
-        fun reached(ok: Boolean) {
+        val hub: Reachability = Reachability(scope) { stuck.offline(it); show() }
+        fun reached(ok: Boolean, started: Long) {
             // Any answer of the hub counts for Status' "Connected" (a long poll answers only after 25 s).
             if (ok) { val now = android.os.SystemClock.elapsedRealtime(); if (now - (state.value.lastSync ?: 0) > 5000) mutable.update { it.copy(lastSync = now) } }
-            if (remote != ok) return; remote = !ok; settle()
+            hub.reached(ok, started)
         }
-        fun network(available: Boolean) { local = !available; if (available) remote = false; settle() }
         /** The hub's certificate refused for its dates: reached, but the phone's clock is off. "Check Your Phone's
          *  Date & Time" instead of "Offline", until a request goes through (a tap on it opens the date settings). */
         fun clockOff() {
             Problems.report(ProductProblem.WRONG_CLOCK)
-            if (remote) { remote = false; settle() }
+            hub.there()
         }
-        @Synchronized fun settle() {
-            if (!local && !remote) { pending?.cancel(); pending = null; if (offline) { offline = false; show() }; return }
-            if (offline || pending?.isActive == true) return
-            pending = scope.launch { delay(4000); offline = local || remote; show() }
-        }
-        @Synchronized fun foreground() { remote = false; pending?.cancel(); pending = null; offline = false; settle(); show() }
-        fun show() = present { connectivity(it, offline, Problems.text.value) }
+        fun show(): Unit = present { connectivity(it, hub.offline, Problems.text.value) }
     }
     private val connection by lazy { Connection() }
     /** A stuck "Offline" reported with the trail of the way to the hub. */
     val stuck by lazy {
         StuckOffline(context, crashes, scope).also { stuck ->
-            stuck.flags = { "local ${if (connection.local) 1 else 0}, remote ${if (connection.remote) 1 else 0}" }
+            stuck.flags = { "local ${if (connection.hub.local) 1 else 0}, remote ${if (connection.hub.remote) 1 else 0}" }
             HubTrail.note = { stuck.trail.note(it) }
             HubTrail.started = { method, path, kind -> stuck.trail.started("${OfflineTrail.route(method, path)} [$kind]") }
             HubTrail.ended = { token, outcome -> stuck.trail.ended(token, outcome) }
@@ -459,7 +447,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         // Another network: connections of the one before cannot carry anything any more.
                         HubTrail.note?.invoke("network available")
                         transport.forgetConnections()
-                        connection.network(true)
+                        connection.hub.network(true)
                         online.trySend(Unit); repeater.now()
                         retryPushOff()
                         if (client != null && state.value.pendingInvite != null) command { consumeInvite() }
@@ -468,7 +456,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     }
                     override fun onLost(network: android.net.Network) {
                         HubTrail.note?.invoke("network lost")
-                        connection.network(false)
+                        connection.hub.network(false)
                     }
                 })
         }
@@ -1379,7 +1367,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (on) {
             // Back after a while: the hub's connections may be gone (the phone slept, the network moved on).
             if (backgroundSince != 0L && android.os.SystemClock.elapsedRealtime() - backgroundSince > 20_000) transport.forgetConnections()
-            connection.foreground()
+            connection.hub.foreground(); connection.show()
         } else backgroundSince = android.os.SystemClock.elapsedRealtime()
         if (on) { preloadSound(); refreshSupport() }
         if (on && client != null) command { media.connected() }
@@ -1412,6 +1400,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (listening?.isActive == true || client == null || state.value.update) return
         listening = scope.launch(Dispatchers.IO) {
             var pause = 1000L
+            var failed = false
             while (isActive && (foreground || state.value.keepConnection) && !state.value.update) {
                 val began = sessions.now ?: break
                 val c = began.client
@@ -1420,7 +1409,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         absorb(c.savedEvents(), c)
                         Lat.mark("sync.wait")
                         // Shown first, saved right after (`saveReceived`); unsaved, nothing is acknowledged at the hub.
-                        val events = c.syncUnsaved(25u)
+                        val events = try { c.syncUnsaved(connection.hub.inboxWait(failed)) } catch (e: Exception) { failed = true; throw e }
+                        failed = false
                         ownDevice.markFetched(c.userId(), c.deviceKey())
                         Lat.mark("sync.got ${events.size}")
                         val wake = if (events.isNotEmpty() && state.value.keepConnection && !inFront)

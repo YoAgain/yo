@@ -15,7 +15,8 @@ import uniffi.yo.*
 
 class HubTransport(
     private val unreachable: String,
-    private val reached: (Boolean) -> Unit = {},
+    /** A request was answered or not, and when it started (System.nanoTime). */
+    private val reached: (Boolean, Long) -> Unit = { _, _ -> },
     /** TLS refused the hub's certificate for its dates: the hub is there, the phone's clock is off. */
     private val clockOff: () -> Unit = {},
     private val unsupported: () -> Unit,
@@ -47,6 +48,7 @@ class HubTransport(
             !path.startsWith("/v1/admin")) viaOhttp.value = false
         if (stopped.get()) return HttpResult(426u, byteArrayOf(), null, emptyList())
         var traced: Int? = null
+        val started = System.nanoTime()
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
             val request = hubRequest(Hub.url, method, path, headers, body, YO_APP_WIRE)
@@ -56,7 +58,6 @@ class HubTransport(
                 "anonymous" -> anonymous
                 else -> signed
             }
-            val started = System.nanoTime()
             val kind = listOfNotNull(if (client === anonymous) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
             traced = (inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path))
                 .let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
@@ -64,7 +65,7 @@ class HubTransport(
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
                     if (response.code == 426) { stopped.set(true); unsupported() }
-                    reached(true); if (inner == null) Problems.answered(response.code)
+                    reached(true, started); if (inner == null) Problems.answered(response.code)
                 }
                 val input = response.body
                 require(input.contentLength() <= MAX_ANSWER) { "Answer too large" }
@@ -89,7 +90,7 @@ class HubTransport(
             // TLS refused the hub's certificate for its dates: the phone's clock is off (the core's `clock:`), not the
             // connection: it must not say "Offline".
             val dates = refusedForDates(e)
-            if (!attestation) { if (dates) clockOff() else reached(false) }
+            if (!attestation) { if (dates) clockOff() else reached(false, started) }
             HttpResult(0u, byteArrayOf(), if (dates) "clock: $unreachable" else unreachable, emptyList())
         }
     }
