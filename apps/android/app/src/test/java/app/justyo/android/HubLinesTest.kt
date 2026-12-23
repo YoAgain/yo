@@ -19,7 +19,9 @@ class HubLinesTest {
     private val requests = CopyOnWriteArrayList<kotlin.Pair<String, Socket>>()
     private var now = 0L
     private val others = AtomicInteger()
-    private val lines = HubLines({ now }, { others.incrementAndGet() }) { OkHttpClient.Builder().readTimeout(20, TimeUnit.SECONDS).build() }
+    /** What closes sockets, held back when a test says so. */
+    @Volatile private var held: MutableList<() -> Unit>? = null
+    private val lines = HubLines({ now }, { others.incrementAndGet() }, { work -> held?.add(work) ?: work() }) { OkHttpClient.Builder().readTimeout(20, TimeUnit.SECONDS).build() }
     init {
         // A hub that takes each request and answers only when told to.
         thread(isDaemon = true) { runCatching { while (true) server.accept().let { socket -> thread(isDaemon = true) { runCatching {
@@ -36,10 +38,10 @@ class HubLinesTest {
     private lateinit var asked: Request
     private lateinit var last: okhttp3.Call
     private class Asked { @Volatile var code = 0; lateinit var on: Thread; fun ends(ms: Long): Boolean { on.join(ms); return !on.isAlive } }
-    private fun ask(method: String, path: String) = Asked().also { asked ->
+    private fun ask(method: String, path: String, line: OkHttpClient = lines.signed) = Asked().also { asked ->
         val url = Request.Builder().url("http://127.0.0.1:${server.localPort}$path").method(method, if (method == "GET") null else "".toRequestBody())
         this.asked = HubLines.mark(url, method, path).build()
-        val call = lines.signed.newCall(this.asked)
+        val call = line.newCall(this.asked)
         last = call
         val before = requests.size
         asked.on = thread { runCatching { call.execute().use { asked.code = it.code } } }
@@ -121,10 +123,8 @@ class HubLinesTest {
     private fun unanswered(there: Boolean, front: Boolean = true) =
         Unanswered(lines, 300, front = { front }, there = { questions.incrementAndGet(); there }, ready = {})
     /** As `HubTransport.request`: asked, and watched. */
-    private fun watched(by: Unanswered, method: String, path: String, node: Boolean = false): Asked {
-        val line = lines.signed
-        return ask(method, path).also { by.Watch(last, line, node) }
-    }
+    private fun watched(by: Unanswered, method: String, path: String, node: Boolean = false, line: OkHttpClient = lines.signed) =
+        ask(method, path, line).also { by.Watch(last, line, node) }
 
     @Test fun aSendWithoutAnAnswerIsAskedAgainOnANewConnection() {
         val by = unanswered(true)
@@ -153,6 +153,34 @@ class HubLinesTest {
     @Test fun aSilentNodeIsLeftEachTime() {
         val by = unanswered(true)
         repeat(3) { assertTrue(watched(by, "POST", "/v1/inbox/a", node = true).ends(1_500)) }
+    }
+
+    /** The inbox waits on the signed line, a Yo goes on the anonymous one: at the same silent node. */
+    @Test fun aSilentNodeEndsTheLookOnTheOtherLineToo() {
+        val by = unanswered(true)
+        assertTrue(watched(by, "POST", "/v1/inbox/a", node = true, line = lines.anonymous).ends(1_500))
+        val look = ask("GET", "/v1/inbox?wait=25"); val tag = asked(last)
+        assertTrue("no new connections so soon", lines.rest() > 0)
+        assertTrue(watched(by, "POST", "/v1/inbox/b", node = true, line = lines.anonymous).ends(1_500))
+        assertTrue("incoming waited its 70 s there", look.ends(1_000)); assertFalse(tag.cut)
+    }
+
+    @Test fun anOldConnectionFoundDeadLeavesTheLookOnTheNewOne() {
+        val by = unanswered(true); val old = lines.anonymous
+        val first = watched(by, "POST", "/v1/inbox/a"); Thread.sleep(200)
+        val late = watched(by, "POST", "/v1/inbox/b", line = old)
+        assertTrue(first.ends(1_000))
+        val look = ask("GET", "/v1/inbox?wait=25")
+        assertTrue(late.ends(1_000)); assertFalse(look.ends(300))
+    }
+
+    @Test fun comingToTheFrontEndsOnlyTheLookFromBefore() {
+        val before = ask("GET", "/v1/inbox?wait=25"); val told = AtomicInteger()
+        held = mutableListOf()
+        lines.opened { told.incrementAndGet() }
+        val asked = ask("GET", "/v1/inbox?wait=0")
+        held!!.forEach { it() }
+        assertTrue(before.ends(1_000)); assertFalse("asked by the return itself", asked.ends(300)); assertEquals(1, told.get())
     }
 
     @Test fun withoutTheHubOrInTheBackgroundNothingEnds() {

@@ -61,14 +61,18 @@ internal class HubLines(
      *  again under the same ids), and nothing begun offline takes a connection from before, where it would wait for its
      *  read timeout (60 s) also once the network is back. */
     fun lost() = replace({}) { true }
-    /** The hub answers, but not [call] on [line]: that ends, and the looks there, whose own silence says nothing. They count
+    /** The hub answers, but not [call] on [line]: that ends, and the looks at its host, whose own silence says nothing. They count
      *  as lost, not as [Look.cut]: the nearest node may be what is silent, and the core leaves it only for a lost request
      *  (Oy's `relay::judged`); what is asked again then goes to the hub's shared name, where it just answered. All else goes
      *  on, and has a look of its own ([Unanswered]). New connections, unless there are some since. */
-    fun dead(call: Call, line: OkHttpClient, ready: () -> Unit) {
+    @Synchronized fun dead(call: Call, line: OkHttpClient, node: Boolean, ready: () -> Unit) {
         val ends = { other: Call -> other === call || other.request().let { it.tag(Look::class.java) != null && it.url.host == call.request().url.host } }
         if (current(line) && rest() == 0L) { gone = clock(); replace(ready, ends) }
-        else { line.dispatcher.runningCalls().filter(ends).forEach { it.cancel() }; ready() }
+        else {
+            // On both lines: the inbox waits on the signed one. Only an old connection to the shared name leaves the new ones be.
+            val there = if (node || current(line)) before + now.all else before + line
+            off { there.distinct().forEach { it.dispatcher.runningCalls().filter(ends).forEach { call -> call.cancel() } }; ready() }
+        }
     }
     @Volatile private var gone: Long? = null
     /** Whether requests that start now go on [line]. */
@@ -77,7 +81,11 @@ internal class HubLines(
     fun rest() = gone?.let { (REST_MS - TimeUnit.NANOSECONDS.toMillis(clock() - it)).coerceAtLeast(0) } ?: 0L
     /** In front again: the look from before, which may wait on a dead connection for its whole time, ends and is asked
      *  anew with an answer due at once, so [Unanswered] sees it. */
-    fun opened() { now.all.forEach { line -> line.dispatcher.runningCalls().filter(::looks).forEach { it.cancel() } }; forget() }
+    fun opened(ready: () -> Unit) {
+        // Those there now: what the return itself asks right after this is not ended.
+        val looks = now.all.flatMap { it.dispatcher.runningCalls().filter(::looks) }
+        off { looks.forEach { it.cancel() }; forget(); ready() }
+    }
     /** A client with a connection of its own, OkHttp's: to ask whether the hub is there. */
     fun apart(ms: Long): OkHttpClient = fresh(now.anonymous).newBuilder().apply { interceptors().clear() }
         .callTimeout(ms, TimeUnit.MILLISECONDS).build()
@@ -137,7 +145,7 @@ internal class Unanswered(
             // On connections made for this just now, the hub itself may be slow.
             val rest = if (node || !lines.current(line)) 0 else lines.rest()
             if (rest > 0) { next = later(rest); return }
-            if (answers() && !over) lines.dead(call, line, ready)
+            if (answers() && !over) lines.dead(call, line, node, ready)
         }
         /** Something came, or it failed. */
         fun end() { over = true; next.cancel(false) }

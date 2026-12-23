@@ -136,7 +136,7 @@ class HubTransport(
     fun foreground(on: Boolean, ready: () -> Unit = {}) {
         val back = on && !front
         front = on
-        if (back) offMain { lines.opened(); ready() }
+        if (back) lines.opened(ready)
     }
     /** Another network (`HubLines.changed`). */
     fun networkChanged(ready: () -> Unit) { HubTrail.note?.invoke("connections replaced"); lines.changed(ready) }

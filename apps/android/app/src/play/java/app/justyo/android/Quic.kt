@@ -37,7 +37,7 @@ internal object Quic {
         }
     }
 
-    fun interceptor(line: Int): Interceptor? = interceptors.getOrNull(line)?.takeIf { lines[line].open }
+    fun interceptor(line: Int): Interceptor? = if (lines.getOrNull(line)?.open == true) interceptors[line] else null
 
     /** New engines: Cronet closes its connections only with the engine. OkHttp until they are there, so nothing that
      *  starts after this goes on an old connection. What is under way on the old ones ends there. */
