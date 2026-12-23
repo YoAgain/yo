@@ -1,14 +1,53 @@
 // What Inbox.send and the Yos it keeps need around them, for list-send.sh. Time passes at once, all on the main thread.
 import Foundation
 
+/// The app's tasks and continuations, counted (`Time.calm`).
+@MainActor struct CheckedContinuation<T, Failure: Error> {
+  let real: _Concurrency.CheckedContinuation<Void, Never>
+  func resume() {
+    Time.parked -= 1
+    real.resume()
+  }
+}
+@MainActor func withCheckedContinuation(_ body: (CheckedContinuation<Void, Never>) -> Void) async {
+  Time.parked += 1
+  await _Concurrency.withCheckedContinuation { body(CheckedContinuation(real: $0)) }
+}
+@MainActor final class Task<Success, Failure: Error> {
+  nonisolated(unsafe) private var real: _Concurrency.Task<Void, Never>?
+  private var result: Success?
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private init(made: Void) {}
+  nonisolated func cancel() { real?.cancel() }
+}
+extension Task where Failure == Never {
+  @discardableResult convenience init(@_implicitSelfCapture _ work: @escaping @MainActor () async -> Success) {
+    self.init(made: ())
+    Time.live += 1
+    real = _Concurrency.Task { @MainActor in
+      result = await work()
+      for one in waiting { one.resume() }
+      waiting = []
+      Time.live -= 1
+    }
+  }
+  var value: Success {
+    get async {
+      if result == nil { await withCheckedContinuation { waiting.append($0) } }
+      return result!
+    }
+  }
+}
+extension Task where Success == Never, Failure == Never {
+  nonisolated static var isCancelled: Bool { _Concurrency.Task<Never, Never>.isCancelled }
+}
+
 /// The clock. A wait ends as the time is moved on (`pass`), or when it is cancelled.
 @MainActor enum Time {
   static var now = 1e9
   /// The phone's clock is off by this.
   static var off = 0.0
   static var date: Date { Date(timeIntervalSince1970: now + off) }
-  /// Whatever ran: `calm` waits for no more.
-  static var steps = 0
   private struct Wait { let at: Double, order: Int, end: CheckedContinuation<Void, Never> }
   private static var waits: [Int: Wait] = [:]
   private static var order = 0
@@ -16,14 +55,12 @@ import Foundation
   private static var over: [CheckedContinuation<Void, Never>] = []
 
   static func sleep(for length: Duration) async throws {
-    steps += 1
     guard !Task.isCancelled else { throw CancellationError() }
     order += 1
     let id = order, at = now + Double(length.components.seconds) + Double(length.components.attoseconds) / 1e18
     await withTaskCancellationHandler {
       await withCheckedContinuation { waits[id] = Wait(at: at, order: id, end: $0) }
     } onCancel: { MainActor.assumeIsolated { waits.removeValue(forKey: id)?.end.resume() } }
-    steps += 1
     if Task.isCancelled { throw CancellationError() }
   }
   static func never() async { await withCheckedContinuation { over.append($0) } }
@@ -33,15 +70,16 @@ import Foundation
     waits = [:]
   }
 
-  /// Until nothing more happens by itself. A task's value comes by way of the pool, one thread here (list-send.sh): what is
-  /// on its way there is back once a round of our own is.
+  /// Tasks begun and not over, and those of them that wait for something: a real one's next step may come by way of
+  /// another thread, and time could move on while it is on its way.
+  static var live = 0, parked = 0
+  /// Until nothing more happens by itself.
   static func calm() async {
-    var quiet = 0
-    while quiet < 3 {
-      let before = steps
-      for _ in 0..<3 { await Task.yield() }
-      await Task.detached {}.value
-      quiet = steps == before ? quiet + 1 : 0
+    var left = 50_000_000
+    while live != parked {
+      await _Concurrency.Task<Never, Never>.yield()
+      left -= 1
+      if left == 0 { fatalError("a loop without a pause") }
     }
   }
   /// True: `stop` came. More than `most` waits: a loop without a pause.
