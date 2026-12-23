@@ -837,13 +837,13 @@ final class Inbox {
           if Problems.problem(of: error) == .storageFull { MediaStorage.noRoom() }
         }
         // The hub's limit (`429`): a growing wait (`Backoff.limited`). Else the first failure is tried again soon,
-        // before "Offline" shows; later ones every 5 s.
+        // before "Offline" shows; later ones about every 5 s (`Backoff.inbox`).
         if case YoError.Refused(429) = error {
           limited += 1
           await nap(Backoff.limited(limited))
         } else {
           limited = 0
-          await nap(again ? 5 : 1)
+          await nap(Backoff.inbox(again: again, network: Reconnect.network != "none"))
         }
       }
     }

@@ -15,6 +15,10 @@ check((1...3).map(Backoff.offline) == [5, 10, 20] && Backoff.offline(tries: 7) =
   "without a network: soon again, five minutes at most")
 check(waited > 3600 && waited < 3 * 3600, "an hour or two of tries, never 50 in a row")
 check(Backoff.limited(1) == 5 && Backoff.limited(2) == 10 && Backoff.limited(5) == 60 && Backoff.limited(50) == 60, "429s")
+let first = (0..<200).map { _ in Backoff.inbox(again: false) }, later = (0..<200).map { _ in Backoff.inbox(again: true) }
+check(first.allSatisfy { (0.8...1.2).contains($0) } && later.allSatisfy { (4.0...6.0).contains($0) }, "1 s, then 4 to 6 s")
+check(later.max()! - later.min()! > 1, "not all phones at once")
+check(Backoff.inbox(again: true, network: false) == 60, "no network: its coming ends the wait")
 var tries = 0
 for _ in 0..<50 { tries = Backoff.limitedTries(tries) }
 check(Backoff.upload(tries: tries) == 1800, "the hub's limit never makes an upload wait for a tap")

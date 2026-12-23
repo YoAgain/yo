@@ -111,7 +111,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private val connection by lazy { Connection() }
     /** "Offline" tapped, as iOS (`Reconnect.now`): new connections and the inbox asked at once, whatever it waited for. Its
      *  round takes the core's outbox along; nothing is sent a second time, and no "Not Sent" goes without its own tap. */
-    fun reconnect() = transport.reconnect { client?.hurry(); online.trySend(Unit); listen() }
+    fun reconnect() = transport.reconnect { client?.hurry(); online.trySend(Unit); if (client != null) repeater.now(); listen() }
     /** A stuck "Offline" reported with the trail of the way to the hub. */
     val stuck by lazy {
         StuckOffline(context, crashes, scope).also { stuck ->
@@ -410,7 +410,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      *  (up to 25 s, `shutdown` does not cut it), and the next account's listener and pushes waited behind it. */
     @Volatile private var syncing = Mutex()
     private var listening: Job? = null
-    /** A network came (back): the listener stops waiting out its backoff (up to 30 s) and the queues retry at once. */
+    /** A network came (back), Yo is in front again or "Offline" was tapped: the listener stops waiting out its pause
+     *  ([InboxWaits]) and the queues retry at once. */
     private val online = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     /** Sends what waits in the core's outbox, and the Yos kept here, with the client that is open then. */
     private val repeater = Repeater(scope) { sendWaiting() }
@@ -444,8 +445,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     init {
         runCatching {
-            context.getSystemService(android.net.ConnectivityManager::class.java)
-                .registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            val networks = context.getSystemService(android.net.ConnectivityManager::class.java)
+            // Started without a network: the callback says nothing until one comes.
+            if (networks.activeNetwork == null) connection.hub.network(false)
+            networks.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: android.net.Network) {
                         // Another network: connections of the one before cannot carry anything any more.
                         HubTrail.note?.invoke("network available")
@@ -1371,6 +1374,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             // Back after a while: the hub's connections may be gone (the phone slept, the network moved on).
             if (backgroundSince != 0L && android.os.SystemClock.elapsedRealtime() - backgroundSince > 20_000) transport.forgetConnections()
             connection.hub.foreground(); connection.show()
+            online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
         } else backgroundSince = android.os.SystemClock.elapsedRealtime()
         if (on) { preloadSound(); refreshSupport() }
         if (on && client != null) command { media.connected() }
@@ -1402,7 +1406,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         if (listening?.isActive == true || client == null || state.value.update) return
         listening = scope.launch(Dispatchers.IO) {
-            var pause = 1000L
+            val waits = InboxWaits()
             var failed = false
             while (isActive && (foreground || state.value.keepConnection) && !state.value.update) {
                 val began = sessions.now ?: break
@@ -1433,14 +1437,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     mutable.update { it.copy(lastSync = android.os.SystemClock.elapsedRealtime()) }
                     if (c.waitingUnheld() == 0u) Problems.resolve(ProductProblem.WAITING)
                     // The hub answers again though no other network came: what waited for it goes.
-                    if (pause > 1000) { media.connected(sure = false); repeater.now() } else media.wake()
-                    pause = 1000
+                    if (waits.answered()) { media.connected(sure = false); repeater.now() } else media.wake()
                 } catch (e: CancellationException) { throw e }
                 catch (e: YoException.Replaced) { withContext(NonCancellable) { signOut(replaced = true, only = began.id) }; break }
-                catch (e: YoException.Closed) { if (!reopenClosed()) { withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000) } }
+                catch (e: YoException.Closed) { if (!reopenClosed()) withTimeoutOrNull(waits.next(foreground, network = !connection.hub.local)) { online.receive() } }
                 catch (e: Exception) {
                     StorageFull.failed(e) // a Yo not saved stays at the hub: said, and fetched again
-                    withTimeoutOrNull(pause) { online.receive() }; pause = (pause * 2).coerceAtMost(30000)
+                    val limited = e is YoException.Refused && e.status.toInt() == 429
+                    withTimeoutOrNull(waits.next(foreground, limited, !connection.hub.local)) { online.receive() }
                 }
             }
         }

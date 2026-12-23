@@ -63,6 +63,28 @@ internal class Reachability(
     private fun show(now: Boolean) { if (offline != now) { offline = now; changed(now) } }
 }
 
+/** The inbox's waits between tries that failed. In front as iOS: 1 s, then every 5 s, so "Offline" goes within seconds of
+ *  the hub's return, however long it was away. With the connection kept in the background: doubling to 30 s. Each a
+ *  fifth shorter or longer by chance: after an outage the phones do not all come back at once. The hub's limit (`429`)
+ *  comes first: 5 s, doubling to a minute (what its `Retry-After` names the core holds back itself). Without any network
+ *  its coming ends the wait; a try a minute, should Android not tell. */
+internal class InboxWaits(private val random: (Long) -> Long = { kotlin.random.Random.nextLong(it + 1) }) {
+    private var tries = 0
+    private var limits = 0
+    private var failed = false
+    /** The hub answered; whether a try had failed since it last did. */
+    fun answered(): Boolean { tries = 0; limits = 0; return failed.also { failed = false } }
+    fun next(front: Boolean, limited: Boolean = false, network: Boolean = true): Long {
+        failed = true
+        if (limited) return (5_000L shl limits++.coerceAtMost(4)).coerceAtMost(60_000L)
+        limits = 0
+        if (!network) return 60_000L
+        tries++
+        val wait = if (front) (if (tries == 1) 1_000L else 5_000L) else (1_000L shl (tries - 1).coerceAtMost(5)).coerceAtMost(30_000L)
+        return wait * 4 / 5 + random(wait * 2 / 5)
+    }
+}
+
 /** The banner tapped, by what it says now: "Offline" connects again, the clock's words open the date settings, any other
  *  problem is tried again. Nothing while it fades out ([banner] null): its [retry] would send every "Not Sent". */
 internal fun bannerTap(banner: String?, clock: String, reconnect: () -> Unit, date: () -> Unit, retry: () -> Unit) = when (banner) {

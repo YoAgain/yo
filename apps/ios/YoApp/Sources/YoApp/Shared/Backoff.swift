@@ -20,6 +20,13 @@ enum Backoff {
   /// but never for a tap.
   static func limitedTries(_ tries: Int) -> Int { min(tries + 1, uploadTries - 1) }
 
+  /// The inbox's wait after a failed try: 1 s, then (`again`) 5 s, each a fifth shorter or longer by chance: after an
+  /// outage the phones do not all come back at once. Without any network its coming ends the wait (`Inbox.reconnect`);
+  /// a try a minute, should iOS not tell.
+  static func inbox(again: Bool, network: Bool = true) -> TimeInterval {
+    network ? (again ? 5 : 1) * Double.random(in: 0.8...1.2) : 60
+  }
+
   /// The inbox's wait after `limited` answers of `429` in a row: 5 s, doubling to a minute.
   static func limited(_ limited: Int) -> TimeInterval {
     min(60, 5 * pow(2, Double(min(max(limited - 1, 0), 4))))
