@@ -164,13 +164,12 @@ struct Dice: RandomNumberGenerator {
   /// Yo ends here: what does not ask for a tap is on the disk, but for the last half second.
   func end() throws {
     let young = recent.count { Time.now - $0 <= 0.6 }
-    let there = Inbox.numbersOnDisk()
     if let account {
+      let there = Inbox.numbersOnDisk(of: Data("\(account)".utf8))
       let taken = Set(core(account).taken)
       let lost = inbox.keptNow.filter { !there.contains($0.number) && !taken.contains($0.number) }
       if let lost = lost.first(where: { promised.contains($0.number) }) { throw Wrong(what: "\(lost.number.prefix(4)) waits, and is not on the disk") }
-      let left = Set(there).subtracting(taken).subtracting(refused).count
-      let missing = tapped - ended - left - core(account).outbox.count - gone
+      let missing = tapped - over.union(there).union(core(account).outbox).count - gone
       if missing > young + lost.count { throw Wrong(what: "\(missing) of \(tapped) gone with Yo, \(young) just tapped, \(lost.count) told") }
       gone += max(0, missing)
     }
@@ -184,11 +183,8 @@ struct Dice: RandomNumberGenerator {
     await Time.calm()
   }
   /// At the friend, or told why not.
-  var ended: Int {
-    guard let account else { return 0 }
-    let mine = Set(arrived.filter { $0.account == account }.map(\.number))
-    return mine.union(refused).count
-  }
+  var over: Set<String> { refused.union(arrived.filter { $0.account == account }.map(\.number)) }
+  var ended: Int { account == nil ? 0 : over.count }
 
   func pass(_ seconds: Double) async throws {
     if await Time.pass(seconds, stop: { Hub.ended }) {

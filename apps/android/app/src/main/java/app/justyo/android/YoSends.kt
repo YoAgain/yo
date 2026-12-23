@@ -111,6 +111,8 @@ internal class YoSends<C : Any>(
             written()
             ways.send(c, target, number)
         }, failed = { e ->
+            // Opening takes its time, and Yo may end in it: until then the hold keeps it.
+            if (e is YoException.Closed && sessions.isNow(began)) ways.reopen()
             ended()
             said = failed(e, friend, target, number, began, tap, kept)
         }, went = { events ->
@@ -133,9 +135,6 @@ internal class YoSends<C : Any>(
             is YoException.Blocked -> ProductText.BLOCKED
             else -> null
         }
-        // The client closed under it: it goes with the next one, as without a network.
-        val closed = e is YoException.Closed
-        if (closed) ways.reopen()
         // This phone's clock or full storage: the same, for a while. Of any other failure to save it nothing could be said, and
         // nobody would know what to do: the bar asks.
         val phone = phoneInTheWay(e)

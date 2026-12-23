@@ -498,9 +498,10 @@ final class Inbox {
       if case YoError.Outdated = error { deliverLater(accounts: accounts, friends: friends) }
       return YoEnd(words: ProductWait.of(error)?.words)
     } catch {
-      over()
       if case YoError.Replaced = error, let client { accounts.replaced(client) }
+      // Opening takes its time, and Yo may end in it: until then the hold keeps it.
       if case YoError.Closed = error { _ = await accounts.reopenClosed() }
+      over()
       // Signed out: nothing is kept for the next account.
       guard account != nil, accounts.account?.userID == account else { return YoEnd(words: notSent) }
       var problem = Problems.problem(of: error)

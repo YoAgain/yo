@@ -35,6 +35,11 @@ part() { sed -n "/^$1/,/^$2/p" "$inbox" | sed '$d'; }
     return (kept?["bars"] as? [String: [String: Any]] ?? [:]).mapValues { $0["numbers"] as? [String] ?? [] }
   }
   static func numbersOnDisk() -> [String] { onDisk().values.flatMap { $0 } }
+  /// None where another account left them.
+  static func numbersOnDisk(of account: Data) -> [String] {
+    let kept = (Disk.files["/disk/Kept/yos.json"].flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any]
+    return kept?["account"] as? String == account.base64EncodedString() ? numbersOnDisk() : []
+  }
   static func keptOnDisk() -> Int { numbersOnDisk().count }
   static func nextOnDisk(_ bar: UUID) -> String { onDisk()[bar.uuidString]![0] }
   static func doneOnDisk(_ bar: UUID, _ number: String) {
