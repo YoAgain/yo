@@ -14,4 +14,12 @@ check(VideoRefusal.of(seconds: 0, pictures: 1) == .unreadable && VideoRefusal.of
 check(VideoRefusal.of(seconds: 5, pictures: 0) == .unreadable, "sound alone")
 check(VideoRefusal.of(seconds: 60, pictures: 0) == .unreadable, "long sound alone")
 check(VideoRefusal.of(seconds: 5, pictures: 1) == nil && VideoRefusal.of(seconds: 60, pictures: 1) == nil, "a video")
+// Handed to the app as shared: over the limit it asks, unless the part was chosen; never "fine" where it does not open.
+@MainActor func original(_ seconds: Double?, pictures: Int = 1, cut: Bool = false) -> VideoRefusal.Original {
+  VideoRefusal.original(seconds: seconds, pictures: pictures, limit: 10, cut: cut)
+}
+check(original(10) == .goes && original(10.02, cut: true) == .goes, "within the limit, or chosen")
+check(original(10.02) == .asks && original(60) == .asks, "nobody chose")
+check(original(nil, cut: true) == .refused(.unreadable), "no length")
+check(original(60, pictures: 0) == .refused(.unreadable), "no picture")
 print("video refusal: ok")

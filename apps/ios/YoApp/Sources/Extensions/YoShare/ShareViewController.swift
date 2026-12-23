@@ -1,7 +1,7 @@
 // The share sheet: tap bars to send the same media to several friends, then Done. Sends with the app's own state
 // (SharedState) one item after the other (an extension has about 120 MB). Each lies in the group's outbox for the app
 // first (ShareNote): what cannot go now, cannot be made small for lack of memory, or is cut off, the app sends. A video
-// over the limit goes through VideoTrimmer first.
+// over the limit goes through VideoTrimmer first; closed before that came up, the app asks instead (ShareInbox).
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -76,10 +76,10 @@ final class ShareModel {
     case waits(String)
   }
 
-  /// `original`: no memory left here, the app makes it.
+  /// `original`: no memory left here, or cut off; the app makes it. `cut`: its part was chosen here.
   enum Shared: Sendable {
     case ready(MediaFile)
-    case original(URL, MediaFile.Kind)
+    case original(URL, MediaFile.Kind, cut: Bool = false)
   }
 
   let list = ShareBridge.readList()
@@ -129,11 +129,11 @@ final class ShareModel {
       var made: [Shared] = []
       for (provider, kind) in picked {
         // Cut off: with a name tapped the app gets the rest as shared.
-        if Task.isCancelled {
-          guard sending else { break }
-          if let url = await Self.copyFile(provider, type: kind == .photo ? .image : .movie) {
+        if Task.isCancelled, !sending { break }
+        if Task.isCancelled, kind == .photo {
+          if let url = await Self.copyFile(provider, type: .image) {
             made.append(.original(url, kind))
-          } else if kind == .photo, let data = await Self.imageData(provider) {
+          } else if let data = await Self.imageData(provider) {
             let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).jpg")
             if (try? data.write(to: url)) != nil { made.append(.original(url, kind)) }
           }
@@ -157,15 +157,20 @@ final class ShareModel {
           }
         case .video:
           guard var url = await Self.copyFile(provider, type: .movie) else { continue }
-          let seconds = await MediaFile.length(of: url)
-          // Nothing the app could make a video of either: said now, not "Will Send When Yo Opens".
-          if let why = VideoRefusal.of(seconds: seconds, pictures: await MediaFile.pictures(in: url)) {
+          var chosen = false
+          // In a task of its own: cut off halfway, a good video would look unreadable.
+          let (seconds, pictures) = await Task.detached { [url] in
+            (await MediaFile.length(of: url), await MediaFile.pictures(in: url))
+          }.value
+          // Nothing the app could make a video of either: said now, not "Will Send When Yo Opens". With the sheet gone
+          // the app says it, and what else was tapped still goes.
+          if let why = VideoRefusal.of(seconds: seconds, pictures: pictures), !cancelled {
             for url in Self.originals(of: made) + [url] { try? FileManager.default.removeItem(at: url) }
-            if !cancelled { refused = why }
+            refused = why
             return []
           }
-          // Trimmer closed: the share closes; it cannot cut: nothing of this share goes.
-          if let seconds, !MediaFile.fits(seconds), !cancelled {
+          // Trimmer closed: the share closes; it cannot cut: nothing of this share goes. Cut off, the app asks.
+          if let seconds, !MediaFile.fits(seconds), !Task.isCancelled {
             closing = false  // it asks first
             var asked: VideoTrim?
             let result = await VideoTrim.run(url) {
@@ -175,7 +180,7 @@ final class ShareModel {
             }
             try? FileManager.default.removeItem(at: url)
             if case .cut(let cut) = result {
-              url = cut
+              (url, chosen) = (cut, true)
             } else if case .cancelled = result, asked?.refused == false, sending {
               continue  // ended with the cut open: never a part they did not choose; what else was tapped still goes
             } else {
@@ -187,7 +192,7 @@ final class ShareModel {
           // MediaFile deletes what it reads: a clone, so the original stays for the app should it fail.
           let work = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(url.pathExtension)")
           guard !Task.isCancelled, Self.room(for: .video), (try? FileManager.default.copyItem(at: url, to: work)) != nil else {
-            made.append(.original(url, .video))
+            made.append(.original(url, .video, cut: chosen))
             continue
           }
           // Cut off, it is not waited for: the original goes to the app.
@@ -204,7 +209,7 @@ final class ShareModel {
             try? FileManager.default.removeItem(at: url)
             made.append(.ready(file))
           } else {
-            made.append(.original(url, .video))
+            made.append(.original(url, .video, cut: chosen))
           }
         }
       }
@@ -215,7 +220,7 @@ final class ShareModel {
   }
 
   private static func originals(of made: [Shared]) -> [URL] {
-    made.compactMap { if case .original(let url, _) = $0 { url } else { nil } }
+    made.compactMap { if case .original(let url, _, _) = $0 { url } else { nil } }
   }
 
   /// Peaks: about 50 MB for a photo, 80 MB for a 720p HEVC video. 0 from the system: not limited.
@@ -312,7 +317,8 @@ final class ShareModel {
   nonisolated private static func keep(_ item: Shared, for friend: ShareBridge.Friend, of owner: String) -> ShareNote {
     let share = switch item {
     case .ready(let file): ShareBridge.put(file, for: friend, of: owner)
-    case .original(let url, let kind): ShareBridge.putOriginal(url, kind: kind, for: friend, of: owner)
+    case .original(let url, let kind, let cut):
+      ShareBridge.putOriginal(url, kind: kind, cut: cut, for: friend, of: owner)
     }
     guard let share, let dir = ShareBridge.outbox else {
       return ShareNote(note: URL(filePath: "/"), media: URL(filePath: "/"), kept: false)
@@ -367,9 +373,12 @@ final class ShareModel {
       removeOriginals()
       return done()
     }
-    // Swiped away or the host gone, iOS would suspend the process before that.
+    // Swiped away or the host gone, iOS would suspend the process before that. Its time over (or none given), the wait
+    // ends at once; signalled twice, or before the wait, is fine: what is not noted yet goes on if the process does.
     let over = DispatchSemaphore(value: 0)
-    ProcessInfo.processInfo.performExpiringActivity(withReason: "Yo share") { if !$0 { over.wait() } }
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "Yo share") { expired in
+      if expired { over.signal() } else { over.wait() }
+    }
     Task {
       _ = await keeping.value
       done()

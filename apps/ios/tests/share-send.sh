@@ -115,6 +115,25 @@ check(appTakes() == ["1"] && appTakes() == ["1"], "put back; the app's again aft
 check(note.take(), "taken")
 note.queued()
 check(appTakes(at: Date() + 61).isEmpty && note.isQueued, "in the outbox")
+
+// The app has the note, then the hub refuses it for good here: the media is the app's, which sends it.
+let mediaThere = { FileManager.default.fileExists(atPath: dir.appendingPathComponent("1.jpg").path) }
+(_, note) = keep(["1"])[0]
+check(appTakes() == ["1"], "the app's")
+note.drop()
+check(mediaThere() && appTakes() == ["1"], "the media of a note the app has")
+(_, note) = keep(["1"])[0]
+check(note.take(), "taken")
+note.drop()
+check(!mediaThere() && appTakes().isEmpty, "its own, in its step")
+var had: [String] = []
+let both = share(["1"], uploading: { _ in had = appTakes(); throw YoError.Blocked }) { _ in true }
+check(had == ["1"] && both.app == ["1"] && both.outcome == ShareOutcome(queued: 1), "refused here, the app's: \(both)")
+// Its step outlasted the minute and the app has the note, but the core's outbox has the photo: not sent twice.
+(_, note) = keep(["1"])[0]
+check(note.take() && appTakes(at: Date() + 61) == ["1"], "the app's after a minute")
+note.queued()
+check(!mediaThere(), "in the outbox: nothing left for the app to send")
 try? FileManager.default.removeItem(at: dir)
 print("share-send: ok")
 SWIFT

@@ -7,10 +7,29 @@ import YoCore
 extension FriendList {
   func reacting(_ content: some View) -> some View {
     changes(content)
+      // A video shared to a friend, too long, the share sheet closed before its part was chosen: the trimmer here, once
+      // nothing else is on screen. It outlives this task, which ends as soon as the trimmer is up.
+      .task(id: scenePhase == .active ? ShareInbox.trims.next?.share.id : nil) {
+        guard scenePhase == .active, ShareInbox.trims.next != nil else { return }
+        while !freeForTrimmer {
+          do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        }
+        await ShareInbox.choose(outbox: outbox, accounts: accounts) { videoTrim = $0 }
+      }
       .onChange(of: cheers) { Haptic.arrival() }
       .sensoryFeedback(.start, trigger: recordingFor) { (_: Friend?, new: Friend?) in new != nil }
       .sensoryFeedback(.selection, trigger: viewing) { (old: [Arrival]?, new: [Arrival]?) in old == nil && new != nil }
       .preferredColorScheme(.dark)  // white status bar and bar items on purple
+  }
+
+  /// No sheet, alert, picker, camera hold or viewer, and no banner of what did not go still to be read. The alerts have
+  /// no state in common, so UIKit is asked too.
+  var freeForTrimmer: Bool {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .filter { $0.activationState == .foregroundActive }
+    return listVisible && cameraEdgeEnabled && !edgeActive && !cameraCovered && Problems.shared.shown != .failed
+      && !scenes.isEmpty
+      && scenes.flatMap(\.windows).allSatisfy { $0.rootViewController?.presentedViewController == nil }
   }
 
   func changes(_ content: some View) -> some View {

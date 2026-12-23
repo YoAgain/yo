@@ -35,6 +35,8 @@ enum ShareBridge {
     let created: Date
     /// Not made small yet (the extension ran out of memory): the original's file extension; the app converts it.
     var original: String? = nil
+    /// The original is the part chosen in the trimmer: not asked for again. Else the app looks at its length first.
+    var cut: Bool? = nil
   }
 
   /// Without the group in the signature (Yo Dev from dev/push.sh) the container is nil and nothing is shared.
@@ -87,11 +89,14 @@ enum ShareBridge {
   }
 
   /// An original the extension had no memory to convert, for the app to convert and send. Order as `put`.
-  static func putOriginal(_ url: URL, kind: MediaFile.Kind, for friend: Friend, of owner: String) -> Share? {
+  static func putOriginal(
+    _ url: URL, kind: MediaFile.Kind, cut: Bool, for friend: Friend, of owner: String
+  ) -> Share? {
     guard let dir = outbox else { return nil }
     let share = Share(
       id: UUID(), owner: owner, to: friend.to, name: friend.name, kind: kind, width: 0, height: 0, durationMs: 0,
-      created: .now, original: url.pathExtension.isEmpty ? (kind == .photo ? "jpg" : "mov") : url.pathExtension)
+      created: .now, original: url.pathExtension.isEmpty ? (kind == .photo ? "jpg" : "mov") : url.pathExtension,
+      cut: cut ? true : nil)
     do {
       try FileManager.default.copyItem(at: url, to: media(share, in: dir))
       try JSONEncoder().encode(share).write(

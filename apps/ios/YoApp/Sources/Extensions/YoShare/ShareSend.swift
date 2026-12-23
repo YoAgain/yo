@@ -47,8 +47,7 @@ enum ShareSend {
         }
       } catch {
         failed(error)
-        note.drop()
-        outcome.failed += 1
+        if note.drop() { outcome.failed += 1 } else { outcome.queued += 1 }
       }
     }
     for note in later + left.map(\.note) {

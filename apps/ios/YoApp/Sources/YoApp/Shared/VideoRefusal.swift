@@ -16,6 +16,19 @@ enum VideoRefusal: Sendable, Equatable {
     return nil
   }
 
+  /// What the app does with a video the share extension handed on as it was shared.
+  enum Original: Equatable {
+    case goes
+    /// Longer than a Yo's and its part not chosen (`cut`): the trimmer first, never a part nobody chose.
+    case asks
+    case refused(VideoRefusal)
+  }
+
+  static func original(seconds: Double?, pictures: Int, limit: Double, cut: Bool) -> Original {
+    if let why = of(seconds: seconds, pictures: pictures) { return .refused(why) }
+    return cut || (seconds ?? 0) <= limit ? .goes : .asks
+  }
+
   /// One line, as every banner: "Can’t Open Video", or "Video too long · max 10 s".
   var text: String {
     switch self {
