@@ -857,6 +857,8 @@ final class AccountStore {
     await deleting?.value  // the signed-out state goes first
     let transport = Hub.transport
     let push = Push.shared.registration
+    // Beside an account shown (an old install's update) nothing is set aside.
+    let unlocked = replacing == nil && UIApplication.shared.isProtectedDataAvailable
     do {
       let opened = try await Hub.run {
         let make = { (db: StateDb, key: Data, lock: StateLock?) in
@@ -889,8 +891,8 @@ final class AccountStore {
         }
         let client: YoClient
         if SharedStateFile.app {
-          let key = try StateKey.makeShared()
-          client = try SharedStateFile.signingIn { try make(SharedStateFile.database(), key, SharedStateFile()) }
+          let (db, key) = try RegistrationDatabase.open(unlocked: unlocked)
+          client = try SharedStateFile.signingIn { try make(db, key, SharedStateFile()) }
         } else {
           let key = try StateKey.make()
           client = try make(StateFile.database(), key, nil)

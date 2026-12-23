@@ -690,8 +690,9 @@ enum StateKey {
   /// For a registration: without a new key when the old one is gone, every registration would fail for good.
   static func makeShared() throws -> Data {
     if let key = try shared() { return key }
-    let key = random()
-    try Keychain.write(inGroup, key, accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+    // Added, never written over one that is there after all: what reads back is the key.
+    try addShared(random())
+    guard let key = try shared() else { throw Keychain.Failure(status: errSecItemNotFound) }
     return key
   }
 
