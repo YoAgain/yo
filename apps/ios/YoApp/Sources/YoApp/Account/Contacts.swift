@@ -25,12 +25,7 @@ extension ProductCheck {
   }
 }
 
-struct ContactState: Sendable {
-  var contact: YoContact?
-  var accountKey: String?
-  var safetyNumber: String?
-  var sessions: [YoSession] = []
-
+extension ContactState {
   var sessionsCheck: Check {
     productSessionsCheck(sessions: UInt32(sessions.count), unready: sessions.contains { $0.retrying || !$0.usable })
   }
@@ -44,16 +39,6 @@ struct ContactState: Sendable {
   }
 
   func overall(_ friend: Friend) -> Check { productContactCheck(contact: facts(friend)) }
-
-  static func load(_ client: YoClient, user: String) throws -> ContactState {
-    let contact = try client.contact(user: user)
-    return ContactState(
-      contact: contact,
-      accountKey: client.accountKeyOf(user: user),
-      // No contact yet: no safety number (the core would answer `NotOnYo`).
-      safetyNumber: contact == nil ? nil : Diagnostics.attempt({ try client.safetyNumber(who: user) }),
-      sessions: try client.sessionsWith(user: user))
-  }
 }
 
 /// Verifying a contact and confirming their new key (spec 2.3); then what waited for them goes again.
@@ -201,12 +186,7 @@ extension ContactState {
   @MainActor static func loadAll(_ accounts: AccountStore, _ friends: Friends) async -> [String: ContactState]? {
     guard let client = accounts.client else { return nil }
     let users = friends.contacts.compactMap(\.user)
-    let loaded =
-      (try? await Hub.run {
-        Dictionary(
-          try users.map { ($0, try ContactState.load(client, user: $0)) },
-          uniquingKeysWith: { a, _ in a })
-      })
+    let loaded = try? await Hub.run { try ContactState.load(client, users: users) }
     return client === accounts.client ? loaded : nil
   }
 }
@@ -450,7 +430,7 @@ private struct ContactDetail: View {
   private func load() async {
     friends.keyChangeSeen(friend)  // the list no longer marks it
     guard let client = accounts.client, let user = friend.user else { return }
-    let loaded = try? await Hub.run { try ContactState.load(client, user: user) }
+    let loaded = try? await Hub.run { try ContactState.loadWithSafetyNumber(client, user: user) }
     if client === accounts.client, !Task.isCancelled, let loaded {
       safetyNumber = loaded.safetyNumber.map(Self.grouped) ?? ""
       state = loaded
