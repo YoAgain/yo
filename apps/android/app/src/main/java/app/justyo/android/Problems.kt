@@ -21,6 +21,16 @@ internal fun phoneInTheWay(error: Throwable): ProductProblem? = (error as? YoExc
 internal fun ofAccountBefore(error: Exception, over: Boolean) =
     over && (error is YoException || error is IllegalStateException)
 
+/** [work] of Yo's own, which nobody asked for (the upkeep as it opens): what the hub did not do now goes with the next
+ *  one and is no banner, as iOS's `Inbox.maintain`. An account taken over and a closed client are told on; a full storage
+ *  has its hint. */
+internal suspend fun unasked(work: suspend () -> Unit) {
+    try { work() } catch (e: YoException) {
+        if (e is YoException.Replaced || e is YoException.Closed) throw e
+        StorageFull.failed(e)
+    }
+}
+
 /**
  * Why a user action did not happen, said in the one banner floating over the list (the "Offline" line; offline wins, as the
  * core decides). Every action that needs the hub reports its failure here, never nowhere. The same problem shows once

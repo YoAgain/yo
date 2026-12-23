@@ -1407,8 +1407,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             listen()
             client?.let { source ->
                 Push.register(context)
-                absorb(source.maintenance(), source)
-                if (source === client) clearSeen(source)
+                unasked {
+                    absorb(source.maintenance(), source)
+                    if (source === client) clearSeen(source)
+                }
             }
             media.wake(); repeater.now()
             // Back from Android Settings with a screen lock or Google's backup turned on: the cloud copy follows at once.
