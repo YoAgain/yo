@@ -418,6 +418,10 @@ final class HubTransport: HttpTransport {
       task.cancel()
       _ = done.wait(timeout: .now() + 5)
     }
+    if let error = answer.result.error {
+      let told = HubAnswer.told(error, failure: answer.failure, timedOut: cut)
+      answer.result = HttpResult(status: 0, body: Data(), error: told, headers: [])
+    }
     if let traced {
       let status = answer.result.status
       HubTrail.ended?(traced, (cut ? "cut off, " : "") + (status > 0 ? "\(status)" : answer.failure ?? "no answer"))

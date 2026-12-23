@@ -21,6 +21,14 @@ enum HubAnswer: Equatable {
     return status >= 500 ? .failed(hub: true) : .reached
   }
 
+  /// How a failure is told to the core: one the app made itself (`HubTransport.reconnect`, `dropPolls`: `failure` is
+  /// "cancelled", and not for the time it took) begins with the core's `cut: ` (Oy's `relay::CUT`). It says nothing of
+  /// the nearest node, which else rested for five minutes at every return to the front, and the request is not asked
+  /// again by itself.
+  static func told(_ error: String, failure: String?, timedOut: Bool) -> String {
+    failure == "\(NSURLErrorDomain) \(NSURLErrorCancelled)" && !timedOut ? "cut: " + error : error
+  }
+
   /// Whether the hub's probe, answered, ends "Offline" for the network: a failure without an answer, or the hub's own
   /// failure (5xx) older than the probe (the hub serves again: a probe asked after it got its answer). A 5xx newer
   /// than the probe stands until one of its requests succeeds.

@@ -25,5 +25,14 @@ check(HubAnswer.probeClears(remote: true, hubFailed: false, failedStarted: 9, pr
 check(HubAnswer.probeClears(remote: true, hubFailed: true, failedStarted: 4, probeStarted: 5), "an older 5xx goes")
 check(!HubAnswer.probeClears(remote: true, hubFailed: true, failedStarted: 6, probeStarted: 5), "a newer 5xx stands")
 
+// A request the app cut off itself is told so (the core's `cut: `), for the nearest node not to rest for it; one cut off
+// for the time it took, and every other failure, as it was.
+let cancelled = "NSURLErrorDomain -999"
+check(HubAnswer.told("cancelled", failure: cancelled, timedOut: false) == "cut: cancelled", "cut off by the app")
+check(HubAnswer.told("cancelled", failure: cancelled, timedOut: true) == "cancelled", "cut off for its time")
+check(HubAnswer.told("timed out", failure: "NSURLErrorDomain -1001", timedOut: false) == "timed out", "a timeout")
+check(HubAnswer.told("clock: dates", failure: "NSURLErrorDomain -1202", timedOut: false) == "clock: dates", "the clock")
+check(HubAnswer.told("answer too large", failure: "too large", timedOut: false) == "answer too large", "too large")
+
 if failures > 0 { print("\(failures) failed"); exit(1) }
 print("hub-answer: ok")
