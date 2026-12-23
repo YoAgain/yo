@@ -313,10 +313,11 @@ final class MediaOutbox {
   }
 
   /// Blobs no item names: left by a crash after the queue was written without them, before they were deleted. One
-  /// written after the queue was read belongs to a send under way and stays.
+  /// written since the queue was read belongs to a send under way and stays, as does any of the minute before: a file's
+  /// time may be a little early (Linux). The next start takes those.
   private static func sweep(keeping: Set<UUID>) {
     let dir = directory
-    let read = Date.now
+    let old = Date.now.addingTimeInterval(-60)
     Task.detached(priority: .utility) {
       let files = FileManager.default
       guard let names = try? files.contentsOfDirectory(atPath: dir.path) else { return }
@@ -324,7 +325,7 @@ final class MediaOutbox {
         guard let id = UUID(uuidString: String(name.dropLast(5))), !keeping.contains(id) else { continue }
         let blob = dir.appending(path: name)
         guard let written = (try? files.attributesOfItem(atPath: blob.path))?[.modificationDate] as? Date,
-          written < read
+          written < old
         else { continue }
         try? files.removeItem(at: blob)
       }
