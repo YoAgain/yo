@@ -1698,6 +1698,24 @@ impl YoClient {
         }
     }
 
+    /// Tells the hub what was received and saved, without the turn: on a slow network that request alone kept the other
+    /// process and every step here waiting. Only ids of a save that stands are named (`ack_begin`), so nothing of the
+    /// state is needed; what the hub's answer does not come for stays named and goes again, and what the hub sends again
+    /// meanwhile is known by its bytes.
+    fn acknowledge_inbox(&self) -> Result<(), YoError> {
+        let mut signed_again = false;
+        while let Some(ack) = self.configure(|c| c.ack_begin())? {
+            let answer = ack.send();
+            // As the core's other signed requests: a `401` is signed anew once (by the hub's time, if it told it).
+            let refused = matches!(&answer, Ok(response) if response.status == 401);
+            let taken = self.configure(|c| c.ack_end(&ack, answer))??;
+            if !taken && !(refused && !std::mem::replace(&mut signed_again, true)) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// A step that only reads the last committed state, without the turn.
     fn look<T>(&self, f: impl FnOnce(&Client) -> T) -> Result<T, YoError> {
         Ok(f(&*self.client(true)?))
@@ -2223,7 +2241,9 @@ impl YoClient {
     }
 
     fn sync_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<YoEvent>, YoError> {
-        let (wait, deliveries) = self.with(|c| c.sync_begin_shared(wait_s))??;
+        // Before the inbox is asked, or it would hand out the same again.
+        self.acknowledge_inbox()?;
+        let (wait, deliveries) = self.with(|c| c.sync_begin_shared_no_ack(wait_s))??;
         // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
         // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
         // long turn is one iOS may suspend the app in (0xdead10cc). What does not go now waits for the next sync.
@@ -2271,6 +2291,7 @@ impl YoClient {
     /// unread) and the app's own steps with it.
     pub fn maintenance(&self) -> Result<Vec<YoEvent>, YoError> {
         self.brake.pass();
+        self.acknowledge_inbox()?;
         let mut received = self.deliver_waiting();
         match self.with(|c| c.keep_bots().and_then(|()| c.maintenance_shared())).and_then(|events| Ok(events?)) {
             Ok(events) => received.extend(events),
