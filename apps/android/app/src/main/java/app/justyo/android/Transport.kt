@@ -19,10 +19,25 @@ class HubTransport(
     private val reached: (Boolean, Long) -> Unit = { _, _ -> },
     /** TLS refused the hub's certificate for its dates: the hub is there, the phone's clock is off. */
     private val clockOff: (Long) -> Unit = {},
+    /** The hub answers, but not on the connections there were: what waits is asked again. */
+    private val anew: () -> Unit = {},
     private val unsupported: () -> Unit,
 ) : HttpTransport {
     private val stopped = AtomicBoolean(false)
     private val lines: HubLines = HubLines(others = Quic::renew, off = { offMain(it) }) { plain(it) }
+    @Volatile private var front = false
+    private val unanswered = Unanswered(lines, front = { front }, there = ::there, ready = anew)
+    private fun there(): Boolean {
+        val started = System.nanoTime()
+        val client = lines.apart(5_000)
+        val ok = runCatching { client.newCall(Request.Builder().url(Hub.url.trimEnd('/') + "/.well-known/yo-hub").header("Yo-App", YO_APP_WIRE).build())
+            .execute().use { it.code == 200 } }.getOrDefault(false)
+        client.connectionPool.evictAll()
+        HubTrail.note?.invoke("no answer; asked apart: ${if (ok) "there, connections replaced" else "nothing"}")
+        // First: what ends now on the old connections says nothing about the hub.
+        if (ok) reached(true, started)
+        return ok
+    }
     // The hub holds a sync up to 25 s without a byte: OkHttp's default 10-s read timeout cut every one of them, so the
     // listener only backed off (up to 30 s between tries) and Status said "Waiting". The call timeout bounds it instead.
     // HTTP/2 pings every 15 s: a connection the network dropped silently (a NAT that forgot it, a suspended phone) fails
@@ -50,6 +65,7 @@ class HubTransport(
         var traced: Int? = null
         val started = System.nanoTime()
         var look: HubLines.Look? = null
+        var watch: Unanswered.Watch? = null
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
             val asked = inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path)
@@ -64,7 +80,11 @@ class HubTransport(
             }
             val kind = listOfNotNull(if (client === anonymous) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
             traced = asked.let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            if (HubLines.due(asked[0], asked[1], body.size))
+                watch = unanswered.Watch(call, client, node = request.url.host != Hub.url.toHttpUrl().host)
+            call.execute().use { response ->
+                watch?.end()
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
                     if (response.code == 426) { stopped.set(true); unsupported() }
@@ -97,7 +117,7 @@ class HubTransport(
             val dates = refusedForDates(e)
             if (!attestation) { if (dates) clockOff(started) else reached(false, started) }
             HttpResult(0u, byteArrayOf(), if (dates) "clock: $unreachable" else unreachable, emptyList())
-        }
+        } finally { watch?.end() }
     }
     override fun opened(method: String, path: String, status: UShort) {
         if (path == "/v1/attest" || path == "/v1/attest/challenge") return
@@ -112,7 +132,13 @@ class HubTransport(
         HubTrail.note?.invoke("connections dropped")
         if (now) runCatching { lines.forget() } else offMain { lines.forget() }
     }
-    /** Another network, or in front again after a while (`HubLines.changed`). */
+    /** Yo in front or not. Coming there: the look from before ends (`HubLines.opened`); asked anew at once by [ready]. */
+    fun foreground(on: Boolean, ready: () -> Unit = {}) {
+        val back = on && !front
+        front = on
+        if (back) offMain { lines.opened(); ready() }
+    }
+    /** Another network (`HubLines.changed`). */
     fun networkChanged(ready: () -> Unit) { HubTrail.note?.invoke("connections replaced"); lines.changed(ready) }
     /** No network (`HubLines.lost`). */
     fun networkLost() = lines.lost()

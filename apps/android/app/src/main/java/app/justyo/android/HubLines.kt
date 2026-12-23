@@ -9,8 +9,8 @@ import okhttp3.Request
 
 /** The hub's two lines, each with connections of its own: anonymous deliveries must carry no connection history from
  *  identified requests (spec 1). [make] builds one line's client (0 signed, 1 anonymous). The one place that gives up
- *  connections in use: a tap on "Offline" ([renew]), another network or a return after a while ([changed]), no network
- *  ([lost]); [others] gives up those not OkHttp's (Cronet's). [off] runs what may write to a socket off the main thread. */
+ *  connections in use: a tap on "Offline" ([renew]), another network ([changed]), no network ([lost]), dead without a
+ *  word ([dead], found by [Unanswered]); [others] gives up those not OkHttp's (Cronet's). [off] runs what may write to a socket off the main thread. */
 internal class HubLines(
     private val clock: () -> Long = System::nanoTime,
     private val others: () -> Unit = {},
@@ -55,13 +55,32 @@ internal class HubLines(
         replace(ready, ::looks)
         return true
     }
-    /** Another network, or in front again after a while: the connections from before may be dead without a word. As
-     *  [renew], a request that sends goes on where it is. */
+    /** Another network. As [renew], a request that sends goes on where it is. */
     fun changed(ready: () -> Unit) = replace(ready, ::looks)
     /** No network, and no other took over: no answer can come any more. All that is under way ends now, sends too (asked
      *  again under the same ids), and nothing begun offline takes a connection from before, where it would wait for its
      *  read timeout (60 s) also once the network is back. */
     fun lost() = replace({}) { true }
+    /** The hub answers, but not [call] on [line]: that ends, and the looks there, whose own silence says nothing. They count
+     *  as lost, not as [Look.cut]: the nearest node may be what is silent, and the core leaves it only for a lost request
+     *  (Oy's `relay::judged`); what is asked again then goes to the hub's shared name, where it just answered. All else goes
+     *  on, and has a look of its own ([Unanswered]). New connections, unless there are some since. */
+    fun dead(call: Call, line: OkHttpClient, ready: () -> Unit) {
+        val ends = { other: Call -> other === call || other.request().let { it.tag(Look::class.java) != null && it.url.host == call.request().url.host } }
+        if (current(line) && rest() == 0L) { gone = clock(); replace(ready, ends) }
+        else { line.dispatcher.runningCalls().filter(ends).forEach { it.cancel() }; ready() }
+    }
+    @Volatile private var gone: Long? = null
+    /** Whether requests that start now go on [line]. */
+    fun current(line: OkHttpClient) = now.let { it.signed === line || it.anonymous === line }
+    /** How long until connections may be given up as [dead] again, in ms: a hub that is only slow is not asked all twice. */
+    fun rest() = gone?.let { (REST_MS - TimeUnit.NANOSECONDS.toMillis(clock() - it)).coerceAtLeast(0) } ?: 0L
+    /** In front again: the look from before, which may wait on a dead connection for its whole time, ends and is asked
+     *  anew with an answer due at once, so [Unanswered] sees it. */
+    fun opened() { now.all.forEach { line -> line.dispatcher.runningCalls().filter(::looks).forEach { it.cancel() } }; forget() }
+    /** A client with a connection of its own, OkHttp's: to ask whether the hub is there. */
+    fun apart(ms: Long): OkHttpClient = fresh(now.anonymous).newBuilder().apply { interceptors().clear() }
+        .callTimeout(ms, TimeUnit.MILLISECONDS).build()
     /** The connections nobody uses are closed. */
     fun forget() = now.all.forEach { it.connectionPool.evictAll() }
     fun close() = now.all.forEach { it.dispatcher.cancelAll(); it.connectionPool.evictAll() }
@@ -69,6 +88,18 @@ internal class HubLines(
     /** On a request that only looks into the inbox. [cut]: ended here for new connections, not by the network. */
     class Look { @Volatile var cut = false }
     companion object {
+        private val READS = listOf("/v1/devices", "/v1/storage", "/v1/vault", "/v1/username/")
+        /** What may be asked twice: a delivery (it keeps its number), a lookup, a plain read. */
+        private fun again(method: String, path: String) = when (method) {
+            "POST" -> path.startsWith("/v1/inbox/") || path == "/v1/lookup"
+            "GET" -> path.substringBefore('?').let { p -> READS.any(p::startsWith) }
+            else -> false
+        }
+        /** Whether an answer is due at once, and it may be asked twice: a small one, and never the inbox's long wait. */
+        fun due(method: String, path: String, size: Int) =
+            size <= 65_536 && if (looks(method, path)) !waits.containsMatchIn(path) else again(method, path)
+        private val waits = Regex("[?&]wait=[1-9]")
+        const val REST_MS = 30_000L
         const val AGAIN_MS = 3_000L
         /** What the core is told of a wrapped look that was [Look.cut]: a failure and asked anew, but not the nearest
          *  node's, which it leaves for five minutes after a lost connection (Oy's `relay::judged`). */
@@ -78,4 +109,38 @@ internal class HubLines(
         fun mark(request: Request.Builder, method: String, path: String) =
             if (looks(method, path)) request.tag(Look::class.java, Look()) else request
     }
+}
+
+/** Each request in front whose answer is due ([HubLines.due]) and that has none after [ms]: the hub is asked at its shared
+ *  name, on a connection of its own ([there]). It answers there: this request's connection or its node is dead without a
+ *  word ([HubLines.dead]). It does not: the network, and nothing is done. */
+internal class Unanswered(
+    private val lines: HubLines, private val ms: Long = 5_000, private val clock: () -> Long = System::nanoTime,
+    private val front: () -> Boolean, private val there: () -> Boolean, private val ready: () -> Unit,
+) {
+    // One thread: one question at a time.
+    private val timer = java.util.concurrent.ScheduledThreadPoolExecutor(1) { Thread(it, "yo-unanswered").apply { isDaemon = true } }
+        .apply { removeOnCancelPolicy = true }
+    private var asked: kotlin.Pair<Long, Boolean>? = null
+    /** Those silent together are one question. */
+    private fun answers(): Boolean {
+        asked?.let { (at, was) -> if (clock() - at < TimeUnit.MILLISECONDS.toNanos(SAME_MS)) return was }
+        return there().also { asked = clock() to it }
+    }
+    /** [node]: it goes to the nearest node, which the core leaves once it is lost. */
+    inner class Watch(private val call: Call, private val line: OkHttpClient, private val node: Boolean) {
+        @Volatile private var over = false
+        @Volatile private var next = later(ms)
+        private fun later(ms: Long) = timer.schedule({ runCatching { look() } }, ms, TimeUnit.MILLISECONDS)
+        private fun look() {
+            if (over || call.isCanceled() || !front()) return
+            // On connections made for this just now, the hub itself may be slow.
+            val rest = if (node || !lines.current(line)) 0 else lines.rest()
+            if (rest > 0) { next = later(rest); return }
+            if (answers() && !over) lines.dead(call, line, ready)
+        }
+        /** Something came, or it failed. */
+        fun end() { over = true; next.cancel(false) }
+    }
+    companion object { const val SAME_MS = 3_000L }
 }

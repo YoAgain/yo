@@ -90,7 +90,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** A friend without a name yet. */
     private val yoUser = context.getString(R.string.yo_user)
     val transport = HubTransport(context.getString(R.string.hub_unreachable), reached = { ok, started -> connection.reached(ok, started) },
-        clockOff = { connection.clockOff(it) }) { mutable.update { it.copy(update = true) } }
+        clockOff = { connection.clockOff(it) }, anew = { online.trySend(Unit); repeater.now() }) { mutable.update { it.copy(update = true) } }
     /** "Offline" (`Reachability`), else what an action ran into (`Problems`), a tap on it tries again. */
     private inner class Connection {
         /** Told to [stuck]: a long or killed-in episode is reported. */
@@ -121,7 +121,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             HubTrail.ended = { token, outcome -> stuck.trail.ended(token, outcome) }
         }
     }
-    private var backgroundSince = 0L
     val sessions = Sessions<YoClient>()
     private val client: YoClient? get() = sessions.now?.client
     /** 0: signed out. */
@@ -1400,10 +1399,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         runCatching { if (on) lowLatency?.acquire() else lowLatency?.release() }
         if (on) {
             connection.hub.foreground(); connection.show()
-            // Back after a while: the hub's connections may be gone (the phone slept, the network moved on).
-            if (backgroundSince != 0L && android.os.SystemClock.elapsedRealtime() - backgroundSince > 20_000) transport.networkChanged { online.trySend(Unit) }
+            // The hub's connections may be gone (the phone slept, the network moved on).
+            transport.foreground(true) { online.trySend(Unit) }
             online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
-        } else backgroundSince = android.os.SystemClock.elapsedRealtime()
+        } else transport.foreground(false)
         if (on) { preloadSound(); refreshSupport() }
         if (on && client != null) command { media.connected() }
         present { foreground(it, on) }
