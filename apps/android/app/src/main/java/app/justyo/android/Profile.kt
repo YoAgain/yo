@@ -287,11 +287,14 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     var secure by remember { mutableStateOf(false) }
     var passkeyPage by remember { mutableStateOf(false) }
     // What the screen lock opens once it confirmed it is you: the recovery key's or the passkey's screen.
-    var afterAuth by remember { mutableStateOf<String?>(null) }
+    // Saved: the screen lock may outlive this activity.
+    var afterAuth by rememberSaveable { mutableStateOf<String?>(null) }
     var googleOff by remember { mutableStateOf(false) }
     var turningOffKey by remember { mutableStateOf(false) }
     // With the vault the saved key is on no phone (issue #20): instead of showing it, a new one, shown once.
     var creatingKey by remember { mutableStateOf(false) }
+    // It is there, but the vault does not know that the person has it: typed, or a new one.
+    var confirmingKey by remember { mutableStateOf(false) }
     var turningOffPasskey by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
@@ -334,16 +337,18 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             }
         }
     }
+    var vaultDoors by remember { mutableStateOf<List<YoVaultDoor>>(emptyList()) }
     /** The recovery key's screen; a secured account's key only after the screen lock. */
     fun openKey() {
         when {
             // The vault's key was shown when made and is kept nowhere: a new one (a key made in this session shows).
-            s.hasVault && s.secured && repo.state.value.recovery == null -> creatingKey = true
+            s.hasVault && s.secured && repo.state.value.recovery == null ->
+                // The doors not read yet: there may be one.
+                if (!s.recoveryKeyOn && (vaultDoors.isEmpty() || vaultDoors.any { it.kind.toInt() == 1 })) confirmingKey = true else creatingKey = true
             s.secured -> { afterAuth = "key"; authenticate() }
             else -> { repo.command { prepareRecovery() }; secure = true }
         }
     }
-    var vaultDoors by remember { mutableStateOf<List<YoVaultDoor>>(emptyList()) }
     LaunchedEffect(s.hasVault, passkeyRevision, s.secured, s.recoverySaved, page) {
         if (s.hasVault && page in setOf("Security", "Passkeys", "Delete Account")) {
             vaultDoors = withContext(Dispatchers.IO) { runCatching { repo.syncedVaultDoors() }.getOrDefault(emptyList()) }
@@ -640,6 +645,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     if (secure) RecoverySheet(model, s, onClose = { secure = false; repo.forgetShownRecovery() },
         onDone = { secure = false; repo.forgetShownRecovery(); if (page != "Security") open("Security") })
     if (!s.hasVault && passkeyPage) PasskeySheet(model, passkeyConfigured) { passkeyPage = false; passkeyRevision++ }
+    if (confirmingKey) ConfirmKeyDialog(repo, onClose = { confirmingKey = false }, onNew = { confirmingKey = false; creatingKey = true })
     // A new key in place of the vault's (issue #20): made, then shown once on the key's screen.
     if (creatingKey) AlertDialog(
         onDismissRequest = { creatingKey = false },
@@ -1760,6 +1766,46 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         },
     )
     replacing?.let { (sure, go) -> ReplaceRecoveryDialog(sure, { replacing = null }, go) }
+}
+
+/** The vault's recovery key typed by the person who has it: it counts from then on, and none is made ([onNew]: they have
+ *  it no more). */
+@Composable private fun ConfirmKeyDialog(repo: Repository, onClose: () -> Unit, onNew: () -> Unit) {
+    val res = LocalResources.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var typed by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        icon = { Icon(Icons.Default.Key, null) },
+        title = { Text(stringResource(R.string.settings_recovery_confirm_title)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.settings_recovery_confirm_message))
+                OutlinedTextField(typed, { typed = it; problem = null }, Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
+                    enabled = !busy, isError = problem != null, keyboardOptions = RecoveryKeyKeyboard,
+                    supportingText = problem?.let { { Text(it) } })
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(enabled = !busy && typed.isNotBlank(), onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            if (withContext(Dispatchers.IO) { repo.confirmRecoveryKey(typed) }) onClose()
+                            else problem = res.getString(R.string.settings_recovery_confirm_wrong)
+                        } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = friendlyError(context, e)
+                        } finally { busy = false }
+                    }
+                }) { Text(stringResource(R.string.passkey_confirm)) }
+                TextButton(enabled = !busy, onClick = onNew) { Text(stringResource(R.string.passkey_create_new)) }
+            }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text(stringResource(R.string.settings_cancel)) } },
+    )
 }
 
 /** A recovery key would take another's place at the hub: asked first. */

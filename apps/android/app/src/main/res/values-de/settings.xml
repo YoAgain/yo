@@ -74,9 +74,12 @@
     <string name="passkey_add">Passkey hinzufügen</string>
     <string name="passkey_confirm">Bestätigen</string>
     <string name="passkey_confirm_once">Bestätige ihn einmal, damit er deinen Account weiter zurückholt.</string>
-    <string name="passkey_have_one">Du hast schon einen Passkey</string>
+    <string name="passkey_have_one">Hast du schon einen Passkey?</string>
     <string name="passkey_may_replace">Ein neuer kann ihn in deinem Passwort-Manager ersetzen.</string>
     <string name="passkey_create_new">Neu erstellen</string>
+    <string name="settings_recovery_confirm_title">Recovery Key bestätigen</string>
+    <string name="settings_recovery_confirm_message">Gib den Recovery Key ein, den du gespeichert hast.</string>
+    <string name="settings_recovery_confirm_wrong">Das ist nicht dein aktueller Recovery Key.</string>
     <string name="passkey_added_on">Hinzugefügt am %1$s</string>
     <string name="passkey_already_exists">Dieser Passwort-Manager oder Schlüssel hat schon einen Passkey für deinen Account.</string>
     <string name="passkey_create_failed">Passkey nicht erstellt. Versuch es noch mal.</string>

@@ -40,25 +40,42 @@ class RecoveryRulesTest {
         assertTrue("shared before", RecoveryRules.rescued(mayBeHeld = true, there = false))
     }
 
-    @Test fun theRecoveryKeyIsOnAsTheVaultNotesIt() {
-        assertFalse("another device's, not seen", RecoveryRules.keyOn(vault = true, confirmed = false, secured = true, saved = true))
-        assertTrue("confirmed on another device", RecoveryRules.keyOn(vault = true, confirmed = true, secured = true, saved = false))
-        assertTrue("no vault", RecoveryRules.keyOn(vault = false, confirmed = false, secured = true, saved = true))
-        assertTrue("not read yet", RecoveryRules.keyOn(vault = true, confirmed = null, secured = true, saved = true))
-        assertFalse(AppState(hasVault = true, secured = true, recoverySaved = true, recoveryConfirmed = false).recoveryKeyOn)
-        assertTrue(AppState(hasVault = true, secured = true, recoverySaved = true, recoveryConfirmed = false).recoveryNeedsAttention)
+    private fun door(kind: Int, confirmed: Boolean = false) = uniffi.yo.YoVaultDoor(kind.toUByte(), byteArrayOf(kind.toByte()), 5u, confirmed, null, null)
+
+    /** Whatever this phone said before: 1.0.3 has `recoverySaved` true from the start, and 1.1.0-RC1 on every linked or
+     *  restored phone. */
+    @Test fun theRecoveryKeyIsOnOnlyAsTheVaultNotesIt() {
+        val before = AppState(secured = true, recoverySaved = true)
+        assertTrue("no vault", before.recoveryKeyOn)
+        val moved = before.showing(true, listOf(door(1), door(3)))
+        assertFalse("moved, not confirmed", moved.recoveryKeyOn)
+        assertTrue(moved.recoveryNeedsAttention)
+        val confirmed = moved.showing(true, listOf(door(1, confirmed = true), door(3)))
+        assertTrue("confirmed, here or on another device", confirmed.recoveryKeyOn)
+        assertFalse("turned off on another device", confirmed.showing(true, listOf(door(1), door(3))).recoveryKeyOn)
+        assertFalse("no key at all", confirmed.showing(true, listOf(door(3))).recoveryKeyOn)
+        assertFalse("not read yet", AppState(hasVault = true, secured = true, recoverySaved = true).recoveryKeyOn)
+        assertFalse("a passkey is enough", moved.showing(true, listOf(door(1), door(2))).recoveryNeedsAttention)
+        assertTrue("the passkey of before stays known without a vault", before.copy(recoveryPasskey = true).showing(false, emptyList()).recoveryPasskey)
     }
 
-    @Test fun aKeySavedBeforeTheVaultIsConfirmedInItAndNoOther() {
+    @Test fun onlyAKeySavedOnItsScreenHereIsConfirmedByItself() {
         val (door, other) = byteArrayOf(1) to byteArrayOf(2)
-        fun confirms(confirmed: Boolean = false, made: ULong = 5u, noted: ByteArray? = null, before: Boolean = true) =
-            RecoveryRules.confirms(confirmed, door, made, noted, before, listOf(5uL, 9uL))
-        assertTrue("came with the vault", confirms())
-        assertFalse("not saved before", confirms(before = false))
-        assertFalse("another key set since", confirms(made = 7u))
-        assertTrue("saved on its screen here", confirms(made = 7u, noted = door, before = false))
-        assertFalse("replaced since", confirms(made = 7u, noted = other))
-        assertFalse("nothing to do", confirms(confirmed = true))
+        assertFalse("came with the vault", RecoveryRules.confirms(confirmed = false, door = door, noted = null))
+        assertTrue(RecoveryRules.confirms(confirmed = false, door = door, noted = door))
+        assertFalse("replaced since", RecoveryRules.confirms(confirmed = false, door = door, noted = other))
+        assertFalse("nothing to do", RecoveryRules.confirms(confirmed = true, door = door, noted = door))
+    }
+
+    @Test fun aPasskeyIsMadeUnaskedOnlyWhereThereSurelyIsNone() {
+        assertTrue("moved by 1.1.0-RC1, which forgot it", RecoveryRules.asksForPasskey(toConfirm = false, settled = false))
+        assertTrue(RecoveryRules.asksForPasskey(toConfirm = true, settled = true))
+        assertFalse(RecoveryRules.asksForPasskey(toConfirm = false, settled = true))
+        assertTrue("began here, moved here, alone", RecoveryRules.noPasskeyBefore(none = true, moved = true, devices = 1))
+        assertFalse("another device may have made one", RecoveryRules.noPasskeyBefore(none = true, moved = true, devices = 2))
+        assertFalse("not known", RecoveryRules.noPasskeyBefore(none = true, moved = true, devices = null))
+        assertFalse("moved by another device", RecoveryRules.noPasskeyBefore(none = true, moved = false, devices = 1))
+        assertFalse("began elsewhere", RecoveryRules.noPasskeyBefore(none = false, moved = true, devices = 1))
     }
 
     @Test fun thePasskeysSheetIsNoLeavingOfTheKeysScreen() {

@@ -74,9 +74,12 @@
     <string name="passkey_add">パスキーを追加</string>
     <string name="passkey_confirm">確認</string>
     <string name="passkey_confirm_once">一度確認すると、これからもアカウントを復元できます。</string>
-    <string name="passkey_have_one">パスキーはすでにあります</string>
+    <string name="passkey_have_one">パスキーはすでにありますか？</string>
     <string name="passkey_may_replace">新しいパスキーを作ると、パスワードマネージャーで置き換わることがあります。</string>
     <string name="passkey_create_new">新規作成</string>
+    <string name="settings_recovery_confirm_title">復旧キーを確認</string>
+    <string name="settings_recovery_confirm_message">保存した復旧キーを入力してください。</string>
+    <string name="settings_recovery_confirm_wrong">現在の復旧キーではありません。</string>
     <string name="passkey_added_on">%1$sに追加</string>
     <string name="passkey_already_exists">このパスワードマネージャーまたはキーには、すでにあなたのアカウントのパスキーがあります。</string>
     <string name="passkey_create_failed">パスキーを作成できませんでした。もう一度お試しください。</string>

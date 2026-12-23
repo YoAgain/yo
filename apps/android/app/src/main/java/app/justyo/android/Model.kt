@@ -134,8 +134,8 @@ data class AppState(
     /** iOS `wordsSaved`: false after "Turn Off Recovery Key" until the new key is saved; `recoveryPasskey`: the passkey
      *  still opens the backup then (no red badge, as iOS's `recoveryNeedsAttention`). */
     val recoverySaved: Boolean = true, val recoveryPasskey: Boolean = false,
-    /** With the vault: its note that the person has the recovery key; null: not read yet. */
-    val recoveryConfirmed: Boolean? = null,
+    /** With the vault: its note that the person has the recovery key (`showing`). */
+    val recoveryConfirmed: Boolean = false,
     /** Whether this device holds the account's vault (Oy spec 2.6). */
     val hasVault: Boolean = false,
     /** `updating`: an old install signs in again ("Yo is updating…"). `googleBackup`: wanted in Google's cloud;
@@ -184,6 +184,13 @@ data class AppState(
     val recoveryNeedsAttention: Boolean get() = !recoveryPasskey && !recoveryKeyOn
     /** The recovery key can bring the account back, and the person has it: the switch, the badge and Ways Back alike. */
     val recoveryKeyOn: Boolean get() = RecoveryRules.keyOn(hasVault, recoveryConfirmed, secured, recoverySaved)
+    /** The ways back as the vault's [doors] say, wherever this phone comes to hold it or reads it anew. */
+    fun showing(vault: Boolean, doors: List<uniffi.yo.YoVaultDoor>): AppState {
+        if (!vault) return copy(hasVault = false, recoveryConfirmed = false)
+        val key = doors.firstOrNull { it.kind.toInt() == 1 }
+        return copy(hasVault = true, secured = secured || key != null, recoveryConfirmed = key?.confirmed == true,
+            recoveryPasskey = doors.any { it.kind.toInt() == 2 })
+    }
 }
 
 data class KeyChange(val friend: Friend, val confirm: Boolean)

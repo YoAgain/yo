@@ -74,9 +74,12 @@
     <string name="passkey_add">Προσθήκη passkey</string>
     <string name="passkey_confirm">Επιβεβαίωση</string>
     <string name="passkey_confirm_once">Επιβεβαίωσέ το μία φορά, ώστε να συνεχίσει να επαναφέρει τον λογαριασμό σου.</string>
-    <string name="passkey_have_one">Έχεις ήδη passkey</string>
+    <string name="passkey_have_one">Έχεις ήδη passkey;</string>
     <string name="passkey_may_replace">Ένα νέο μπορεί να το αντικαταστήσει στον διαχειριστή κωδικών σου.</string>
     <string name="passkey_create_new">Δημιουργία</string>
+    <string name="settings_recovery_confirm_title">Επιβεβαίωση κλειδιού</string>
+    <string name="settings_recovery_confirm_message">Γράψε το κλειδί ανάκτησης που αποθήκευσες.</string>
+    <string name="settings_recovery_confirm_wrong">Αυτό δεν είναι το τρέχον κλειδί ανάκτησής σου.</string>
     <string name="passkey_added_on">Προστέθηκε %1$s</string>
     <string name="passkey_already_exists">Αυτός ο διαχειριστής κωδικών πρόσβασης ή το κλειδί έχει ήδη passkey για τον λογαριασμό σου.</string>
     <string name="passkey_create_failed">Το passkey δεν δημιουργήθηκε. Δοκίμασε ξανά.</string>

@@ -74,9 +74,12 @@
     <string name="passkey_add">Ajouter une clé d’accès</string>
     <string name="passkey_confirm">Confirmer</string>
     <string name="passkey_confirm_once">Confirme-la une fois pour qu’elle puisse toujours récupérer ton compte.</string>
-    <string name="passkey_have_one">Tu as déjà une clé d’accès</string>
+    <string name="passkey_have_one">Tu as déjà une clé d’accès ?</string>
     <string name="passkey_may_replace">Une nouvelle peut la remplacer dans ton gestionnaire de mots de passe.</string>
     <string name="passkey_create_new">En créer une</string>
+    <string name="settings_recovery_confirm_title">Confirmer la clé</string>
+    <string name="settings_recovery_confirm_message">Saisis la clé de secours que tu as enregistrée.</string>
+    <string name="settings_recovery_confirm_wrong">Ce n’est pas ta clé de secours actuelle.</string>
     <string name="passkey_added_on">Ajoutée le %1$s</string>
     <string name="passkey_already_exists">Ce gestionnaire ou cette clé a déjà une clé d’accès pour ton compte.</string>
     <string name="passkey_create_failed">Clé d’accès non créée. Réessaie.</string>

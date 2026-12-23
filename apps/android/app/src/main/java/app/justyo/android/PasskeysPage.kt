@@ -23,6 +23,7 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,8 +48,9 @@ internal const val PASSKEY_LIMIT = 5
     var busy by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var askingWhich by remember { mutableStateOf(false) }
-    // The passkey the account has already, instead of a new one.
-    var confirming by remember { mutableStateOf(false) }
+    // The passkey the account has already, instead of a new one. Saved: the screen lock may outlive this activity, and
+    // forgotten, a new one would be made in its place.
+    var confirming by rememberSaveable { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<YoVaultDoor?>(null) }
     var newName by remember { mutableStateOf("") }
@@ -99,8 +101,12 @@ internal const val PASSKEY_LIMIT = 5
                     return@launch
                 }
                 withContext(Dispatchers.IO) {
+                    if (id == null && fresh.any { it.credential?.contentEquals(answer.credential) == true }) {
+                        repo.settlePasskey(); return@withContext // a door already
+                    }
                     val next = repo.vaultDoors().count { it.kind.toInt() == 2 } + 1
                     repo.addPasskeyDoor(answer.prf, answer.credential, res.getString(R.string.passkey_default_numbered, next), account.second)
+                    if (id == null) repo.settlePasskey()
                 }
                 refresh()
             } catch (e: CancellationException) {
@@ -147,7 +153,13 @@ internal const val PASSKEY_LIMIT = 5
             Icons.Default.Add,
             enabled = !busy && !atLimit,
             trailing = if (adding) { { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) } } else null,
-            onClick = { if (toConfirm) askingWhich = true else requestAdd() },
+            onClick = {
+                scope.launch {
+                    // Not known: asked.
+                    if (withContext(Dispatchers.IO) { runCatching { repo.asksForPasskey() }.getOrDefault(true) }) askingWhich = true
+                    else requestAdd()
+                }
+            },
         ),
     )
     val fallbackName = stringResource(R.string.settings_passkey)

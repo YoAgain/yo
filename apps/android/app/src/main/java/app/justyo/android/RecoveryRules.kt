@@ -32,18 +32,26 @@ internal object RecoveryRules {
     fun rescued(mayBeHeld: Boolean, there: Boolean): Boolean = mayBeHeld || there
 
     /** Whether the recovery key is on, the same on every screen: with the vault its own note, which the account's devices
-     *  share ([confirmed]; null: not read yet), else what this phone knows. */
-    fun keyOn(vault: Boolean, confirmed: Boolean?, secured: Boolean, saved: Boolean): Boolean =
-        confirmed?.takeIf { vault } ?: (secured && saved)
+     *  share ([confirmed]), else what this phone knows. */
+    fun keyOn(vault: Boolean, confirmed: Boolean, secured: Boolean, saved: Boolean): Boolean =
+        if (vault) confirmed else secured && saved
 
     /**
-     * Whether the vault's note that the person has the key is made up for: for the one saved on its screen here ([noted],
-     * its door), whose note did not get there; and for the one saved before the vault ([savedBefore]), whose door came
-     * with it, in the moment a keychain door was made. Any other may be another device's that nobody has seen.
+     * Whether the vault's note that the person has the key is made up for: only for the one saved on its screen here
+     * ([noted], its door), whose note did not get there. That a key came with the vault says nothing: `recoverySaved` was
+     * true from the start before 1.1, and on every phone signed in without seeing a key. The person types such a one
+     * (`confirmRecoveryKey`).
      */
-    fun confirms(confirmed: Boolean, door: ByteArray, made: ULong, noted: ByteArray?, savedBefore: Boolean,
-        keychains: List<ULong>): Boolean =
-        !confirmed && (noted?.contentEquals(door) == true || savedBefore && made in keychains)
+    fun confirms(confirmed: Boolean, door: ByteArray, noted: ByteArray?): Boolean =
+        !confirmed && noted?.contentEquals(door) == true
+
+    /** Whether to ask for a passkey the account has already before one is made, which may take its place. Only where
+     *  there surely is none (`noPasskeyBefore`, or it was asked: [settled]) nothing is asked. */
+    fun asksForPasskey(toConfirm: Boolean, settled: Boolean): Boolean = toConfirm || !settled
+
+    /** Whether the account surely had no passkey before its vault: it began here without one ([none]) and this phone moved
+     *  it ([moved]) as its only device ([devices]; null: not known). Another device may have made one. */
+    fun noPasskeyBefore(none: Boolean, moved: Boolean, devices: Int?): Boolean = none && moved && devices == 1
 }
 
 /** The key's screen as its steps see it: left (paused) or gone, nothing is shown or handed over any more. */
