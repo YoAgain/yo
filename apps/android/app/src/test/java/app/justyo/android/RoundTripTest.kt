@@ -45,14 +45,14 @@ class RoundTripTest {
 
     private val clock = Clock()
     private val trip = RoundTrip(CoroutineScope(SupervisorJob() + clock))
-    private val me = Any()
+    private val me = 1L
     private var began = 0
     private var atOnce = 0
     private var most = 0
     private var takes = 200L
     private var answer: ULong? = 200u
 
-    private fun tap(client: Any? = me, quiet: Boolean = false) = trip.start(client, quiet) {
+    private fun tap(session: Long? = me, quiet: Boolean = false) = trip.start(session, quiet) {
         began++; atOnce++; most = maxOf(most, atOnce)
         val result = answer
         delay(takes)
@@ -113,6 +113,46 @@ class RoundTripTest {
         assertEquals(2, began)
     }
 
+    /** Signed out while it waits: nothing of it shows, is told or stands in Status, nor at the next one's. */
+    @Test fun signedOutWhileItWaits() {
+        tap(); clock.pass(100)
+        trip.signedOut(me); clock.pass(0)
+        assertNull(trip.note)
+        assertFalse(trip.running || trip.measured || trip.isOf(me))
+        clock.pass(20_000)
+        assertNull("the late answer", trip.note)
+        assertNull(trip.milliseconds)
+        assertEquals("no haptic", 0, trip.told)
+        tap(2)
+        assertEquals(Waiting(null), trip.note)
+        clock.pass(250)
+        assertEquals(Result(200u), trip.note)
+        assertEquals(2, began)
+    }
+
+    /** Signed out with a result on the screen: gone at once; the next one's Status row starts from nothing. */
+    @Test fun signedOutWithAResult() {
+        tap(); clock.pass(250)
+        assertTrue(trip.measured && trip.isOf(me))
+        trip.signedOut(me); clock.pass(0)
+        assertNull(trip.note)
+        assertFalse(trip.measured)
+        tap(2, quiet = true)
+        assertTrue("measured at once, not a second later", trip.running && trip.isOf(2))
+        clock.pass(250)
+        assertNull("quiet", trip.note)
+        assertEquals(1, trip.told)
+    }
+
+    /** The end of the session before gets its turn only after the next one's tap: that one's measurement stays. */
+    @Test fun aLateEndLeavesTheNextOne() {
+        tap(); clock.pass(100)
+        trip.signedOut(me); tap(2)
+        clock.pass(250)
+        assertEquals(Result(200u), trip.note)
+        assertEquals(1, trip.told)
+    }
+
     @Test fun withoutAClient() {
         tap(null)
         assertEquals(Result(null), trip.note)
@@ -160,7 +200,7 @@ class RoundTripTest {
     @Test fun anotherAccountMeanwhile() {
         takes = 3000; answer = 3000u
         tap(); clock.pass(1000)
-        val other = Any()
+        val other = 2L
         takes = 4000; answer = 4000u
         tap(other)
         assertEquals(Waiting(null), trip.note)

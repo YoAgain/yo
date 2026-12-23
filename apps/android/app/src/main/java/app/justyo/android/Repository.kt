@@ -2279,7 +2279,6 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val unread = try { (supportThread()?.unread ?: 0u) > 0u } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
         if (revision == supportRevision.get()) mutable.update { it.copy(supportUnread = unread) }
     }
-    suspend fun roundTrip() = client?.roundTripProbe("PING", 10000u)
     val crashes = CrashReports(context, transport)
 
     suspend fun settings(left: Boolean = state.value.leftHanded, requests: Boolean = state.value.requestsOpen) {
@@ -2350,7 +2349,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         // First the end, then what there is goes: work of the session still under way keeps and shows nothing after this
         // (`Sessions.during`, `YoShade.came`).
-        val old = sessions.end(); passkeyBackup = false
+        val ended = sessions.now?.id
+        val old = sessions.end(); passkeyBackup = false; ended?.let(RoundTrip.shared::signedOut)
         notifications.clear()
         val removedInactive = replaced && old?.removedAsInactive() == true
         if (removedInactive) vault.write(OwnDeviceCleanup.REMOVED_INACTIVE_KEY, byteArrayOf(1))

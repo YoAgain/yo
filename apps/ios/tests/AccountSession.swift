@@ -144,6 +144,7 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
 }
 
 @MainActor var log: [String] = []
+@MainActor final class RoundTripProbe { static let shared = RoundTripProbe(); var forgotten = 0; func forget() { forgotten += 1 } }
 @MainActor final class Friends { func reset() { log.append("friends") } }
 @MainActor final class Inbox {
   struct Undelivered { @MainActor func clear() { log.append("undelivered") } }
@@ -187,12 +188,14 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
     store.client = nil
     store.client = YoClient("a2")
     check(store.session == first, "the client opened anew, the account changed otherwise: the same session")
+    let trips = RoundTripProbe.shared.forgotten
     store.reset()
     store.account = Account(userID: ann)
     check(store.session != first, "the same account in again: another session")
     let second = store.session
     store.account = Account(userID: ben)
     check(store.session != second, "another account in its place: another session")
+    check(RoundTripProbe.shared.forgotten == trips + 2, "each time the round trip measured before is forgotten")
   }
 
   /// Another device took the account and Yo hears of it with no window: nothing is left for the next sign-in.

@@ -44,7 +44,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
-import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,23 +86,23 @@ internal class RoundTrip(
     var told by mutableIntStateOf(0)
         private set
 
-    /** Whose result this is: another account's client starts anew. */
-    private var client = WeakReference<Any>(null)
+    /** Whose result this is (`Session.id`; null: nobody's): another session starts anew. */
+    private var session: Long? = null
     private var run = 0
     private var tapped = false
     private var overdue = false
     private var fresh = false
     private var hiding: Job? = null
 
-    /** [quiet]: the Status row's, nothing beside the title. */
-    fun start(client: Any?, quiet: Boolean = false, measure: suspend () -> ULong?) {
-        if (client == null) {
+    /** For [session] (null: signed out). [quiet]: the Status row's, nothing beside the title. */
+    fun start(session: Long?, quiet: Boolean = false, measure: suspend () -> ULong?) {
+        if (session == null) {
             forget()
             measured = true
             if (!quiet) show(null)
             return
         }
-        if (client !== this.client.get()) { forget(); this.client = WeakReference(client) }
+        if (session != this.session) { forget(); this.session = session }
         when {
             quiet -> if (!running) begin(measure)
             overdue || (fresh && !running) -> show(milliseconds)
@@ -111,13 +110,17 @@ internal class RoundTrip(
         }
     }
 
-    /** What was measured is [client]'s (null: without one). */
-    fun isOf(client: Any?) = client === this.client.get()
+    /** What was measured is [session]'s (null: signed out). */
+    fun isOf(session: Long?) = session == this.session
+
+    /** The session [ended] (from any thread): nothing of it shows or is told any more, whatever still runs. The next
+     *  one's, begun by the time this has its turn, stays. */
+    fun signedOut(ended: Long) { scope.launch { if (session == ended) forget() } }
 
     private fun forget() {
         run++ // what still runs is another account's: its answer counts for nothing
         running = false; measured = false; milliseconds = null
-        tapped = false; overdue = false; fresh = false; client = WeakReference(null)
+        tapped = false; overdue = false; fresh = false; session = null
         hiding?.cancel(); note = null
     }
 
@@ -171,15 +174,16 @@ internal class RoundTrip(
     }
 }
 
-/** Measures with this phone's account; a session that ended or closed is the repository's to handle, the rest is no answer. */
+/** Measures with the client signed in now, one and the same throughout; a session that ended or closed is the
+ *  repository's to handle, the rest is no answer. */
 internal fun RoundTrip.start(repo: Repository, quiet: Boolean = false) {
-    val origin = repo.sessions.origin
-    start(repo.sessions.now?.client, quiet) {
-        withContext(Dispatchers.IO) {
-            try { repo.roundTrip() }
+    val began = repo.sessions.now
+    start(began?.id, quiet) {
+        if (began == null) null else withContext(Dispatchers.IO) {
+            try { began.client.roundTripProbe("PING", 10000u) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (e is YoException.Replaced || e is YoException.Closed) repo.command(origin) { throw e }
+                if (e is YoException.Replaced || e is YoException.Closed) repo.command(began.id) { throw e }
                 null
             }
         }

@@ -152,7 +152,10 @@ final class AccountStore {
 
   private(set) var account: Account? {
     didSet {
-      if let was = oldValue?.userID, was != account?.userID { session += 1 }
+      if let was = oldValue?.userID, was != account?.userID {
+        session += 1
+        RoundTripProbe.shared.forget()
+      }
       UserDefaults.standard.set(try? JSONEncoder().encode(account), forKey: Self.key)
       // Not removed here: an account taken to another phone stays in the iCloud Keychain.
       if let account, let secret { SyncedAccount.save(account, secret: secret, inVault: inVault) }

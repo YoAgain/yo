@@ -72,7 +72,9 @@ import Observation
     }
   }
 
-  private func forget() {
+  /// Also as the account leaves this phone (`AccountStore.session`): nothing of it shows or is told any more, whatever
+  /// still runs.
+  func forget() {
     run = UUID()  // what still runs is another account's: its answer counts for nothing
     (running, measured, milliseconds) = (false, false, nil)
     (tapped, overdue, fresh, client) = (false, false, false, nil)

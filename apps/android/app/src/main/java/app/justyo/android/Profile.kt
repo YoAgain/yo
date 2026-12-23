@@ -1216,7 +1216,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val repo = model.repository
     val context = LocalContext.current
     val trip = RoundTrip.shared
-    val measuring = trip.running && trip.isOf(repo.sessions.now?.client)
+    val measuring = trip.running && trip.isOf(repo.sessions.now?.id)
     // The core moves to another node by itself: read again each second, nothing is sent.
     val node by produceState(connectedNode()) { while (true) { delay(1000); value = connectedNode() } }
     var crashOn by remember { mutableStateOf(repo.crashes.enabled) }
@@ -1310,7 +1310,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         Setting(stringResource(R.string.ui_round_trip), Icons.Default.Speed,
             when {
                 measuring -> stringResource(R.string.ui_checking)
-                !trip.measured || !trip.isOf(repo.sessions.now?.client) -> stringResource(R.string.ui_not_checked)
+                !trip.measured || !trip.isOf(repo.sessions.now?.id) -> stringResource(R.string.ui_not_checked)
                 else -> trip.milliseconds?.let { "$it ms" } ?: stringResource(R.string.ui_no_reply)
             }, enabled = !measuring, onClick = { trip.start(repo, quiet = true) }),
         // Oblivious HTTP (spec 4.1): the hub's proxy sees only IP, time and size; direct only in a measuring build.
