@@ -175,9 +175,14 @@ impl Undelivered {
         self.0.get(user).map(|kept| kept.again(user).collect()).unwrap_or_default()
     }
 
+    /// All of it, each with its user.
+    pub fn all(&self) -> Vec<(String, Again)> {
+        self.0.iter().flat_map(|(user, kept)| kept.again(user).map(|again| (user.clone(), again))).collect()
+    }
+
     /// The numbers of all of it.
     pub fn ids(&self) -> Vec<String> {
-        self.0.iter().flat_map(|(user, kept)| kept.again(user)).map(|again| again.id).collect()
+        self.all().into_iter().map(|(_, again)| again.id).collect()
     }
 }
 

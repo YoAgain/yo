@@ -531,6 +531,90 @@ fn a_look_that_failed_says_so_whatever_a_delivery_brought() {
     });
 }
 
+/// Back in front with nothing to tell the hub, a delivery reads the inbox: what it saved is told before the maintenance,
+/// without the turn too.
+#[test]
+fn what_a_delivery_read_is_acknowledged_without_the_turn() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    a.client.sync(0).unwrap();
+    a.client.sync(0).unwrap();
+    let _b = delivery_that_reads(&hub, &a.client, &a, &b);
+    a.turns.since();
+    assert_eq!(yos(&a.client.maintenance().unwrap()), 1);
+    let (turns, outside) = a.turns.since();
+    assert_eq!(acks(&turns.concat()), 0, "under a turn: {turns:?}");
+    assert_eq!(acks(&outside), 1, "{outside:?}");
+}
+
+/// A process's turn, refused once with the given error after so many more.
+struct Says {
+    process: Arc<Process>,
+    next: Mutex<Option<(usize, yo::YoError)>>,
+}
+
+impl yo::StateLock for Says {
+    fn doing(&self, _: String) {}
+
+    fn lock(&self) -> Result<(), yo::YoError> {
+        let mut next = self.next.lock().unwrap();
+        match next.take() {
+            Some((0, error)) => return Err(error),
+            Some((left, error)) => *next = Some((left - 1, error)),
+            None => {}
+        }
+        self.process.hold();
+        Ok(())
+    }
+
+    fn held(&self) -> bool {
+        yo::StateLock::held(self.process.as_ref())
+    }
+
+    fn unlock(&self, _: bool) {
+        self.process.release();
+    }
+}
+
+/// A Yo under its number that cannot go now says why, as it is: by that the app waits, opens the state again or asks.
+/// Whatever it was, the same number goes once after it.
+#[test]
+fn a_numbered_yo_says_why_it_did_not_go() {
+    use yo::YoError;
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    let lock = Arc::new(Says { process: Process::new(&a.disk), next: Mutex::default() });
+    let line = Arc::new(Line(a.http.clone(), Arc::default()));
+    let app = YoClient::open_db(line, a.disk.db(), vec![7; 32], false, Some(lock.clone())).unwrap();
+    app.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    app.set_zk_params(yo_tests::zk_params()).unwrap();
+    app.sync(0).unwrap();
+    let kept = yo::YoUndelivered::new(None, app.user_id(), Arc::new(Paper), 0);
+    let to = || SendTarget::Contact { id: b.client.user_id() };
+    let save = |kind: &str| YoError::Save { message: kind.into() };
+    let mut wrong = Vec::new();
+    let mut sent = 0;
+    for left in 0..2 {
+        for error in [busy(), YoError::Closed, save("Busy"), save("Full"), save("Io/5386")] {
+            let (said, number) = (format!("{error:?}"), format!("{left} {error:?}"));
+            *lock.next.lock().unwrap() = Some((left, error));
+            let went = kept.send_numbered(to(), MessageKind::Yo, number.clone(), app.clone());
+            *lock.next.lock().unwrap() = None;
+            match went {
+                Err(error) if format!("{error:?}") != said => wrong.push(format!("{number}: {error:?}")),
+                Ok(_) if left == 0 => wrong.push(format!("{number}: gone")),
+                _ => {}
+            }
+            _ = kept.send_numbered(to(), MessageKind::Yo, number, app.clone()).unwrap();
+            app.deliver().unwrap();
+            sent += 1;
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let got: usize = (0..3).map(|_| yos(&b.client.sync(0).unwrap())).sum();
+    assert_eq!(got, sent, "each once");
+}
+
 /// Signed out by the other process while the inbox is asked, and no turn after it: nothing of that account is handed
 /// out, in the notification service as in the app.
 #[test]

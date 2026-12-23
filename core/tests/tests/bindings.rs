@@ -1098,6 +1098,44 @@ fn a_full_database_is_a_full_phone() {
     }
 }
 
+/// A Yo the core did not take, kept by the app with its number: whether it goes by itself later (the bar says that it
+/// waits) or its bar asks. Both apps go by this.
+#[test]
+fn a_kept_yo_goes_later_for_what_passes() {
+    use yo::YoError as E;
+    let save = |kind: &str| E::Save { message: kind.into() };
+    let later = [
+        E::Network { message: "no way".into() },
+        E::Clock,
+        E::Closed,
+        E::Refused { status: 429 },
+        E::Refused { status: 503 },
+        save("Busy"),
+        save(yo_core::statedb::TURN_ENDED),
+        save("Full"),
+        save("Io/4874"),
+    ];
+    for error in later {
+        assert!(yo::yo_goes_later(&error), "{error:?}");
+    }
+    let asks = [
+        E::State,
+        E::Refused { status: 400 },
+        E::Refused { status: 426 },
+        E::Protocol { message: "?".into() },
+        E::Blocked,
+        E::NotOnYo,
+        E::GroupEmpty,
+        save("undelivered"),
+        save("Io/5386"),
+        save("InvalidDatabase"),
+        save(yo_core::statedb::STALE),
+    ];
+    for error in asks {
+        assert!(!yo::yo_goes_later(&error), "{error:?}");
+    }
+}
+
 /// The app's transport with the blob store down: every upload fails.
 struct NoBlobs(App);
 
@@ -3185,16 +3223,22 @@ fn a_photo_nobody_got_arrives_once_sent_again() {
 /// Two plain Yos nobody got go again as one: neither's event, not acknowledged, brings the line back.
 #[test]
 fn two_yos_nobody_got_are_settled_by_the_one_sent_again() {
-    settled_by_the_one_sent_again(false);
+    settled_by_the_one_sent_again(false, false);
 }
 
 /// The same with the newer one's acknowledged, the older one's not (its batch could not be written).
 #[test]
 fn an_older_yo_is_settled_by_the_one_sent_again_for_a_newer() {
-    settled_by_the_one_sent_again(true);
+    settled_by_the_one_sent_again(true, false);
 }
 
-fn settled_by_the_one_sent_again(newer_acknowledged: bool) {
+/// And with Yo ending as the one was in the outbox, before the older one's event was acknowledged for it.
+#[test]
+fn an_older_yo_is_settled_by_the_one_sent_again_though_yo_ended_in_it() {
+    settled_by_the_one_sent_again(true, true);
+}
+
+fn settled_by_the_one_sent_again(newer_acknowledged: bool, ends: bool) {
     use yo::{SendTarget, YoUndelivered};
     let hub = TestHub::start();
     let (a, b, skew) = apart(&hub);
@@ -3226,7 +3270,21 @@ fn settled_by_the_one_sent_again(newer_acknowledged: bool) {
     }
     assert!(kept.contents(user.clone()) == [MessageKind::Yo], "one for both");
     // Yo ends before it acknowledged them; the one goes again, then something else is looked at.
-    assert!(kept.queue_again(user.clone(), a.clone()).unwrap().queued && kept.users().is_empty());
+    let kept = match ends {
+        false => {
+            assert!(kept.queue_again(user.clone(), a.clone()).unwrap().queued && kept.users().is_empty());
+            kept
+        }
+        // All that is there of it is the number in the outbox (`YoUndelivered::queue`), and the file as it was.
+        true => {
+            let id = yo_core::undelivered::Undelivered::read(&paper.has(), &a.user_id()).ids().remove(0);
+            a.core_for_tests(|c| c.for_command(Some(&id), |c| c.send(&user, yo_core::Content::Yo)).map(drop)).unwrap();
+            let kept = YoUndelivered::new(Some(paper.has()), a.user_id(), paper.clone(), 1);
+            kept.took(Vec::new(), a.clone(), 1);
+            assert!(kept.users().is_empty(), "the outbox has it");
+            kept
+        }
+    };
     assert!(kept.queue_again(user.clone(), a.clone()).is_none());
     a.core_for_tests(|c| {
         let mut handed = Vec::new();

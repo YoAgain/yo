@@ -62,11 +62,19 @@ impl YoUndelivered {
 
     /// What the outbox has by its number is off here, and off the file.
     fn settle_queued(&self, client: &YoClient) -> Result<(), YoError> {
-        let ids = self.kept().now.ids();
-        let there: HashSet<String> =
-            client.look(|c| ids.into_iter().filter(|id| c.command(id).is_some()).collect::<HashSet<_>>())?;
-        let written = self.change(|kept| kept.queued(|id| there.contains(id)));
-        written.then_some(()).ok_or_else(|| YoError::Save { message: "undelivered".into() })
+        let all = self.kept().now.all();
+        let there: Vec<_> =
+            client.look(|c| all.into_iter().filter(|(_, one)| c.command(&one.id).is_some()).collect::<Vec<_>>())?;
+        self.went(client, &there)?.then_some(()).ok_or_else(|| YoError::Save { message: "undelivered".into() })
+    }
+
+    /// `there` are in the outbox. What each went for is acknowledged first: were it off the file before, the event of an
+    /// older one would bring it back under another number, to go a second time. Whether the file has it all.
+    fn went(&self, client: &YoClient, there: &[(String, Again)]) -> Result<bool, YoError> {
+        if !there.is_empty() {
+            ended_unheard(client, there)?;
+        }
+        Ok(self.change(|kept| kept.queued(|id| there.iter().any(|(_, one)| one.id == id))))
     }
 
     /// The core forgets a number after an hour, but only as it takes a new one (`the_core_keeps_a_number_until_the_next`),
@@ -74,7 +82,7 @@ impl YoUndelivered {
     /// acknowledged, or no new one is taken.
     fn ready(&self, client: &YoClient) -> Result<(), YoError> {
         self.settle_queued(client)?;
-        ended_unheard(client, None)?.map(|_| ()).ok_or(YoError::State)
+        ended_unheard(client, &[]).map(drop)
     }
 
     /// `again` into the outbox under its number, for the next `deliver` where a session is in place. None: it is not kept
@@ -122,7 +130,7 @@ impl YoUndelivered {
         if gone.is_empty() {
             return gone;
         }
-        let Ok(Some(ended)) = ended_unheard(client, None) else { return Vec::new() };
+        let Ok(ended) = ended_unheard(client, &[]) else { return Vec::new() };
         gone.into_iter().filter(|user| !ended.contains(user)).collect()
     }
 }
@@ -134,11 +142,11 @@ fn tap(number: &str) -> String {
 
 /// Whose Yos ended (`Event::NotSent`) as the app is still to hear: handed out and not acknowledged, or kept for it by
 /// another process. One that went again since (its event came, the acknowledgement did not) is acknowledged here, with
-/// the older ones it went for too (plain Yos go again as one); `sent`: that went just now, its own event may be
-/// acknowledged already. None: not known now.
-fn ended_unheard(client: &YoClient, sent: Option<(&str, &Again)>) -> Result<Option<HashSet<String>>, YoError> {
-    let found = client.with(|c| {
-        let new = c.saved_for_app().ok()?;
+/// the older ones it went for too (plain Yos go again as one); `sent`, by user: those went, their own events may be
+/// acknowledged already.
+fn ended_unheard(client: &YoClient, sent: &[(String, Again)]) -> Result<HashSet<String>, YoError> {
+    let (new, ended) = client.with(|c| {
+        let new = c.saved_for_app()?;
         let mut ended = Vec::new();
         c.acknowledge_only(|event| {
             if let Event::NotSent { user, group: None, sent_at_ms, content } = event {
@@ -153,19 +161,17 @@ fn ended_unheard(client: &YoClient, sent: Option<(&str, &Again)>) -> Result<Opti
             .filter(|(.., id, _)| c.command(id).is_some())
             .map(|(what, at, ..)| (what.clone(), *at))
             .collect();
-        went.extend(sent.map(|(user, one)| ((user.to_owned(), one.content.media().map(|m| m.id)), one.at)));
+        went.extend(sent.iter().map(|(user, one)| ((user.clone(), one.content.media().map(|m| m.id)), one.at)));
         let (again, ended): (Vec<_>, Vec<_>) =
             ended.into_iter().partition(|(what, at, ..)| went.iter().any(|(gone, until)| gone == what && at <= until));
         if !again.is_empty() {
             c.acknowledge_only(|event| again.iter().any(|(.., heard)| heard == event));
         }
-        Some((new, ended.into_iter().map(|((user, _), ..)| user).collect()))
-    })?;
-    Ok(found.map(|(new, ended)| {
-        // The app gets them with its next look.
-        client.keep(new);
-        ended
-    }))
+        Ok::<_, YoError>((new, ended.into_iter().map(|((user, _), ..)| user).collect()))
+    })??;
+    // The app gets them with its next look.
+    client.keep(new);
+    Ok(ended)
 }
 
 #[uniffi::export]
@@ -232,9 +238,8 @@ impl YoUndelivered {
             let sent = self.queue(&client, &user, &one);
             let there = client.look(|c| c.command(&one.id).is_some()).unwrap_or(false);
             if there || matches!(sent, Ok(Some(_))) {
-                // Not written: its number says it the next time.
-                self.change(|kept| kept.queued(|id| id == one.id));
-                _ = ended_unheard(&client, Some((&user, &one)));
+                // Not acknowledged or not written: its number says it the next time (`settle_queued`).
+                _ = self.went(&client, &[(user.clone(), one.clone())]);
             }
             match sent {
                 Ok(None) => {}
@@ -259,7 +264,7 @@ impl YoUndelivered {
     /// `YoClient::send` for a Yo whose sender may run anew without knowing how far it came (Android's work of a widget
     /// tap: stopped, or Yo ended in it). Its `number` is saved with the Yo in the outbox. None: it is or was there, nothing
     /// goes. The core knows it for an hour at least. Where none may be taken now (`ready`) nothing goes: without its number
-    /// the next try would send it a second time.
+    /// the next try would send it a second time. The error is the one met: by it the app waits or asks (`yo_goes_later`).
     pub fn send_numbered(
         &self,
         target: SendTarget,
@@ -271,7 +276,7 @@ impl YoUndelivered {
         if client.look(|c| c.command(&number).is_some())? {
             return Ok(None);
         }
-        self.ready(&client).map_err(|_| YoError::Save { message: "undelivered".into() })?;
+        self.ready(&client)?;
         client.send_as(target, kind, Some(&number)).map(Some)
     }
 

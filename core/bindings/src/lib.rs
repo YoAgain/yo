@@ -854,6 +854,21 @@ pub fn retry_later(error: &YoError) -> bool {
     }
 }
 
+/// Whether a Yo the core did not take, which the app keeps with its number (`YoUndelivered::send_numbered`), goes by
+/// itself later: no connection, the hub busy or its limit, the state another process's for a moment or the turn on it
+/// over, this phone's clock or full storage. `Closed`: with the client the app opens next. Any other: its bar asks.
+#[uniffi::export]
+pub fn yo_goes_later(error: &YoError) -> bool {
+    match error {
+        YoError::Closed => true,
+        YoError::Save { message } => {
+            matches!(message.as_str(), "Busy" | yo_core::statedb::TURN_ENDED)
+                || matches!(product::product_problem_of(error), yo_ui::Problem::StorageFull)
+        }
+        _ => product::product_wait_of(error).is_none() && product::product_media_wait_of(error).is_some(),
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum SendTarget {
     Contact { id: String },
@@ -2469,8 +2484,15 @@ impl YoClient {
     /// unread) and the app's own steps with it.
     pub fn maintenance(&self) -> Result<Vec<YoEvent>, YoError> {
         self.brake.pass();
-        let told = self.acknowledge_inbox()?;
+        let mut told = self.acknowledge_inbox()?;
         let mut received = self.deliver_waiting();
+        // A delivery may have read the inbox (a friend's new device): told here too, or the core would under the turn.
+        if told {
+            told = match self.acknowledge_inbox() {
+                Ok(told) => told,
+                Err(error) => return self.failed_after(received, error),
+            };
+        }
         let rest = match told {
             true => self.with(|c| c.keep_bots().and_then(|()| c.maintenance_shared())).and_then(|events| Ok(events?)),
             // The core's maintenance would tell the hub again, under the turn. A look at the inbox does not, and what is
