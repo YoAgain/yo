@@ -320,6 +320,20 @@ jobs:
           EOF
           bash -n .oad/ship.sh
 
+      # ship.sh signs the nested code side by side, each in a session of its own by setsid, which macOS does not have.
+      # Without it a failed signature still stops the others, by their process. Patched into this checkout only; fails
+      # if the tool changed.
+      - name: OAD, nested signing without setsid
+        run: |
+          python3 -I - .oad/ship.sh <<'EOF'
+          import sys
+          path = sys.argv[1]
+          s = open(path).read()
+          assert s.count("setsid") == 1 and s.count("    setsid rcodesign sign ") == 1, "ship.sh changed: patch again"
+          open(path, "w").write(s.replace("    setsid rcodesign sign ", "    rcodesign sign "))
+          EOF
+          bash -n .oad/ship.sh
+
       # xtool copies a .dynamic library dependency into every product that uses it, including PlugIns/*.appex/Frameworks/
       # (Packer.swift/Planner.swift). App Store Connect rejects Frameworks/ inside an app extension (ITMS-90206, checked
       # by asc.py validate), and every extension already has rpath @executable_path/../../Frameworks to load the host
