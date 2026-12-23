@@ -156,7 +156,7 @@
 "Off" = "No";
 "Offline" = "Sin conexión";
 "OK" = "OK";
-"On" = "Sí";
+"On another device" = "En otro dispositivo";
 "One-Time Keys" = "Claves de un uso";
 "Online" = "En línea";
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Solo quedará el llavero de iCloud. Si pierdes el acceso, podrías perder tu cuenta. Elimina también la llave de acceso de tu gestor de contraseñas.";
@@ -260,7 +260,6 @@
 "Verified" = "Verificado";
 "Version" = "Versión";
 "Wait 5 s Before Sending" = "Esperar 5 s antes de enviar";
-"Ways Back" = "Formas de volver";
 "Website" = "Sitio web";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "Sin llave de acceso ni clave de respaldo guardada, podrías perder tu cuenta con este teléfono. Guarda antes tu clave de respaldo.";
 "Yesterday" = "Ayer";

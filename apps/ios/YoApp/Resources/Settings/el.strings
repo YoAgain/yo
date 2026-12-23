@@ -156,7 +156,7 @@
 "Off" = "Ανενεργό";
 "Offline" = "Εκτός σύνδεσης";
 "OK" = "OK";
-"On" = "Ενεργό";
+"On another device" = "Σε άλλη συσκευή";
 "One-Time Keys" = "Κλειδιά μίας χρήσης";
 "Online" = "Σε σύνδεση";
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Θα μείνει μόνο το iCloud Keychain. Αν χάσεις την πρόσβαση σε αυτό, μπορεί να χάσεις τον λογαριασμό σου. Διάγραψε το passkey και από τον διαχειριστή κωδικών πρόσβασης.";
@@ -260,7 +260,6 @@
 "Verified" = "Επαληθεύτηκε";
 "Version" = "Έκδοση";
 "Wait 5 s Before Sending" = "Αναμονή 5 δευτ. πριν την αποστολή";
-"Ways Back" = "Τρόποι ανάκτησης";
 "Website" = "Ιστότοπος";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "Χωρίς passkey ή αποθηκευμένο κλειδί ανάκτησης, ο λογαριασμός σου μπορεί να χαθεί μαζί με αυτό το τηλέφωνο. Αποθήκευσε πρώτα το κλειδί ανάκτησης.";
 "Yesterday" = "Χθες";

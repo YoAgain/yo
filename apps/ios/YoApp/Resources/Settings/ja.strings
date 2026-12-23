@@ -156,7 +156,7 @@
 "Off" = "オフ";
 "Offline" = "オフライン";
 "OK" = "OK";
-"On" = "オン";
+"On another device" = "別のデバイス";
 "One-Time Keys" = "ワンタイムキー";
 "Online" = "オンライン";
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "iCloudキーチェーンだけが残ります。アクセスできなくなるとアカウントを失う可能性があります。パスワードマネージャーのパスキーも削除してください。";
@@ -260,7 +260,6 @@
 "Verified" = "確認済み";
 "Version" = "バージョン";
 "Wait 5 s Before Sending" = "送信前に5秒待つ";
-"Ways Back" = "復旧方法";
 "Website" = "Webサイト";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "パスキーも保存済みの復旧キーもないと、このデバイスと一緒にアカウントを失う可能性があります。先に復旧キーを保存してください。";
 "Yesterday" = "昨日";

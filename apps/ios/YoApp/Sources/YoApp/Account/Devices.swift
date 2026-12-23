@@ -157,7 +157,7 @@ extension AccountStore {
     let aside = account.flatMap { SyncedAccount.doorAside($0.userID) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
-      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own), own: own,
+      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own),
         ownDoor: [door, aside].contains { $0.map { client.keychainDoorCurrent(secret: $0) } ?? false })
     }
   }
@@ -167,7 +167,7 @@ extension AccountStore {
     account.flatMap { SyncedAccount.load($0.userID) }.flatMap { syncedItemDoor(item: $0) }
   }
 
-  /// This iPhone's own iCloud Keychain has the account and opens it: "On" in Security and in Ways Back alike. A door
+  /// This iPhone's own iCloud Keychain has the account and opens it: "On" in Security. A door
   /// another device renewed since opens nothing any more, nor does the account key alone once the vault holds.
   func keychainOpens() async -> Bool {
     guard let client, keychainRecoveryActive else { return false }
@@ -191,13 +191,11 @@ struct DevicesPage: View {
   @State private var removing: OwnDevice?
   @State private var scanning = false
   @State private var problem: String?
-  @State private var ways: WaysBack?
   @State private var naming = false
   @State private var newName = ""
 
   var body: some View {
     Form {
-      if let ways { WaysBackSection(ways: ways) }
       Section {
         Button { scanning = true } label: {
           ChevronRow {
@@ -227,7 +225,7 @@ struct DevicesPage: View {
             if device.number != mine {
               Button(tr("Remove"), role: .destructive) { removing = device }
                 .buttonStyle(.borderless)
-            } else if ways != nil {
+            } else if accounts.hasVault {  // the vault keeps the name
               Button(tr("Rename")) {
                 newName = device.given ?? ""
                 naming = true
@@ -272,7 +270,6 @@ struct DevicesPage: View {
 
   private func load() async {
     do { (devices, mine) = try await accounts.ownDevicesAndMine() } catch { problem = Problems.words(for: error) }
-    ways = await accounts.waysBack()
   }
 
   private func rename() async {
@@ -737,24 +734,17 @@ struct LinkThisDevicePage: View {
 
 // settings-l10n: on
 
-/// The ways back into the account (Oy spec 2.6), as the page shows them: each door's state and the nudge.
+/// What Security tells of the ways back into the account (Oy spec 2.6) beside its own rows: another device's cloud copy
+/// and the nudge.
 struct WaysBack: Sendable, Equatable {
   enum Nudge: Sendable { case none, secondWay, onlyThisDevice }
-  let recoveryKey: String
-  let passkey: String
-  /// This iPhone's own iCloud Keychain, as Security shows it.
-  let keychain: String
   /// Another device's cloud copy: the vault does not say whose (an Android's Google backup), nor whether it ever got
   /// there, only whether it was used.
   let cloud: String?
   let nudge: Nudge
 
-  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, own: Bool, ownDoor: Bool) {
+  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, ownDoor: Bool) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
-    let passkeyCount = doors.filter { $0.kind == 2 }.count
-    recoveryKey = door(1).map { $0.confirmed ? trKey("Saved") : trKey("Not confirmed") } ?? trKey("Off")
-    passkey = passkeyCount == 0 ? trKey("Off") : "\(passkeyCount)"
-    keychain = own ? trKey("On") : trKey("Off")
     cloud = ownDoor ? nil : door(3).map { $0.confirmed ? trKey("Used") : trKey("Not confirmed") }
     nudge =
       switch status {
@@ -762,37 +752,5 @@ struct WaysBack: Sendable, Equatable {
       case .onlyThisDevice: .onlyThisDevice
       default: .none
       }
-  }
-}
-
-/// Settings › Devices, "Ways Back": the doors into the account's vault (Oy spec 2.6) and what to add.
-struct WaysBackSection: View {
-  let ways: WaysBack
-
-  var body: some View {
-    Section {
-      row("key.fill", tr("Recovery Key"), tr(ways.recoveryKey))
-      row("person.badge.key.fill", tr("Passkeys"), tr(ways.passkey))
-      if let cloud = ways.cloud { row("cloud.fill", tr("Cloud Backup"), tr(cloud)) }
-      row("key.icloud.fill", tr("iCloud Keychain"), tr(ways.keychain))
-    } header: {
-      Text(tr("Ways Back"))
-    } footer: {
-      switch ways.nudge {
-      case .none: EmptyView()
-      case .secondWay: Text(tr("Add a second way back: save your recovery key or add a passkey."))
-      case .onlyThisDevice:
-        Text(tr("Only this device can get into your account. Save your recovery key or add a passkey now."))
-          .foregroundStyle(.red)
-      }
-    }
-  }
-
-  private func row(_ symbol: String, _ title: String, _ value: String) -> some View {
-    LabeledContent {
-      Text(value).foregroundStyle(.secondary)
-    } label: {
-      Label(title, systemImage: symbol).labelStyle(Tile(.amethyst))
-    }
   }
 }

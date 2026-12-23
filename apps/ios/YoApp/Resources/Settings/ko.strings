@@ -156,7 +156,7 @@
 "Off" = "끔";
 "Offline" = "오프라인";
 "OK" = "확인";
-"On" = "켬";
+"On another device" = "다른 기기";
 "One-Time Keys" = "일회용 키";
 "Online" = "온라인";
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "iCloud 키체인만 남아요. 접근 권한을 잃으면 계정을 잃을 수 있어요. 비밀번호 관리자에서도 패스키를 삭제하세요.";
@@ -260,7 +260,6 @@
 "Verified" = "인증됨";
 "Version" = "버전";
 "Wait 5 s Before Sending" = "보내기 전 5초 대기";
-"Ways Back" = "복구 방법";
 "Website" = "웹사이트";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "패스키나 저장한 복구 키가 없으면 이 휴대전화와 함께 계정을 잃을 수 있어요. 먼저 복구 키를 저장하세요.";
 "Yesterday" = "어제";

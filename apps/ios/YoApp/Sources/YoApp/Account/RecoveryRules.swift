@@ -31,6 +31,9 @@ enum RecoveryRules {
     vault ? confirmed : secured && saved && here
   }
 
+  /// Whether the vault has a recovery key (`door`) that nobody said they have: told beside its switch, which is off.
+  static func keyNotConfirmed(vault: Bool, door: Bool, on: Bool) -> Bool { vault && door && !on }
+
   /// Whether the vault's note that the person has the key is made up for: only for the one saved on its screen here
   /// (`noted`, its door), whose note did not get there. That a key came with the vault says nothing: `recovery.saved` is
   /// true as well after a sign-out, for an account signed in by a way that shows no key. The person types such a one

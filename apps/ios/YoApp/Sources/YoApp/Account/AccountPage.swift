@@ -252,6 +252,8 @@ struct AccountSecurityPage: View {
   @State private var syncFailed = false
   /// `keychainOpens`; not known yet: as the item says.
   @State private var keychainOpens = true
+  /// The vault's doors with no row of their own here (another device's cloud copy), and what to add.
+  @State private var ways: WaysBack?
   @State private var showingRecoveryKey = false
   @State private var showingPasskey = false
   @State private var showingRecoveryHelp = false
@@ -276,7 +278,17 @@ struct AccountSecurityPage: View {
             set: { if $0 { showingRecoveryKey = true } else { turningOffKey = true } })
         ) {
           HStack(spacing: 8) {
-            Label(tr(ProductText.recoveryKey.english), systemImage: "key.fill").labelStyle(Tile(.amethyst))
+            Label {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(tr(ProductText.recoveryKey.english))
+                if RecoveryRules.keyNotConfirmed(vault: accounts.hasVault, door: accounts.vaultHasRecoveryKey, on: keySaved) {
+                  Text(tr("Not confirmed")).font(.footnote).foregroundStyle(.secondary)
+                }
+              }
+            } icon: {
+              Image(systemName: "key.fill")
+            }
+            .labelStyle(Tile(.amethyst))
             if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) { RecoveryBadge() }
             // While on, the eye left of the switch opens the key's screen again, to show or save it. With the vault
             // the key is on no phone (issue #20): the screen makes a new one instead, shown once.
@@ -330,6 +342,23 @@ struct AccountSecurityPage: View {
         }
         .disabled(true)
         .accessibilityIdentifier("security.keychainRecovery")
+        // Another device's (an Android's Google backup, another iPhone's keychain): nothing here changes it.
+        if let cloud = ways?.cloud {
+          LabeledContent {
+            Text(tr(cloud)).foregroundStyle(.secondary)
+          } label: {
+            Label {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Cloud Backup"))
+                Text(tr("On another device")).font(.footnote).foregroundStyle(.secondary)
+              }
+            } icon: {
+              Image(systemName: "cloud.fill")
+            }
+            .labelStyle(Tile(.amethyst))
+          }
+          .accessibilityIdentifier("security.cloudBackup")
+        }
       } header: {
         HStack {
           Text(tr(ProductText.accountRecovery.english))
@@ -340,7 +369,13 @@ struct AccountSecurityPage: View {
             .accessibilityIdentifier("security.howRecoveryWorks")
         }
       } footer: {
-        Text(tr("The recovery key or a passkey brings your account back on a new phone."))
+        switch ways?.nudge ?? .none {
+        case .none: Text(tr("The recovery key or a passkey brings your account back on a new phone."))
+        case .secondWay: Text(tr("Add a second way back: save your recovery key or add a passkey."))
+        case .onlyThisDevice:
+          Text(tr("Only this device can get into your account. Save your recovery key or add a passkey now."))
+            .foregroundStyle(.red)
+        }
       }
       .disabled(busy)
     }
@@ -354,6 +389,11 @@ struct AccountSecurityPage: View {
       keychainOpens = await accounts.keychainOpens()
       await accounts.refreshVault(sync: true)  // another device may have renewed the door
       keychainOpens = await accounts.keychainOpens()
+      ways = await accounts.waysBack()
+    }
+    // A key or a passkey saved, made or turned off from here.
+    .onChange(of: [accounts.vaultRecoveryKeyConfirmed ? 1 : 0, accounts.vaultPasskeys.count]) {
+      Task { ways = await accounts.waysBack() }
     }
     .sheet(isPresented: $showingRecoveryHelp) { RecoveryHelpSheet().systemAppearance().appObjects() }
     .sheet(isPresented: $showingRecoveryKey) { RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects() }
@@ -411,7 +451,7 @@ extension AccountStore {
     return !passkeyOn && !recoveryKeyOn(hasRecoveryKey: hasRecoveryKey)
   }
 
-  /// The recovery key can bring the account back, and the person has it: the switch, the badge and Ways Back alike.
+  /// The recovery key can bring the account back, and the person has it: the switch and the badge alike.
   func recoveryKeyOn(hasRecoveryKey: Bool) -> Bool {
     RecoveryRules.keyOn(
       vault: hasVault, confirmed: vaultRecoveryKeyConfirmed, secured: account?.secured == true, saved: wordsSaved,

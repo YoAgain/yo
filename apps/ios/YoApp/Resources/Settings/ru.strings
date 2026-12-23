@@ -156,7 +156,7 @@
 "Off" = "Выкл.";
 "Offline" = "Офлайн";
 "OK" = "ОК";
-"On" = "Вкл.";
+"On another device" = "На другом устройстве";
 "One-Time Keys" = "Одноразовые ключи";
 "Online" = "Онлайн";
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Останется только Связка ключей iCloud. Потеряв к ней доступ, вы можете потерять аккаунт. Удалите ключ доступа и в менеджере паролей.";
@@ -260,7 +260,6 @@
 "Verified" = "Проверен";
 "Version" = "Версия";
 "Wait 5 s Before Sending" = "Ждать 5 с перед отправкой";
-"Ways Back" = "Способы входа";
 "Website" = "Сайт";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "Без ключа доступа или сохранённого резервного ключа аккаунт может пропасть вместе с телефоном. Сначала сохраните ключ.";
 "Yesterday" = "Вчера";

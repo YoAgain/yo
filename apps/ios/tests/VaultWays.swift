@@ -132,6 +132,12 @@ for (none, moved, devices) in [(true, true, 2), (true, true, nil), (true, false,
   check(!RecoveryRules.noPasskeyBefore(none: none, moved: moved, devices: devices), "not sure, but not asked")
 }
 
+// A key in the vault that nobody confirmed is said to be one, beside its switch.
+check(RecoveryRules.keyNotConfirmed(vault: true, door: true, on: false), "not said")
+for (vault, door, on) in [(true, true, true), (true, false, false), (false, false, false)] {
+  check(!RecoveryRules.keyNotConfirmed(vault: vault, door: door, on: on), "said of none, or of one that is on")
+}
+
 // Another account's passkey picked: no door.
 store = phone(before)
 store.passkeys.user = Data([2])
