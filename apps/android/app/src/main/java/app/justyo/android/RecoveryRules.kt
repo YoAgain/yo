@@ -36,6 +36,9 @@ internal object RecoveryRules {
     fun keyOn(vault: Boolean, confirmed: Boolean, secured: Boolean, saved: Boolean): Boolean =
         if (vault) confirmed else secured && saved
 
+    /** Whether the vault has a recovery key ([door]) that nobody said they have: told beside its switch, which is off. */
+    fun keyNotConfirmed(vault: Boolean, door: Boolean, on: Boolean): Boolean = vault && door && !on
+
     /**
      * Whether the vault's note that the person has the key is made up for: only for the one saved on its screen here
      * ([noted], its door), whose note did not get there. That a key came with the vault says nothing: `recoverySaved` was

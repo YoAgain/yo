@@ -182,7 +182,7 @@ data class AppState(
     val backupMissing: Boolean get() = googleBackup && !backedUp
     /** The red 1 (iOS `recoveryNeedsAttention`): neither a passkey nor a saved recovery key can bring the account back. */
     val recoveryNeedsAttention: Boolean get() = !recoveryPasskey && !recoveryKeyOn
-    /** The recovery key can bring the account back, and the person has it: the switch, the badge and Ways Back alike. */
+    /** The recovery key can bring the account back, and the person has it: the switch and the badge alike. */
     val recoveryKeyOn: Boolean get() = RecoveryRules.keyOn(hasVault, recoveryConfirmed, secured, recoverySaved)
     /** The ways back as the vault's [doors] say, wherever this phone comes to hold it or reads it anew. */
     fun showing(vault: Boolean, doors: List<uniffi.yo.YoVaultDoor>): AppState {

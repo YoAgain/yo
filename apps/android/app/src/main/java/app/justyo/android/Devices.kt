@@ -60,14 +60,11 @@ private fun YoDevice.platform() = devicePlatform(app)
  *  door, and one another device renewed since ([ownDoor] false) opens nothing. */
 internal fun ownCopyOpens(backedUp: Boolean, ownDoor: Boolean, enforced: Boolean): Boolean = backedUp && (ownDoor || !enforced)
 
-/** The ways back into the account (Oy spec 2.6) as the page shows them: each door's state and the nudge. */
+/** What Security tells of the ways back into the account (Oy spec 2.6) beside its own switches: another device's cloud
+ *  copy and the nudge. */
 internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered(),
-    backedUp: Boolean = false, ownDoor: Boolean = false, google: Boolean = !BuildConfig.FLOSS) {
+    ownDoor: Boolean = false) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
-    val recoveryKey = door(doors, 1)?.let { if (it.confirmed) R.string.ways_saved else R.string.ways_not_confirmed } ?: R.string.ways_off
-    val passkeyCount = doors.count { it.kind.toInt() == 2 }
-    /** This phone's own copy, while it opens the account (`ownCopyOpens`); none on F-Droid. */
-    val googleBackup = if (!google) null else if (backedUp) R.string.ways_on else R.string.ways_off
     /** Another device's cloud copy: the vault does not say whose (an iPhone's iCloud Keychain, another Android's Google
      *  backup), nor whether it ever got there, only whether it was used. None for this phone's own door (`ownDoor`),
      *  made with the vault whether or not it is backed up. */
@@ -82,25 +79,14 @@ internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passke
 
 private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } ?: platform
 
-@Composable internal fun DevicesPage(repo: Repository, ownNumber: UByte?, devices: List<YoDevice>?, loadError: String?, refresh: () -> Unit, scan: () -> Unit) {
+@Composable internal fun DevicesPage(repo: Repository, hasVault: Boolean, ownNumber: UByte?, devices: List<YoDevice>?, loadError: String?, refresh: () -> Unit, scan: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var removeError by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<YoDevice?>(null) }
-    var ways by remember { mutableStateOf<WaysBack?>(null) }
     var naming by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(devices) { ways = withContext(Dispatchers.IO) { runCatching { repo.waysBack() }.getOrNull() } }
     Section(null, null, Setting(stringResource(R.string.md_add_device), Icons.Default.QrCodeScanner, onClick = scan))
-    ways?.let { w ->
-        val passkeyValue = if (w.passkeyCount == 0) stringResource(R.string.ways_off) else w.passkeyCount.toString()
-        Section(stringResource(R.string.ways_back), w.nudge?.let { stringResource(it) },
-            Setting(stringResource(R.string.ways_recovery_key), Icons.Default.Key, value = stringResource(w.recoveryKey)),
-            if (passkeysOffered() || w.passkeyCount > 0) Setting(stringResource(R.string.passkeys_title), Icons.Default.Fingerprint, value = passkeyValue) else null,
-            w.cloudBackup?.let { Setting(stringResource(R.string.ways_cloud), Icons.Default.Cloud, value = stringResource(it)) },
-            w.googleBackup?.let { Setting(stringResource(R.string.ways_google), Icons.Default.Cloud,
-                supporting = stringResource(R.string.md_this_device), value = stringResource(it)) })
-    }
     if (loadError != null) {
         Text(loadError)
         TextButton(onClick = refresh) { Text(stringResource(R.string.settings_retry)) }
@@ -115,7 +101,8 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
             Setting(device.title(stringResource(device.platform())), leading = { DeviceIcon(device) },
                 supporting = if (own) stringResource(R.string.md_this_device) else lastSeen(device),
                 trailing = if (ownNumber == null) null else if (own) {
-                    if (ways == null) null else { {
+                    // The vault keeps the name.
+                    if (!hasVault) null else { {
                         TextButton(onClick = { naming = device.name.orEmpty() }) { Text(stringResource(R.string.ways_rename)) }
                     } }
                 } else { {

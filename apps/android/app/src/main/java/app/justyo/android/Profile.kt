@@ -354,9 +354,14 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             vaultDoors = withContext(Dispatchers.IO) { runCatching { repo.syncedVaultDoors() }.getOrDefault(emptyList()) }
         }
     }
-    // As Ways Back says it; asked again once the vault as the hub has it is here (another device may have renewed the door).
+    // Asked again once the vault as the hub has it is here (another device may have renewed the door).
     val copyOpens by produceState(s.backedUp, s.backedUp, vaultDoors, page) {
         value = withContext(Dispatchers.IO) { runCatching { repo.ownCopyOpens() }.getOrDefault(false) }
+    }
+    // The vault's doors with no switch here (another device's cloud copy), and what to add.
+    val ways by produceState<WaysBack?>(null, s.hasVault, vaultDoors, copyOpens, page) {
+        value = if (!s.hasVault || page != "Security") null
+            else withContext(Dispatchers.IO) { runCatching { repo.waysBack() }.getOrNull() }
     }
     val legacyPasskey by produceState(false, s.hasVault, s.secured, passkeyPage, passkeyRevision, page) {
         if (!s.hasVault && !passkeyPage && s.secured && page in setOf("Security", "Delete Account")) {
@@ -501,10 +506,13 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                         // iOS AccountSecurityPage: the three ways back on a new phone, each with its switch; the (i) above
                         // explains them. A passkey here rides on a saved recovery key, so without one its switch opens the key's screen.
                         val keyOn = s.recoveryKeyOn
-                        Section(stringResource(R.string.settings_account_recovery), stringResource(if (passkeysOffered()) R.string.md_security_footer else R.string.md_security_footer_key),
+                        Section(stringResource(R.string.settings_account_recovery),
+                            stringResource(ways?.nudge ?: if (passkeysOffered()) R.string.md_security_footer else R.string.md_security_footer_key),
                             // On opens the key's screen, saved there; off makes the saved key stop working.
                             // While on, the eye left of the switch opens the key's screen again, to show or save it.
                             Setting(stringResource(R.string.settings_recovery_key), Icons.Default.Key, badge = s.recoveryNeedsAttention, checked = keyOn,
+                                supporting = if (RecoveryRules.keyNotConfirmed(s.hasVault, vaultDoors.any { it.kind.toInt() == 1 }, keyOn))
+                                    stringResource(R.string.ways_not_confirmed) else null,
                                 action = when {
                                     !keyOn -> null
                                     s.hasVault && s.recovery == null ->
@@ -555,6 +563,9 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                             else android.provider.Settings.ACTION_SECURITY_SETTINGS)
                                     }
                                 }),
+                            // Another device's (an iPhone's iCloud Keychain, another Android's Google backup): no switch here changes it.
+                            ways?.cloudBackup?.let { Setting(stringResource(R.string.ways_cloud), Icons.Default.Cloud,
+                                supporting = stringResource(R.string.ways_other_device), value = stringResource(it)) },
                             titleAction = {
                                 IconButton(onClick = { showingRecoveryHelp = true }, Modifier.size(36.dp)) {
                                     Icon(Icons.Outlined.Info, stringResource(R.string.how_recovery_works))
@@ -594,7 +605,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                             Setting(stringResource(R.string.ui_left_handed), Icons.Default.PanTool, checked = s.leftHanded,
                                 onChecked = { on -> repo.command { settings(left = on) } }))
                     }
-                    shown == "Devices" -> DevicesPage(repo, ownNumber, devices, devicesError, { revision++ }, { open("Scan") })
+                    shown == "Devices" -> DevicesPage(repo, s.hasVault, ownNumber, devices, devicesError, { revision++ }, { open("Scan") })
                     // iOS HelpPage: the tutorial, then Status and About & Licenses with the version.
                     shown == "Help" -> {
                         HelpHero(Modifier.padding(bottom = 20.dp))

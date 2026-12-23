@@ -67,6 +67,13 @@ class RecoveryRulesTest {
         assertFalse("nothing to do", RecoveryRules.confirms(confirmed = true, door = door, noted = door))
     }
 
+    @Test fun aKeyInTheVaultNobodyConfirmedIsSaidToBeOne() {
+        assertTrue(RecoveryRules.keyNotConfirmed(vault = true, door = true, on = false))
+        assertFalse("on", RecoveryRules.keyNotConfirmed(vault = true, door = true, on = true))
+        assertFalse("none there", RecoveryRules.keyNotConfirmed(vault = true, door = false, on = false))
+        assertFalse("no vault: the switch tells it all", RecoveryRules.keyNotConfirmed(vault = false, door = false, on = false))
+    }
+
     @Test fun aPasskeyIsMadeUnaskedOnlyWhereThereSurelyIsNone() {
         assertTrue("moved by 1.1.0-RC1, which forgot it", RecoveryRules.asksForPasskey(toConfirm = false, settled = false))
         assertTrue(RecoveryRules.asksForPasskey(toConfirm = true, settled = true))
