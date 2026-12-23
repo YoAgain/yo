@@ -17,11 +17,9 @@ resources:
   # Settings › Licenses: the commit of the build and every licence (dev/licenses.sh makes it, ignored).
   - Resources/Licenses.txt
   # Siri and Shortcuts in German (Info.plist CFBundleLocalizations): the App Shortcuts' phrases (YoShortcuts.swift)
-  # in German, which Siri reads from the bundle's de.lproj.
+  # in German, which Siri reads from the bundle's de.lproj; and example phrases for the SiriKit intents
+  # (AppIntentVocabulary.plist), which App Store Connect asks for in every .lproj (dev/apple_notes.py).
   - Resources/de.lproj
-  # Siri's example phrases for the SiriKit intents, in English; the German ones are in de.lproj. At the root: an
-  # en.lproj would move the English App Shortcuts' training out of Metadata.appintents.
-  - Resources/AppIntentVocabulary.plist
   # Settings' languages (#39): Settings/<code>.strings, a folder at the bundle's root (SettingsLanguage.swift reads
   # them itself; not lproj, so the rest of the app stays English).
   - Resources/Settings

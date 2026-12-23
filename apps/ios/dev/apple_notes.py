@@ -5,8 +5,9 @@ usage: apple_notes.py YoApp.app
 
 - 90892: every alternate icon as loose PNGs of the exact sizes Info.plist's entry points to: 120 and 180 px on the
   iPhone (one that actool compiled may have its CFBundleIconName instead), 152 and 167 px on the iPad.
-- 90626: example phrases (<language>.lproj/AppIntentVocabulary.plist, the development language's at the root) for every
-  SiriKit intent, in every language the bundle has, each naming the app.
+- 90626: example phrases (AppIntentVocabulary.plist) for every SiriKit intent in every .lproj of the bundle, each naming
+  the app. Apple asks for no others: RC1 has no en.lproj, and "en" was not among the notes. None at the bundle's root:
+  a file there hides the same one of every language.
 """
 import pathlib
 import plistlib
@@ -21,9 +22,9 @@ def load(path):
 
 
 def png_size(path):
-    head = path.read_bytes()[:33]
-    at = head.find(b"IHDR")  # Xcode's own PNGs have a CgBI chunk before it
-    return struct.unpack(">II", head[at + 4:at + 12]) if at > 0 else None
+    head = path.read_bytes()[:64]
+    at = head.find(b"IHDR")  # at 12, in Xcode's own PNGs at 28 (a CgBI chunk before it)
+    return struct.unpack_from(">II", head, at + 4) if 0 < at <= len(head) - 12 else None
 
 
 def icons(app, info):
@@ -39,7 +40,7 @@ def icons(app, info):
                 notes.append(f"90892: {name} is not in {key}")
                 continue
             found = {png_size(p) for f in entry.get("CFBundleIconFiles", [])
-                     for scale in ("", "@2x", "@3x") for idiom in ("", "~ipad")
+                     for scale in ("", "@2x", "@3x") for idiom in ("", f"~{device.lower()}")
                      if (p := app / f"{f}{scale}{idiom}.png").is_file()}
             compiled = entry.get("CFBundleIconName")
             print(f"{device} {name}: catalog {compiled}, PNGs {sorted(s[0] for s in found if s)}")
@@ -56,13 +57,10 @@ def phrases(bundle, info):
         return []
     notes = []
     app_name = info.get("CFBundleDisplayName") or info["CFBundleName"]
-    languages = {p.stem for p in bundle.glob("*.lproj")} | set(info.get("CFBundleLocalizations", []))
-    development = info.get("CFBundleDevelopmentRegion", "en")
-    languages = sorted((languages | {development}) - {"Base"})
-    for language in languages:
+    if (bundle / "AppIntentVocabulary.plist").is_file():
+        notes.append(f"{bundle.name}: AppIntentVocabulary.plist at the root hides the languages' own")
+    for language in sorted(p.stem for p in bundle.glob("*.lproj")):
         path = bundle / f"{language}.lproj" / "AppIntentVocabulary.plist"
-        if language == development and not path.is_file() and not path.parent.is_dir():
-            path = bundle / path.name
         listed = load(path).get("IntentPhrases", []) if path.is_file() else []
         examples = {p["IntentName"]: p.get("IntentExamples", []) for p in listed}
         print(f"{bundle.name} {language}: {examples}")
