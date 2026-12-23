@@ -1326,23 +1326,16 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
 /** As Signal's: a new token to the hub. Loading and done on the button itself; what failed under it as well: the red
  *  banner is under this sheet. */
 @Composable private fun RenewPushButton(repo: Repository, enabled: Boolean) {
-    val res = LocalResources.current
-    var renewing by remember { mutableStateOf(false) }
-    var renewed by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(renewed) { if (renewed) { delay(3000); renewed = false } }
+    val renewal by repo.push.renewal.collectAsStateWithLifecycle()
+    val renewing = renewal == PushRegistration.Renewal.Running
+    val renewed = renewal == PushRegistration.Renewal.Done
+    val failed = (renewal as? PushRegistration.Renewal.Failed)?.let {
+        if (it.error == null) stringResource(R.string.status_no_token)
+        else productProblemText(Problems.problemOf(it.error), Words)  // l10n: core (the core's problem words stay English)
+    }
+    LaunchedEffect(renewed) { if (renewed) { delay(3000); repo.push.seen() } }
     Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
-        FilledTonalButton(enabled = enabled && !renewing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
-            renewing = true; renewed = false; failed = null
-            repo.command {
-                try {
-                    if (renewPush()) renewed = true else failed = res.getString(R.string.status_no_token)
-                } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                    failed = productProblemText(Problems.problemOf(e), Words)  // l10n: core (the core's problem words stay English)
-                    Problems.report(e) { command { renewPush() } }
-                } finally { renewing = false }
-            }
-        }) {
+        FilledTonalButton(enabled = enabled && !renewing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = { repo.renewPush() }) {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
                 if (renewing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Icon(if (renewed) Icons.Default.Check else Icons.Default.Refresh, null)

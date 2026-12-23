@@ -74,8 +74,12 @@ internal object Push {
         val messaging = FirebaseMessaging.getInstance()
         // Renew (Settings › Status, as Signal's): a token Google Play services will not delete now (SERVICE_NOT_AVAILABLE,
         // on a Galaxy A34 every time, while pushes came) does not stop it: the token Firebase has goes to the hub again.
-        if (renew) try { Tasks.await(messaging.deleteToken(), 20, TimeUnit.SECONDS) }
-        catch (_: ExecutionException) {} catch (_: TimeoutException) {}
+        if (renew) messaging.deleteToken().let { deletion ->
+            try { Tasks.await(deletion, 20, TimeUnit.SECONDS) } catch (_: ExecutionException) {} catch (_: TimeoutException) {
+                // Deleted after all, once the token below went to the hub: the next one goes too.
+                deletion.addOnSuccessListener { register(context) }
+            }
+        }
         return Tasks.await(messaging.token, 20, TimeUnit.SECONDS)
     }
 }

@@ -124,10 +124,11 @@ struct StatusPage: View {
   }
 
   private func renewPush() async {
+    guard !Push.shared.renewing else { return }  // a second tap: the first one says what came of it
     renewFailed = nil
     renewed = nil
     do {
-      try await Push.shared.renew(accounts)
+      guard try await Push.shared.renew(accounts) else { return }
       let settings = await UNUserNotificationCenter.current().notificationSettings()
       allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
       withAnimation(.smooth) { renewed = .now }
@@ -137,7 +138,7 @@ struct StatusPage: View {
       let text = productProblemText(problem: Problems.problem(of: error), lang: .english)
       renewFailed = text
       AccessibilityNotification.Announcement(text).post()
-      Problems.shared.report(error) { Task { try? await Push.shared.renew(accounts) } }
+      Problems.shared.report(error) { Task { await renewPush() } }
     }
   }
 
@@ -191,7 +192,7 @@ struct StatusPage: View {
           check: allowed.map { $0 && token ? .ok : .waiting } ?? .open)
         // As Signal's: a fresh token from APNs to the hub. In the tint, as iOS's own buttons in a list (a labelled row
         // does not take it by itself); what came of it on the row: the red banner is under this sheet.
-        let canRenew = !Push.shared.renewing && accounts.client != nil
+        let canRenew = !Push.shared.renewing && accounts.client != nil && accounts.account != nil
         Button {
           Task { await renewPush() }
         } label: {

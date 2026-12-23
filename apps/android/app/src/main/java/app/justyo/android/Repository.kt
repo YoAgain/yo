@@ -1458,7 +1458,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     val pushRefused = MutableStateFlow(false)
 
     /** Whether the hub has `token` for this session (false: signed out meanwhile). */
-    suspend fun registerPush(token: String, again: Boolean = false): Boolean = accountTurn.withLock {
+    private suspend fun registerPush(token: String, again: Boolean): Boolean = accountTurn.withLock {
         val c = client ?: return@withLock false
         val registration = sessionId to token
         if (again || registeredPush != registration) {
@@ -1475,7 +1475,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         true
     }
 
-    suspend fun clearPush() = accountTurn.withLock {
+    private suspend fun clearPush() = accountTurn.withLock {
         val c = client ?: return@withLock
         c.setPush(0u, "")
         registeredPush = null
@@ -1483,9 +1483,22 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         pushRefused.value = false
     }
 
-    /** Whether the hub took it. */
-    suspend fun renewPush(): Boolean = withContext(Dispatchers.IO) {
-        Push.token(context, renew = true)?.let { registerPush(it, again = true) } ?: false
+    /** Every way of the token to the hub, one at a time. */
+    internal val push = PushRegistration(
+        token = { renew -> Push.token(context, renew) }, register = ::registerPush,
+        none = { if (BuildConfig.FLOSS) clearPush() },
+        unsure = {
+            accountTurn.withLock { registeredPush = null; pushSession.value = null }
+            Push.register(context) // the work tries again until the hub has the token there is
+        })
+
+    /** Settings › Status, and the banner's retry: nothing while one runs. */
+    fun renewPush() {
+        if (!push.begin()) return
+        command {
+            try { push.renew() } catch (e: CancellationException) { throw e } catch (e: YoException.Replaced) { throw e }
+            catch (e: Exception) { Problems.report(e) { renewPush() } }
+        }
     }
 
     suspend fun syncPush() {
@@ -2402,7 +2415,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // kept aside below and asks again until it is (`PushOff`).
         val pushCleared = old == null ||
             withTimeoutOrNull(10_000) { scope.async(Dispatchers.IO) { old.pushOff() }.await() } == true
-        registeredPush = null; pushSession.value = null; pushRefused.value = false
+        registeredPush = null; pushSession.value = null; pushRefused.value = false; push.seen()
         old?.shutdown()
         changes.withLock {
             if (!pushCleared) vault.read("state-key")?.let { pushOff.park(file.path, it) }

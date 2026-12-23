@@ -78,10 +78,10 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         val began = repo.sessions.now
         try {
             when (inputData.getString("action")) {
-                "token" -> when (val token = Push.token(applicationContext)) {
-                    null -> if (BuildConfig.FLOSS) repo.clearPush()
-                    else -> if (repo.registerPush(token)) Push.accepted(applicationContext, token)
-                        else if (repo.pushRefused.value) Push.refused(applicationContext)
+                "token" -> {
+                    val taken = repo.push.send()
+                    if (taken != null) Push.accepted(applicationContext, taken)
+                    else if (repo.pushRefused.value) Push.refused(applicationContext)
                 }
                 "inbox" -> syncWithRetries(repo)
                 "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
