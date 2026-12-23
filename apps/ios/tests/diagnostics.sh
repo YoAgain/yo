@@ -69,6 +69,22 @@ precondition(!Noise.reported(503, method: "GET", path: "/v1/help", anonymous: tr
 precondition(!Noise.reported(503, method: "PUT", path: "/v1/push", anonymous: false, later: true))
 precondition(Noise.reported(500, method: "PUT", path: "/v1/push", anonymous: false, later: true))
 precondition(!Noise.reported(200, method: "GET", path: "/v1/vault", anonymous: false))
+// A "later" that stays (a node stuck, the mesh without a majority) is a problem: the same request answered so at least
+// three times over five minutes, nothing else in between. An election, or one now and then, is not.
+do {
+  let start = ContinuousClock.now
+  var laters = Laters()
+  func at(_ seconds: Int, _ place: String = "PUT v1/push", later: Bool = true) -> Bool {
+    laters.lasts(place, later: later, now: start + .seconds(seconds))
+  }
+  precondition(!at(0) && !at(5) && !at(10) && !at(299), "an election: over within minutes")
+  precondition(at(300) && at(305), "five minutes on: it stays")
+  precondition(!at(306, "GET v1/inbox"), "another request has its own count")
+  precondition(!at(310, later: false) && !at(311) && !at(400) && !at(610), "answered once: from the start")
+  precondition(at(611))
+  precondition(!at(20_000) && !at(20_400), "hours apart: not one failure, and twice is not enough")
+  precondition(at(20_500))
+}
 precondition(!Noise.reported(500, method: "POST", path: "/v1/help/error", anonymous: true))
 // A report's own upload answered 426 is not reported either: that report would be answered 426 as well, and so on.
 precondition(Noise.ownUpload("/v1/help/error") && Noise.ownUpload("/v1/help/crash"))

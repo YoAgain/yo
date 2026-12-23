@@ -230,13 +230,17 @@ final class HubTransport: HttpTransport {
     }
     let place = "HubTransport.request \(method) " + path.split(separator: "/").prefix(2).joined(separator: "/")
     let later = openedLater()
+    let lasts = Self.laters.withLock { $0.lasts(place, later: later) }
     if Noise.reported(status, method: method, path: path, anonymous: anonymousRequest(method: method, path: path),
       later: later) {
       Diagnostics.record(NSError(domain: "HTTP", code: Int(status)), place: place)
     } else if later, !Noise.ownUpload(route) {
-      CountedErrors.record(domain: "HTTP", place: place, code: "503 later", expected: true)
+      // One that stays is a problem, one report a day (`Laters`).
+      CountedErrors.record(domain: "HTTP", place: place, code: lasts ? "503 lasting" : "503 later", expected: !lasts)
     }
   }
+
+  private static let laters = Mutex(Laters())
 
   /// Signed and anonymous requests never share a connection, cookies, cache or credentials (spec 1).
   /// The two lines' sessions, replaced by `reconnect`: a session from before a suspension (or another network) may

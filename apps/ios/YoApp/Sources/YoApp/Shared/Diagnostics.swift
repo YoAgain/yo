@@ -54,7 +54,8 @@ enum Noise {
   /// Whether an answer inside OHTTP (`HubTransport.opened`) is a problem, by `status`'s rules. Who signed it is not told
   /// there: a request that does not go anonymous names the account, so its first 401 (a wrong phone clock) is expected
   /// too; one left after the core's retry is reported as the core's error (`Refused/401`). Never a report's own upload.
-  /// `later`: the mesh's (`503` with `Retry-After`: an election, a node just gone); the core tries again.
+  /// `later`: the mesh's (`503` with `Retry-After`: an election, a node just gone), counted as expected
+  /// unless it stays (`Laters`).
   static func reported(_ status: UInt16, method: String, path: String, anonymous: Bool, later: Bool = false) -> Bool {
     let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
     guard status >= 400, !ownUpload(route), !(later && status == 503) else { return false }
@@ -85,6 +86,32 @@ enum Noise {
 
   static func fallback(_ code: String) -> Bool {
     ["network", "clock", "hubStatus/426", "hubStatus/429", "hubStatus/502", "hubStatus/504", "hubStatus/520"].contains(code)
+  }
+}
+
+/// The hub's "later" (`503` with `Retry-After`) by request. One is expected: an election or a node just gone is over in
+/// moments, and the next try is answered. One that stays is a problem (a node stuck, the mesh without a majority), and
+/// nothing else would tell of it: the core hands a `503` on at the first one, so its error (`Refused/503`) says no more.
+struct Laters {
+  /// As long and as often the same request is answered so, without another answer in between.
+  static let lasting: Duration = .seconds(300)
+  static let least = 3
+  /// Further apart than this they are not one failure (a request made once a day).
+  static let apart: Duration = .seconds(3600)
+  private var runs: [String: (first: ContinuousClock.Instant, last: ContinuousClock.Instant, count: Int)] = [:]
+
+  /// Takes in an answer to `place` (method and route, never an id): whether "later" has stayed too long there.
+  mutating func lasts(_ place: String, later: Bool, now: ContinuousClock.Instant = .now) -> Bool {
+    guard later else {
+      runs[place] = nil
+      return false
+    }
+    var run = runs[place] ?? (first: now, last: now, count: 0)
+    if run.last.duration(to: now) > Self.apart { run = (first: now, last: now, count: 0) }
+    run.last = now
+    run.count += 1
+    runs[place] = run
+    return run.count >= Self.least && run.first.duration(to: now) >= Self.lasting
   }
 }
 
