@@ -64,7 +64,7 @@ NOT_UI_BEFORE = re.compile(
 # A literal right before this is a key of a `when` (Android's page names, never shown).
 NOT_UI_AFTER = re.compile(r"^\s*->")
 # Lines that are about the app's own records or Android's page names (the settings' navigation), never shown.
-NOT_UI_LINE = re.compile(r"(\bLog\.\w\(|\bprint\(|HalfPages|DeviceTrail|\bpage in setOf\(|\btrail\b|UserDefaults|Diagnostics|HitchMonitor|payload\[|row\[|putBoolean|createTempFile|File\(|R\.font|uniffi\.)")
+NOT_UI_LINE = re.compile(r"(\bLog\.\w\(|\bprint\(|HalfPages|DeviceTrail|\bpage in setOf\(|\btrail\b|UserDefaults|Diagnostics|HitchMonitor|payload\[|row\[|putBoolean|createTempFile|File\(|ExitCount|R\.font|uniffi\.)")
 LIMIT_RATIO, LIMIT_SLACK, LIMIT_CHARS = 1.6, 8, 40
 # "Yo" as a word of its own (CJK letters around it count as a border).
 YO = re.compile(r"(?<![A-Za-z])Yo(?![A-Za-z])")

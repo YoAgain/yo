@@ -148,8 +148,11 @@ fn ended_unheard(client: &YoClient, sent: Option<(&str, &Again)>) -> Result<Opti
             }
             false
         });
-        let mut went: Vec<_> =
-            ended.iter().filter(|(.., id, _)| c.command(id).is_some()).map(|(what, at, ..)| (what.clone(), *at)).collect();
+        let mut went: Vec<_> = ended
+            .iter()
+            .filter(|(.., id, _)| c.command(id).is_some())
+            .map(|(what, at, ..)| (what.clone(), *at))
+            .collect();
         went.extend(sent.map(|(user, one)| ((user.to_owned(), one.content.media().map(|m| m.id)), one.at)));
         let (again, ended): (Vec<_>, Vec<_>) =
             ended.into_iter().partition(|(what, at, ..)| went.iter().any(|(gone, until)| gone == what && at <= until));
