@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.core.content.edit
 import android.media.AudioAttributes
 import android.util.Base64
-import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -483,7 +482,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             state.filter { !it.loading }.map { it.username to it.friends }.distinctUntilChanged().collect { (_, friends) ->
                 syncShortcuts(context, friends)
-                runCatching { YoWidget().updateAll(context) }
+                runCatching { YoWidget().drawAll(context) }
             }
         }
         scope.launch {

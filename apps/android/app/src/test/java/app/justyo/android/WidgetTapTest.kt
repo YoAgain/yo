@@ -35,6 +35,19 @@ class WidgetTapTest {
         withTimeout(2_000) { WidgetSent.follow(ends, { three }) { } }
     }
 
+    /** Another friend chosen, the launcher still showing the old one: a tap on that one sends nothing. */
+    @Test fun aTapNeverMeetsAFriendNoLongerChosen() = runBlocking<Unit> {
+        val friends = listOf("ANNA", "BEN", "LINA")
+        suspend fun counts(key: String, vararg picks: String) = widgetTapCounts(key, picks.asList()) { friends }
+        assertEquals(false, counts("ANNA", "LINA"))
+        assertEquals(true, counts("LINA", "LINA"))
+        // None chosen, or none of them there any more: the widget shows everyone.
+        assertEquals(true, counts("ANNA"))
+        assertEquals(true, counts("ANNA", "GONE"))
+        // A chosen one does not wait for the list.
+        assertEquals(true, widgetTapCounts("LINA", listOf("LINA")) { error("asked") })
+    }
+
     /** Both on one bar: the first's end neither covers what the second says nor takes it away. */
     @Test fun aLaterTapKeepsTheBar() = runBlocking<Unit> {
         val bars = MutableStateFlow(emptyMap<String, WidgetSaid>())

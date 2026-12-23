@@ -1,10 +1,12 @@
 package app.justyo.android
 
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
@@ -32,14 +34,19 @@ import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.updateAll
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.size
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -47,7 +54,11 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.yo.ListKind
 import uniffi.yo.ProductText
 import uniffi.yo.productDisplayTiming
@@ -58,6 +69,61 @@ private fun StateFlow<AppState>.senderChanges() = filter { !it.loading }.distinc
     old.username == new.username && old.friends === new.friends && old.lastReceived === new.lastReceived
 }
 
+private val drawing = Mutex()
+private val drawer = Dispatchers.Default.limitedParallelism(1)
+private val drawingNow = CoroutineScope(SupervisorJob() + drawer)
+private const val DRAW_MS = 5_000L
+
+/** Draws the widget as things stand and returns once the launcher has it. Glance's own `update` draws in a work: Android
+ *  stops that one as another app opens (a Samsung, 22.12.) and runs it again up to a minute later, the widget showing
+ *  and sending to what it did before. Only where this fails is it left to that work. */
+internal suspend fun GlanceAppWidget.draw(context: Context, id: GlanceId) {
+    val drawn = try {
+        withTimeoutOrNull(DRAW_MS) {
+            context.repository.state.first { !it.loading }
+            // One at a time: the last one drawn is the newest, and Glance composes a widget only once at a time.
+            drawing.withLock {
+                withContext(drawer) {
+                    val manager = AppWidgetManager.getInstance(context)
+                    val widget = GlanceAppWidgetManager(context).getAppWidgetId(id)
+                    manager.updateAppWidget(widget, compose(context, id, manager.getAppWidgetOptions(widget)))
+                }
+            }
+        } != null
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        false
+    } catch (e: Exception) {
+        Log.w("YoWidget", "Widget not drawn at once", e)
+        false
+    }
+    if (!drawn) update(context, id)
+}
+
+internal suspend fun GlanceAppWidget.drawAll(context: Context) =
+    GlanceAppWidgetManager(context).getGlanceIds(javaClass).forEach { draw(context, it) }
+
+/** Android's own requests (placed, resized, the phone or the app restarted) are drawn at once too. */
+abstract class YoGlanceReceiver : GlanceAppWidgetReceiver() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        drawNow(context, appWidgetIds)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        drawNow(context, intArrayOf(appWidgetId))
+    }
+
+    private fun drawNow(context: Context, ids: IntArray) {
+        val app = context.applicationContext
+        drawingNow.launch {
+            val manager = GlanceAppWidgetManager(app)
+            ids.forEach { id -> widgetHostCall { glanceAppWidget.draw(app, manager.getGlanceIdBy(id)) } }
+        }
+    }
+}
+
 /** An active tile needs a fresh snapshot even when signing in without a last sender. */
 internal suspend fun updateSenderWidgets(context: Context, state: StateFlow<AppState>) {
     state.senderChanges().map {
@@ -65,8 +131,8 @@ internal suspend fun updateSenderWidgets(context: Context, state: StateFlow<AppS
         Triple(it.username != null, sender?.key, sender?.widgetName())
     }.distinctUntilChanged().collect {
         widgetHostCall { TileService.requestListeningState(context, ComponentName(context, YoBackTile::class.java)) }
-        widgetHostCall { YoBackWidget().updateAll(context) }
-        widgetHostCall { YoFromWidget().updateAll(context) }
+        widgetHostCall { YoBackWidget().drawAll(context) }
+        widgetHostCall { YoFromWidget().drawAll(context) }
     }
 }
 
@@ -105,8 +171,8 @@ class YoBackWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideSender(context) { name ->
-            val sent by remember(id) { WidgetBack.sent.map { it[id]?.words }.distinctUntilChanged() }.collectAsState(null)
-            BackFace(context, name, sent, if (name == null) null else actionRunCallback<WidgetBack>())
+            val sent by WidgetBack.sent.collectAsState()
+            BackFace(context, name, sent[id]?.words, if (name == null) null else actionRunCallback<WidgetBack>())
         }
     }
 
@@ -135,7 +201,7 @@ private fun BackFace(context: Context, name: String?, sent: String?, action: Act
 class WidgetBack : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         context.repository.state.first { !it.loading }.widgetSender() ?: return
-        sent.tap(glanceId, { YoBackWidget().update(context, glanceId) }) { say ->
+        sent.tap(glanceId, { YoBackWidget().draw(context, glanceId) }) { say ->
             WidgetSent.follow(context.repository.widgetEnds, { YoWork.enqueue(context, "send", latest = true) }, say)
         }
     }
@@ -192,15 +258,15 @@ private fun CameraFace(context: Context, action: Action?) {
     }
 }
 
-class YoBackWidgetReceiver : GlanceAppWidgetReceiver() {
+class YoBackWidgetReceiver : YoGlanceReceiver() {
     override val glanceAppWidget = YoBackWidget()
 }
 
-class YoFromWidgetReceiver : GlanceAppWidgetReceiver() {
+class YoFromWidgetReceiver : YoGlanceReceiver() {
     override val glanceAppWidget = YoFromWidget()
 }
 
-class YoCameraWidgetReceiver : GlanceAppWidgetReceiver() {
+class YoCameraWidgetReceiver : YoGlanceReceiver() {
     override val glanceAppWidget = YoCameraWidget()
 }
 
