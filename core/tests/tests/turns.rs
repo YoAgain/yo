@@ -1212,3 +1212,79 @@ fn chance(seed: u64) {
     assert_eq!(shown.len(), sent, "seed {seed}: each of them");
     println!("seed {seed}: {sent} Yos, {deaths} deaths");
 }
+
+/// An inbox at the hub in two halves whose second one hangs until `go`: a bad network in the middle of a step.
+struct Stuck {
+    line: Line,
+    armed: std::sync::atomic::AtomicBool,
+    hangs: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl HttpTransport for Stuck {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        use std::sync::atomic::Ordering::SeqCst;
+        let inbox = method == "GET" && path.trim_start_matches('/').starts_with("v1/inbox?");
+        if inbox && self.armed.swap(false, SeqCst) {
+            let mut half = self.line.request(method, path, headers, body);
+            assert_eq!(half.status, 200);
+            half.status = 206;
+            return half;
+        }
+        if let Some(hangs) = self.hangs.lock().unwrap().take_if(|_| inbox) {
+            hangs.send(()).unwrap();
+            self.go.lock().unwrap().recv().unwrap();
+        }
+        self.line.request(method, path, headers, body)
+    }
+}
+
+/// A push's pass asks whose device it is on the main thread while another pass waits for the hub: answered at once, or
+/// iOS ends the app (0x8BADF00D). The same answers as before, during and after the step, and once closed.
+#[test]
+fn whose_device_it_is_never_waits_for_the_network() {
+    in_time(|_| {
+        let hub = TestHub::start();
+        let (a, b) = friends(&hub);
+        yo_to(&b, &a);
+        let (hangs, hung) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel();
+        let line = Arc::new(Stuck {
+            line: Line(a.http.clone(), a.turns.clone()),
+            armed: true.into(),
+            hangs: Mutex::new(Some(hangs)),
+            go: Mutex::new(wait),
+        });
+        let lock: Arc<dyn yo::StateLock> = Arc::new(Turn(Process::new(&a.disk), a.turns.clone()));
+        let app = YoClient::open_db(line, a.disk.db(), vec![7; 32], false, Some(lock)).unwrap();
+        app.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+        let whose = |c: &YoClient| (c.user_id(), c.device_key(), c.removed_as_inactive(), c.username());
+        // The Yo that made them friends, never acknowledged: handed out again, once.
+        assert_eq!(yos(&app.saved_events().unwrap()), 1);
+        let before = whose(&a.client);
+        assert_eq!((before.0.len(), before.1.len(), before.2, before.3.is_some()), (32, 64, false, true));
+
+        let step = app.clone();
+        let step = std::thread::spawn(move || step.sync(0));
+        hung.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        let (said, answer) = std::sync::mpsc::channel();
+        let asked = app.clone();
+        std::thread::spawn(move || said.send(whose(&asked)));
+        let answer = answer.recv_timeout(std::time::Duration::from_secs(1));
+        assert!(!step.is_finished(), "the step still waits for the hub");
+        go.send(()).unwrap();
+        assert_eq!(answer.expect("it waited for the step's request"), before);
+        assert_eq!(yos(&step.join().unwrap().unwrap()), 1);
+        assert_eq!(whose(&app), before);
+        app.close();
+        assert_eq!(whose(&app), before, "closed, it says so still");
+
+        // A new phone in this one's place, with its own key; this one's stays what it was.
+        let new = account(&hub, &Disk::new(), a.client.username().unwrap(), Some(a.client.account_secret()));
+        assert_eq!(new.client.user_id(), before.0);
+        assert_ne!(new.client.device_key(), before.1);
+        assert_eq!(whose(&a.client), before);
+    });
+}

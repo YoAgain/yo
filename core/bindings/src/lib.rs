@@ -1685,6 +1685,8 @@ pub fn username_skeleton(name: String) -> String {
 #[derive(uniffi::Object)]
 pub struct YoClient {
     client: Mutex<Client>,
+    /// What the main thread asks: `client` is held as long as a step's request takes.
+    device: Mutex<Device>,
     /// For fetching media without the client's lock, so a fetch never waits behind a network call.
     transport: Arc<dyn yo_core::Transport>,
     /// Who took `client` last: what a step waits for.
@@ -1702,10 +1704,66 @@ pub struct YoClient {
     not_handed: Mutex<Vec<Event>>,
 }
 
+/// Whose device the client is, as its last step left it.
+struct Device {
+    user: String,
+    name: Option<String>,
+    key: [u8; 32],
+    inactive: bool,
+}
+
+impl Device {
+    fn of(client: &Client) -> Self {
+        Device {
+            user: client.user_id().to_owned(),
+            name: client.username().map(str::to_owned),
+            key: client.device_key(),
+            inactive: client.removed_as_inactive(),
+        }
+    }
+
+    fn is_of(&self, client: &Client) -> bool {
+        self.user == client.user_id()
+            && self.name.as_deref() == client.username()
+            && self.key == client.device_key()
+            && self.inactive == client.removed_as_inactive()
+    }
+}
+
+/// The client's mutex taken; let go, `YoClient::device` is what the step left.
+struct Held<'a> {
+    client: MutexGuard<'a, Client>,
+    device: &'a Mutex<Device>,
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Client;
+
+    fn deref(&self) -> &Client {
+        &self.client
+    }
+}
+
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Client {
+        &mut self.client
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut device = self.device.lock().unwrap_or_else(PoisonError::into_inner);
+        if !device.is_of(&self.client) {
+            *device = Device::of(&self.client);
+        }
+    }
+}
+
 impl YoClient {
     fn on(mut client: Client, shared: Shared) -> Arc<Self> {
         vault::set_up(&mut client);
         Arc::new(YoClient {
+            device: Mutex::new(Device::of(&client)),
             transport: client.transport(),
             client: Mutex::new(client),
             taken_by: Mutex::new(Location::caller()),
@@ -1725,13 +1783,13 @@ impl YoClient {
     /// The client unless closed; with `catch_up`, on the database's current state. A client whose state is gone or
     /// another account's is closed: it stops saving and every step fails with `Closed`.
     #[track_caller]
-    fn client(&self, catch_up: bool) -> Result<MutexGuard<'_, Client>, YoError> {
+    fn client(&self, catch_up: bool) -> Result<Held<'_>, YoError> {
         self.client_telling(catch_up, |_| ())
     }
 
     /// The client's mutex, noting who has it; behind another step, `doing` is told which.
     #[track_caller]
-    fn taken(&self, doing: impl Fn(&str)) -> MutexGuard<'_, Client> {
+    fn taken(&self, doing: impl Fn(&str)) -> Held<'_> {
         let by = || self.taken_by.lock().unwrap_or_else(PoisonError::into_inner);
         let client = match self.client.try_lock() {
             Ok(client) => client,
@@ -1743,12 +1801,17 @@ impl YoClient {
             }
         };
         *by() = Location::caller();
-        client
+        Held { client, device: &self.device }
+    }
+
+    /// Never waits for a step: for the main thread, also of a closed client.
+    fn device(&self) -> MutexGuard<'_, Device> {
+        self.device.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `client`, saying what it is at.
     #[track_caller]
-    fn client_telling(&self, catch_up: bool, doing: impl Fn(&str)) -> Result<MutexGuard<'_, Client>, YoError> {
+    fn client_telling(&self, catch_up: bool, doing: impl Fn(&str)) -> Result<Held<'_>, YoError> {
         let mut client = self.taken(&doing);
         doing(" reads the state");
         if self.closed.load(Ordering::Relaxed) {
@@ -1998,7 +2061,8 @@ impl YoClient {
         Ok(f(&mut *self.client(false)?))
     }
 
-    /// What never changes once registered (the user id, the account key): also for the main thread.
+    /// What a closed client still says (the account key). It waits for the step under way and its request: not for the
+    /// main thread (`device`).
     #[track_caller]
     fn read<T>(&self, f: impl FnOnce(&Client) -> T) -> T {
         f(&self.taken(|_| ()))
@@ -2393,7 +2457,7 @@ impl YoClient {
     }
 
     pub fn user_id(&self) -> String {
-        self.read(|c| c.user_id().to_owned())
+        self.device().user.clone()
     }
 
     /// This device's number in its account: the one `own_devices` lists as this device.
@@ -2403,18 +2467,18 @@ impl YoClient {
 
     /// This device's key (64 hex digits), another one at each registration.
     pub fn device_key(&self) -> String {
-        self.read(|c| yo_core::own_device::device_key_hex(&c.device_key()))
+        yo_core::own_device::device_key_hex(&self.device().key)
     }
 
     /// Whether this device is gone (`Replaced`) because the hub removed it as dormant beside another device in use,
     /// not replaced or removed by the account.
     pub fn removed_as_inactive(&self) -> bool {
-        self.read(|c| c.removed_as_inactive())
+        self.device().inactive
     }
 
     /// The username as its owner writes it ("José").
     pub fn username(&self) -> Option<String> {
-        self.read(|c| c.username().map(str::to_owned))
+        self.device().name.clone()
     }
 
     /// The account key's 32-byte secret: what the backup seals, for registering on a new phone.
