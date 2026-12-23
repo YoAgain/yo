@@ -11,6 +11,7 @@
 "%lld of %lld" = "%1$lld/%2$lld";
 "%lld of 16 Devices" = "기기 %lld/16";
 "A connected service can Yo you and sees the Yos you send it." = "연결된 서비스는 Yo를 보낼 수 있고 내가 보낸 Yo를 볼 수 있어요.";
+"A new one may replace it in your password manager." = "새로 만들면 비밀번호 관리자에서 기존 패스키가 바뀔 수 있어요.";
 "About" = "정보";
 "About & Legal" = "정보 및 법적 고지";
 "Account" = "계정";
@@ -56,6 +57,8 @@
 "Code %@" = "코드 %@";
 "Compare Code" = "코드 비교";
 "Computer" = "컴퓨터";
+"Confirm" = "확인";
+"Confirm it once so it keeps bringing your account back." = "한 번 확인하면 앞으로도 계정을 되찾을 수 있어요.";
 "Confirm New Key" = "새 키 확인";
 "Connected" = "연결됨";
 "Connected since %@" = "%@부터 연결됨";
@@ -72,6 +75,7 @@
 "Crashes" = "비정상 종료";
 "Create" = "만들기";
 "Create a new recovery key." = "새 복구 키를 만들어요.";
+"Create New" = "새로 만들기";
 "Create New Recovery Key" = "새 복구 키 만들기";
 "Create New Recovery Key?" = "새 복구 키를 만들까요?";
 "Create Passkey" = "패스키 만들기";
@@ -225,6 +229,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "복구 키나 패스키로 새 휴대전화에서 계정을 복구할 수 있어요.";
 "This code expired or was already used. Make a new one on the new device." = "코드가 만료됐거나 이미 사용됐어요. 새 기기에서 다시 만드세요.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "제거한 기기의 자리는 10분 뒤에 비워져요. 그때 다시 시도하세요.";
+"You Already Have a Passkey" = "이미 패스키가 있어요";
 "You already have a recovery key. A new one replaces it." = "이미 복구 키가 있어요. 새 키가 기존 키를 대체해요.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "계정에 기기가 이미 16대 있어요. 다른 기기의 Yodentity › 기기에서 하나를 제거한 뒤 다시 시도하세요.";
 "This Device" = "이 기기";

@@ -13,14 +13,20 @@ final class Passkeys: NSObject {
     let prf: Data?
   }
 
+  /// A passkey just made: what it is asked by afterwards. Kept until it was (`AccountStore.pendingPasskey`).
+  struct Made: Codable, Equatable {
+    let credential: Data
+    let securityKey: Bool
+  }
+
   /// The request under way and who waits for it. A new one cancels it (its caller gets a cancellation), so an
   /// answer never reaches the wrong caller and no caller waits forever.
   private var pending: (controller: ASAuthorizationController, continuation: CheckedContinuation<ASAuthorization, Error>)?
 
-  /// A new passkey; its credential id. Only checks PRF support: asking for an output here (`.inputValues`) makes
+  /// A new passkey. Only checks PRF support: asking for an output here (`.inputValues`) makes
   /// some password managers fail to save the passkey. The output comes from `ask` afterwards (spec 2.4).
   /// `securityKeys`: also offer a security key (YubiKey; PRF from iOS 26.4), for the vault's passkeys.
-  func make(name: String, userID: Data, excluding: [Data] = [], securityKeys: Bool = false) async throws -> Data {
+  func make(name: String, userID: Data, excluding: [Data] = [], securityKeys: Bool = false) async throws -> Made {
     let challenge = Self.random(32)
     let platform = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
       .createCredentialRegistrationRequest(challenge: challenge, name: name, userID: userID)
@@ -47,16 +53,18 @@ final class Passkeys: NSObject {
     }
     let credential = try await perform(requests).credential
     if let made = credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration {
-      return made.credentialID
+      return Made(credential: made.credentialID, securityKey: false)
     }
     if let made = credential as? ASAuthorizationSecurityKeyPublicKeyCredentialRegistration {
-      return made.credentialID
+      return Made(credential: made.credentialID, securityKey: true)
     }
     throw Diagnostics.failure(PasskeyError.unexpected)
   }
 
   /// Asks a passkey (`only` that one, or any of this domain the person picks) for its PRF output on `salt`.
-  /// `securityKeys` (default: when any may answer, as signing in): a security key may answer too (iOS 26.4).
+  /// `securityKeys` (default: when any may answer, as signing in): a security key may answer too (iOS 26.4). With `only`
+  /// it says which of the two that one is, and the other is not asked: with both, iOS offers a QR code and a security
+  /// key first, for a passkey that is on this phone.
   func ask(salt: Data, only: Data? = nil, securityKeys: Bool? = nil) async throws -> Answer {
     let challenge = Self.random(32)
     let platform = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
@@ -65,6 +73,7 @@ final class Passkeys: NSObject {
     platform.prf = .inputValues(.init(saltInput1: salt))
     var requests: [ASAuthorizationRequest] = [platform]
     if securityKeys ?? (only == nil), #available(iOS 26.4, *) {
+      if only != nil { requests = [] }
       let securityKey = ASAuthorizationSecurityKeyPublicKeyCredentialProvider(relyingPartyIdentifier: Self.domain)
         .createCredentialAssertionRequest(challenge: challenge)
       if let only {

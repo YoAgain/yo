@@ -11,6 +11,7 @@
 "%lld of %lld" = "%1$lld из %2$lld";
 "%lld of 16 Devices" = "Устройств: %lld из 16";
 "A connected service can Yo you and sees the Yos you send it." = "Подключённый сервис может отправлять вам Yo и видит Yo, которые вы ему шлёте.";
+"A new one may replace it in your password manager." = "Новый может заменить его в менеджере паролей.";
 "About" = "О приложении";
 "About & Legal" = "О Yo и лицензии";
 "Account" = "Аккаунт";
@@ -56,6 +57,8 @@
 "Code %@" = "Код %@";
 "Compare Code" = "Сверить код";
 "Computer" = "Компьютер";
+"Confirm" = "Подтвердить";
+"Confirm it once so it keeps bringing your account back." = "Подтвердите его один раз, чтобы он и дальше возвращал аккаунт.";
 "Confirm New Key" = "Подтвердить ключ";
 "Connected" = "Подключено";
 "Connected since %@" = "Подключён с %@";
@@ -72,6 +75,7 @@
 "Crashes" = "Сбои";
 "Create" = "Создать";
 "Create a new recovery key." = "Создание нового резервного ключа.";
+"Create New" = "Создать";
 "Create New Recovery Key" = "Создать новый резервный ключ";
 "Create New Recovery Key?" = "Создать новый резервный ключ?";
 "Create Passkey" = "Создать ключ доступа";
@@ -225,6 +229,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Резервный ключ или ключ доступа вернёт аккаунт на новом телефоне.";
 "This code expired or was already used. Make a new one on the new device." = "Срок кода истёк, или он уже использован. Создайте новый на новом устройстве.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Место удалённого устройства освобождается через 10 минут. Тогда попробуйте снова.";
+"You Already Have a Passkey" = "У вас уже есть ключ доступа";
 "You already have a recovery key. A new one replaces it." = "У вас уже есть резервный ключ. Новый его заменит.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства и попробуйте снова.";
 "This Device" = "Это устройство";

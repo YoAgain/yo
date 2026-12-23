@@ -261,7 +261,7 @@ struct AccountSecurityPage: View {
   @State private var problem: String?
 
   var body: some View {
-    let keySaved = account.secured && accounts.wordsSaved && hasRecoveryKey
+    let keySaved = accounts.recoveryKeyOn(hasRecoveryKey: hasRecoveryKey)
     let passkeyOn = accounts.hasVault ? !accounts.vaultPasskeys.isEmpty : (account.byPasskey && account.passkeyAuth == true)
     Form {
       Section {
@@ -304,7 +304,9 @@ struct AccountSecurityPage: View {
             PasskeysPage()
           } label: {
             LabeledContent {
-              Text(accounts.vaultPasskeys.isEmpty ? tr("Off") : "\(accounts.vaultPasskeys.count)")
+              Text(
+                !accounts.vaultPasskeys.isEmpty
+                  ? "\(accounts.vaultPasskeys.count)" : accounts.passkeyToConfirm ? tr("Not confirmed") : tr("Off"))
                 .foregroundStyle(.secondary)
             } label: {
               Label(tr("Passkeys"), systemImage: "faceid").labelStyle(Tile(.amethyst))
@@ -406,7 +408,13 @@ extension AccountStore {
     let passkeyOn = hasVault
       ? !vaultPasskeys.isEmpty
       : (account?.byPasskey == true && account?.passkeyAuth == true)
-    let keyOn = account?.secured == true && wordsSaved && hasRecoveryKey
-    return !passkeyOn && !keyOn
+    return !passkeyOn && !recoveryKeyOn(hasRecoveryKey: hasRecoveryKey)
+  }
+
+  /// The recovery key can bring the account back, and the person has it: the switch, the badge and Ways Back alike.
+  func recoveryKeyOn(hasRecoveryKey: Bool) -> Bool {
+    RecoveryRules.keyOn(
+      vault: hasVault, confirmed: vaultRecoveryKeyConfirmed, secured: account?.secured == true, saved: wordsSaved,
+      here: hasRecoveryKey)
   }
 }

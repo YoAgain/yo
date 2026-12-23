@@ -11,6 +11,7 @@
 "%lld of %lld" = "%1$lld di %2$lld";
 "%lld of 16 Devices" = "%lld di 16 dispositivi";
 "A connected service can Yo you and sees the Yos you send it." = "Un servizio collegato può inviarti Yo e vede gli Yo che gli invii.";
+"A new one may replace it in your password manager." = "Una nuova può sostituirla nel tuo gestore di password.";
 "About" = "Info";
 "About & Legal" = "Info e note legali";
 "Account" = "Account";
@@ -56,6 +57,8 @@
 "Code %@" = "Codice %@";
 "Compare Code" = "Confronta codice";
 "Computer" = "Computer";
+"Confirm" = "Conferma";
+"Confirm it once so it keeps bringing your account back." = "Confermala una volta perché continui a recuperare il tuo account.";
 "Confirm New Key" = "Conferma nuova chiave";
 "Connected" = "Connesso";
 "Connected since %@" = "Collegato dal %@";
@@ -72,6 +75,7 @@
 "Crashes" = "Arresti";
 "Create" = "Crea";
 "Create a new recovery key." = "Crea una nuova chiave di recupero.";
+"Create New" = "Crea nuova";
 "Create New Recovery Key" = "Crea nuova chiave di recupero";
 "Create New Recovery Key?" = "Creare una nuova chiave di recupero?";
 "Create Passkey" = "Crea passkey";
@@ -225,6 +229,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "La chiave di recupero o una passkey recupera l’account su un nuovo telefono.";
 "This code expired or was already used. Make a new one on the new device." = "Il codice è scaduto o è già stato usato. Creane uno nuovo sul nuovo dispositivo.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Il posto di un dispositivo rimosso si libera dopo 10 minuti. Riprova allora.";
+"You Already Have a Passkey" = "Hai già una passkey";
 "You already have a recovery key. A new one replaces it." = "Hai già una chiave di recupero. Una nuova la sostituisce.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Il tuo account ha 16 dispositivi. Rimuovine uno sull’altro dispositivo in Yodentity › Dispositivi, poi riprova.";
 "This Device" = "Questo dispositivo";

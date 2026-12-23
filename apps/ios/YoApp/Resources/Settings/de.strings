@@ -11,6 +11,7 @@
 "%lld of %lld" = "%1$lld von %2$lld";
 "%lld of 16 Devices" = "%lld von 16 Geräten";
 "A connected service can Yo you and sees the Yos you send it." = "Ein verbundener Dienst kann dir ein Yo senden und sieht die Yos, die du ihm sendest.";
+"A new one may replace it in your password manager." = "Ein neuer kann ihn in deinem Passwort-Manager ersetzen.";
 "About" = "Info";
 "About & Legal" = "Info & Rechtliches";
 "Account" = "Account";
@@ -56,6 +57,8 @@
 "Code %@" = "Code %@";
 "Compare Code" = "Code vergleichen";
 "Computer" = "Computer";
+"Confirm" = "Bestätigen";
+"Confirm it once so it keeps bringing your account back." = "Bestätige ihn einmal, damit er deinen Account weiter zurückholt.";
 "Confirm New Key" = "Neuen Schlüssel bestätigen";
 "Connected" = "Verbunden";
 "Connected since %@" = "Verbunden seit %@";
@@ -72,6 +75,7 @@
 "Crashes" = "Abstürze";
 "Create" = "Erstellen";
 "Create a new recovery key." = "Neuen Recovery Key erstellen.";
+"Create New" = "Neu erstellen";
 "Create New Recovery Key" = "Neuen Recovery Key erstellen";
 "Create New Recovery Key?" = "Neuen Recovery Key erstellen?";
 "Create Passkey" = "Passkey erstellen";
@@ -225,6 +229,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Der Recovery Key oder ein Passkey bringt deinen Account auf ein neues Telefon zurück.";
 "This code expired or was already used. Make a new one on the new device." = "Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuche es dann noch einmal.";
+"You Already Have a Passkey" = "Du hast schon einen Passkey";
 "You already have a recovery key. A new one replaces it." = "Du hast schon einen Recovery Key. Ein neuer ersetzt ihn.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuche es dann noch einmal.";
 "This Device" = "Dieses Gerät";

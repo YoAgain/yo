@@ -11,6 +11,7 @@
 "%lld of %lld" = "%1$lld από %2$lld";
 "%lld of 16 Devices" = "%lld από 16 συσκευές";
 "A connected service can Yo you and sees the Yos you send it." = "Μια συνδεδεμένη υπηρεσία μπορεί να σου στέλνει Yo και βλέπει τα Yo που της στέλνεις.";
+"A new one may replace it in your password manager." = "Ένα νέο μπορεί να το αντικαταστήσει στον διαχειριστή κωδικών σου.";
 "About" = "Πληροφορίες";
 "About & Legal" = "Πληροφορίες & νομικά";
 "Account" = "Λογαριασμός";
@@ -56,6 +57,8 @@
 "Code %@" = "Κωδικός %@";
 "Compare Code" = "Σύγκριση κωδικού";
 "Computer" = "Υπολογιστής";
+"Confirm" = "Επιβεβαίωση";
+"Confirm it once so it keeps bringing your account back." = "Επιβεβαίωσέ το μία φορά, ώστε να συνεχίσει να επαναφέρει τον λογαριασμό σου.";
 "Confirm New Key" = "Επιβεβαίωση νέου κλειδιού";
 "Connected" = "Συνδεδεμένη";
 "Connected since %@" = "Συνδεδεμένη από %@";
@@ -72,6 +75,7 @@
 "Crashes" = "Crashes";
 "Create" = "Δημιουργία";
 "Create a new recovery key." = "Δημιουργία νέου κλειδιού ανάκτησης.";
+"Create New" = "Δημιουργία";
 "Create New Recovery Key" = "Δημιουργία νέου κλειδιού ανάκτησης";
 "Create New Recovery Key?" = "Δημιουργία νέου κλειδιού ανάκτησης;";
 "Create Passkey" = "Δημιουργία passkey";
@@ -225,6 +229,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "Το κλειδί ανάκτησης ή ένα passkey επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο.";
 "This code expired or was already used. Make a new one on the new device." = "Ο κωδικός έληξε ή έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.";
 "The place of a device you removed is free after 10 minutes. Try again then." = "Η θέση μιας συσκευής που αφαίρεσες ελευθερώνεται μετά από 10 λεπτά. Δοκίμασε ξανά τότε.";
+"You Already Have a Passkey" = "Έχεις ήδη passkey";
 "You already have a recovery key. A new one replaces it." = "Έχεις ήδη κλειδί ανάκτησης. Ένα νέο το αντικαθιστά.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ο λογαριασμός σου έχει 16 συσκευές. Αφαίρεσε μία από την άλλη συσκευή σου στο Yodentity › Συσκευές και δοκίμασε ξανά.";
 "This Device" = "Αυτή η συσκευή";

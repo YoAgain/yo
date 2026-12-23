@@ -11,6 +11,7 @@
 "%lld of %lld" = "%1$lld/%2$lld";
 "%lld of 16 Devices" = "デバイス %lld/16";
 "A connected service can Yo you and sees the Yos you send it." = "接続したサービスはあなたにYoを送れて、あなたが送るYoを見られます。";
+"A new one may replace it in your password manager." = "新しいパスキーを作ると、パスワードマネージャーで置き換わることがあります。";
 "About" = "情報";
 "About & Legal" = "情報と法的事項";
 "Account" = "アカウント";
@@ -56,6 +57,8 @@
 "Code %@" = "コード %@";
 "Compare Code" = "コードを照合";
 "Computer" = "コンピューター";
+"Confirm" = "確認";
+"Confirm it once so it keeps bringing your account back." = "一度確認すると、これからもアカウントを復元できます。";
 "Confirm New Key" = "新しいキーを確認";
 "Connected" = "接続済み";
 "Connected since %@" = "%@から接続";
@@ -72,6 +75,7 @@
 "Crashes" = "クラッシュ";
 "Create" = "作成";
 "Create a new recovery key." = "新しい復旧キーを作成します。";
+"Create New" = "新規作成";
 "Create New Recovery Key" = "新しい復旧キーを作成";
 "Create New Recovery Key?" = "新しい復旧キーを作成しますか？";
 "Create Passkey" = "パスキーを作成";
@@ -225,6 +229,7 @@
 "The recovery key or a passkey brings your account back on a new phone." = "復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。";
 "This code expired or was already used. Make a new one on the new device." = "このコードは期限切れか使用済みです。新しいデバイスで作り直してください。";
 "The place of a device you removed is free after 10 minutes. Try again then." = "削除したデバイスの枠は10分後に空きます。そのあとでもう一度お試しください。";
+"You Already Have a Passkey" = "パスキーはすでにあります";
 "You already have a recovery key. A new one replaces it." = "すでに復旧キーがあります。新しいキーに置き換わります。";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除してから、もう一度お試しください。";
 "This Device" = "このデバイス";

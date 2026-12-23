@@ -13,6 +13,7 @@ struct PasskeysPage: View {
   @State private var removing: VaultPasskey?
   @State private var problem: String?
   @State private var showingRecoveryKey = false
+  @State private var askingWhich = false
   /// The new key made with a removal, shown once on the key's screen (kept nowhere, issue #20).
   @State private var freshKey: String?
 
@@ -25,7 +26,9 @@ struct PasskeysPage: View {
   var body: some View {
     Form {
       Section {
-        Button { Task { await add() } } label: {
+        Button {
+          if accounts.passkeyToConfirm { askingWhich = true } else { Task { await add() } }
+        } label: {
           HStack {
             Label(tr("Add Passkey"), systemImage: "plus").labelStyle(Tile(.amethyst))
             Spacer(minLength: 0)
@@ -43,6 +46,30 @@ struct PasskeysPage: View {
       } footer: {
         if atLimit {
           Text(tr("You can have up to %lld passkeys. Remove one to add another.", Self.limit))
+        }
+      }
+      if accounts.passkeyToConfirm {
+        Section {
+          HStack {
+            Label {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Passkey"))
+                Text(tr("Not confirmed"))
+                  .font(.footnote)
+                  .foregroundStyle(.secondary)
+              }
+            } icon: {
+              Image(systemName: "person.badge.key.fill")
+            }
+            .labelStyle(Tile(.amethyst))
+            Spacer(minLength: 0)
+            Button(tr("Confirm")) { Task { await add(confirming: true) } }
+              .buttonStyle(.borderless)
+              .disabled(busy)
+              .accessibilityIdentifier("passkeys.confirm")
+          }
+        } footer: {
+          Text(tr("Confirm it once so it keeps bringing your account back."))
         }
       }
       if !passkeys.isEmpty {
@@ -91,6 +118,13 @@ struct PasskeysPage: View {
     .accessibilityIdentifier("passkeys.page")
     .task { await accounts.refreshVault(sync: true) }
     .refreshable { await accounts.refreshVault(sync: true) }
+    .alert(tr("You Already Have a Passkey"), isPresented: $askingWhich) {
+      Button(tr("Confirm")) { Task { await add(confirming: true) } }
+      Button(tr("Create New")) { Task { await add() } }
+      Button(tr("Cancel"), role: .cancel) {}
+    } message: {
+      Text(tr("A new one may replace it in your password manager."))
+    }
     .alert(tr("Rename Passkey"), isPresented: $renaming.isPresent) {
       TextField(tr("Name"), text: $newName)
       Button(tr("Save")) {
@@ -135,7 +169,8 @@ struct PasskeysPage: View {
     return tr("It can’t bring your account back any more. Delete it in your password manager or on the security key too.") + " " + suspicion
   }
 
-  private func add() async {
+  /// `confirming`: the passkey the account has already, instead of a new one.
+  private func add(confirming: Bool = false) async {
     guard !busy, !atLimit else { return }
     busy = true
     adding = true
@@ -147,7 +182,7 @@ struct PasskeysPage: View {
       // Another device may have added some meanwhile.
       await accounts.refreshVault(sync: true)
       guard !atLimit else { return }
-      try await accounts.addVaultPasskey()
+      if confirming { try await accounts.confirmVaultPasskey() } else { try await accounts.addVaultPasskey() }
     } catch {
       if Passkeys.isCancellation(error) { return }
       if Passkeys.isExcluded(error) {
