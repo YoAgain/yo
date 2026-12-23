@@ -138,6 +138,26 @@ class WidgetOnceTest {
         assertFalse(UnsentYos(disk).also { it.load() }.waits("friend"))
     }
 
+    /** Without a network a Yo goes by itself, also after a restart; one that failed beside it makes the bar ask. */
+    @Test fun oneWithoutANetworkIsNeverForATap() {
+        val disk = Disk()
+        fun kept() = UnsentYos(disk).also { it.load() }
+        kept().add("friend", null, offline = true)
+        assertFalse(kept().waits("friend"))
+        assertEquals(listOf("friend"), kept().offline())
+        // Yo ended in the try: still kept. The try over: as it ended.
+        assertEquals(1, kept().takeForNow("friend"))
+        assertEquals(listOf("friend"), kept().offline())
+        kept().also { it.takeForNow("friend"); it.save() }
+        assertEquals(emptyList<String>(), kept().targets())
+        kept().add("friend", null, offline = true)
+        kept().add("friend", null)
+        assertTrue(kept().waits("friend") && kept().offline().isEmpty())
+        kept().add("friend", null, offline = true)
+        assertTrue("one failed", kept().waits("friend"))
+        assertEquals(3, kept().take("friend"))
+    }
+
     /** Within the hour the core knows whether its Yo went; later it may not, and then the bar asks. */
     @Test fun aWorkRunAnewLongAfterIsNotSentBlindly() {
         val at = 1_000_000_000L

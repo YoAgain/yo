@@ -110,7 +110,7 @@ fn a_limit_is_no_network_failure() {
     let limited = YoError::from(yo_core::Error::Limited(5_000));
     assert!(matches!(limited, YoError::Refused { status: 429 }), "{limited:?}");
     assert!(retry_later(&limited));
-    // Media in an app's line waits for the hub; a Yo with that error was not queued, so it never says it waits.
+    // What an app keeps waits for the hub; the core queued nothing with that error.
     let wait = crate::product::product_media_wait_of(&limited).expect("it waits");
     assert_eq!((wait.text, wait.queued), (yo_ui::Text::WaitingToSend, false));
     assert!(crate::product::product_wait_of(&limited).is_none());

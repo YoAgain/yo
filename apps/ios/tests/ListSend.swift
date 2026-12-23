@@ -1,7 +1,7 @@
 // What Inbox.sendNow needs around it, for list-send.sh.
 import Foundation
 
-enum YoError: Error { case Network, NotOnYo, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16) }
+enum YoError: Error { case Network, Save, NotOnYo, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16) }
 enum ProductText: Sendable { case notSent, notOnYo, blocked, needsUpdate, confirmNewKey, confirmKey, groupEmpty, waitingToSend }
 enum ProductLanguage { case english }
 enum ProductProblem { case noConnection, notOnYo, blocked, failed, waiting }
@@ -17,10 +17,15 @@ func productWaitOf(error: YoError) -> ProductWait? {
   default: nil
   }
 }
-func productMediaWaitOf(error: YoError) -> ProductWait? { productWaitOf(error: error) }
+func productMediaWaitOf(error: YoError) -> ProductWait? {
+  switch error {
+  case .Network, .Save, .Refused(429): ProductWait(text: .waitingToSend, short: .waitingToSend, queued: false)
+  default: productWaitOf(error: error)
+  }
+}
 func retryLater(error: YoError) -> Bool {
   switch error {
-  case .Network, .Refused(429): true
+  case .Network, .Save, .Refused(429): true
   default: false
   }
 }
@@ -79,7 +84,11 @@ struct Friend { let name: String, user: String?, group: String? }
   var lastProblem: ProductProblem?, kept = 0, delivers = 0
   func take(_ events: [YoEvent], contacts: [YoContact], client: YoClient, accounts: AccountStore, friends: Friends) async {}
   func noteContact(_ contact: YoContact, client: YoClient) {}
-  func keepAndRetry(_ friend: Friend, accounts: AccountStore, friends: Friends) { kept += 1 }
+  var missed = false
+  func keepAndRetry(_ friend: Friend, failed: Bool, accounts: AccountStore, friends: Friends) {
+    kept += 1
+    missed = failed
+  }
   func deliverLater(accounts: AccountStore, friends: Friends) { delivers += 1 }
   func resume(accounts: AccountStore, friends: Friends) {}
   struct Undelivered { func sent(_ user: String, client: YoClient) {} }
@@ -96,7 +105,7 @@ struct Friend { let name: String, user: String?, group: String? }
     let said = await inbox.sendNow(to: to, client: client, accounts: accounts, friends: friends)
     let replaced = if case .Replaced? = error { true } else { false }
     guard said == bar.map({ "\($0)" }), inbox.lastProblem == problem, inbox.kept == kept, inbox.delivers == delivers,
-      accounts.replacedOnce == replaced
+      accounts.replacedOnce == replaced, kept == 0 || inbox.missed == (bar == .notSent)
     else {
       print("FAILED line \(line): \(to.name) \(error.map { "\($0)" } ?? "sent"): \(said ?? "nil"), problem \(String(describing: inbox.lastProblem)), kept \(inbox.kept), delivers \(inbox.delivers)")
       failed = true
@@ -115,7 +124,9 @@ struct Friend { let name: String, user: String?, group: String? }
       await check(to, .Held, .confirmNewKey)
       await check(to, .Unconfirmed, .confirmNewKey)
       await check(to, .Outdated, .needsUpdate, delivers: 1)
-      await check(to, .Network, .notSent, problem: .noConnection, kept: 1)
+      // No network, and the core has it not: kept, it waits and goes by itself; its bar never says "Not Sent".
+      await check(to, .Network, .waitingToSend, problem: .waiting, kept: 1)
+      await check(to, .Save, .waitingToSend, problem: .failed, kept: 1)
       await check(to, .Refused(status: 400), .notSent, problem: .failed)
       await check(to, .Replaced, .notSent)
       // Past the hub's limit (429) the core has it: the banner says it waits and it goes on by itself, no second one.
@@ -126,8 +137,8 @@ struct Friend { let name: String, user: String?, group: String? }
         print("FAILED \(to.name) past the limit: \(said ?? "nil") \(Problems.shared.told) \(inbox.delivers) \(inbox.kept)")
         failed = true
       }
-      // Not queued (a name only): not called waiting.
-      await check(to, .Refused(status: 429), .notSent, problem: .failed, kept: 1)
+      // Not queued (a name only): kept here, it waits all the same.
+      await check(to, .Refused(status: 429), .waitingToSend, problem: .failed, kept: 1)
     }
     await check(ann, .NotOnYo, .notOnYo, problem: .notOnYo)
     await check(ann, .Blocked, .blocked, problem: .blocked)

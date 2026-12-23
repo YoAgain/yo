@@ -184,8 +184,8 @@ pub fn product_wait_of(error: &crate::YoError) -> Option<ProductWait> {
 }
 
 /// `product_wait_of` for a photo or video in an app's own line, which goes on with it by itself: also what failed only for
-/// now (no connection, the hub busy or its limit, nothing saved; not an app too old). A Yo is never told that by its
-/// error: the core queued it, or it did not go.
+/// now (no connection, the hub busy or its limit, nothing saved; not an app too old). The same
+/// for a Yo the core did not queue and the app keeps to send again.
 #[uniffi::export]
 pub fn product_media_wait_of(error: &crate::YoError) -> Option<ProductWait> {
     let too_old = matches!(error, crate::YoError::Refused { status: 426 });

@@ -255,6 +255,18 @@ class MediaQueueTest {
      *  4 s later. */
     private suspend fun rests(core: Core): Boolean { delay(3_000); val before = core.looks; delay(5_000); return core.looks == before }
 
+    /** Only the hub's word, no new network: tried again, but not over and over. */
+    @Test fun theHubsWordAloneIsBounded() = runBlocking {
+        val uploads = CopyOnWriteArrayList<Int>()
+        sessions.begin(Core("A", upload = { uploads += it; throw YoException.Network("gone") }) { })
+        line("A", 1, uploaded = false)
+        queue.wake()
+        until("told") { said.isNotEmpty() }
+        repeat(30) { queue.connected(sure = false); delay(20) }
+        assertTrue("tried again: ${uploads.size}", uploads.size in 2 until Backoff.UPLOAD_TRIES)
+        assertEquals("told once, never as not sent", listOf("WAITING_TO_SEND"), said)
+    }
+
     /** It waited for their key, was asked again and met no connection: it waits for that now, says so, and goes. */
     @Test fun aWaitOverIsNoWait() = runBlocking {
         var answer: Exception? = YoException.Unconfirmed()

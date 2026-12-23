@@ -81,11 +81,12 @@ enum ManifestSeal {
   static func write(_ data: Data, to file: URL) -> Bool { (try? data.write(to: file)) != nil }
 }
 enum Diagnostics { static func recordUnreported(_: Error, place: String) {} }
-enum ProductProblem: Equatable { case failed, notSent, noConnection, tooManyTries, serverUnreachable }
+enum ProductProblem: Equatable { case failed, notSent, noConnection, tooManyTries, serverUnreachable, waiting }
 @MainActor final class Problems {
   static let shared = Problems()
   var told: [ProductProblem] = []
   func report(_ problem: ProductProblem, retry: (@MainActor () -> Void)? = nil) { told.append(problem) }
+  func resolve(_ problem: ProductProblem) { told.removeAll { $0 == problem } }
   nonisolated static func problem(of error: Error) -> ProductProblem {
     switch error as? YoError {
     case .Network: .noConnection
@@ -183,7 +184,7 @@ check(await camera("c", outbox) == .says("confirmNewKey"), "waits")
 client.sends = { _ in throw YoError.Network }
 (client.asked, bar) = ([], [])
 outbox.retryNow()
-await until("tried again") { client.asked == ["c"] && Problems.shared.told == [.noConnection] }
+await until("tried again") { client.asked == ["c"] && Problems.shared.told == [.waiting] }
 check(bar == ["waitingToSend"], "for what it waits now: \(bar)")
 check(await camera("d", outbox) == .says("waitingToSend"), "behind it")
 client.sends = { _ in }
@@ -204,6 +205,20 @@ check(outbox.waiting == 1 && outbox.unsentTo.isEmpty && bar.isEmpty, "still wait
 client.uploads = { _ in }
 outbox.connected()
 await until("went as a network came") { outbox.waiting == 0 && bar == ["sent"] }
+
+check(!Problems.shared.told.contains(.waiting), "its banner goes with it")
+
+// Only the hub's word, no new network: tried again, but not over and over.
+(tried, client.uploads) = (0, { _ in tried += 1; throw YoError.Network })
+check(await camera("b", outbox) == .says("waitingToSend"), "no connection")
+for _ in 0..<30 {
+  outbox.connected(sure: false)
+  try? await Task.sleep(for: .milliseconds(20))
+}
+check((2..<Backoff.uploadTries).contains(tried) && outbox.unsentTo.isEmpty, "bounded: \(tried)")
+client.uploads = { _ in }
+outbox.connected()
+await until("went") { outbox.waiting == 0 }
 
 // Yo ended while it waited: found at the next start it goes, and its bar says so, though nothing was told before.
 client.uploads = { _ in throw YoError.Network }
@@ -288,6 +303,26 @@ Problems.shared.told = []
 // Failures stay failures.
 client.sends = { _ in throw YoError.Refused(status: 400) }
 check(await camera("f", outbox) == .not && Problems.shared.told == [.notSent] && outbox.unsentTo == ["a"], "not sent")
+
+// Kept by the build before as "Not Sent" after its last try without a network: it goes by itself after the update, and its
+// bar says so; one the hub refused still waits for the tap.
+@MainActor func fromBefore(tries: Int) async throws -> MediaOutbox {
+  var saved = try JSONSerialization.jsonObject(with: Data(contentsOf: index)) as! [[String: Any]]
+  check(saved[0]["failed"] as? Bool == true && saved[0]["missed"] as? Bool == true, "refused")
+  saved[0]["tries"] = tries
+  try JSONSerialization.data(withJSONObject: saved).write(to: index)
+  let outbox = line()
+  try await Task.sleep(for: .milliseconds(100))
+  outbox.flush(accounts: accounts)
+  outbox.connected()
+  return outbox
+}
+(client.asked, client.sends, bar) = ([], { _ in }, [])
+outbox = try await fromBefore(tries: 0)
+try? await Task.sleep(for: .milliseconds(100))
+check(outbox.unsentTo == ["a"] && client.asked.isEmpty, "a refusal waits for the tap")
+outbox = try await fromBefore(tries: 8)
+await until("the old one went") { client.asked == ["f"] && outbox.waiting == 0 && outbox.unsentTo.isEmpty && bar == ["sent"] }
 print("media-outbox: ok")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \

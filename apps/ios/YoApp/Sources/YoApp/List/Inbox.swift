@@ -240,6 +240,7 @@ final class Inbox {
     joining = nil
     deviceLinked = false
     unsent = [:]  // the account's Yos kept to send again: not the next account's
+    KeptYos.clear()
     undelivered.clear()
     resending?.cancel()
     resending = nil
@@ -315,9 +316,10 @@ final class Inbox {
     if lastSend[key] == this { lastSend[key] = nil }
     // Their old app: the bar says "Needs Update" and the Yo waits for it; nothing failed here. A group nobody else is
     // in: the list asks to delete it, a "Not Sent · Tap to Retry" beside that would only fail again (as Android).
-    // A request past the hub's bucket waits by itself: the bar says so, no banner (nothing went wrong, spec 3.3).
+    // A request past the hub's bucket waits by itself: the bar says so, no banner (nothing went wrong, spec 3.3). One
+    // that waits for a network does have one: why.
     if problem != nil, problem != productText(text: .needsUpdate, lang: .english), problem != Self.groupEmpty,
-      problem != Self.requestWaiting, problem != Self.confirmNewKey {
+      problem != Self.requestWaiting || unsent[friend.key] != nil, problem != Self.confirmNewKey {
       let retry: (@MainActor () -> Void)?
       if unsent[friend.key] != nil || delivering != nil {
         retry = { self.resume(accounts: accounts, friends: friends) }
@@ -427,9 +429,13 @@ final class Inbox {
       return productText(text: .notSent, lang: .english)
     } catch let error as YoError where retryLater(error: error) {
       // Not now, and the core has it not (no network for a first Yo; past the hub's limit only a name): kept, retried.
+      // Without a network it waits, and its bar says that.
       lastProblem = Problems.problem(of: error)
-      keepAndRetry(friend, accounts: accounts, friends: friends)
-      return productText(text: .notSent, lang: .english)
+      let wait = ProductWait.media(error)
+      if wait != nil, lastProblem == .noConnection { lastProblem = .waiting }
+      guard client === accounts.client else { return productText(text: .notSent, lang: .english) }
+      keepAndRetry(friend, failed: wait == nil, accounts: accounts, friends: friends)
+      return wait?.words ?? productText(text: .notSent, lang: .english)
     } catch {
       Perf.mark("send.refused \(error)")
       lastProblem = Problems.problem(of: error)
@@ -500,33 +506,55 @@ final class Inbox {
   }
 
   /// Yos that met "not now" before the core could keep them, by friend.
-  @ObservationIgnored private var unsent: [UUID: (friend: Friend, count: Int)] = [:] {
-    didSet { if Set(unsent.keys) != unsentBars { unsentBars = Set(unsent.keys) } }
+  @ObservationIgnored private var unsent: [UUID: (friend: Friend, count: Int, failed: Bool)] = [:] {
+    didSet {
+      let failed = Set(unsent.filter(\.value.failed).keys)
+      if failed != unsentBars { unsentBars = failed }
+    }
   }
-  /// The bars with a Yo kept here that did not go yet: they say "Not Sent · Tap to Retry".
+  /// The bars with a Yo kept here that failed, not for the network: they say "Not Sent · Tap to Retry".
   private(set) var unsentBars: Set<UUID> = []
   @ObservationIgnored private var resending: Task<Void, Never>?
+  @ObservationIgnored private var keptRead = false
   /// What nobody got: "Not Delivered".
   let undelivered = UndeliveredYos()
 
-  /// Sends what is kept again after 2 s, then less and less often (up to 30 s).
-  private func keepAndRetry(_ friend: Friend, accounts: AccountStore, friends: Friends) {
-    unsent[friend.key, default: (friend, 0)].count += 1
-    guard resending == nil else { return }
+  /// Sends what is kept again after 2 s, then less and less often (up to 30 s), at once when a network comes
+  /// (`reconnect`).
+  private func keepAndRetry(_ friend: Friend, failed: Bool, accounts: AccountStore, friends: Friends) {
+    unsent[friend.key, default: (friend, 0, false)].count += 1
+    unsent[friend.key]?.failed = failed
+    KeptYos.add(friend.key, 1)
+    resendKept(accounts: accounts, friends: friends)
+  }
+
+  /// What was kept when Yo ended goes now.
+  func resendKept(from start: Bool = false, accounts: AccountStore, friends: Friends) {
+    if start, !keptRead {
+      keptRead = true  // once: later they are in `unsent`, or on their way
+      for (key, count) in KeptYos.all where unsent[key] == nil {
+        if let friend = friends.all.first(where: { $0.key == key }) { unsent[key] = (friend, count, false) }
+      }
+    }
+    guard resending == nil, !unsent.isEmpty else { return }
     resending = Task {
-      var pause = 2.0
+      var pause = start ? 0.1 : 2.0
       while !unsent.isEmpty, !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(pause))
-        pause = min(pause * 2, 30)
-        guard let client = accounts.client else { break }
+        let before = networks
+        await rest(pause)
+        guard let client = accounts.client, !Task.isCancelled else { break }
         // One that meets "not now" again comes back by itself (`sendNow` keeps it).
         let round = unsent
         unsent = [:]
-        for kept in round.values where friends.all.contains(where: { $0.key == kept.friend.key }) {  // not one removed
+        for kept in round.values {
+          let there = friends.all.contains { $0.key == kept.friend.key }  // not one removed
           for _ in 0..<kept.count {
-            _ = await sendNow(to: kept.friend, client: client, accounts: accounts, friends: friends)
+            if there { _ = await sendNow(to: kept.friend, client: client, accounts: accounts, friends: friends) }
+            guard !Task.isCancelled else { return }
+            KeptYos.add(kept.friend.key, -1)
           }
         }
+        pause = networks != before ? 1 : min(max(pause, 1) * 2, 30)
       }
       resending = nil
     }
@@ -582,6 +610,7 @@ final class Inbox {
   /// Yos kept for groups this account is out of go.
   func dropUnsent(to gone: Set<String>) {
     guard unsent.values.contains(where: { gone.contains($0.friend.target) }) else { return }
+    for kept in unsent.values where gone.contains(kept.friend.target) { KeptYos.add(kept.friend.key, -kept.count) }
     unsent = unsent.filter { !gone.contains($0.value.friend.target) }
   }
 
@@ -595,12 +624,13 @@ final class Inbox {
       var before = UInt32.max
       while let client = accounts.client, !Task.isCancelled, !HubTransport.unsupported {  // too old: nothing goes
         deliverAgain = false
-        try? await Task.sleep(for: .seconds(pause))
+        let network = networks
+        await rest(pause)
         guard let (events, contacts, waiting, unheld) = try? await Hub.run({
           let events = try client.deliver()
           return (events, (try? ContactPages.forEvents(events, client: client)) ?? [], client.waiting(), client.waitingUnheld())
         }) else {
-          pause = min(pause * 2, 30)
+          pause = networks != network ? 1 : min(pause * 2, 30)
           continue
         }
         guard client === accounts.client else {  // signed out meanwhile: on with the account in now, if any
@@ -610,7 +640,8 @@ final class Inbox {
         await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
         if unheld == 0 { Problems.shared.resolve(.waiting) }  // a request past its bucket waits quietly
         if waiting == 0 && !deliverAgain { break }  // none waits, and no send asked meanwhile
-        pause = waiting < before ? 1 : min(pause * 2, 30)  // going out: at the hub's pace; else waiting longer
+        // Going out: at the hub's pace; a network came meanwhile: soon; else waiting longer.
+        pause = waiting < before || networks != network ? 1 : min(pause * 2, 30)
         before = waiting
       }
       delivering = nil
@@ -623,7 +654,10 @@ final class Inbox {
     unsent = [:]
     Task {
       for kept in round.values where friends.all.contains(where: { $0.key == kept.friend.key }) {
-        for _ in 0..<kept.count { _ = await send(to: kept.friend, accounts: accounts, friends: friends) }
+        for _ in 0..<kept.count {
+          _ = await send(to: kept.friend, accounts: accounts, friends: friends)
+          KeptYos.add(kept.friend.key, -1)
+        }
       }
     }
     deliverLater(accounts: accounts, friends: friends)
@@ -781,6 +815,19 @@ final class Inbox {
   func reconnect() {
     retryNow = true
     napping?.cancel()
+    networks += 1
+    for rest in rests.values { rest.cancel() }
+  }
+
+  /// Counts the networks that came, and the waits between tries of what waits for one: over when it comes.
+  @ObservationIgnored private var networks = 0
+  @ObservationIgnored private var rests: [UUID: Task<Void, Never>] = [:]
+  private func rest(_ seconds: Double) async {
+    let id = UUID()
+    let rest = Task<Void, Never> { try? await Task.sleep(for: .seconds(seconds)) }
+    rests[id] = rest
+    await withTaskCancellationHandler { await rest.value } onCancel: { rest.cancel() }
+    rests[id] = nil
   }
 
   /// A wait `reconnect` can end early.
@@ -1217,4 +1264,24 @@ private final class InboxSounds: @unchecked Sendable {
       }
     }
   }
+}
+
+/// Yos the core could not take without a network (the first to a friend), by their bar: they wait over a restart too.
+/// One counts until its next try ended: Yo ending in it may send it twice, never not at all.
+enum KeptYos {
+  private static let name = "yos.kept"
+
+  static var all: [UUID: Int] {
+    let kept = UserDefaults.standard.dictionary(forKey: name) as? [String: Int] ?? [:]
+    return Dictionary(uniqueKeysWithValues: kept.compactMap { key, count in UUID(uuidString: key).map { ($0, count) } })
+  }
+
+  static func add(_ bar: UUID, _ count: Int) {
+    var kept = UserDefaults.standard.dictionary(forKey: name) as? [String: Int] ?? [:]
+    let now = (kept[bar.uuidString] ?? 0) + count
+    kept[bar.uuidString] = now > 0 ? now : nil
+    if kept.isEmpty { clear() } else { UserDefaults.standard.set(kept, forKey: name) }
+  }
+
+  static func clear() { UserDefaults.standard.removeObject(forKey: name) }
 }

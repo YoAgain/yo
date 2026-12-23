@@ -1,7 +1,7 @@
 // The core's part in what a send waits for, for share-send.sh and media-outbox.sh (`product_wait_of` in
 // core/bindings/src/product.rs has its own test).
 public enum YoError: Error {
-  case Network, State, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16)
+  case Network, Save, State, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16)
 }
 public protocol OneSend: AnyObject, Sendable {
   func take() -> Bool
@@ -22,13 +22,13 @@ public func productWaitOf(error: YoError) -> ProductWait? {
 }
 public func productMediaWaitOf(error: YoError) -> ProductWait? {
   switch error {
-  case .Network, .Refused(429), .Refused(503): ProductWait(text: .waitingToSend, short: .waitingToSend, queued: false)
+  case .Network, .Save, .Refused(429), .Refused(503): ProductWait(text: .waitingToSend, short: .waitingToSend, queued: false)
   default: productWaitOf(error: error)
   }
 }
 public func retryLater(error: YoError) -> Bool {
   switch error {
-  case .Network, .Refused(429): true
+  case .Network, .Save, .Refused(429), .Refused(503): true
   default: false
   }
 }

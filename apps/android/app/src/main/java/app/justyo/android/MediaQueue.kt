@@ -53,8 +53,8 @@ private data class Outgoing(val id: String, val owner: String, val target: Strin
 
 /**
  * The waits between tries the hub must never see hammered: one blob was put 50 times in a row (Cloudflare, 7.12.).
- * As iOS's `Backoff`: an upload that may go later waits 30 s, doubling to half an hour; one the hub answered with an
- * error each time waits for a tap after its last try. A received photo's fetch the same, without an end.
+ * As iOS's `Backoff`: an upload that may go later waits 30 s, doubling to half an hour, one without a connection 5 s,
+ * doubling to five minutes; one the hub answered with an error each time waits for a tap after its last try. A received photo's fetch the same, without an end.
  */
 internal object Backoff {
     const val UPLOAD_TRIES = 8
@@ -62,6 +62,8 @@ internal object Backoff {
     const val CONFIRM_MS = 60_000L
     /** The wait (ms) after the `tries`-th failed try. */
     fun waitMs(tries: Int): Long = (30_000L shl (tries - 1).coerceIn(0, 6)).coerceAtMost(1_800_000L)
+    /** The same without a connection. A network that comes ends it. */
+    fun offlineMs(tries: Int): Long = 5_000L shl (tries - 1).coerceIn(0, 6)
     fun givesUp(tries: Int) = tries >= UPLOAD_TRIES
     /** No connection and the hub's limit (`429`) are no failed try: it waits longer each time as well, never for a tap. */
     fun limitedTries(tries: Int) = (tries + 1).coerceAtMost(UPLOAD_TRIES - 1)
@@ -338,14 +340,18 @@ class MediaQueue(
         retry(target)
         nudge.trySend(Unit); wake()
     }
-    /** A network came, or Yo is back in front (one may have come unheard): what met none goes now, not after its wait. */
-    suspend fun connected() {
+    /** A network came, or Yo is back in front (one may have come unheard): what met none goes now, not after its wait.
+     *  [sure]: false when only the hub answered something again; then its waits go on growing, so one that never gets
+     *  through is not sent over and over. */
+    suspend fun connected(sure: Boolean = true) {
         load()
-        val offline = { o: Outgoing -> (o.stands as? Stands.Limited)?.offline == true }
+        val offline = { o: Outgoing -> (o.stands as? Stands.Limited)?.let { it.offline && (sure || it.tries < Backoff.UPLOAD_TRIES - 1) } == true }
         gate.withLock {
-            networks++
+            if (sure) networks++
             if (outgoing.none(offline)) return
-            outgoing = outgoing.map { if (offline(it)) it.copy(stands = (it.stands as Stands.Limited).copy(next = 0)) else it }
+            outgoing = outgoing.map {
+                if (offline(it)) (it.stands as Stands.Limited).let { s -> it.copy(stands = s.copy(tries = if (sure) 0 else s.tries, next = 0)) } else it
+            }
         }
         nudge.trySend(Unit); wake()
     }
@@ -377,7 +383,8 @@ class MediaQueue(
                     !later -> Stands.Waits(now + Backoff.CONFIRM_MS)
                     problem == ProductProblem.NO_CONNECTION || problem == ProductProblem.TOO_MANY_TRIES ->
                         Backoff.limitedTries((latest.stands as? Stands.Limited)?.tries ?: 0).let {
-                            Stands.Limited(it, now + Backoff.waitMs(it), problem == ProductProblem.NO_CONNECTION)
+                            val offline = problem == ProductProblem.NO_CONNECTION
+                            Stands.Limited(it, now + if (offline) Backoff.offlineMs(it) else Backoff.waitMs(it), offline)
                         }
                     else -> (((latest.stands as? Stands.Again)?.tries ?: 0) + 1).let {
                         if (Backoff.givesUp(it)) return@waits
@@ -387,7 +394,8 @@ class MediaQueue(
                 outgoing = outgoing.map { if (it.id != item.id) it else it.copy(stands = stands) }
                 saveOut(); publishPreviews(); publishUnsent()
                 // Here, as below.
-                if (later) Problems.report(problem) { scope.launch { retry() } }
+                // Without a network the banner says what the bar does, as for a Yo.
+                if (later) Problems.report(if (problem == ProductProblem.NO_CONNECTION) ProductProblem.WAITING else problem) { scope.launch { retry() } }
                 // One found at the start (its `next` 0) was told only before that: again.
                 if (later) latest.stands.later && (latest.stands as? Stands.Again)?.next != 0L else latest.stands is Stands.Waits
             }
@@ -461,6 +469,7 @@ class MediaQueue(
                                     outgoing = outgoing.filterNot { it.id == item.id }
                                     if (gone) { arrived += item.id; if (arrived.size > 100) arrived.removeFirst() }
                                     publishPreviews(); publishUnsent()
+                                    if (outgoing.none { it.stands.later }) Problems.resolve(ProductProblem.WAITING)
                                     outgoing.none { it.target == item.target }
                                 }
                                 if (last != null && c === client()) {

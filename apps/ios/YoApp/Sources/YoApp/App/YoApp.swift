@@ -271,6 +271,8 @@ struct YoApp: App {
         Perf.timed("app.shareList") { ShareInbox.publish(list) }
       }
       .task { Launch.later { ShareInbox.publish(accounts.shareList(friends)) } }
+      // The hub answers again though no other network came: what waited for it goes.
+      .onChange(of: Availability.shared.offline) { _, offline in if !offline { outbox.connected(sure: false) } }
       .onChange(of: accounts.client == nil, initial: true) { _, none in
         guard !none, let client = accounts.client else { return }
         Perf.mark("app.client")
@@ -279,6 +281,7 @@ struct YoApp: App {
         }
         outbox.flush(accounts: accounts)
         ShareInbox.take(outbox: outbox, accounts: accounts)
+        inbox.resendKept(from: true, accounts: accounts, friends: friends)
         inbox.fetchMedia(client: client)
         // A list with friends shows its saved copy and takes the storage later; one without takes it at once, and the
         // add row waits for it (`AccountStore.storageRead`).

@@ -11,6 +11,8 @@ check(Backoff.upload(tries: 1) == 30 && Backoff.upload(tries: 2) == 60 && Backof
 check(Backoff.upload(tries: 7) == 1800, "half an hour at most")
 check(Backoff.upload(tries: Backoff.uploadTries) == nil, "then a tap")
 let waited = (1..<Backoff.uploadTries).compactMap { Backoff.upload(tries: $0) }.reduce(0, +)
+check((1...3).map(Backoff.offline) == [5, 10, 20] && Backoff.offline(tries: 7) == 320 && Backoff.offline(tries: 99) == 320,
+  "without a network: soon again, five minutes at most")
 check(waited > 3600 && waited < 3 * 3600, "an hour or two of tries, never 50 in a row")
 check(Backoff.limited(1) == 5 && Backoff.limited(2) == 10 && Backoff.limited(5) == 60 && Backoff.limited(50) == 60, "429s")
 var tries = 0

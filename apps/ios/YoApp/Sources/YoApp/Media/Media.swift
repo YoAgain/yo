@@ -289,7 +289,7 @@ final class MediaOutbox {
         guard MediaStorage.quarantine(Self.index) else { return false }
       }
     }
-    items = read.filter { $0.held != true }
+    items = read.filter { $0.held != true }.map(Self.again)
     for at in items.indices where items[at].offline == true { items[at].next = .distantPast }
     delayed = Set(items.filter { $0.tries > 0 }.map(\.id))
     for gone in read where gone.held == true { try? FileManager.default.removeItem(at: Self.blob(gone.id)) }
@@ -298,6 +298,16 @@ final class MediaOutbox {
     note()
     if legacy { save() }
     return true
+  }
+
+  /// Builds before this one said "Not Sent" for want of a network, and after their last try waited for a tap: it waits as
+  /// any other now.
+  private static func again(_ item: Item) -> Item {
+    guard item.missed == true, item.failed != true || item.tries >= Backoff.uploadTries else { return item }
+    var item = item
+    (item.missed, item.failed, item.offline) = (nil, nil, true)
+    item.tries = 1  // tried before: told when it went (`delayed`)
+    return item
   }
 
   /// False when it did not write: it stays in memory, written with the next change.
@@ -542,7 +552,8 @@ final class MediaOutbox {
     let retry: @MainActor () -> Void = { [weak self] in self?.retryNow() }
     switch outcome {
     case .later(let problem, _):
-      Problems.shared.report(problem, retry: retry)
+      // Without a network the banner says what the bar does, as for a Yo.
+      Problems.shared.report(problem == .noConnection ? .waiting : problem, retry: retry)
     case .refused(let problem):
       Problems.shared.report(problem == .failed ? .notSent : problem, retry: retry)
     case .sent:
@@ -571,7 +582,8 @@ final class MediaOutbox {
       // It waits longer each time and goes by itself, never "Not Sent" nor for a tap.
       items[at].missed = nil
       items[at].tries = Backoff.limitedTries(items[at].tries)
-      items[at].next = .now + (Backoff.upload(tries: items[at].tries) ?? 1800)
+      items[at].next = .now + (items[at].offline == true
+        ? Backoff.offline(tries: items[at].tries) : Backoff.upload(tries: items[at].tries) ?? 1800)
     case .replaced:
       accounts.replaced(client)  // clears this outbox too
       return false
@@ -579,6 +591,7 @@ final class MediaOutbox {
       return false
     }
     save()
+    if outcome == .sent, !items.contains(where: { $0.offline == true }) { Problems.shared.resolve(.waiting) }
     return true
   }
 
@@ -607,12 +620,19 @@ final class MediaOutbox {
   /// A local re-check only; nothing goes to the hub.
   private static let heldSeconds: TimeInterval = 60
 
-  /// A network came, or Yo is back in front: what met no connection goes now, not after its wait.
-  func connected() {
-    networks += 1
-    let offline = items.indices.filter { items[$0].offline == true }
+  /// A network came, or Yo is back in front: what met no connection goes now, not after its wait. `sure`: false when only
+  /// the hub answered something again; then its waits go on growing, so one that never gets through is not sent over and
+  /// over.
+  func connected(sure: Bool = true) {
+    if sure { networks += 1 }
+    let offline = items.indices.filter {
+      items[$0].offline == true && items[$0].failed != true && (sure || items[$0].tries < Backoff.uploadTries - 1)
+    }
     guard !offline.isEmpty else { return }
-    for at in offline { items[at].next = .distantPast }
+    for at in offline {
+      items[at].next = .distantPast
+      if sure { items[at].tries = 0 }
+    }
     if let accounts { flush(accounts: accounts) }
   }
 
