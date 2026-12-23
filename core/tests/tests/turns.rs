@@ -1073,20 +1073,31 @@ fn chance(seed: u64) {
             });
             let app = s.spawn(|| {
                 let mut events = Vec::new();
+                // Shown, the core not told so yet: dying now, the app gets them once more. Living on, it does not.
+                let mut untold = Vec::new();
+                let tell = |untold: &mut Vec<_>, events: &mut Vec<_>| {
+                    calm.store(true, SeqCst);
+                    app.acknowledge_events();
+                    calm.store(false, SeqCst);
+                    let died = disk.is_frozen();
+                    events.extend(untold.drain(..).map(|got| (got, died)));
+                };
                 for (round, to) in sends.into_iter().enumerate() {
                     let sent = to.map(|id| app.send(SendTarget::Contact { id }, MessageKind::Yo));
                     if let (Some(Ok(got)), false) = (sent, disk.is_frozen()) {
-                        events.push((got, disk.is_frozen()));
+                        untold.push(got);
                     }
                     let got = if front && round == 0 { app.maintenance() } else { app.sync(0) };
                     // Shown only while it lives.
                     let Ok(got) = got else { continue };
                     if !disk.is_frozen() {
-                        calm.store(true, SeqCst);
-                        app.acknowledge_events();
-                        calm.store(false, SeqCst);
-                        events.push((got, disk.is_frozen()));
+                        untold.push(got);
+                        tell(&mut untold, &mut events);
                     }
+                }
+                match disk.is_frozen() {
+                    true => events.extend(untold.into_iter().map(|got| (got, true))),
+                    false => tell(&mut untold, &mut events),
                 }
                 events
             });
@@ -1095,7 +1106,11 @@ fn chance(seed: u64) {
         events.into_iter().for_each(|(events, died)| show(events, died));
         drop(service);
         match disk.is_frozen() {
-            true => deaths += 1,
+            true => {
+                deaths += 1;
+                // Before the files are put back: closing, its connection writes what its log has into the database.
+                drop(app);
+            }
             false => living = Some((app, calm)),
         }
         disk.thaw();

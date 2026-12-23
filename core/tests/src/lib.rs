@@ -621,13 +621,25 @@ impl Disk {
         yo_core::statedb::StateDb::open_fresh(self.path(), [7; 32], Arc::new(|_| {})).unwrap().word().unwrap()
     }
 
-    /// The files as they are now.
+    /// The files as they are now: read until twice the same, as a connection that closes moves the log into the database
+    /// without the turn.
     pub fn snapshot(&self) -> Files {
-        ["", "-wal"]
-            .iter()
-            .map(|end| std::path::PathBuf::from(format!("{}{end}", self.path())))
-            .filter_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
-            .collect()
+        let read = || -> Files {
+            ["", "-wal"]
+                .iter()
+                .map(|end| std::path::PathBuf::from(format!("{}{end}", self.path())))
+                .filter_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
+                .collect()
+        };
+        let mut files = read();
+        for _ in 0..100 {
+            let again = read();
+            if again == files {
+                break;
+            }
+            files = again;
+        }
+        files
     }
 
     /// The files as they were at `snapshot`.
