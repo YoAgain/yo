@@ -72,6 +72,11 @@
     <string name="part_of_total">%1$d/%2$d</string>
     <string name="passkey_actions">패스키 작업</string>
     <string name="passkey_add">패스키 추가</string>
+    <string name="passkey_confirm">확인</string>
+    <string name="passkey_confirm_once">한 번 확인하면 앞으로도 계정을 되찾을 수 있어요.</string>
+    <string name="passkey_have_one">이미 패스키가 있어요</string>
+    <string name="passkey_may_replace">새로 만들면 비밀번호 관리자에서 기존 패스키가 바뀔 수 있어요.</string>
+    <string name="passkey_create_new">새로 만들기</string>
     <string name="passkey_added_on">%1$s에 추가됨</string>
     <string name="passkey_already_exists">이 비밀번호 관리자나 키에는 이미 내 계정의 패스키가 있어요.</string>
     <string name="passkey_create_failed">패스키를 만들지 못했어요. 다시 시도하세요.</string>

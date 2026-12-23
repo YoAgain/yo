@@ -359,6 +359,9 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         }
     }
     val passkeyDoors = remember(vaultDoors) { vaultDoors.filter { it.kind.toInt() == 2 } }
+    val passkeyToConfirm by produceState(false, s.hasVault, vaultDoors, passkeyRevision, page) {
+        value = withContext(Dispatchers.IO) { runCatching { repo.passkeyToConfirm() }.getOrDefault(false) }
+    }
     val passkeyConfigured = if (s.hasVault) passkeyDoors.isNotEmpty() else legacyPasskey
     val encrypted by produceState<Pair<Int, Int>?>(null, s.friends, s.lastSync) {
         value = withContext(Dispatchers.IO) {
@@ -492,7 +495,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                         Section(null, null, accountBackupRow(repo))
                         // iOS AccountSecurityPage: the three ways back on a new phone, each with its switch; the (i) above
                         // explains them. A passkey here rides on a saved recovery key, so without one its switch opens the key's screen.
-                        val keyOn = s.secured && s.recoverySaved
+                        val keyOn = s.recoveryKeyOn
                         Section(stringResource(R.string.settings_account_recovery), stringResource(if (passkeysOffered()) R.string.md_security_footer else R.string.md_security_footer_key),
                             // On opens the key's screen, saved there; off makes the saved key stop working.
                             // While on, the eye left of the switch opens the key's screen again, to show or save it.
@@ -512,7 +515,11 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 if (!passkeysOffered() && passkeyDoors.isEmpty()) null else Setting(
                                     stringResource(R.string.passkeys_title),
                                     Icons.Default.Fingerprint,
-                                    value = if (passkeyDoors.isEmpty()) stringResource(R.string.ways_off) else passkeyDoors.size.toString(),
+                                    value = when {
+                                        passkeyDoors.isNotEmpty() -> passkeyDoors.size.toString()
+                                        passkeyToConfirm -> stringResource(R.string.ways_not_confirmed)
+                                        else -> stringResource(R.string.ways_off)
+                                    },
                                     onClick = { open("Passkeys") },
                                 )
                             } else {
@@ -550,7 +557,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                             },
                         )
                     }
-                    shown == "Passkeys" -> PasskeysPage(repo, vaultDoors, refresh = { passkeyRevision++ },
+                    shown == "Passkeys" -> PasskeysPage(repo, vaultDoors, passkeyToConfirm, refresh = { passkeyRevision++ },
                         onNewRecoveryKey = ::openKey)
                     // iOS BlockedPage: who may ask and blocking one more, then the blocked contacts.
                     shown == "Blocked" -> {
@@ -737,7 +744,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             unsavedKey -> R.string.sign_out_unsaved_key
             s.recoveryPasskey -> null
             !s.secured -> R.string.sign_out_unsecured
-            !s.recoverySaved -> R.string.sign_out_check_key
+            !s.recoveryKeyOn -> R.string.sign_out_check_key
             else -> null
         }?.let { { Text(stringResource(it)) } },
         confirmButton = { TextButton(onClick = { logout = false; repo.command { signOut(byPerson = true); onClose() } },

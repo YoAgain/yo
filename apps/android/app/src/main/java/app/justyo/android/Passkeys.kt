@@ -22,7 +22,7 @@ internal object Passkeys {
     private fun decode(encoded: String) = Base64.decode(encoded, FLAGS)
     private fun challenge() = encode(randomBytes(32))
 
-    data class Answer(val user: ByteArray, val prf: ByteArray)
+    data class Answer(val user: ByteArray, val prf: ByteArray, val credential: ByteArray)
 
     fun decodeId(id: String): ByteArray = decode(id)
 
@@ -87,6 +87,6 @@ internal object Passkeys {
         val handle = response.getJSONObject("response").optString("userHandle").takeUnless { it.isBlank() || it == "null" }
         val user = handle?.let(::decode) ?: checkNotNull(expectedUser)
         require(user.size == 16)
-        return Answer(user, prf)
+        return Answer(user, prf, decode(response.getString("id")))
     }
 }

@@ -72,6 +72,11 @@
     <string name="part_of_total">%1$d di %2$d</string>
     <string name="passkey_actions">Azioni della passkey</string>
     <string name="passkey_add">Aggiungi passkey</string>
+    <string name="passkey_confirm">Conferma</string>
+    <string name="passkey_confirm_once">Confermala una volta perché continui a recuperare il tuo account.</string>
+    <string name="passkey_have_one">Hai già una passkey</string>
+    <string name="passkey_may_replace">Una nuova può sostituirla nel tuo gestore di password.</string>
+    <string name="passkey_create_new">Crea nuova</string>
     <string name="passkey_added_on">Aggiunta il %1$s</string>
     <string name="passkey_already_exists">Questo gestore di password o chiave ha già una passkey per il tuo account.</string>
     <string name="passkey_create_failed">Passkey non creata. Riprova.</string>

@@ -73,6 +73,11 @@
     <string name="part_of_total">%1$d of %2$d</string>
     <string name="passkey_actions">Passkey actions</string>
     <string name="passkey_add">Add Passkey</string>
+    <string name="passkey_confirm">Confirm</string>
+    <string name="passkey_confirm_once">Confirm it once so it keeps bringing your account back.</string>
+    <string name="passkey_have_one">You Already Have a Passkey</string>
+    <string name="passkey_may_replace">A new one may replace it in your password manager.</string>
+    <string name="passkey_create_new">Create New</string>
     <string name="passkey_added_on">Added %1$s</string>
     <string name="passkey_already_exists">This password manager or key already has a passkey for your account.</string>
     <string name="passkey_create_failed">Couldn’t create passkey. Try again.</string>

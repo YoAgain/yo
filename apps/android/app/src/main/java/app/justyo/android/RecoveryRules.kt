@@ -30,6 +30,20 @@ internal object RecoveryRules {
 
     /** At the start: a key someone may hold is saved; one nobody has seen is taken over only if the hub has it already. */
     fun rescued(mayBeHeld: Boolean, there: Boolean): Boolean = mayBeHeld || there
+
+    /** Whether the recovery key is on, the same on every screen: with the vault its own note, which the account's devices
+     *  share ([confirmed]; null: not read yet), else what this phone knows. */
+    fun keyOn(vault: Boolean, confirmed: Boolean?, secured: Boolean, saved: Boolean): Boolean =
+        confirmed?.takeIf { vault } ?: (secured && saved)
+
+    /**
+     * Whether the vault's note that the person has the key is made up for: for the one saved on its screen here ([noted],
+     * its door), whose note did not get there; and for the one saved before the vault ([savedBefore]), whose door came
+     * with it, in the moment a keychain door was made. Any other may be another device's that nobody has seen.
+     */
+    fun confirms(confirmed: Boolean, door: ByteArray, made: ULong, noted: ByteArray?, savedBefore: Boolean,
+        keychains: List<ULong>): Boolean =
+        !confirmed && (noted?.contentEquals(door) == true || savedBefore && made in keychains)
 }
 
 /** The key's screen as its steps see it: left (paused) or gone, nothing is shown or handed over any more. */

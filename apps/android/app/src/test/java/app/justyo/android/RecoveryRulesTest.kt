@@ -40,6 +40,27 @@ class RecoveryRulesTest {
         assertTrue("shared before", RecoveryRules.rescued(mayBeHeld = true, there = false))
     }
 
+    @Test fun theRecoveryKeyIsOnAsTheVaultNotesIt() {
+        assertFalse("another device's, not seen", RecoveryRules.keyOn(vault = true, confirmed = false, secured = true, saved = true))
+        assertTrue("confirmed on another device", RecoveryRules.keyOn(vault = true, confirmed = true, secured = true, saved = false))
+        assertTrue("no vault", RecoveryRules.keyOn(vault = false, confirmed = false, secured = true, saved = true))
+        assertTrue("not read yet", RecoveryRules.keyOn(vault = true, confirmed = null, secured = true, saved = true))
+        assertFalse(AppState(hasVault = true, secured = true, recoverySaved = true, recoveryConfirmed = false).recoveryKeyOn)
+        assertTrue(AppState(hasVault = true, secured = true, recoverySaved = true, recoveryConfirmed = false).recoveryNeedsAttention)
+    }
+
+    @Test fun aKeySavedBeforeTheVaultIsConfirmedInItAndNoOther() {
+        val (door, other) = byteArrayOf(1) to byteArrayOf(2)
+        fun confirms(confirmed: Boolean = false, made: ULong = 5u, noted: ByteArray? = null, before: Boolean = true) =
+            RecoveryRules.confirms(confirmed, door, made, noted, before, listOf(5uL, 9uL))
+        assertTrue("came with the vault", confirms())
+        assertFalse("not saved before", confirms(before = false))
+        assertFalse("another key set since", confirms(made = 7u))
+        assertTrue("saved on its screen here", confirms(made = 7u, noted = door, before = false))
+        assertFalse("replaced since", confirms(made = 7u, noted = other))
+        assertFalse("nothing to do", confirms(confirmed = true))
+    }
+
     @Test fun thePasskeysSheetIsNoLeavingOfTheKeysScreen() {
         val screen = RecoveryScreenTurn()
         val step = screen.Step()

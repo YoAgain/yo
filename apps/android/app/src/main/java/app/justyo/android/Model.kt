@@ -134,6 +134,8 @@ data class AppState(
     /** iOS `wordsSaved`: false after "Turn Off Recovery Key" until the new key is saved; `recoveryPasskey`: the passkey
      *  still opens the backup then (no red badge, as iOS's `recoveryNeedsAttention`). */
     val recoverySaved: Boolean = true, val recoveryPasskey: Boolean = false,
+    /** With the vault: its note that the person has the recovery key; null: not read yet. */
+    val recoveryConfirmed: Boolean? = null,
     /** Whether this device holds the account's vault (Oy spec 2.6). */
     val hasVault: Boolean = false,
     /** `updating`: an old install signs in again ("Yo is updating…"). `googleBackup`: wanted in Google's cloud;
@@ -179,7 +181,9 @@ data class AppState(
     /** Wanted in Google's cloud but not there (no screen lock, or Google's backup off): the red dot. Turned off by choice is no warning. */
     val backupMissing: Boolean get() = googleBackup && !backedUp
     /** The red 1 (iOS `recoveryNeedsAttention`): neither a passkey nor a saved recovery key can bring the account back. */
-    val recoveryNeedsAttention: Boolean get() = !recoveryPasskey && (!secured || !recoverySaved)
+    val recoveryNeedsAttention: Boolean get() = !recoveryPasskey && !recoveryKeyOn
+    /** The recovery key can bring the account back, and the person has it: the switch, the badge and Ways Back alike. */
+    val recoveryKeyOn: Boolean get() = RecoveryRules.keyOn(hasVault, recoveryConfirmed, secured, recoverySaved)
 }
 
 data class KeyChange(val friend: Friend, val confirm: Boolean)

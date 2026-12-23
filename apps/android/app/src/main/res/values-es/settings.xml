@@ -72,6 +72,11 @@
     <string name="part_of_total">%1$d de %2$d</string>
     <string name="passkey_actions">Acciones de la llave de acceso</string>
     <string name="passkey_add">Añadir llave de acceso</string>
+    <string name="passkey_confirm">Confirmar</string>
+    <string name="passkey_confirm_once">Confírmala una vez para que siga recuperando tu cuenta.</string>
+    <string name="passkey_have_one">Ya tienes una llave de acceso</string>
+    <string name="passkey_may_replace">Una nueva puede reemplazarla en tu gestor de contraseñas.</string>
+    <string name="passkey_create_new">Crear nueva</string>
     <string name="passkey_added_on">Añadida el %1$s</string>
     <string name="passkey_already_exists">Este gestor de contraseñas o llave ya tiene una llave de acceso de tu cuenta.</string>
     <string name="passkey_create_failed">No se pudo crear la llave de acceso. Inténtalo de nuevo.</string>

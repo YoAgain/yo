@@ -72,6 +72,11 @@
     <string name="part_of_total">%1$d de %2$d</string>
     <string name="passkey_actions">Ações da chave de acesso</string>
     <string name="passkey_add">Adicionar chave de acesso</string>
+    <string name="passkey_confirm">Confirmar</string>
+    <string name="passkey_confirm_once">Confirme uma vez para que ela continue recuperando sua conta.</string>
+    <string name="passkey_have_one">Você já tem uma chave de acesso</string>
+    <string name="passkey_may_replace">Uma nova pode substituí-la no seu gerenciador de senhas.</string>
+    <string name="passkey_create_new">Criar nova</string>
     <string name="passkey_added_on">Adicionada em %1$s</string>
     <string name="passkey_already_exists">Este gerenciador de senhas ou chave já tem uma chave de acesso da sua conta.</string>
     <string name="passkey_create_failed">Chave de acesso não criada. Tente de novo.</string>

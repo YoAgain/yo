@@ -72,6 +72,11 @@
     <string name="part_of_total">%1$d из %2$d</string>
     <string name="passkey_actions">Действия с ключом доступа</string>
     <string name="passkey_add">Добавить ключ доступа</string>
+    <string name="passkey_confirm">Подтвердить</string>
+    <string name="passkey_confirm_once">Подтвердите его один раз, чтобы он и дальше возвращал аккаунт.</string>
+    <string name="passkey_have_one">У вас уже есть ключ доступа</string>
+    <string name="passkey_may_replace">Новый может заменить его в менеджере паролей.</string>
+    <string name="passkey_create_new">Создать</string>
     <string name="passkey_added_on">Добавлен %1$s</string>
     <string name="passkey_already_exists">В этом менеджере паролей или ключе уже есть ключ доступа для вашего аккаунта.</string>
     <string name="passkey_create_failed">Не удалось создать ключ доступа. Попробуйте ещё раз.</string>

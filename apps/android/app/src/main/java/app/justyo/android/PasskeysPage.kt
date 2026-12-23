@@ -34,7 +34,7 @@ private fun YoVaultDoor.displayName(fallback: String) = name?.takeIf { it.isNotE
 /** Passkeys the page lets an account add: a short list one can tell apart (the core takes up to `maxPasskeys()`). */
 internal const val PASSKEY_LIMIT = 5
 
-@Composable internal fun PasskeysPage(repo: Repository, doors: List<YoVaultDoor>, refresh: () -> Unit,
+@Composable internal fun PasskeysPage(repo: Repository, doors: List<YoVaultDoor>, toConfirm: Boolean, refresh: () -> Unit,
     onNewRecoveryKey: () -> Unit) {
     val context = LocalContext.current
     val res = LocalResources.current
@@ -46,6 +46,9 @@ internal const val PASSKEY_LIMIT = 5
 
     var busy by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var askingWhich by remember { mutableStateOf(false) }
+    // The passkey the account has already, instead of a new one.
+    var confirming by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<YoVaultDoor?>(null) }
     var newName by remember { mutableStateOf("") }
@@ -65,8 +68,10 @@ internal const val PASSKEY_LIMIT = 5
                 // Another device may have added some meanwhile.
                 if (fresh.size >= limit) { refresh(); return@launch }
                 val exclude = fresh.mapNotNull { it.credential?.takeIf { c -> c.isNotEmpty() } }
-                val id = try {
-                    Passkeys.create(context, account.first, account.second, exclude)
+                val id = if (confirming) withContext(Dispatchers.IO) { repo.pendingPasskey() } else try {
+                    Passkeys.create(context, account.first, account.second, exclude).also { made ->
+                        withContext(Dispatchers.IO) { repo.notePasskey(made) }
+                    }
                 } catch (_: CreateCredentialCancellationException) {
                     return@launch
                 } catch (e: CreateCredentialException) {
@@ -79,10 +84,13 @@ internal const val PASSKEY_LIMIT = 5
                     return@launch
                 }
                 val answer = try {
-                    Passkeys.confirm(context, id, account.second)
+                    // None made here: one of before the vault, whichever the person picks of this account.
+                    if (id != null) Passkeys.confirm(context, id, account.second)
+                    else Passkeys.assert(context).also { check(it.user.contentEquals(account.second)) { res.getString(R.string.passkey_try_again) } }
                 } catch (_: GetCredentialCancellationException) {
                     return@launch
                 } catch (e: IllegalArgumentException) {
+                    withContext(Dispatchers.IO) { repo.notePasskey(null) }
                     problem = e.message?.takeIf { it.isNotBlank() } ?: res.getString(R.string.settings_passkey_prf_required)
                     return@launch
                 } catch (e: GetCredentialException) {
@@ -90,10 +98,9 @@ internal const val PASSKEY_LIMIT = 5
                     problem = res.getString(R.string.passkey_try_again)
                     return@launch
                 }
-                val credential = Passkeys.decodeId(id)
                 withContext(Dispatchers.IO) {
                     val next = repo.vaultDoors().count { it.kind.toInt() == 2 } + 1
-                    repo.addPasskeyDoor(answer.prf, credential, res.getString(R.string.passkey_default_numbered, next), account.second)
+                    repo.addPasskeyDoor(answer.prf, answer.credential, res.getString(R.string.passkey_default_numbered, next), account.second)
                 }
                 refresh()
             } catch (e: CancellationException) {
@@ -104,6 +111,8 @@ internal const val PASSKEY_LIMIT = 5
             } finally {
                 busy = false
                 adding = false
+                confirming = false
+                refresh()
             }
         }
     }
@@ -112,8 +121,9 @@ internal const val PASSKEY_LIMIT = 5
         if (result.resultCode == Activity.RESULT_OK) runAdd()
     }
 
-    fun requestAdd() {
+    fun requestAdd(existing: Boolean = false) {
         if (busy || atLimit) return
+        confirming = existing
         @Suppress("DEPRECATION")
         val intent = context.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent(
             res.getString(R.string.passkeys_title),
@@ -137,10 +147,22 @@ internal const val PASSKEY_LIMIT = 5
             Icons.Default.Add,
             enabled = !busy && !atLimit,
             trailing = if (adding) { { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) } } else null,
-            onClick = ::requestAdd,
+            onClick = { if (toConfirm) askingWhich = true else requestAdd() },
         ),
     )
     val fallbackName = stringResource(R.string.settings_passkey)
+    if (toConfirm && passkeysOffered()) Section(
+        null,
+        stringResource(R.string.passkey_confirm_once),
+        Setting(
+            fallbackName,
+            Icons.Default.Fingerprint,
+            supporting = stringResource(R.string.ways_not_confirmed),
+            trailing = {
+                TextButton(enabled = !busy, onClick = { requestAdd(existing = true) }) { Text(stringResource(R.string.passkey_confirm)) }
+            },
+        ),
+    )
     if (passkeys.isNotEmpty()) {
         Section(
             null,
@@ -184,6 +206,21 @@ internal const val PASSKEY_LIMIT = 5
             }.toTypedArray(),
         )
     }
+
+    if (askingWhich) AlertDialog(
+        onDismissRequest = { askingWhich = false },
+        title = { Text(stringResource(R.string.passkey_have_one)) },
+        text = { Text(stringResource(R.string.passkey_may_replace)) },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = { askingWhich = false; requestAdd(existing = true) }) { Text(stringResource(R.string.passkey_confirm)) }
+                TextButton(onClick = { askingWhich = false; requestAdd() }) { Text(stringResource(R.string.passkey_create_new)) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { askingWhich = false }) { Text(stringResource(R.string.settings_cancel)) }
+        },
+    )
 
     renaming?.let { passkey ->
         AlertDialog(
