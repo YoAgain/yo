@@ -287,8 +287,12 @@ struct DevicesPage: View {
 
   private func remove(_ device: OwnDevice) async {
     do {
-      try await accounts.removeDevice(device.number)
-      withAnimation { devices.removeAll { $0.number == device.number } }
+      let now = try await deviceRemoved(
+        device.number, remove: { try await accounts.removeDevice(device.number) },
+        reload: { try await accounts.ownDevicesAndMine() }, numbers: { $0.devices.map(\.number) })
+      withAnimation {
+        if let now { (devices, mine) = now } else { devices.removeAll { $0.number == device.number } }
+      }
     } catch {
       problem = Problems.words(for: error)
     }
