@@ -354,14 +354,15 @@ enum YoSend {
   }
 
   static func send(to target: String, owner: String) async throws {
+    let began = Date.now
     let lifetime = SharedAccess.Lifetime()
     let sent = await CoreThreads.run { lifetime.run { sendNow(to: target, owner: owner) } }
     lifetime.stop()
     if let failed = sent.failed {
-      if failed.waitsToSend { IntentSent.note(to: target, back: true, waits: true) }
+      if failed.waitsToSend { IntentSent.note(to: target, back: true, began: began, waits: true) }
       throw failed
     }
-    IntentSent.note(to: target, back: true)
+    IntentSent.note(to: target, back: true, began: began)
   }
 
   /// The island first ("sending", as early as iOS lets it), then the Yo. Without `wait` it returns once the island
@@ -373,6 +374,7 @@ enum YoSend {
     to target: String, owner: String, shown: (name: String, color: Int?, back: Bool), timing: YoSentActivity.Timing,
     wait: Bool = false
   ) async -> YoIntentError? {
+    let began = Date.now
     let name = ShareBridge.Friend.title(shown.name, to: target)
     let late = LateYo.shared.flatMap {
       LateYo.keep(.init(to: target, owner: owner, name: shown.name, back: shown.back, at: .now), in: $0)
@@ -389,7 +391,7 @@ enum YoSend {
       case .went(cut: false):
         WidgetSent.note(to: target, back: shown.back)
         self.sent?()
-        IntentSent.note(to: target, back: shown.back)
+        IntentSent.note(to: target, back: shown.back, began: began)
         late?.settle()
         return false
       // The app notes it as it opens (`sendLate`).
@@ -401,7 +403,7 @@ enum YoSend {
       case .not(let failed):
         if failed.waitsToSend {
           WidgetSent.note(to: target, back: shown.back, waits: true)
-          IntentSent.note(to: target, back: shown.back, waits: true)
+          IntentSent.note(to: target, back: shown.back, began: began, waits: true)
         }
         late?.settle()
         return false
@@ -478,21 +480,22 @@ enum YoSend {
       case nil: break
       case .queued:
         guard settled else { break }
-        IntentSent.note(to: tap.to, back: tap.back, at: tap.at, waits: !gone)
+        IntentSent.note(to: tap.to, back: tap.back, began: tap.at, at: tap.at, waits: !gone)
         late.settle()
       case .due where !late.over:
         let lifetime = SharedAccess.Lifetime()
+        let began = Date.now
         let sent = await CoreThreads.run { lifetime.run { sendNow(to: tap.to, owner: tap.owner, late: late) } }
         lifetime.stop()
         switch sent {
         case .went(cut: false):
           count("sent later", expected: true)
-          IntentSent.note(to: tap.to, back: tap.back)
+          IntentSent.note(to: tap.to, back: tap.back, began: began)
           late.settle()
         case .elsewhere: break
         case .went(cut: true), .not(.later), .not(.unsure), .not(.notNow): await late.tell()
         case .not(let failed) where failed.waitsToSend:
-          IntentSent.note(to: tap.to, back: tap.back, waits: true)
+          IntentSent.note(to: tap.to, back: tap.back, began: began, waits: true)
           late.settle()
         // Another account now: nobody here waits for it.
         case .not(.signedOut): late.settle()

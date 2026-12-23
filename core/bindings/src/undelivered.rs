@@ -3,6 +3,7 @@
 //! what went, whatever the file has. The file is written with every change, under the lock it was made under.
 
 use super::{events, Client, MessageKind, SendTarget, YoClient, YoError, YoEvent};
+use oy_client::AppContent;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use yo_core::undelivered::{Again, Undelivered};
@@ -121,23 +122,28 @@ fn tap(number: &str) -> String {
 }
 
 /// Whose Yos ended (`Event::NotSent`) as the app is still to hear: handed out and not acknowledged, or kept for it by
-/// another process. One that went again since (its event came, the acknowledgement did not) is acknowledged here. None:
-/// not known now.
+/// another process. One that went again since (its event came, the acknowledgement did not) is acknowledged here, with
+/// the older ones it went for too (plain Yos go again as one). None: not known now.
 fn ended_unheard(c: &mut Client) -> Option<HashSet<String>> {
     let new = c.saved_for_app().ok()?;
     let mut ended = Vec::new();
     c.acknowledge_only(|event| {
         if let Event::NotSent { user, group: None, sent_at_ms, content } = event {
-            ended.push((user.clone(), Again::new(user, *sent_at_ms, content.clone()).id, event.clone()));
+            let media = content.media().map(|m| m.id);
+            let id = Again::new(user, *sent_at_ms, content.clone()).id;
+            ended.push(((user.clone(), media), *sent_at_ms, id, event.clone()));
         }
         false
     });
-    let (again, ended): (Vec<_>, Vec<_>) = ended.into_iter().partition(|(_, id, _)| c.command(id).is_some());
+    let went: Vec<_> =
+        ended.iter().filter(|(.., id, _)| c.command(id).is_some()).map(|(what, at, ..)| (what.clone(), *at)).collect();
+    let (again, ended): (Vec<_>, Vec<_>) =
+        ended.into_iter().partition(|(what, at, ..)| went.iter().any(|(gone, until)| gone == what && at <= until));
     if !again.is_empty() {
-        c.acknowledge_only(|event| again.iter().any(|(_, _, heard)| heard == event));
+        c.acknowledge_only(|event| again.iter().any(|(.., heard)| heard == event));
     }
     c.hand_back(&new);
-    Some(ended.into_iter().map(|(user, ..)| user).collect())
+    Some(ended.into_iter().map(|((user, _), ..)| user).collect())
 }
 
 #[uniffi::export]

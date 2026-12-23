@@ -452,6 +452,8 @@ struct IntentSent: Codable, Sendable {
   /// In the outbox only when it was noted: "Waiting to Send".
   var waits: Bool?
   let at: Date
+  /// Before the core made the Yo, so never later than the Yo itself (`at` is, mostly). None in a note an older Yo left.
+  var began: Date?
 
   static let changed = Notification.Name("yo.intentSent")
   private static var darwinName: String { ShareBridge.group + ".intentSent" }
@@ -459,9 +461,9 @@ struct IntentSent: Codable, Sendable {
   /// A Yo sent a day ago is no news on opening.
   static let kept: TimeInterval = 24 * 3600
 
-  static func note(to: String, back: Bool, at: Date = .now, waits: Bool = false) {
+  static func note(to: String, back: Bool, began: Date, at: Date = .now, waits: Bool = false) {
     guard let file else { return }
-    let notes = (read(file) + [IntentSent(to: to, back: back, waits: waits, at: at)]).suffix(20)
+    let notes = (read(file) + [IntentSent(to: to, back: back, waits: waits, at: at, began: began)]).suffix(20)
     guard let data = try? JSONEncoder().encode(Array(notes)) else { return }
     try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     CFNotificationCenterPostNotification(

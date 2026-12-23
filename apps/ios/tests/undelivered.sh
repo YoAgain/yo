@@ -8,7 +8,8 @@ trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/YoCore.swift" <<'SWIFT'
 import Foundation
 
-public enum YoEvent: Sendable { case notSent(user: String), other }
+public enum MessageKind: Sendable { case yo }
+public enum YoEvent: Sendable { case notSent(user: String), sent(user: String, sentAtMs: UInt64, kind: MessageKind), other }
 public struct QueuedAgain: Sendable {}
 public protocol UndeliveredFile: AnyObject, Sendable { func write(kept: Data) -> Bool }
 /// Set on the main queue: on Linux the main actor need not be on the thread `Thread.isMainThread` means.
@@ -27,6 +28,8 @@ public final class YoClient: Sendable {
 /// The core's: its file is the account and the users. `midway` runs once in `took`, before it writes.
 public final class YoUndelivered: @unchecked Sendable {
   nonisolated(unsafe) public static var midway: (() -> Void)?
+  /// When what is kept was sent, all of it.
+  public static let at: UInt64 = 1_000_000
   private let lock = NSLock()
   private var kept: [String]
   private let of: String
@@ -54,7 +57,15 @@ public final class YoUndelivered: @unchecked Sendable {
       Self.midway = nil
       midway()
     }
-    return change { for case .notSent(let user) in events { $0.append(user) } }
+    return change { kept in
+      for event in events {
+        switch event {
+        case .notSent(let user): kept.append(user)
+        case .sent(let user, let at, _): if at > Self.at { kept.removeAll { $0 == user } }
+        case .other: break
+        }
+      }
+    }
   }
   public func sent(user: String) { _ = change { _ in } }
   public func forget(user: String) { _ = change { $0.removeAll { $0 == user } } }

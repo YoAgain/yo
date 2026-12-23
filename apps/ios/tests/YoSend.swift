@@ -229,6 +229,32 @@ do {
 }
 YoClient.plain = {}
 
+// The list's note says when it began, before the core made the Yo: noted with the time after it, the Yo that ended would
+// count as older than itself ("Not Delivered" gone from the bar).
+for waits in [false, true] {
+  YoClient.waits = waits
+  nonisolated(unsafe) var made = Date.distantPast
+  let makes = { Thread.sleep(forTimeInterval: 0.01); made = .now; Thread.sleep(forTimeInterval: 0.01) }
+  func early(_ what: String) {
+    check(IntentSent.began <= made && IntentSent.began > made - 60, "\(what), waits \(waits): \(IntentSent.began) \(made)")
+    IntentSent.began = .distantPast
+  }
+  for wait in [false, true] {
+    await tap(wait: wait) { once in makes(); queues(once); return [] }
+    early("tapped, wait \(wait)")
+  }
+  YoClient.plain = makes
+  try? await YoSend.send(to: "a", owner: owner)
+  early("Siri")
+  YoClient.plain = {}
+  _ = kept()
+  YoClient.once = { once in makes(); queues(once); return [] }
+  await YoSend.sendLate(settled: true)
+  early("late")
+}
+YoClient.waits = false
+reset()
+
 // No island: a refusal is told at once, and no file stays for it.
 for wait in [false, true] {
   await tap(wait: wait, island: false) { _ in throw YoError.NotOnYo }

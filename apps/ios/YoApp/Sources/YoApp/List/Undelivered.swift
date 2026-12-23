@@ -126,6 +126,12 @@ import YoCore
   /// Something else went to `user` (at least into the outbox of `client`): once the hub has it, the line goes (`took`).
   func sent(_ user: String, client: YoClient) async { await ask(client) { $0.sent(user: user) } }
 
+  /// The same from outside the app, heard of late: its sending began at `from`, only what is older goes.
+  func sent(_ user: String, from: Date, client: YoClient) async {
+    let at = UInt64(max(0, from.timeIntervalSince1970 * 1000))
+    _ = await took([.sent(user: user, sentAtMs: at, kind: .yo)], client: client)
+  }
+
   /// Removed or blocked.
   func forget(_ user: String) {
     let client = signedIn()

@@ -99,7 +99,12 @@ enum ShareBridge {
 }
 enum IntentSent {
   nonisolated(unsafe) static var notes: [Bool] = []
-  static func note(to: String, back: Bool, at: Date = .now, waits: Bool = false) { notes.append(waits) }
+  /// When the last one's Yo began, as its note says.
+  nonisolated(unsafe) static var began = Date.distantPast
+  static func note(to: String, back: Bool, began: Date, at: Date = .now, waits: Bool = false) {
+    notes.append(waits)
+    self.began = began
+  }
 }
 enum WidgetSent {
   nonisolated(unsafe) static var notes: [Bool] = []

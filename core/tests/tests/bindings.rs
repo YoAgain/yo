@@ -3124,6 +3124,70 @@ fn a_photo_nobody_got_arrives_once_sent_again() {
     assert_eq!(drain(&b).iter().filter(|e| photos(e)).count(), 1);
 }
 
+/// Two plain Yos nobody got go again as one: neither's event, not acknowledged, brings the line back.
+#[test]
+fn two_yos_nobody_got_are_settled_by_the_one_sent_again() {
+    use yo::{SendTarget, YoUndelivered};
+    let hub = TestHub::start();
+    let (a, b, skew) = apart(&hub);
+    let (user, paper) = (b.user_id(), Paper::new());
+    for _ in 0..2 {
+        a.send(SendTarget::Contact { id: user.clone() }, MessageKind::Yo).unwrap();
+        a.sync(0).unwrap();
+        skew.fetch_add(1000, std::sync::atomic::Ordering::Relaxed);
+    }
+    skew.fetch_add(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
+    let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
+    let told: Vec<_> =
+        (0..3).flat_map(|_| a.sync(0).unwrap()).filter(|e| matches!(e, YoEvent::NotSent { .. })).collect();
+    assert_eq!(told.len(), 2, "both ended");
+    kept.took(told, a.clone(), 1);
+    assert!(kept.contents(user.clone()) == [MessageKind::Yo], "one for both");
+    // Yo ends before it acknowledged them; the one goes again, then something else is looked at.
+    assert!(kept.queue_again(user.clone(), a.clone()).unwrap().queued && kept.users().is_empty());
+    assert!(kept.queue_again(user.clone(), a.clone()).is_none());
+    a.core_for_tests(|c| {
+        let mut handed = Vec::new();
+        c.acknowledge_only(|e| {
+            handed.push(e.clone());
+            false
+        });
+        c.hand_back(&handed);
+    });
+    let again = YoUndelivered::new(Some(paper.has()), a.user_id(), paper, 1);
+    again.took(a.saved_events().unwrap(), a.clone(), 1);
+    assert!(again.users().is_empty(), "asked about again though it went");
+}
+
+/// A Yo from a widget that ended before the app heard of the widget's note: the time from before it was sent ends neither
+/// it nor what is older only because of it. A later one does.
+#[test]
+fn its_own_note_heard_of_late_ends_no_yo() {
+    use yo::{SendTarget, YoUndelivered};
+    let hub = TestHub::start();
+    let (a, b, skew) = apart(&hub);
+    let user = b.user_id();
+    let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
+    kept.took(
+        vec![YoEvent::NotSent { user: user.clone(), group: None, sent_at_ms: 1, kind: a_photo(1) }],
+        a.clone(),
+        1,
+    );
+    let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    a.send(SendTarget::Contact { id: user.clone() }, MessageKind::Yo).unwrap();
+    a.sync(0).unwrap();
+    skew.store(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        kept.took(a.sync(0).unwrap(), a.clone(), 1);
+        a.core_for_tests(|c| c.acknowledge_only(|_| true));
+    }
+    let note = |sent_at_ms| vec![YoEvent::Sent { user: user.clone(), sent_at_ms, kind: MessageKind::Yo }];
+    kept.took(note(began), a.clone(), 1);
+    assert!(kept.contents(user.clone()) == [a_photo(1), MessageKind::Yo], "its own");
+    kept.took(note(began + 60_000), a.clone(), 1);
+    assert!(kept.users().is_empty(), "a later one");
+}
+
 /// Older than the hub's file while Yo runs: gone here too, from the file as well.
 #[test]
 fn too_old_it_goes_without_another_one() {

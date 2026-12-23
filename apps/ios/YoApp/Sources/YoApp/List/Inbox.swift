@@ -532,14 +532,16 @@ final class Inbox {
     }
   }
 
-  /// An extension sent `user` a Yo: a later one than what nobody got.
-  func sentElsewhere(to user: String, accounts: AccountStore) {
+  /// The photo outbox gave the core one for `user`, or an extension sent a Yo that began at `from`: later than what
+  /// nobody got, the extension's only than what is older. That one may have ended itself, heard of before this.
+  func sentElsewhere(to user: String, from: Date? = nil, accounts: AccountStore) {
     let account = accounts.account?.userID
     Task {
       // Yo opened just now: its core comes in a moment.
       guard let client = await accounts.clientSoon(seconds: 5, while: { accounts.account?.userID == account }),
         accounts.account?.userID == account
       else { return }
+      if let from { return await undelivered.sent(user, from: from, client: client) }
       await undelivered.sent(user, client: client)
       _ = await undelivered.took([], client: client)
     }

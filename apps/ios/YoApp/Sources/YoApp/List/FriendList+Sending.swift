@@ -595,7 +595,7 @@ extension FriendList {
       guard let bar, !bar.blocked else { continue }
       // Its last Yo is when the extension sent it, not when the list heard of it; on top only if that was today.
       Stats.sent(to: bar.name, at: sent.at)
-      if let user = bar.user { inbox.sentElsewhere(to: user, accounts: accounts) }
+      if let user = bar.user { inbox.sentElsewhere(to: user, from: sent.began ?? sent.at, accounts: accounts) }
       guard sent.at > .now - IntentSent.kept else { continue }
       gone.append((bar, sent.waits == true))
     }

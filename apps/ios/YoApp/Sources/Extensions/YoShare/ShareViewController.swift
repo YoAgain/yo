@@ -269,8 +269,9 @@ final class ShareModel {
       let items = await keeping.value
       let stop = stop
       let lifetime = lifetime
+      let began = Date.now
       let outcome = await CoreThreads.run { lifetime.run { Self.send(items, to: friend, owner: owner, stop: stop) } }
-      if outcome.sent > 0 { IntentSent.note(to: friend.to, back: false) }
+      if outcome.sent > 0 { IntentSent.note(to: friend.to, back: false, began: began) }
       if outcome.failed > 0 || items.isEmpty {
         feedback[friend.to] = .failed
       } else {

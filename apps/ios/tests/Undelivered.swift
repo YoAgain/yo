@@ -86,6 +86,16 @@ do {
   check(saved() == "A:", "off the file")
 }
 
+// A Yo from a widget, heard of late: it ends only what is older than itself.
+do {
+  let a = await signedInAsA()
+  let at = Date(timeIntervalSince1970: Double(YoUndelivered.at) / 1000)
+  await yos.sent("of A", from: at, client: a)
+  check(yos.users == ["of A"] && saved() == "A:of A", "its own: \(yos.users)")
+  await yos.sent("of A", from: at + 1, client: a)
+  check(yos.users.isEmpty && saved() == "A:", "a later one: \(yos.users)")
+}
+
 // A's lies there; signed out before anything opened it, and Yo ended before the files went. Then B.
 do {
   _ = await signedInAsA()
