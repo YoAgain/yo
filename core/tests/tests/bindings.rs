@@ -1855,6 +1855,56 @@ fn a_recovery_keys_door_is_known_as_this_keys_or_anothers() {
     assert!(door(&one) && one.recovery_key_door_current(theirs) && !one.recovery_key_door_current(mine));
 }
 
+/// A passkey of before the vault, in the dry run: the move takes the recovery key alone and leaves the backup of before
+/// as it is, so that passkey still opens the account. Asked once, it becomes a door of the vault and opens that too. The
+/// recovery key's door comes unconfirmed, made in the same moment as the keychain door, by which the app knows it.
+#[test]
+fn a_passkey_of_before_opens_the_account_after_the_move_and_becomes_a_door() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    config.yo_mut().add_devices = true;
+    config.yo_mut().vault_enforce = false;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let name = username(random_u64() % 1_000_000_000);
+    let phone = client(&hub, &name, "OLD", Disk::new());
+    let user = hex(&phone.user_id());
+    let (prf, key) = (vec![2; 32], yo_tests::backup::recovery_key([3; 16]));
+    phone.put_backup(b"{}".to_vec(), key.clone(), yo::YoPasskeyDoor::New { prf: prf.clone() }).unwrap();
+    phone.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+    assert!(matches!(phone.migrate_to_vault(Some(key.clone())).unwrap(), yo::YoMigrated::Made { .. }));
+    phone.keychain_door_saved().unwrap();
+    phone.vault_sync().unwrap();
+
+    let door = |kind: u8| phone.vault_doors().into_iter().find(|d| d.kind == kind);
+    assert!(door(2).is_none(), "the vault knows nothing of it");
+    let (recovery, keychain) = (door(1).unwrap(), door(3).unwrap());
+    assert!(!recovery.confirmed && recovery.created_ms == keychain.created_ms, "moved in the same moment");
+    let through = |prf: &[u8]| {
+        let door = yo::YoDoorSecret::Passkey { prf: prf.to_vec() };
+        YoClient::register_through_door_db(app(), Disk::new().db(), vec![7; 32], None, door, 0, "".into())
+    };
+    assert!(matches!(through(&prf), Err(yo::YoError::NotOnYo)), "no door: the app asks the backup of before");
+    let old_way = |prf: &[u8]| {
+        yo::open_backup(app(), Some(user.clone()), yo::YoDoor::Passkey { prf: prf.to_vec() }).unwrap().is_some()
+    };
+    assert!(old_way(&prf), "which it still opens");
+
+    // A new recovery key and another passkey touch only the vault.
+    phone.confirm_door(1).unwrap();
+    assert!(door(1).unwrap().confirmed);
+    phone.set_recovery_key_door(yo_tests::backup::recovery_key([4; 16])).unwrap();
+    assert!(!door(1).unwrap().confirmed && door(1).unwrap().created_ms != keychain.created_ms, "another key");
+    phone.add_passkey_door(vec![9; 32], vec![9; 16], "Passkey 1".into()).unwrap();
+    assert!(old_way(&prf) && !old_way(&[9; 32]));
+
+    // The account key it opens signs in, and the passkey itself is a door once it was asked.
+    phone.add_passkey_door(prf.clone(), vec![1; 16], "Passkey 2".into()).unwrap();
+    let new = through(&prf).unwrap();
+    assert!(new.has_vault() && new.user_id() == phone.user_id());
+}
+
 /// "New Device Linked" is said once it is true (`device_joined`): not at the approving tap, not when the new device is
 /// refused past the limit, and once a device, whether the asking or `DeviceAdded` finds it first.
 #[test]
