@@ -116,6 +116,8 @@ struct Account: Codable {
 @MainActor final class Store {
   var account: Account?
   var client: YoClient? = YoClient()
+  let session = 0
+  func still(_ session: Int) throws { if session != self.session { throw CancellationError() } }
   var passkeyTurnedOff = false
   let passkeys = Passkeys()
   init(_ account: Account, here: String?) {

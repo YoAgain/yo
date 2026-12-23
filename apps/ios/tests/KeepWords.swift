@@ -79,6 +79,7 @@ struct Account {
 @MainActor final class Store {
   var account: Account? = Account()
   var client: YoClient? = YoClient()
+  let session = 0
   var securing: (k: Data, code: String)?
   var newPasskey: Data?
   var passkeyTurnedOff = false

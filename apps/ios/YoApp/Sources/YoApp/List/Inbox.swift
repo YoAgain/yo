@@ -531,7 +531,7 @@ final class Inbox {
 
   /// The state was another process's for a moment: soon over.
   private static func busy(_ error: Error) -> Bool {
-    if case YoError.Save(let message) = error { message == "Busy" || message == "TurnEnded" } else { false }
+    if case YoError.Save(let message) = error { ["Busy", "TurnEnded"].contains(Diagnostics.saveKind(message)) } else { false }
   }
 
   /// Under its number, never without: none of it, no events, where the core had it before.

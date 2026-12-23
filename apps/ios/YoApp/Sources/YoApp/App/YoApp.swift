@@ -137,8 +137,8 @@ struct YoApp: App {
     }
     // Also signed out in the background, before there is a window.
     accounts.wiping = {
-      outbox.clear(wiping: true)
-      inbox.undelivered.clear()
+      Self.forget(friends, inbox, outbox)
+      outbox.clear(wiping: true)  // last: its files go only after this
     }
     inbox.undelivered.signedIn = { [weak accounts] in accounts?.client }
     notifications = NotificationDelegate(inbox: inbox, friends: friends, accounts: accounts)

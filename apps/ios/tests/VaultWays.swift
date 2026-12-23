@@ -102,6 +102,8 @@ struct Account: Equatable { var userID = Data([1]); var byPasskey = false; var p
   }
   static func passkeyName(_: Account) -> String { "" }
   func still(_ client: YoClient) throws { if client !== self.client { throw CancellationError() } }
+  let session = 0
+  func still(_ session: Int) throws { if session != self.session { throw CancellationError() } }
   func hub<T>(_ work: (YoClient) throws -> T) async throws -> T { try work(client!) }
 // STEPS
 }

@@ -388,6 +388,9 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
       // No network, and the core has it not: kept, it waits and goes by itself; its bar never says "Not Sent".
       await check(to, .Network, .waitingToSend, problem: .waiting, kept: 1)
       await check(to, .Save(message: "Io/1"), .notSent, problem: .failed, kept: 1)
+      // The state was another process's, or iOS took this one's turn on it (statedb::TURN_ENDED): soon over.
+      await check(to, .Save(message: "Busy"), .waitingToSend, problem: .waiting, kept: 1)
+      await check(to, .Save(message: "the turn on the state ended"), .waitingToSend, problem: .waiting, kept: 1)
       // This phone is in the way: it waits, and what to set right is said.
       await check(to, .Save(message: "Full"), .waitingToSend, problem: .storageFull, kept: 1)
       await check(to, .Clock, .waitingToSend, problem: .wrongClock, kept: 1)

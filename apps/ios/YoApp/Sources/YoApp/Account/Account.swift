@@ -146,8 +146,13 @@ final class AccountStore {
     } catch {}  // keep the last known count while offline
   }
 
+  /// Counts the accounts that left this phone. What takes a while notes it at its start and is over once it changed: also
+  /// if the same person is in again by then. Not so where only the client was opened anew: the same account still.
+  @ObservationIgnored private(set) var session = 0
+
   private(set) var account: Account? {
     didSet {
+      if let was = oldValue?.userID, was != account?.userID { session += 1 }
       UserDefaults.standard.set(try? JSONEncoder().encode(account), forKey: Self.key)
       // Not removed here: an account taken to another phone stays in the iCloud Keychain.
       if let account, let secret { SyncedAccount.save(account, secret: secret, inVault: inVault) }
@@ -333,7 +338,7 @@ final class AccountStore {
     if let open = client, !open.isClosed() { return true }
     guard let closed = client, account != nil, !opening else { return false }
     let task = Task { @MainActor () -> Bool in
-      let userID = account?.userID
+      let session = self.session
       opening = true
       defer { opening = false }
       client = nil
@@ -341,7 +346,7 @@ final class AccountStore {
         try await openOnce()
       } catch {
         // A soft restart never resets the account or replaces its sealed state.
-        if account?.userID == userID, account != nil, client == nil { client = closed }
+        if session == self.session, account != nil, client == nil { client = closed }
       }
       return client.map { !$0.isClosed() } ?? false
     }
@@ -396,7 +401,7 @@ final class AccountStore {
             failures += 1
             if failures >= 3, !opening {
               failures = 0
-              let userID = account?.userID
+              let session = self.session
               opening = true
               StuckOffline.trail.note("account state: reopened after 3 failed reads")
               self.client = nil
@@ -404,7 +409,7 @@ final class AccountStore {
                 try await openOnce()
               } catch {
                 // A soft restart never resets the account or replaces its sealed state.
-                if account?.userID == userID, account != nil, self.client == nil { self.client = client }
+                if session == self.session, account != nil, self.client == nil { self.client = client }
               }
               opening = false
             }
@@ -435,7 +440,8 @@ final class AccountStore {
     var tries = 0
     var unavailableSince: ContinuousClock.Instant?
     var unavailableTries = 0
-    while client == nil, account != nil, !broken {
+    let session = self.session
+    while client == nil, account != nil, !broken, session == self.session {
       do {
         try await openOnce()
         if KeychainV1.hasOldState {
@@ -455,6 +461,8 @@ final class AccountStore {
         StuckOffline.trail.note("account opened")
         if let c = client { cleanupOwnDevice(c) }
         return
+      } catch where session != self.session {
+        return  // signed out meanwhile: whatever that one's state said is nothing about the next account
       } catch YoError.Replaced {
         accountLog.error("open: replaced")
         reset()
@@ -564,7 +572,7 @@ final class AccountStore {
   }
 
   private func openOnce() async throws {
-    let userID = account?.userID
+    let session = self.session
     let transport = Hub.transport
     // No state or key under a known account (an app put back, an iCloud Keychain account on a new phone): `open`
     // tries three times and then signs in again, as the person is shown; counted as expected, not a problem.
@@ -578,7 +586,7 @@ final class AccountStore {
         throw error
       }
     }
-    guard self.client == nil, account != nil, account?.userID == userID else { return }
+    guard self.client == nil, account != nil, session == self.session else { return }
     // Another user than the one shown (an interrupted update sign-in): forget the old one first.
     if let id = opened.userID, let current = account, current.userID != id {
       await leave()
@@ -684,13 +692,14 @@ final class AccountStore {
   /// Adds a passkey door to the vault (Oy spec 2.6): creates the credential excluding existing ones, then its door
   /// (`confirmVaultPasskey`).
   func addVaultPasskey() async throws {
-    guard let account, let client else { throw Diagnostics.failure(AccountError.noBackup) }
+    guard let account, client != nil else { throw Diagnostics.failure(AccountError.noBackup) }
+    let session = self.session  // not the client: it may be opened again while the passkey's screen is up
     await refreshVault(sync: true)
-    try still(client)
+    try still(session)
     let excluding = vaultPasskeys.compactMap(\.credential)
     let made = try await passkeys.make(
       name: Self.passkeyName(account), userID: account.userID, excluding: excluding, securityKeys: true)
-    try still(client)
+    try still(session)
     pendingPasskey = made
     try await confirmVaultPasskey()
   }
@@ -698,11 +707,12 @@ final class AccountStore {
   /// Asks the passkey made here, or else one the account had before the vault, for its PRF output, and writes its door,
   /// named "Passkey N" (N = count after adding). None is made: a new one could take the place of the one of before.
   func confirmVaultPasskey() async throws {
-    guard let account, let client else { throw Diagnostics.failure(AccountError.noBackup) }
+    guard let account, client != nil else { throw Diagnostics.failure(AccountError.noBackup) }
+    let session = self.session
     let pending = pendingPasskey
     let answer = try await passkeys.ask(
       salt: BackupRecord.prfSalt, only: pending?.credential, securityKeys: pending?.securityKey ?? false)
-    try still(client)
+    try still(session)
     guard let prf = answer.prf, prf.count == 32 else {
       pendingPasskey = nil
       throw Diagnostics.expected(AccountError.noPRF)
@@ -952,6 +962,10 @@ final class AccountStore {
     guard client === self.client else { throw CancellationError() }
   }
 
+  private func still(_ session: Int) throws {
+    guard session == self.session else { throw CancellationError() }
+  }
+
   /// The account's client, waited for while it is opened again; none in time: not saved, and tried again by the person.
   private func openClient(of user: Data) async throws {
     if client?.isClosed() == true { _ = await reopenClosed() }
@@ -1174,11 +1188,19 @@ final class AccountStore {
     return place
   }
 
-  private func hub<T: Sendable>(_ work: @escaping @Sendable (YoClient) throws -> T) async throws -> T {
+  /// A step on the account's client. Cancelled where the account left this phone meanwhile, whatever came of it: what the
+  /// caller notes after it would be the next account's. `evenAfter`: the answer all the same.
+  private func hub<T: Sendable>(
+    evenAfter: Bool = false, _ work: @escaping @Sendable (YoClient) throws -> T
+  ) async throws -> T {
     guard let client else { throw Diagnostics.failure(AccountError.noBackup) }
+    let session = self.session
     do {
-      return try await Hub.run { try work(client) }
+      let answer = try await Hub.run { try work(client) }
+      if !evenAfter { try still(session) }
+      return answer
     } catch let error as YoError {
+      if !evenAfter { try still(session) }
       throw AccountError.hub(error)
     }
   }
@@ -1705,7 +1727,8 @@ final class AccountStore {
   /// Spec 4.2. Also tells the password manager the passkeys are no longer valid; the caller then resets.
   func deleteAccount() async throws {
     guard let account else { throw Diagnostics.failure(AccountError.noBackup) }
-    try await hub { try $0.deleteAccount() }
+    // The inbox may hear of it first and sign out: the rest is to be cleaned up all the same.
+    try await hub(evenAfter: true) { try $0.deleteAccount() }
     SyncedAccount.delete(account.userID)
     try? await ASCredentialUpdater().reportAllAcceptedPublicKeyCredentials(
       relyingPartyIdentifier: Passkeys.domain, userHandle: account.userID, acceptedCredentialIDs: [])
@@ -1796,6 +1819,8 @@ final class AccountStore {
     passkeySettled = false
     passkeyNone = false
     Availability.shared.local = false
+    // Its tries to open wait up to 30 s, and nothing else opens meanwhile: over now, not in the next account's time.
+    openRetry.wake()
     // Else the same account signed in again (recovery, replaced) sends the outbox's items without their files.
     wiping()
     // Registration waits for this bounded lock attempt and disk cleanup, never for a stale extension or network step.

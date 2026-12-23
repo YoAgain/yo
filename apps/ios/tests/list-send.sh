@@ -48,6 +48,9 @@ part() { sed -n "/^$1/,/^$2/p" "$inbox" | sed '$d'; }
 S
   echo "}"
   sed "/^import Foundation/d" "$app/List/UnsentYos.swift"
+  echo "enum Diagnostics {"
+  sed -n "/^  static func saveKind/,/^  }/p" "$app/Shared/Diagnostics.swift"
+  echo "}"
 } | sed -e "s/@ObservationIgnored //; s/^  private(set) var/  var/; s/^  private /  /; s/UserDefaults.standard/Kept.disk/g" \
   -e "s/Task.sleep(for:/Time.sleep(for:/g; s/Date\.now/Time.date/g; s/time: Date = \.now/time: Date = Time.date/; s/at: \.now/at: Time.date/" \
   -e "s/FileManager.default/Disk/g; s/Data(contentsOf: Self.file)/Disk.read(Self.file)/" \
