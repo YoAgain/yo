@@ -633,7 +633,7 @@ final class Inbox {
 
   /// The bars follow what is kept, from the first look on.
   private func look(_ accounts: AccountStore) {
-    if let account = accounts.account?.userID, unsent.account != account { unsent.account = account }
+    if let account = accounts.account?.userID.base64EncodedString(), unsent.account != account { unsent.account = account }
     unsent.changed = { [weak self] bars in if self?.unsentBars != bars { self?.unsentBars = bars } }
   }
 

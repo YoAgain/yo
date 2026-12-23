@@ -39,7 +39,7 @@ part() { sed -n "/^$1/,/^$2/p" "$inbox" | sed '$d'; }
   static func nextOnDisk(_ bar: UUID) -> String { onDisk()[bar.uuidString]![0] }
   static func doneOnDisk(_ bar: UUID, _ number: String) {
     let kept = UnsentYos()
-    kept.account = "me"
+    kept.account = Data("me".utf8).base64EncodedString()
     kept.done(bar, number)
   }
   var keptNow: [(bar: UUID, number: String, asks: Bool)] {

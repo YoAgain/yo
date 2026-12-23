@@ -122,7 +122,7 @@ struct Dice: RandomNumberGenerator {
     Kept.disk.values = Kept.disk.saved
     inbox = Inbox()
     accounts = AccountStore(YoClient(core: core(account ?? 0)))
-    if account == nil { (accounts.client, accounts.account) = (nil, nil) } else { accounts.account = .init(userID: "\(account!)") }
+    if account == nil { (accounts.client, accounts.account) = (nil, nil) } else { accounts.account = .init(userID: Data("\(account!)".utf8)) }
     let (inbox, accounts) = (inbox, accounts)
     inbox.keptEnded = { [self] friend, words in told(friend, words) }
     accounts.opens = { [self] in

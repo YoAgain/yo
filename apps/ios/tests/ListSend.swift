@@ -216,8 +216,8 @@ struct Friend {
   func markGone(_ contacts: [YoContact]) {}
 }
 @MainActor final class AccountStore {
-  struct Account { let userID: String }
-  var client: YoClient?, account: Account? = Account(userID: "me"), replacedOnce = false
+  struct Account { let userID: Data }
+  var client: YoClient?, account: Account? = Account(userID: Data("me".utf8)), replacedOnce = false
   /// The client opened when the one here closed.
   var next: YoClient?
   init(_ client: YoClient) { self.client = client }
