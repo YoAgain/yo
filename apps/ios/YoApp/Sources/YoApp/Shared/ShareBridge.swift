@@ -69,8 +69,8 @@ enum ShareBridge {
   }
 
   /// The media first, the note last: a share without its note is not there yet.
-  static func put(_ file: MediaFile, for friend: Friend, of owner: String) -> Bool {
-    guard let dir = outbox else { return false }
+  static func put(_ file: MediaFile, for friend: Friend, of owner: String) -> Share? {
+    guard let dir = outbox else { return nil }
     let share = Share(
       id: UUID(), owner: owner, to: friend.to, name: friend.name, kind: file.kind, width: file.width, height: file.height,
       durationMs: file.durationMs, created: .now)
@@ -78,17 +78,17 @@ enum ShareBridge {
       try file.data.write(to: media(share, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       try JSONEncoder().encode(share).write(
         to: note(share.id, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      return true
+      return share
     } catch {
       Diagnostics.record(error)
       try? FileManager.default.removeItem(at: media(share, in: dir))
-      return false
+      return nil
     }
   }
 
   /// An original the extension had no memory to convert, for the app to convert and send. Order as `put`.
-  static func putOriginal(_ url: URL, kind: MediaFile.Kind, for friend: Friend, of owner: String) -> Bool {
-    guard let dir = outbox else { return false }
+  static func putOriginal(_ url: URL, kind: MediaFile.Kind, for friend: Friend, of owner: String) -> Share? {
+    guard let dir = outbox else { return nil }
     let share = Share(
       id: UUID(), owner: owner, to: friend.to, name: friend.name, kind: kind, width: 0, height: 0, durationMs: 0,
       created: .now, original: url.pathExtension.isEmpty ? (kind == .photo ? "jpg" : "mov") : url.pathExtension)
@@ -96,11 +96,11 @@ enum ShareBridge {
       try FileManager.default.copyItem(at: url, to: media(share, in: dir))
       try JSONEncoder().encode(share).write(
         to: note(share.id, in: dir), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      return true
+      return share
     } catch {
       Diagnostics.record(error)
       try? FileManager.default.removeItem(at: media(share, in: dir))
-      return false
+      return nil
     }
   }
 

@@ -3,6 +3,11 @@
 public enum YoError: Error {
   case Network, State, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16)
 }
+public protocol OneSend: AnyObject, Sendable {
+  func take() -> Bool
+  func putBack()
+  func queued()
+}
 public enum ProductText: Sendable { case confirmNewKey, confirmKey, needsUpdate, waitingToSend }
 public enum ProductLanguage { case english }
 public func productText(text: ProductText, lang: ProductLanguage) -> String { "\(text)" }

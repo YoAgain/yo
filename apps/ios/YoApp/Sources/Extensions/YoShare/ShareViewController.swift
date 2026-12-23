@@ -1,7 +1,7 @@
 // The share sheet: tap bars to send the same media to several friends, then Done. Sends with the app's own state
-// (SharedState) one item after the other (an extension has about 120 MB). What cannot go now, or cannot be made small
-// for lack of memory, waits in the group's outbox for the app (ShareBridge). A video over the limit goes through
-// VideoTrimmer first.
+// (SharedState) one item after the other (an extension has about 120 MB). Each lies in the group's outbox for the app
+// first (ShareNote): what cannot go now, cannot be made small for lack of memory, or is cut off, the app sends. A video
+// over the limit goes through VideoTrimmer first.
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -94,6 +94,11 @@ final class ShareModel {
   private var originals: [URL] = []
   private var cancelled = false
   private let stop = Stop()
+  /// What was tapped last is in the group's outbox, for the app should this end.
+  private var keeping: Task<[(item: Shared, note: ShareNote)], Never>?
+  private var trim: VideoTrim?
+  /// Done was tapped while it sends: the sheet closes by itself.
+  private var closing = false
   let lifetime = SharedAccess.Lifetime()
   private let showTrim: (VideoTrim?) -> Void
   private let done: () -> Void
@@ -123,7 +128,17 @@ final class ShareModel {
     files = Task {
       var made: [Shared] = []
       for (provider, kind) in picked {
-        guard !Task.isCancelled else { break }
+        // Cut off: with a name tapped the app gets the rest as shared.
+        if Task.isCancelled {
+          guard sending else { break }
+          if let url = await Self.copyFile(provider, type: kind == .photo ? .image : .movie) {
+            made.append(.original(url, kind))
+          } else if kind == .photo, let data = await Self.imageData(provider) {
+            let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).jpg")
+            if (try? data.write(to: url)) != nil { made.append(.original(url, kind)) }
+          }
+          continue
+        }
         switch kind {
         case .photo:
           if let url = await Self.copyFile(provider, type: .image) {
@@ -151,10 +166,18 @@ final class ShareModel {
           }
           // Trimmer closed: the share closes; it cannot cut: nothing of this share goes.
           if let seconds, !MediaFile.fits(seconds), !cancelled {
-            let result = await VideoTrim.run(url, show: showTrim)
+            closing = false  // it asks first
+            var asked: VideoTrim?
+            let result = await VideoTrim.run(url) {
+              asked = $0 ?? asked
+              trim = $0
+              showTrim($0)
+            }
             try? FileManager.default.removeItem(at: url)
             if case .cut(let cut) = result {
               url = cut
+            } else if case .cancelled = result, asked?.refused == false, sending {
+              continue  // ended with the cut open: never a part they did not choose; what else was tapped still goes
             } else {
               for other in Self.originals(of: made) { try? FileManager.default.removeItem(at: other) }
               if case .failed(let why) = result { refused = why } else { cancel() }
@@ -163,11 +186,19 @@ final class ShareModel {
           }
           // MediaFile deletes what it reads: a clone, so the original stays for the app should it fail.
           let work = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(url.pathExtension)")
-          guard Self.room(for: .video), (try? FileManager.default.copyItem(at: url, to: work)) != nil else {
+          guard !Task.isCancelled, Self.room(for: .video), (try? FileManager.default.copyItem(at: url, to: work)) != nil else {
             made.append(.original(url, .video))
             continue
           }
-          let file = await MediaFile.video(work)
+          // Cut off, it is not waited for: the original goes to the app.
+          let (making, end) = AsyncStream.makeStream(of: MediaFile?.self)
+          let encoding = Task {
+            end.yield(await MediaFile.video(work))
+            end.finish()
+          }
+          end.onTermination = { _ in encoding.cancel() }
+          var file: MediaFile?
+          for await video in making { file = video }
           Self.measure("video made")
           if let file {
             try? FileManager.default.removeItem(at: url)
@@ -178,7 +209,7 @@ final class ShareModel {
         }
       }
       originals = Self.originals(of: made)
-      if cancelled { removeOriginals() }
+      if cancelled, !sending { removeOriginals() }
       return made
     }
   }
@@ -223,18 +254,24 @@ final class ShareModel {
     guard canGive(to: friend), let files, let owner = list?.owner else { return }
     sending = true
     feedback[friend.to] = .sending
+    let keeping = Task {
+      let made = await files.value
+      return await Task.detached(priority: .userInitiated) {
+        made.map { (item: $0, note: Self.keep($0, for: friend, of: owner)) }
+      }.value
+    }
+    self.keeping = keeping
     Task {
       defer {
         sending = false
         if cancelled { removeOriginals() }
       }
-      let made = await files.value
-      guard !cancelled else { return }
+      let items = await keeping.value
       let stop = stop
       let lifetime = lifetime
-      let outcome = await CoreThreads.run { lifetime.run { Self.send(made, to: friend, owner: owner, stop: stop) } }
+      let outcome = await CoreThreads.run { lifetime.run { Self.send(items, to: friend, owner: owner, stop: stop) } }
       if outcome.sent > 0 { IntentSent.note(to: friend.to, back: false) }
-      if outcome.failed > 0 || made.isEmpty {
+      if outcome.failed > 0 || items.isEmpty {
         feedback[friend.to] = .failed
       } else {
         feedback[friend.to] = outcome.waits.map { .waits($0) } ?? (outcome.queued > 0 ? .queued : .sent)
@@ -243,43 +280,43 @@ final class ShareModel {
   }
 
   /// Sealed, uploaded, then its Yo, as the app's outbox. Without the state (locked, another account, no lock within
-  /// 5 s) or once the hub cannot take one now, that one and the rest wait in the group's outbox for the app.
+  /// 5 s), once the hub cannot take one now or the sheet ended, that one and the rest are the app's.
   nonisolated private static func send(
-    _ made: [Shared], to friend: ShareBridge.Friend, owner: String, stop: Stop
+    _ items: [(item: Shared, note: ShareNote)], to friend: ShareBridge.Friend, owner: String, stop: Stop
   ) -> ShareOutcome {
-    let client = Guest.open(within: 5).flatMap { ownerOf($0) == owner ? $0 : nil }
+    let client = stop.isSet ? nil : Guest.open(within: 5).flatMap { ownerOf($0) == owner ? $0 : nil }
     // Their push's notification service will find them read, so their notification is written here.
     var received: [YoEvent] = []
     defer { if let client { notify(received, client: client) } }
     let target = sendTarget(to: friend.to)
     return ShareSend.run(
-      made, open: client != nil, stopped: { stop.isSet },
-      upload: { item -> (file: MediaFile, media: YoMedia)? in
-        guard let client, case .ready(let file) = item else { return nil }
+      items, open: client != nil, stopped: { stop.isSet },
+      send: { item, note in
+        guard let client, case .ready(let file) = item else { return .left }
         let sealed = try sealMedia(
           plain: file.data, width: UInt16(clamping: file.width), height: UInt16(clamping: file.height))
         received += try client.uploadMediaTo(target: target, media: sealed.media, ciphertext: sealed.ciphertext)
-        return (file, sealed.media)
-      },
-      yo: { _, ready in
-        guard let client else { return false }
         // Offline the Yo waits in the core's outbox, sent by the app later.
-        let kind: MessageKind = switch ready.file.kind {
-        case .photo: .photo(media: ready.media)
-        case .video: .video(media: ready.media, durationMs: ready.file.durationMs)
+        let kind: MessageKind = switch file.kind {
+        case .photo: .photo(media: sealed.media)
+        case .video: .video(media: sealed.media, durationMs: file.durationMs)
         }
-        received += try client.send(target: target, kind: kind)
+        guard let events = try client.sendOnce(target: target, kind: kind, once: note) else { return .waits }
+        received += events
         // Still in the core's outbox, sent later: not "Sent".
-        return client.sendWaits(target: target) == nil
-      },
-      later: { hand($0, to: friend, of: owner) }, failed: { Diagnostics.record($0) })
+        return client.sendWaits(target: target) == nil ? .sent : .waits
+      }, failed: { Diagnostics.record($0) })
   }
 
-  nonisolated private static func hand(_ item: Shared, to friend: ShareBridge.Friend, of owner: String) -> Bool {
-    switch item {
+  nonisolated private static func keep(_ item: Shared, for friend: ShareBridge.Friend, of owner: String) -> ShareNote {
+    let share = switch item {
     case .ready(let file): ShareBridge.put(file, for: friend, of: owner)
     case .original(let url, let kind): ShareBridge.putOriginal(url, kind: kind, for: friend, of: owner)
     }
+    guard let share, let dir = ShareBridge.outbox else {
+      return ShareNote(note: URL(filePath: "/"), media: URL(filePath: "/"), kept: false)
+    }
+    return ShareNote(note: ShareBridge.note(share.id, in: dir), media: ShareBridge.media(share, in: dir))
   }
 
   nonisolated private static func notify(_ events: [YoEvent], client: YoClient) {
@@ -296,14 +333,56 @@ final class ShareModel {
     Hub.bytes(client.userId())?.base64EncodedString()
   }
 
+  /// Done: what was tapped is sent first, for five seconds at most; what does not go by then the app sends, which the
+  /// bar says for a second. A second tap closes at once.
+  func close() {
+    guard !closing, let to = feedback.first(where: { $0.value == .sending })?.key else { return cancel() }
+    closing = true
+    Task {
+      let end = ContinuousClock.now + .seconds(5)
+      while sending, closing, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+      guard closing else { return }
+      if feedback[to] == .sent { return cancel() }
+      if sending {
+        halt()
+        Task {
+          let items = await keeping?.value ?? []
+          guard feedback[to] == .sending else { return }
+          feedback[to] = !items.isEmpty && items.allSatisfy(\.note.kept) ? .queued : .failed
+        }
+      }
+      try? await Task.sleep(for: .seconds(1))
+      // Not Sent stays to be read.
+      if feedback[to] == .failed { closing = false } else if closing { cancel() }
+    }
+  }
+
+  /// The sheet's end. What was tapped is in the group's outbox before the request ends; it is not waited for longer.
   func cancel() {
     guard !cancelled else { return }
     cancelled = true
+    halt()
+    guard sending, let keeping else {
+      removeOriginals()
+      return done()
+    }
+    // Swiped away or the host gone, iOS would suspend the process before that.
+    let over = DispatchSemaphore(value: 0)
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "Yo share") { if !$0 { over.wait() } }
+    Task {
+      _ = await keeping.value
+      done()
+      over.signal()
+    }
+  }
+
+  /// Nothing more is sent from here: no lock on the shared state is held into a suspension, no video is made or asked
+  /// for.
+  private func halt() {
     stop.set()
     lifetime.stop()
     files?.cancel()
-    if !sending { removeOriginals() }
-    done()
+    trim?.finish(.cancelled)
   }
 
   private func removeOriginals() {
@@ -409,7 +488,7 @@ struct ShareView: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           // White with a black label on the purple, as the app's buttons there (not purple glass on purple).
-          Button("Done") { model.cancel() }
+          Button("Done") { model.close() }
             .buttonStyle(.glassProminent)
             .tint(.white)
             .foregroundStyle(.black)

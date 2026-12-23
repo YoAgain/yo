@@ -66,9 +66,8 @@ enum ShareInbox {
     Task {
       defer { taking = false }
       let shares = await Task.detached(priority: .utility) { waiting(in: dir) }.value
-      for share in shares {
+      for (share, note) in shares {
         let media = ShareBridge.media(share, in: dir)
-        let note = ShareBridge.note(share.id, in: dir)
         // An original the extension could not make small is made here.
         let made: Made
         if let ext = share.original {
@@ -120,20 +119,21 @@ enum ShareInbox {
     }
   }
 
-  /// Noted shares, oldest first. Media an hour old without a note go; a note that does not decode is set aside.
-  nonisolated private static func waiting(in dir: URL) -> [ShareBridge.Share] {
+  /// Noted shares, oldest first, each the app's from here on (ShareNote). Media an hour old without a note go; a note
+  /// that does not decode is set aside.
+  nonisolated private static func waiting(in dir: URL) -> [(share: ShareBridge.Share, note: URL)] {
     let manager = FileManager.default
     let files = (try? manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.creationDateKey])) ?? []
-    var shares: [ShareBridge.Share] = []
-    for file in files where file.pathExtension == "json" {
-      guard let data = try? Data(contentsOf: file) else { continue }
+    var shares: [(share: ShareBridge.Share, note: URL)] = []
+    for file in files {
+      guard let note = ShareNote.claim(file), let data = try? Data(contentsOf: note) else { continue }
       if let share = try? JSONDecoder().decode(ShareBridge.Share.self, from: data) {
-        shares.append(share)
+        shares.append((share, note))
       } else {
-        try? manager.moveItem(at: file, to: file.appendingPathExtension("unreadable"))
+        try? manager.moveItem(at: note, to: note.appendingPathExtension("unreadable"))
       }
     }
-    // Any note, read or not, protects its media by id prefix ("<id>.json", "<id>.json.unreadable", "<id>.jpg").
+    // Any note, read or not, protects its media by id prefix ("<id>.json", "<id>.json.app", "<id>.jpg").
     let id = { (file: URL) in String(file.lastPathComponent.prefix { $0 != "." }) }
     let notes = files.filter { $0.lastPathComponent.contains(".json") }
     let noted = Set(notes.map(id))
@@ -141,7 +141,7 @@ enum ShareInbox {
       let created = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
       if Date.now.timeIntervalSince(created) > 3600 { try? manager.removeItem(at: file) }
     }
-    return shares.sorted { $0.created < $1.created }
+    return shares.sorted { $0.share.created < $1.share.created }
   }
 }
 

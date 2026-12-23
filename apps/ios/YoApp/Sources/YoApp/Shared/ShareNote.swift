@@ -1,0 +1,68 @@
+// A photo or video shared to a friend, in the App Group from before its first try: the share extension sends it
+// itself, and what iOS cut off, or the hub could not take, the app sends. Never lost, whenever the extension ends, and
+// never sent by both: each takes it by a rename, which only one of them can win.
+import Foundation
+import YoCore
+
+/// Where it stands is the end of its note's name; the media lies beside it, `<id>.jpg` or `<id>.mp4`:
+///
+///     <id>.json         whoever comes first
+///     <id>.json.going   the extension queues it in the core's outbox, the turn on the state held: over in
+///                       milliseconds, or once the hub answered where it cannot go in steps (`sendOnce`)
+///     <id>.json.app     the app's, until its own outbox has it (by the same id)
+///     none              in the core's outbox, sent, or refused for good
+final class ShareNote: OneSend, @unchecked Sendable {
+  /// Longer than any turn lasts: the extension ended in it, almost surely before the outbox had it.
+  static let goingMost: TimeInterval = 60
+
+  private let note: URL
+  private let media: URL
+  /// False: no room on the disk. It is sent all the same, and nothing is left if that fails.
+  let kept: Bool
+  private let lock = NSLock()
+  private var value = false
+
+  init(note: URL, media: URL, kept: Bool = true) { (self.note, self.media, self.kept) = (note, media, kept) }
+
+  private var going: URL { note.appendingPathExtension("going") }
+
+  /// The core's outbox has it, whatever its send then said.
+  var isQueued: Bool { lock.withLock { value } }
+
+  func take() -> Bool {
+    guard kept else { return true }
+    // The time of the step, for `claim`.
+    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: note.path)
+    return rename(note.path, going.path) == 0
+  }
+
+  func putBack() { _ = rename(going.path, note.path) }
+
+  func queued() {
+    lock.withLock { value = true }
+    drop()
+  }
+
+  /// Over: sent, or refused for good. The note first: media without one is nobody's.
+  func drop() {
+    guard kept else { return }
+    for file in [going, note, media] { try? FileManager.default.removeItem(at: file) }
+  }
+
+  /// `file` as the app's note, if it is one the app may have now; nil: no note, or the extension is at it.
+  static func claim(_ file: URL, now: Date = Date()) -> URL? {
+    let mine: URL
+    switch file.pathExtension {
+    case "app": return file
+    case "json": mine = file.appendingPathExtension("app")
+    case "going":
+      let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+      guard let at = attributes?[.modificationDate] as? Date, abs(now.timeIntervalSince(at)) > goingMost else {
+        return nil
+      }
+      mine = file.deletingPathExtension().appendingPathExtension("app")
+    default: return nil
+    }
+    return rename(file.path, mine.path) == 0 ? mine : nil
+  }
+}

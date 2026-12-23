@@ -15,6 +15,8 @@ final class VideoTrim: Identifiable {
   }
 
   let video: URL
+  /// X was tapped, not the sheet or the host gone with the cut open.
+  private(set) var refused = false
   private var answer: ((Result) -> Void)?
 
   private init(video: URL, answer: @escaping (Result) -> Void) {
@@ -28,6 +30,11 @@ final class VideoTrim: Identifiable {
     }
     show(nil)
     return result
+  }
+
+  func refuse() {
+    refused = true
+    finish(.cancelled)
   }
 
   func finish(_ result: Result) {
@@ -115,7 +122,7 @@ struct VideoTrimmer: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", systemImage: "xmark") { trim.finish(.cancelled) }
+          Button("Cancel", systemImage: "xmark") { trim.refuse() }
             .labelStyle(.iconOnly)
         }
         ToolbarItem(placement: .confirmationAction) {
