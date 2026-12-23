@@ -100,6 +100,18 @@ struct Laters {
   static let apart: Duration = .seconds(3600)
   private var runs: [String: (first: ContinuousClock.Instant, last: ContinuousClock.Instant, count: Int)] = [:]
 
+  struct Counted { let place: String, lasts: Bool }
+
+  /// Takes in an answer inside OHTTP: a "later" with the place it counts at, by its route (without what follows the
+  /// `?`: the inbox asked with and without waiting is one request). A report's own upload counts nowhere.
+  mutating func counted(method: String, path: String, later: Bool, now: ContinuousClock.Instant = .now) -> Counted? {
+    let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+    guard !Noise.ownUpload(route) else { return nil }
+    let place = "HubTransport.request \(method) " + route.split(separator: "/").prefix(2).joined(separator: "/")
+    let lasts = lasts(place, later: later, now: now)
+    return later ? Counted(place: place, lasts: lasts) : nil
+  }
+
   /// Takes in an answer to `place` (method and route, never an id): whether "later" has stayed too long there.
   mutating func lasts(_ place: String, later: Bool, now: ContinuousClock.Instant = .now) -> Bool {
     guard later else {

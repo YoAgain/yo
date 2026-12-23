@@ -230,13 +230,14 @@ final class HubTransport: HttpTransport {
     }
     let place = "HubTransport.request \(method) " + path.split(separator: "/").prefix(2).joined(separator: "/")
     let later = openedLater()
-    let lasts = Self.laters.withLock { $0.lasts(place, later: later) }
+    let counted = Self.laters.withLock { $0.counted(method: method, path: path, later: later) }
     if Noise.reported(status, method: method, path: path, anonymous: anonymousRequest(method: method, path: path),
       later: later) {
       Diagnostics.record(NSError(domain: "HTTP", code: Int(status)), place: place)
-    } else if later, !Noise.ownUpload(route) {
+    } else if let counted {
       // One that stays is a problem, one report a day (`Laters`).
-      CountedErrors.record(domain: "HTTP", place: place, code: lasts ? "503 lasting" : "503 later", expected: !lasts)
+      CountedErrors.record(domain: "HTTP", place: counted.place, code: counted.lasts ? "503 lasting" : "503 later",
+        expected: !counted.lasts)
     }
   }
 

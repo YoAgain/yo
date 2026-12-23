@@ -85,6 +85,27 @@ do {
   precondition(!at(20_000) && !at(20_400), "hours apart: not one failure, and twice is not enough")
   precondition(at(20_500))
 }
+// As the transport counts them: a request by its route, whatever it asks for ("?wait=25", "?wait=0" are the inbox's), so
+// an answer to either ends the count.
+do {
+  let start = ContinuousClock.now
+  var laters = Laters()
+  func got(_ seconds: Int, _ path: String, method: String = "GET", later: Bool = true) -> Laters.Counted? {
+    laters.counted(method: method, path: path, later: later, now: start + .seconds(seconds))
+  }
+  let once = got(0, "/v1/inbox?wait=25&split=1")
+  precondition(once?.place == "HubTransport.request GET v1/inbox" && once?.lasts == false)
+  precondition(got(1, "/v1/inbox?wait=0&split=1", later: false) == nil)
+  precondition(got(200, "/v1/inbox?wait=25&split=1")?.lasts == false)
+  precondition(got(400, "/v1/inbox?wait=25&split=1")?.lasts == false, "answered in between")
+  precondition(got(500, "/v1/inbox?wait=0&split=1")?.lasts == true, "one request, however it waits")
+  // A report's own upload counts nowhere: it neither makes the help's other requests last nor ends their count.
+  for second in [0, 200, 400] { precondition(got(second, "/v1/help/error", method: "POST") == nil) }
+  precondition(got(410, "/v1/help/messages", method: "POST")?.lasts == false, "the first of its own")
+  precondition(got(420, "/v1/help/crash", method: "POST", later: false) == nil)
+  precondition(got(500, "/v1/help/messages", method: "POST")?.lasts == false)
+  precondition(got(710, "/v1/help/messages", method: "POST")?.lasts == true)
+}
 precondition(!Noise.reported(500, method: "POST", path: "/v1/help/error", anonymous: true))
 // A report's own upload answered 426 is not reported either: that report would be answered 426 as well, and so on.
 precondition(Noise.ownUpload("/v1/help/error") && Noise.ownUpload("/v1/help/crash"))
