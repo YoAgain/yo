@@ -161,6 +161,7 @@ struct YoApp: App {
     Reconnect.accounts = { accounts.openNow(wake: true) }
     Reconnect.outbox = { outbox.connected() }
     HubTransport.answered = { Problems.hubAnswered() }
+    HubTransport.renewed = { Task { @MainActor in Reconnect.inbox?() } }
     Reconnect.watchPath()
     Reconnect.watchScenes()
     UNUserNotificationCenter.current().delegate = notifications

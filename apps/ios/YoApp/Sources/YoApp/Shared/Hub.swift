@@ -250,6 +250,11 @@ final class HubTransport: HttpTransport {
 
   /// The inbox's waits under way; cut off by `reconnect`.
   private static let polls = Mutex<[URLSessionTask]>([])
+  /// Its looks without waiting; cut off by `renewed`.
+  private static let looks = Mutex<[URLSessionTask]>([])
+  private static let probe = HubProbe(sessions)
+  /// New sessions after the probe found the ones of before silent: the inbox asks anew (the app).
+  nonisolated(unsafe) static var renewed: (@Sendable () -> Void)?
 
   /// Back in front or on another network: the connections from before (often dead after a suspension, where a request
   /// would hang until its timeout) are not used again, and the inbox's wait from before is cut off to be asked anew.
@@ -269,13 +274,23 @@ final class HubTransport: HttpTransport {
   }
 
   /// A public, account-free request primes the same pool used by sealed deliveries. It also says whether the hub can be
-  /// reached (`Availability`): "Offline" goes as soon as the hub answers, whatever else waits meanwhile.
+  /// reached (`Availability`): "Offline" goes as soon as the hub answers, whatever else waits meanwhile. Silent for 5 s, or
+  /// after a failure at once, a fresh connection is asked too; that one failing never says "Offline" (`HubProbe`).
   static func warmAnonymous() async {
     var request = URLRequest(url: Hub.url, timeoutInterval: 10)
     request.httpMethod = "HEAD"
-    let started = ContinuousClock.now
-    do {
-      let (_, response) = try await sessions.anonymousData(for: request)
+    let failed = await MainActor.run { Availability.shared.remote }
+    guard await probe.ask(request, fresh: failed ? 0 : 5, told: { told($0, started: $1) }) else { return }
+    // Only the inbox's own requests end: a Yo or a photo on its way goes on where it is.
+    dropPolls()
+    for task in looks.withLock({ looks in defer { looks.removeAll() }; return looks }) { task.cancel() }
+    HubTrail.note?("silent connections: sessions \(sessions.generation)")
+    renewed?()
+  }
+
+  private static func told(_ answer: HubProbe.Answer, started: ContinuousClock.Instant) {
+    switch answer {
+    case .success(let response):
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
       // The mesh's "later" (`request`) and a refusal such as 507 are answers too (HubAnswer).
       let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") != nil
@@ -283,7 +298,7 @@ final class HubTransport: HttpTransport {
       case .reached, .later: Availability.reached(started: started)
       case .failed(let hub): Availability.network(true, clock: false, started: started, hub: hub)
       }
-    } catch {
+    case .failure(let error):
       // Cut off by `reconnect` or the phase's end (cancelled): says nothing about the hub.
       guard (error as? URLError)?.code != .cancelled else { return }
       Availability.network(true, clock: badDates(error as NSError), started: started)
@@ -376,7 +391,8 @@ final class HubTransport: HttpTransport {
     // The inbox without waiting (the look after a failure, back in front, a push's pass) answers at once, a few
     // envelopes at most: 15 s, not the long wait's 70. One on a connection dead without saying so held the inbox's
     // next look for 85 s.
-    if method == "GET", path.hasPrefix("/v1/inbox?wait=0") {
+    let look = method == "GET" && path.hasPrefix("/v1/inbox?wait=0")
+    if look {
       request.timeoutInterval = min(request.timeoutInterval, 15)
     }
     let task = Self.sessions.task(request, anonymous: anonymous)
@@ -406,6 +422,7 @@ final class HubTransport: HttpTransport {
       done.signal()
     }
     if longPoll { Self.polls.withLock { $0.append(task) } }
+    if look { Self.looks.withLock { $0.append(task) } }
     // The trail (HubTrail): the route without ids, how it went (signed or anonymous, OHTTP, a long wait, in a turn).
     let kind = [anonymous ? "anon" : "signed", inner != nil ? "ohttp" : nil, longPoll ? "wait" : nil,
       access != nil ? "turn \(Int(request.timeoutInterval)) s" : nil].compactMap { $0 }.joined(separator: ",")
@@ -416,6 +433,7 @@ final class HubTransport: HttpTransport {
     } catch {
       task.cancel()
       if longPoll { Self.polls.withLock { $0.removeAll { $0 === task } } }
+      if look { Self.looks.withLock { $0.removeAll { $0 === task } } }
       if let traced { HubTrail.ended?(traced, "turn ended") }
       return HttpResult(status: 0, body: Data(), error: "shared storage time ended", headers: [])
     }
@@ -438,6 +456,7 @@ final class HubTransport: HttpTransport {
     let took = started.duration(to: .now).components
     turn?.note(codePlace, seconds: Double(took.seconds) + Double(took.attoseconds) / 1e18)
     if longPoll { Self.polls.withLock { $0.removeAll { $0 === task } } }
+    if look { Self.looks.withLock { $0.removeAll { $0 === task } } }
     if access?.expired == true {
       // Not reported: the caller tries again in its next turn.
       return HttpResult(status: 0, body: Data(), error: "shared storage time ended", headers: [])
