@@ -1724,7 +1724,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             is YoEvent.GroupMessage -> it.user
             is YoEvent.ConnectionChanged -> it.user
             is YoEvent.Sent -> it.user
-            is YoEvent.GroupChanged, is YoEvent.DeviceAdded -> null
+            is YoEvent.GroupChanged, is YoEvent.DeviceAdded, is YoEvent.NotSent -> null
         }
     }.distinct()
     /** `shown`: runs once the Yos are on their bars (and before the list's refresh), also when nothing arrived. */

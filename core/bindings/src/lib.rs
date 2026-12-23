@@ -863,6 +863,14 @@ pub enum YoEvent {
         sent_at_ms: u64,
         kind: MessageKind,
     },
+    /// What the user sent to `user` (to one member of `group`) waited until its end and goes no more: `YoUndelivered`
+    /// keeps it for the bar. No push, sound or banner, and nothing is said of why. A group's is not shown.
+    NotSent {
+        user: String,
+        group: Option<String>,
+        sent_at_ms: u64,
+        kind: MessageKind,
+    },
 }
 
 impl From<Event> for YoEvent {
@@ -880,6 +888,9 @@ impl From<Event> for YoEvent {
             // Yo's one app field is its services' connections (`s`).
             Event::AppChanged { user, .. } => YoEvent::ConnectionChanged { user },
             Event::Sent { user, sent_at_ms, content } => YoEvent::Sent { user, sent_at_ms, kind: content.into() },
+            Event::NotSent { user, group, sent_at_ms, content } => {
+                YoEvent::NotSent { user, group, sent_at_ms, kind: content.into() }
+            }
         }
     }
 }

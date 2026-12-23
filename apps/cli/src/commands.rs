@@ -692,6 +692,15 @@ pub fn event(event: &Event, refs: bool) -> Value {
         Event::GroupChanged { group } => json!({ "type": "group_changed", "group": group }),
         Event::DeviceAdded { user } => json!({ "type": "device_added", "user": user }),
         Event::AppChanged { user, .. } => json!({ "type": "connection_changed", "user": user }),
+        Event::NotSent { user, group, sent_at_ms, content } => {
+            let mut out = message(user, group.as_deref(), *sent_at_ms, content);
+            let fields = out.as_object_mut().expect("an object");
+            fields.remove("from");
+            fields.remove("reply_to");
+            fields.insert("type".into(), json!("not_sent"));
+            fields.insert("user".into(), json!(user));
+            out
+        }
         Event::Sent { user, sent_at_ms, content } => {
             let kind = match content {
                 Content::Yo => "yo",

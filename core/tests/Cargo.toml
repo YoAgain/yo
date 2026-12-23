@@ -57,7 +57,7 @@ base64 = { workspace = true }
 libsignal-protocol = { workspace = true }
 zkgroup = { workspace = true }
 rand = { workspace = true }
-libc = "=0.2.191"
+libc = "=0.2.192"
 rusqlite = { workspace = true }
 axum = { workspace = true }
 
