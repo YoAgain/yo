@@ -162,6 +162,7 @@
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Θα μείνει μόνο το iCloud Keychain. Αν χάσεις την πρόσβαση σε αυτό, μπορεί να χάσεις τον λογαριασμό σου. Διάγραψε το passkey και από τον διαχειριστή κωδικών πρόσβασης.";
 "Only if the codes match. Compare them with %@ in person or on a call." = "Μόνο αν οι κωδικοί ταιριάζουν. Σύγκρινέ τους με %@ από κοντά ή σε κλήση.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "Μόνο αυτή η συσκευή μπαίνει στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα passkey.";
+"Only your linked devices can get into your account. Save your recovery key or add a passkey now." = "Μόνο οι συνδεδεμένες συσκευές σου μπαίνουν στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα passkey.";
 "Only your devices can read it." = "Μόνο οι συσκευές σου μπορούν να το διαβάσουν.";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "Προαιρετικά, κράτα αντίγραφο του κλειδιού λογαριασμού με ένα passkey. Το Face ID ή ο διαχειριστής κωδικών πρόσβασης το ξεκλειδώνει σε νέα συσκευή.";
 "Optionally, keep a recovery key. Enter it on another device to get your account back." = "Προαιρετικά, κράτα ένα κλειδί ανάκτησης. Πληκτρολόγησέ το σε άλλη συσκευή για να πάρεις πίσω τον λογαριασμό σου.";

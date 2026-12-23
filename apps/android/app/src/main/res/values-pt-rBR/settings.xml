@@ -251,6 +251,8 @@
     <string name="ways_name_title">Nomear dispositivo</string>
     <string name="ways_not_confirmed">Não confirmada</string>
     <string name="ways_off">Não</string>
+    <string name="ways_only_linked">Só seus dispositivos vinculados acessam sua conta. Salve agora sua chave de backup ou adicione uma chave de acesso.</string>
+    <string name="ways_only_linked_key">Só seus dispositivos vinculados acessam sua conta. Salve agora sua chave de backup.</string>
     <string name="ways_only_this">Só este dispositivo acessa sua conta. Salve agora sua chave de backup ou adicione uma chave de acesso.</string>
     <string name="ways_only_this_key">Só este dispositivo acessa sua conta. Salve agora sua chave de backup.</string>
     <string name="ways_other_device">Em outro dispositivo</string>

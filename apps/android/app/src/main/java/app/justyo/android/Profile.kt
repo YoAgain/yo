@@ -349,7 +349,10 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             else -> { repo.command { prepareRecovery() }; secure = true }
         }
     }
-    LaunchedEffect(s.hasVault, passkeyRevision, s.secured, s.recoverySaved, page) {
+    // Back in front: another device may have come or gone, or renewed a door.
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) { resumed++; onPauseOrDispose { } }
+    LaunchedEffect(s.waysKey, passkeyRevision, resumed, page) {
         if (s.hasVault && page in setOf("Security", "Passkeys", "Delete Account")) {
             vaultDoors = withContext(Dispatchers.IO) { runCatching { repo.syncedVaultDoors() }.getOrDefault(emptyList()) }
         }
@@ -359,7 +362,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         value = withContext(Dispatchers.IO) { runCatching { repo.ownCopyOpens() }.getOrDefault(false) }
     }
     // The vault's doors with no switch here (another device's cloud copy), and what to add.
-    val ways by produceState<WaysBack?>(null, s.hasVault, vaultDoors, copyOpens, page) {
+    val ways by produceState<WaysBack?>(null, s.waysKey, vaultDoors, copyOpens, resumed, page) {
         value = if (!s.hasVault || page != "Security") null
             else withContext(Dispatchers.IO) { runCatching { repo.waysBack() }.getOrNull() }
     }

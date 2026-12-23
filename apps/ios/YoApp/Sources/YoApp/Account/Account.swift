@@ -629,6 +629,12 @@ final class AccountStore {
     var inVault = false
   }
 
+  /// What the ways back rest on (`WaysBack`), as far as this store has it: any of it changed, and Security reads them
+  /// again. The vault here, its recovery key and passkeys, and this iPhone's own iCloud Keychain item.
+  var waysKey: [Int] {
+    [hasVault, vaultHasRecoveryKey, vaultRecoveryKeyConfirmed, keychainRecoveryActive].map { $0 ? 1 : 0 } + [vaultPasskeys.count]
+  }
+
   /// Refreshes vault presence and door metadata from the core off the main actor; `sync`: first the hub's vault (another
   /// device may have added or removed a passkey), the copy here if the hub cannot be reached.
   func refreshVault(sync: Bool = false) async {

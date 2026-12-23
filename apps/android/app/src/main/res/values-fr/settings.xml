@@ -251,6 +251,8 @@
     <string name="ways_name_title">Nommer l’appareil</string>
     <string name="ways_not_confirmed">Non confirmée</string>
     <string name="ways_off">Non</string>
+    <string name="ways_only_linked">Seuls tes appareils associés ont accès à ton compte. Enregistre ta clé de secours ou ajoute une clé d’accès maintenant.</string>
+    <string name="ways_only_linked_key">Seuls tes appareils associés ont accès à ton compte. Enregistre ta clé de secours maintenant.</string>
     <string name="ways_only_this">Seul cet appareil a accès à ton compte. Enregistre ta clé de secours ou ajoute une clé d’accès maintenant.</string>
     <string name="ways_only_this_key">Seul cet appareil a accès à ton compte. Enregistre ta clé de secours maintenant.</string>
     <string name="ways_other_device">Sur un autre appareil</string>

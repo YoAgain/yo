@@ -17,8 +17,8 @@ class PasskeySupportTest {
     }
 
     @Test fun waysBackNudgesNameNoPasskeyWhereNoneCanBeMade() {
-        assertEquals(R.string.ways_only_this, WaysBack(emptyList(), uniffi.yo.YoBackupStatus.ONLY_THIS_DEVICE, passkeys = true).nudge)
-        assertEquals(R.string.ways_only_this_key, WaysBack(emptyList(), uniffi.yo.YoBackupStatus.ONLY_THIS_DEVICE, passkeys = false).nudge)
+        assertEquals(R.string.ways_only_this, WaysBack(emptyList(), uniffi.yo.YoBackupStatus.ONLY_THIS_DEVICE, passkeys = true, devices = 1).nudge)
+        assertEquals(R.string.ways_only_this_key, WaysBack(emptyList(), uniffi.yo.YoBackupStatus.ONLY_THIS_DEVICE, passkeys = false, devices = 1).nudge)
         assertEquals(R.string.ways_second, WaysBack(emptyList(), uniffi.yo.YoBackupStatus.KEYCHAIN_ONLY, passkeys = true).nudge)
         assertEquals(R.string.ways_second_key, WaysBack(emptyList(), uniffi.yo.YoBackupStatus.KEYCHAIN_ONLY, passkeys = false).nudge)
     }

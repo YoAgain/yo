@@ -157,8 +157,11 @@ extension AccountStore {
     let aside = account.flatMap { SyncedAccount.doorAside($0.userID) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
-      return WaysBack(client.vaultDoors(), client.backupStatus(cloudSignedIn: cloud && own),
-        ownDoor: [door, aside].contains { $0.map { client.keychainDoorCurrent(secret: $0) } ?? false })
+      let status = client.backupStatus(cloudSignedIn: cloud && own)
+      var devices: Int?
+      if case .onlyThisDevice = status { devices = try? client.ownDevices().count }
+      return WaysBack(client.vaultDoors(), status,
+        ownDoor: [door, aside].contains { $0.map { client.keychainDoorCurrent(secret: $0) } ?? false }, devices: devices)
     }
   }
 
@@ -737,19 +740,20 @@ struct LinkThisDevicePage: View {
 /// What Security tells of the ways back into the account (Oy spec 2.6) beside its own rows: another device's cloud copy
 /// and the nudge.
 struct WaysBack: Sendable, Equatable {
-  enum Nudge: Sendable { case none, secondWay, onlyThisDevice }
+  enum Nudge: Sendable { case none, secondWay, onlyLinkedDevices, onlyThisDevice }
   /// Another device's cloud copy: the vault does not say whose (an Android's Google backup), nor whether it ever got
   /// there, only whether it was used.
   let cloud: String?
   let nudge: Nudge
 
-  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, ownDoor: Bool) {
+  /// `devices`: the account's; nil: not known (offline), and none is said to be the only one.
+  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, ownDoor: Bool, devices: Int?) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
     cloud = ownDoor ? nil : door(3).map { $0.confirmed ? trKey("Used") : trKey("Not confirmed") }
     nudge =
       switch status {
       case .keychainOnly: .secondWay
-      case .onlyThisDevice: .onlyThisDevice
+      case .onlyThisDevice: devices == 1 ? .onlyThisDevice : .onlyLinkedDevices
       default: .none
       }
   }

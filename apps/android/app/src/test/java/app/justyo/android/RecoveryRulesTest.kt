@@ -71,7 +71,7 @@ class RecoveryRulesTest {
         assertTrue(RecoveryRules.keyNotConfirmed(vault = true, door = true, on = false))
         assertFalse("on", RecoveryRules.keyNotConfirmed(vault = true, door = true, on = true))
         assertFalse("none there", RecoveryRules.keyNotConfirmed(vault = true, door = false, on = false))
-        assertFalse("no vault: the switch tells it all", RecoveryRules.keyNotConfirmed(vault = false, door = false, on = false))
+        assertFalse("no vault: the switch tells it all", RecoveryRules.keyNotConfirmed(vault = false, door = true, on = false))
     }
 
     @Test fun aPasskeyIsMadeUnaskedOnlyWhereThereSurelyIsNone() {

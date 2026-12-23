@@ -184,6 +184,9 @@ data class AppState(
     val recoveryNeedsAttention: Boolean get() = !recoveryPasskey && !recoveryKeyOn
     /** The recovery key can bring the account back, and the person has it: the switch and the badge alike. */
     val recoveryKeyOn: Boolean get() = RecoveryRules.keyOn(hasVault, recoveryConfirmed, secured, recoverySaved)
+    /** What the ways back rest on (`WaysBack`): any of it changed, and Security reads them again. The vault here, its
+     *  recovery key and passkeys, this phone's own cloud copy, and a device more. */
+    val waysKey: List<Boolean> get() = listOf(hasVault, secured, recoverySaved, recoveryConfirmed, recoveryPasskey, backedUp, deviceAdded)
     /** The ways back as the vault's [doors] say, wherever this phone comes to hold it or reads it anew. */
     fun showing(vault: Boolean, doors: List<uniffi.yo.YoVaultDoor>): AppState {
         if (!vault) return copy(hasVault = false, recoveryConfirmed = false)

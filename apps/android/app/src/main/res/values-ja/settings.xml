@@ -251,6 +251,8 @@
     <string name="ways_name_title">このデバイスに名前を付ける</string>
     <string name="ways_not_confirmed">未確認</string>
     <string name="ways_off">オフ</string>
+    <string name="ways_only_linked">アカウントにアクセスできるのはリンク済みのデバイスだけです。今すぐ復旧キーを保存するか、パスキーを追加してください。</string>
+    <string name="ways_only_linked_key">アカウントにアクセスできるのはリンク済みのデバイスだけです。今すぐ復旧キーを保存してください。</string>
     <string name="ways_only_this">アカウントにアクセスできるのはこのデバイスだけです。今すぐ復旧キーを保存するか、パスキーを追加してください。</string>
     <string name="ways_only_this_key">アカウントにアクセスできるのはこのデバイスだけです。今すぐ復旧キーを保存してください。</string>
     <string name="ways_other_device">別のデバイス</string>

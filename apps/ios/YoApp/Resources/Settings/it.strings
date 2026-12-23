@@ -162,6 +162,7 @@
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Resterà solo il Portachiavi iCloud. Se perdi l’accesso, potresti perdere l’account. Elimina la passkey anche dal tuo gestore di password.";
 "Only if the codes match. Compare them with %@ in person or on a call." = "Solo se i codici coincidono. Confrontali con %@ di persona o in chiamata.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "Solo questo dispositivo può accedere all’account. Salva ora la chiave di recupero o aggiungi una passkey.";
+"Only your linked devices can get into your account. Save your recovery key or add a passkey now." = "Solo i tuoi dispositivi collegati possono accedere all’account. Salva ora la chiave di recupero o aggiungi una passkey.";
 "Only your devices can read it." = "Solo i tuoi dispositivi possono leggerlo.";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "Se vuoi, esegui il backup della chiave dell’account con una passkey. Face ID o il gestore di password la sblocca su un nuovo dispositivo.";
 "Optionally, keep a recovery key. Enter it on another device to get your account back." = "Se vuoi, conserva una chiave di recupero. Inseriscila su un altro dispositivo per recuperare l’account.";

@@ -162,6 +162,7 @@
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "iCloud 키체인만 남아요. 접근 권한을 잃으면 계정을 잃을 수 있어요. 비밀번호 관리자에서도 패스키를 삭제하세요.";
 "Only if the codes match. Compare them with %@ in person or on a call." = "코드가 일치할 때만 표시하세요. %@ 님과 직접 또는 통화로 비교하세요.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "이 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.";
+"Only your linked devices can get into your account. Save your recovery key or add a passkey now." = "연결된 내 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.";
 "Only your devices can read it." = "내 기기만 읽을 수 있어요.";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "원하면 패스키로 계정 키를 백업하세요. 새 기기에서는 Face ID나 비밀번호 관리자로 잠금 해제해요.";
 "Optionally, keep a recovery key. Enter it on another device to get your account back." = "원하면 복구 키를 보관하세요. 다른 기기에서 입력하면 계정을 복구할 수 있어요.";

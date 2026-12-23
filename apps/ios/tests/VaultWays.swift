@@ -13,6 +13,8 @@ struct YoVaultDoor: Sendable {
   var confirmed = false
   var credential: Data?
 }
+enum YoBackupStatus { case none, safe, keychainOnly, onlyThisDevice }
+func trKey(_ key: String) -> String { key }
 struct VaultPasskey: Sendable {
   let credential: Data?
   init(_ door: YoVaultDoor) { credential = door.credential }
@@ -79,6 +81,7 @@ struct Account { var userID = Data([1]); var byPasskey = false; var passkeyAuth:
   var vaultPasskeys: [VaultPasskey] = []
   var vaultRecoveryKeyConfirmed = false
   var vaultHasRecoveryKey = false
+  var keychainRecoveryActive = false
   let passkeys = Passkeys()
   var wordsSaved = UserDefaults.standard.object(forKey: "recovery.saved") as? Bool ?? true {
     didSet { UserDefaults.standard.set(wordsSaved, forKey: "recovery.saved") }
@@ -134,9 +137,38 @@ for (none, moved, devices) in [(true, true, 2), (true, true, nil), (true, false,
 
 // A key in the vault that nobody confirmed is said to be one, beside its switch.
 check(RecoveryRules.keyNotConfirmed(vault: true, door: true, on: false), "not said")
-for (vault, door, on) in [(true, true, true), (true, false, false), (false, false, false)] {
+for (vault, door, on) in [(true, true, true), (true, false, false), (false, true, false)] {
   check(!RecoveryRules.keyNotConfirmed(vault: vault, door: door, on: on), "said of none, or of one that is on")
 }
+
+// Security reads the ways back again with everything they rest on: also when the account moves into its vault with the
+// page open, with no key confirmed and no passkey.
+store = phone { $0.hasVault = false; $0.client!.doors = [keychain] }
+var rests = store.waysKey
+await store.refreshVault()
+check(store.hasVault && store.waysKey != rests, "the vault made meanwhile")
+for door in [key("k", made: 1), YoVaultDoor(kind: 2, id: Data([1]), createdMs: 1)] {
+  rests = store.waysKey
+  store.client!.doors.append(door)
+  await store.refreshVault()
+  check(store.waysKey != rests, "a door of kind \(door.kind)")
+}
+rests = store.waysKey
+_ = try await store.confirmRecoveryKey("k")
+check(store.waysKey != rests, "typed")
+rests = store.waysKey
+await store.refreshVault()
+check(store.waysKey == rests, "nothing changed")
+store.keychainRecoveryActive = true
+check(store.waysKey != rests, "its own item")
+
+// "Only this device" is for the only one there is: not beside others, nor where their number is not known.
+@MainActor func nudge(_ devices: Int?, _ status: YoBackupStatus = .onlyThisDevice) -> WaysBack.Nudge {
+  WaysBack([], status, ownDoor: false, devices: devices).nudge
+}
+check(nudge(1) == .onlyThisDevice, "the only one")
+for devices in [2, 3, nil] as [Int?] { check(nudge(devices) == .onlyLinkedDevices, "\(String(describing: devices)) called the only one") }
+check(nudge(1, .safe) == .none && nudge(1, .keychainOnly) == .secondWay, "a way back")
 
 // Another account's passkey picked: no door.
 store = phone(before)

@@ -11,9 +11,10 @@ trap 'rm -rf "$tmp"' EXIT
   awk '/  func markWordsSaved/ { on = 1 } /  func declinePasskey/ { on = 0 } on' "$source/Account.swift"
   awk '/  private struct VaultState/ { on = 1 } /  func removeVaultPasskey/ { on = 0 } on' "$source/Account.swift"
 } > "$tmp/steps"
+awk '/^struct WaysBack/ { on = 1 } on; /^}/ { on = 0 }' "$source/Devices.swift" > "$tmp/ways.swift"
 for name in markWordsSaved refreshVault addVaultPasskey confirmVaultPasskey; do
   grep -q "func $name" "$tmp/steps" || { echo "Account.swift: $name not found between the marks"; exit 1; }
 done
-sed "/^\/\/ STEPS$/r $tmp/steps" "$here/VaultWays.swift" > "$tmp/main.swift"
+sed "/^\/\/ STEPS$/r $tmp/steps" "$here/VaultWays.swift" | cat - "$tmp/ways.swift" > "$tmp/main.swift"
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 "$tmp/main.swift" "$source/RecoveryRules.swift" -o "$tmp/check"
 "$tmp/check"

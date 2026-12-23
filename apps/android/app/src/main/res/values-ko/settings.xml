@@ -251,6 +251,8 @@
     <string name="ways_name_title">기기 이름 지정</string>
     <string name="ways_not_confirmed">확인 안 됨</string>
     <string name="ways_off">끔</string>
+    <string name="ways_only_linked">연결된 내 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.</string>
+    <string name="ways_only_linked_key">연결된 내 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하세요.</string>
     <string name="ways_only_this">이 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.</string>
     <string name="ways_only_this_key">이 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하세요.</string>
     <string name="ways_other_device">다른 기기</string>

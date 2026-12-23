@@ -251,6 +251,8 @@
     <string name="ways_name_title">Gerät benennen</string>
     <string name="ways_not_confirmed">Nicht bestätigt</string>
     <string name="ways_off">Aus</string>
+    <string name="ways_only_linked">Nur deine verknüpften Geräte kommen in deinen Account. Sichere jetzt deinen Recovery Key oder füge einen Passkey hinzu.</string>
+    <string name="ways_only_linked_key">Nur deine verknüpften Geräte kommen in deinen Account. Sichere jetzt deinen Recovery Key.</string>
     <string name="ways_only_this">Nur dieses Gerät kommt in deinen Account. Sichere jetzt deinen Recovery Key oder füge einen Passkey hinzu.</string>
     <string name="ways_only_this_key">Nur dieses Gerät kommt in deinen Account. Sichere jetzt deinen Recovery Key.</string>
     <string name="ways_other_device">Auf einem anderen Gerät</string>

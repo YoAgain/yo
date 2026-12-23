@@ -251,6 +251,8 @@
     <string name="ways_name_title">Ονομασία συσκευής</string>
     <string name="ways_not_confirmed">Μη επιβεβαιωμένο</string>
     <string name="ways_off">Ανενεργό</string>
+    <string name="ways_only_linked">Μόνο οι συνδεδεμένες συσκευές σου μπαίνουν στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα passkey.</string>
+    <string name="ways_only_linked_key">Μόνο οι συνδεδεμένες συσκευές σου μπαίνουν στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης.</string>
     <string name="ways_only_this">Μόνο αυτή η συσκευή μπαίνει στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα passkey.</string>
     <string name="ways_only_this_key">Μόνο αυτή η συσκευή μπαίνει στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης.</string>
     <string name="ways_other_device">Σε άλλη συσκευή</string>

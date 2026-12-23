@@ -252,6 +252,8 @@
     <string name="ways_name_title">Name This Device</string>
     <string name="ways_not_confirmed">Not confirmed</string>
     <string name="ways_off">Off</string>
+    <string name="ways_only_linked">Only your linked devices can get into your account. Save your recovery key or add a passkey now.</string>
+    <string name="ways_only_linked_key">Only your linked devices can get into your account. Save your recovery key now.</string>
     <string name="ways_only_this">Only this device can get into your account. Save your recovery key or add a passkey now.</string>
     <string name="ways_only_this_key">Only this device can get into your account. Save your recovery key now.</string>
     <string name="ways_other_device">On another device</string>

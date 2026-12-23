@@ -61,9 +61,9 @@ private fun YoDevice.platform() = devicePlatform(app)
 internal fun ownCopyOpens(backedUp: Boolean, ownDoor: Boolean, enforced: Boolean): Boolean = backedUp && (ownDoor || !enforced)
 
 /** What Security tells of the ways back into the account (Oy spec 2.6) beside its own switches: another device's cloud
- *  copy and the nudge. */
+ *  copy and the nudge. [devices]: the account's; null: not known (offline), and none is said to be the only one. */
 internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered(),
-    ownDoor: Boolean = false) {
+    ownDoor: Boolean = false, devices: Int? = null) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     /** Another device's cloud copy: the vault does not say whose (an iPhone's iCloud Keychain, another Android's Google
      *  backup), nor whether it ever got there, only whether it was used. None for this phone's own door (`ownDoor`),
@@ -72,7 +72,10 @@ internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passke
     val nudge = when (status) {
         // A phone that can make no passkey (F-Droid below Android 14) is told of the recovery key alone.
         YoBackupStatus.KEYCHAIN_ONLY -> if (passkeys) R.string.ways_second else R.string.ways_second_key
-        YoBackupStatus.ONLY_THIS_DEVICE -> if (passkeys) R.string.ways_only_this else R.string.ways_only_this_key
+        YoBackupStatus.ONLY_THIS_DEVICE -> when {
+            devices == 1 -> if (passkeys) R.string.ways_only_this else R.string.ways_only_this_key
+            else -> if (passkeys) R.string.ways_only_linked else R.string.ways_only_linked_key
+        }
         else -> null
     }
 }

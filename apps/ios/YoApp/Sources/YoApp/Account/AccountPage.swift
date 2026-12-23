@@ -249,6 +249,8 @@ struct AccountSecurityPage: View {
   let account: Account
   let hasRecoveryKey: Bool
   @Environment(AccountStore.self) private var accounts
+  @Environment(Inbox.self) private var inbox
+  @Environment(\.scenePhase) private var scenePhase
   @State private var syncFailed = false
   /// `keychainOpens`; not known yet: as the item says.
   @State private var keychainOpens = true
@@ -261,6 +263,17 @@ struct AccountSecurityPage: View {
   @State private var turningOffPasskey = false
   @State private var busy = false
   @State private var problem: String?
+
+  /// The ways back once the vault as the hub has it is here: another device may have renewed the door.
+  private func refresh() async {
+    await accounts.refreshVault(sync: true)
+    await readWays()
+  }
+
+  private func readWays() async {
+    keychainOpens = await accounts.keychainOpens()
+    ways = await accounts.waysBack()
+  }
 
   var body: some View {
     let keySaved = accounts.recoveryKeyOn(hasRecoveryKey: hasRecoveryKey)
@@ -372,6 +385,9 @@ struct AccountSecurityPage: View {
         switch ways?.nudge ?? .none {
         case .none: Text(tr("The recovery key or a passkey brings your account back on a new phone."))
         case .secondWay: Text(tr("Add a second way back: save your recovery key or add a passkey."))
+        case .onlyLinkedDevices:
+          Text(tr("Only your linked devices can get into your account. Save your recovery key or add a passkey now."))
+            .foregroundStyle(.red)
         case .onlyThisDevice:
           Text(tr("Only this device can get into your account. Save your recovery key or add a passkey now."))
             .foregroundStyle(.red)
@@ -387,14 +403,12 @@ struct AccountSecurityPage: View {
     .navigationTitle(tr("Security"))
     .task {
       keychainOpens = await accounts.keychainOpens()
-      await accounts.refreshVault(sync: true)  // another device may have renewed the door
-      keychainOpens = await accounts.keychainOpens()
-      ways = await accounts.waysBack()
+      await refresh()
     }
-    // A key or a passkey saved, made or turned off from here.
-    .onChange(of: [accounts.vaultRecoveryKeyConfirmed ? 1 : 0, accounts.vaultPasskeys.count]) {
-      Task { ways = await accounts.waysBack() }
-    }
+    // A key or a passkey saved, made or turned off, the account moved into its vault, or a device more.
+    .onChange(of: accounts.waysKey + [inbox.deviceLinked ? 1 : 0]) { Task { await readWays() } }
+    // Back in front: iCloud turned on or off in Settings, another device come or gone.
+    .onChange(of: scenePhase) { if scenePhase == .active { Task { await refresh() } } }
     .sheet(isPresented: $showingRecoveryHelp) { RecoveryHelpSheet().systemAppearance().appObjects() }
     .sheet(isPresented: $showingRecoveryKey) { RecoveryKeySheet(close: { showingRecoveryKey = false }).systemAppearance().appObjects() }
     .sheet(isPresented: $showingPasskey) { PasskeySheet(close: { showingPasskey = false }).systemAppearance().appObjects() }

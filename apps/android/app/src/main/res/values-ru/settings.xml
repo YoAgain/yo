@@ -251,6 +251,8 @@
     <string name="ways_name_title">Назовите устройство</string>
     <string name="ways_not_confirmed">Не подтверждён</string>
     <string name="ways_off">Выкл.</string>
+    <string name="ways_only_linked">Войти в аккаунт могут только привязанные устройства. Сохраните резервный ключ или добавьте ключ доступа.</string>
+    <string name="ways_only_linked_key">Войти в аккаунт могут только привязанные устройства. Сохраните резервный ключ.</string>
     <string name="ways_only_this">Войти в аккаунт может только это устройство. Сохраните резервный ключ или добавьте ключ доступа.</string>
     <string name="ways_only_this_key">Войти в аккаунт может только это устройство. Сохраните резервный ключ.</string>
     <string name="ways_other_device">На другом устройстве</string>
