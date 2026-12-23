@@ -530,7 +530,7 @@ enum To {
 }
 
 /// `send` runs in a process that dies at each point of it in turn, and at last in one that lives but ends before the app
-/// noted that it went. The next start does it again, as a phone's work does: it arrives once.
+/// noted that it went. The next start does it again, as an app's line or a phone's work does: it arrives once.
 fn once_wherever_it_ends(to: To, send: impl Fn(&Arc<YoClient>, yo::SendTarget, usize) -> Result<(), YoError>) {
     let hub = TestHub::start();
     let (mut a, mut b) = friends(&hub);
@@ -575,6 +575,40 @@ fn once_wherever_it_ends(to: To, send: impl Fn(&Arc<YoClient>, yo::SendTarget, u
             return;
         }
     }
+}
+
+fn same(to: &yo::SendTarget) -> yo::SendTarget {
+    match to {
+        yo::SendTarget::Contact { id } => yo::SendTarget::Contact { id: id.clone() },
+        yo::SendTarget::Group { id } => yo::SendTarget::Group { id: id.clone() },
+    }
+}
+
+/// The app's line of photos and videos (MediaQueue.kt, MediaOutbox in Media.swift) sends what it still has after a start
+/// again, whole: its blob's id, saved with the message, tells the core.
+#[test]
+fn a_photo_goes_once_wherever_yo_ends() {
+    for to in [To::Friend, To::Stranger, To::Group] {
+        once_of_the_line(to, |media| MessageKind::Photo { media });
+    }
+}
+
+#[test]
+fn a_video_goes_once_wherever_yo_ends() {
+    once_of_the_line(To::Friend, |media| MessageKind::Video { media, duration_ms: 4_500 });
+}
+
+fn once_of_the_line(to: To, kind: impl Fn(yo::YoMedia) -> MessageKind) {
+    let sealed = Mutex::new((usize::MAX, None));
+    once_wherever_it_ends(to, |client, target, at| {
+        let mut sealed = sealed.lock().unwrap();
+        if sealed.0 != at {
+            *sealed = (at, Some(yo::seal_media(b"HEIC".repeat(500), 8, 8).unwrap()));
+        }
+        let one = sealed.1.as_ref().unwrap();
+        client.upload_media_to(same(&target), one.media.clone(), one.ciphertext.clone())?;
+        client.send(target, kind(one.media.clone())).map(|_| ())
+    });
 }
 
 /// A widget's tap on Android is a work of its own, run anew when Yo ended in it: its number, saved with the Yo, tells the
