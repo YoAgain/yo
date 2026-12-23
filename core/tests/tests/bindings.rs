@@ -1857,7 +1857,7 @@ fn a_recovery_keys_door_is_known_as_this_keys_or_anothers() {
 
 /// A passkey of before the vault, in the dry run: the move takes the recovery key alone and leaves the backup of before
 /// as it is, so that passkey still opens the account. Asked once, it becomes a door of the vault and opens that too. The
-/// recovery key's door comes unconfirmed, made in the same moment as the keychain door, by which the app knows it.
+/// recovery key's door comes unconfirmed; the key typed is known as its own, and no other.
 #[test]
 fn a_passkey_of_before_opens_the_account_after_the_move_and_becomes_a_door() {
     let mut config = oy_hub::config::Config::for_tests();
@@ -1879,8 +1879,9 @@ fn a_passkey_of_before_opens_the_account_after_the_move_and_becomes_a_door() {
 
     let door = |kind: u8| phone.vault_doors().into_iter().find(|d| d.kind == kind);
     assert!(door(2).is_none(), "the vault knows nothing of it");
-    let (recovery, keychain) = (door(1).unwrap(), door(3).unwrap());
-    assert!(!recovery.confirmed && recovery.created_ms == keychain.created_ms, "moved in the same moment");
+    assert!(!door(1).unwrap().confirmed, "nobody said that someone has it");
+    assert!(phone.recovery_key_door_current(key.clone()));
+    assert!(!phone.recovery_key_door_current(yo_tests::backup::recovery_key([4; 16])));
     let through = |prf: &[u8]| {
         let door = yo::YoDoorSecret::Passkey { prf: prf.to_vec() };
         YoClient::register_through_door_db(app(), Disk::new().db(), vec![7; 32], None, door, 0, "".into())
@@ -1895,7 +1896,7 @@ fn a_passkey_of_before_opens_the_account_after_the_move_and_becomes_a_door() {
     phone.confirm_door(1).unwrap();
     assert!(door(1).unwrap().confirmed);
     phone.set_recovery_key_door(yo_tests::backup::recovery_key([4; 16])).unwrap();
-    assert!(!door(1).unwrap().confirmed && door(1).unwrap().created_ms != keychain.created_ms, "another key");
+    assert!(!door(1).unwrap().confirmed && !phone.recovery_key_door_current(key), "another key");
     phone.add_passkey_door(vec![9; 32], vec![9; 16], "Passkey 1".into()).unwrap();
     assert!(old_way(&prf) && !old_way(&[9; 32]));
 
