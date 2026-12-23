@@ -4,6 +4,7 @@ import okhttp3.Interceptor
 
 /** Minimal wear-side stubs for phone-only hooks referenced by shared Transport.kt and Storage.kt. */
 internal object Quic {
+    fun renew() {}
     fun interceptor(line: Int): Interceptor? = null
 }
 

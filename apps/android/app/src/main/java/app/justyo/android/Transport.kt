@@ -22,7 +22,7 @@ class HubTransport(
     private val unsupported: () -> Unit,
 ) : HttpTransport {
     private val stopped = AtomicBoolean(false)
-    private val lines: HubLines = HubLines { plain(it) }
+    private val lines: HubLines = HubLines(others = Quic::renew, off = { offMain(it) }) { plain(it) }
     // The hub holds a sync up to 25 s without a byte: OkHttp's default 10-s read timeout cut every one of them, so the
     // listener only backed off (up to 30 s between tries) and Status said "Waiting". The call timeout bounds it instead.
     // HTTP/2 pings every 15 s: a connection the network dropped silently (a NAT that forgot it, a suspended phone) fails
@@ -33,8 +33,7 @@ class HubTransport(
         .connectTimeout(15, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS)
         .addInterceptor { chain -> quic(line)?.intercept(chain) ?: chain.proceed(chain.request()) }
         .followRedirects(false).followSslRedirects(false).build()
-    /** Cronet keeps connections of its own, which nothing here can close: OkHttp's new ones for a minute after a tap on
-     *  "Offline". */
+    /** Not for a minute after a tap on "Offline": should Cronet be what does not get through, OkHttp may. */
     private fun quic(line: Int) = if (lines.renewedWithin(60_000)) null else Quic.interceptor(line)
     override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult {
         // A request wrapped in Oblivious HTTP (the core's `use_hub`): its connection and the request inside, for this
@@ -50,10 +49,12 @@ class HubTransport(
         if (stopped.get()) return HttpResult(426u, byteArrayOf(), null, emptyList())
         var traced: Int? = null
         val started = System.nanoTime()
+        var look: HubLines.Look? = null
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
             val asked = inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path)
-            val request = HubLines.mark(hubRequest(Hub.url, method, path, headers, body, YO_APP_WIRE), asked[0], asked[1])
+            val request = HubLines.mark(hubRequest(Hub.url, method, path, headers, body, YO_APP_WIRE), asked[0], asked[1]).build()
+            look = request.tag(HubLines.Look::class.java)
             val (signed, anonymous) = lines.signed to lines.anonymous
             val identified = headers.any { it.name.equals("yo-device", true) }
             val client = when (line) {
@@ -63,7 +64,7 @@ class HubTransport(
             }
             val kind = listOfNotNull(if (client === anonymous) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
             traced = asked.let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
-            client.newCall(request.build()).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
                     if (response.code == 426) { stopped.set(true); unsupported() }
@@ -89,6 +90,8 @@ class HubTransport(
             }
         } catch (e: Exception) {
             traced?.let { HubTrail.ended?.invoke(it, e.javaClass.simpleName) } ?: HubTrail.note?.invoke("request failed: ${e.javaClass.simpleName}")
+            // Ended by this app for new connections: that says nothing about the hub or the nearest node.
+            if (look?.cut == true && inner != null) return HttpResult(HubLines.CUT, byteArrayOf(), null, emptyList())
             // TLS refused the hub's certificate for its dates: the phone's clock is off (the core's `clock:`), not the
             // connection: it must not say "Offline".
             val dates = refusedForDates(e)
@@ -109,6 +112,10 @@ class HubTransport(
         HubTrail.note?.invoke("connections dropped")
         if (now) runCatching { lines.forget() } else offMain { lines.forget() }
     }
+    /** Another network, or in front again after a while (`HubLines.changed`). */
+    fun networkChanged(ready: () -> Unit) { HubTrail.note?.invoke("connections replaced"); lines.changed(ready) }
+    /** No network (`HubLines.lost`). */
+    fun networkLost() = lines.lost()
     /** "Offline" tapped (`HubLines.renew`): new connections, then [ready], then the inbox's look from before ends. */
     fun reconnect(ready: () -> Unit) = offMain { if (lines.renew(ready)) HubTrail.note?.invoke("reconnect: tapped") }
     /** An account-free GET of the app's own (the hub's `.well-known` files) on the anonymous line's warm connection:

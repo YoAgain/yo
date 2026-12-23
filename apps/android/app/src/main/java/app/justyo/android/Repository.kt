@@ -471,11 +471,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             // Started without a network: the callback says nothing until one comes.
             if (networks.activeNetwork == null) connection.hub.network(false)
             networks.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                    private var last: android.net.Network? = null
                     override fun onAvailable(network: android.net.Network) {
-                        // Another network: connections of the one before cannot carry anything any more.
                         HubTrail.note?.invoke("network available")
-                        transport.forgetConnections()
+                        // First: a request of the old connections that ends now says nothing about the hub.
                         connection.hub.network(true)
+                        // Another network: connections of the one before cannot carry anything any more.
+                        if (last != null && last != network) transport.networkChanged { online.trySend(Unit) }
+                        last = network
                         online.trySend(Unit); repeater.now()
                         retryPushOff()
                         if (client != null && state.value.pendingInvite != null) command { consumeInvite() }
@@ -484,7 +487,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     }
                     override fun onLost(network: android.net.Network) {
                         HubTrail.note?.invoke("network lost")
+                        last = null
                         connection.hub.network(false)
+                        transport.networkLost()
                     }
                 })
         }
@@ -1394,9 +1399,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         foreground = on; Push.opened = on
         runCatching { if (on) lowLatency?.acquire() else lowLatency?.release() }
         if (on) {
-            // Back after a while: the hub's connections may be gone (the phone slept, the network moved on).
-            if (backgroundSince != 0L && android.os.SystemClock.elapsedRealtime() - backgroundSince > 20_000) transport.forgetConnections()
             connection.hub.foreground(); connection.show()
+            // Back after a while: the hub's connections may be gone (the phone slept, the network moved on).
+            if (backgroundSince != 0L && android.os.SystemClock.elapsedRealtime() - backgroundSince > 20_000) transport.networkChanged { online.trySend(Unit) }
             online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
         } else backgroundSince = android.os.SystemClock.elapsedRealtime()
         if (on) { preloadSound(); refreshSupport() }
