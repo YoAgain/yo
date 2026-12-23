@@ -209,6 +209,9 @@ learn nothing of it.
   (sealed, it waits again) or "Cancel" (the line stays). Plain Yos go again as one, photos and videos each. The line
   goes with the choice, with a later Yo the hub took, and with the contact removed or blocked. The phone keeps for it
   only what the Yos carried, sealed: of a photo or video the reference and key of the hub's file, 20 a contact, 28 days.
+- **When a wait ends.** For a friend's new key after 24 h, for a group's endorsement after 3 days (OyIP §3.3, §3.4). For
+  a limit, a full inbox or a sender certificate only after 30 days (OyIP §4.1). Known limit: that is past the 28 days
+  the phone keeps for the line, so then the bar does not say "Not Delivered".
 - **In a group** the sender is not told that one member did not get a Yo: the event says so, the apps show nothing yet.
 - What the hub has not taken yet says "Waiting to Send" everywhere (list, watches, widgets, Siri), never "Sent".
 
