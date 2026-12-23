@@ -66,8 +66,8 @@ private struct RoundTripNote: View {
         ZStack(alignment: .leading) {
           switch note {
           case .waiting(last: nil): ProgressView().controlSize(.small)
-          case .waiting(let last?): number(last).opacity(0.4)
-          case .result(let result): number(result)
+          // One view for both: as two, the number was gone for a moment each time a measurement began.
+          case .waiting(let value), .result(let value): number(value).opacity(note == .result(value) ? 1 : 0.4)
           case nil: EmptyView()
           }
         }
