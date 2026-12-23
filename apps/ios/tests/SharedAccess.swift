@@ -63,6 +63,14 @@ precondition(recovered.requestTimeout(70) > SharedAccess.requestBudget - 1)
 precondition(recovered.requestTimeout(2) == 2)
 recovered.finish()
 
+// A turn held long tells which requests it made and how many of each, the most first: the step that made them.
+let busy = SharedAccess.take(url)!
+for place in ["GET v1/keys", "POST v1/inbox", "POST v1/inbox", "PUT v1/groups", "POST v1/inbox", "GET v1/keys"] {
+  busy.note("HubTransport.request " + place, seconds: 0.1)
+}
+precondition(busy.made == "3 POST v1/inbox, 2 GET v1/keys, 1 PUT v1/groups", busy.made)
+busy.finish()
+
 // A sign-in makes many requests in a row in one turn, and no other process waits for it: a slow hub gets longer. Once
 // Yo leaves the front (or its background time ends) the lock is free at once all the same, whatever budget is left:
 // never a lock held into the suspension (0xdead10cc). The next turn has the short budget again.

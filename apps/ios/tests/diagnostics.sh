@@ -63,6 +63,11 @@ precondition(!Noise.reported(401, method: "GET", path: "/v1/inbox?wait=0&split=1
 precondition(Noise.reported(401, method: "POST", path: "/v1/inbox/abc", anonymous: true))
 precondition(Noise.reported(403, method: "GET", path: "/v1/vault", anonymous: false))
 precondition(Noise.reported(503, method: "GET", path: "/v1/inbox?wait=25", anonymous: false))
+// The mesh's "later" (503 with `Retry-After`: an election, a node just gone): the core tries again. A 503 without it (a
+// hub that stopped) and every other failure stay problems.
+precondition(!Noise.reported(503, method: "GET", path: "/v1/help", anonymous: true, later: true))
+precondition(!Noise.reported(503, method: "PUT", path: "/v1/push", anonymous: false, later: true))
+precondition(Noise.reported(500, method: "PUT", path: "/v1/push", anonymous: false, later: true))
 precondition(!Noise.reported(200, method: "GET", path: "/v1/vault", anonymous: false))
 precondition(!Noise.reported(500, method: "POST", path: "/v1/help/error", anonymous: true))
 // A report's own upload answered 426 is not reported either: that report would be answered 426 as well, and so on.
