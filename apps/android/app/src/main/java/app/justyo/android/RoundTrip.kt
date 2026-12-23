@@ -1,9 +1,13 @@
 package app.justyo.android
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -18,11 +22,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
@@ -186,11 +190,20 @@ internal fun RoundTrip.start(repo: Repository, quiet: Boolean = false) {
  *  name. It takes the room its text alone took: the 48 dp to tap and the result lie over what is around it. */
 @Composable internal fun RoundTripTitle(text: String, repo: Repository, style: TextStyle = TextStyle.Default, heading: Boolean = false) {
     val trip = RoundTrip.shared
+    val scope = rememberCoroutineScope()
+    val shade = remember { Animatable(1f) }
+    val touches = remember { MutableInteractionSource() }
+    val focused by touches.collectIsFocusedAsState()
+    val focus = if (focused) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f) else Color.Transparent
     Layout({
-        Text(text, Modifier.over(8.dp, 12.dp).clip(RoundedCornerShape(12.dp))
-            .clickable(onClickLabel = stringResource(R.string.ui_round_trip), role = Role.Button) { trip.start(repo) }
+        // Each tap dims the title for a moment, as iOS's plain button. No ripple: many quick ones pile up to a dark box.
+        Text(text, Modifier.over(8.dp, 12.dp).background(focus, RoundedCornerShape(12.dp))
+            .clickable(touches, indication = null, onClickLabel = stringResource(R.string.ui_round_trip), role = Role.Button) {
+                trip.start(repo)
+                scope.launch { shade.snapTo(0.4f); delay(60); shade.animateTo(1f, tween(150)) }
+            }
             .semantics { if (heading) heading() }
-            .heightIn(min = 48.dp).padding(8.dp, 12.dp),
+            .heightIn(min = 48.dp).padding(8.dp, 12.dp).graphicsLayer { alpha = shade.value },
             style = style, maxLines = 1, onTextLayout = fitCheck(text))
         RoundTripNote(trip)
     }) { (title, note), constraints ->
