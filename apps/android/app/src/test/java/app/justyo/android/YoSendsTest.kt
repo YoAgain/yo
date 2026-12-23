@@ -74,6 +74,8 @@ class YoSendsTest {
     private class World(val random: Random, val time: Clockwork) : Secrets {
         var network = true; var hub = Says.Takes; var full = false; var clockWrong = false; var unreadable = false; var otherFails = false
         var replaced = false
+        /** What the core throws before it took anything. */
+        var fails: YoException? = null
         /** The phone's clock is off by this. */
         var off = 0L
         val files = HashMap<String, ByteArray>()
@@ -134,6 +136,7 @@ class YoSendsTest {
             core(client, target)
             if (number in client.saved.numbers) return null
             if (world.full) throw YoException.Save("Full")
+            world.fails?.let { throw it }
             // The turn at the hub: at once, slow, or on a connection that died.
             delay(if (world.network) listOf(5L, 80L, 900L, 9_000L)[world.random.nextInt(4)] else listOf(1L, 300L, 15_000L, 70_000L)[world.random.nextInt(4)])
             core(client, target)
@@ -391,6 +394,24 @@ class YoSendsTest {
             catch (e: Throwable) { bad += "seed $seed: $e\n   " + run.world.trail.takeLast(12).joinToString("\n   ") }
         }
         assertTrue("${bad.size} of $runs, the first:\n" + bad.take(3).joinToString("\n"), bad.isEmpty())
+    }
+
+    /** What passes is waited for, by the core's word; for any other the bar asks. It goes once either way. */
+    @Test fun whatPassesWaitsAndTheRestAsks() {
+        val waits = listOf(YoException.Network("no way"), YoException.Closed(), YoException.Clock(), YoException.Refused(503u),
+            YoException.Save("Busy"), YoException.Save("the turn on the state ended"), YoException.Save("Full"))
+        val asks = listOf(YoException.Save("undelivered"), YoException.Save("Io/5386"), YoException.State(), YoException.Refused(400u))
+        for (error in waits + asks) {
+            val run = Run(1)
+            run.world.fails = error
+            run.app.tap("anna"); run.tapped++
+            run.pass(1_500)
+            assertEquals("$error", if (error in waits) 0 else 1, run.app.asking())
+            assertEquals("$error", 1, run.app.all())
+            run.world.fails = null
+            run.settle()
+            assertEquals("$error", 1, run.world.arrived.size)
+        }
     }
 
     private companion object {

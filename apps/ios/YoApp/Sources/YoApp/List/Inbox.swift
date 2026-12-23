@@ -508,14 +508,12 @@ final class Inbox {
       let phone = Problems.ofPhone(problem)
       let passing: Bool
       switch error {
-      // Its client closed under it, or was another's by then: it goes with the one there is next.
-      case is NotNow, YoError.Closed, YoError.Replaced: (passing, problem) = (true, .waiting)
-      case YoError.Save:
-        passing = phone || Self.busy(error)
-        if passing, !phone { problem = .waiting }
-      // No network, or the hub away, and the core has it not.
-      default: passing = phone || ProductWait.media(error) != nil
+      // Its client was another's by then: it goes with the one there is next.
+      case is NotNow, YoError.Replaced: passing = true
+      // The core says which pass, the same on both phones.
+      default: passing = (error as? YoError).map { yoGoesLater(error: $0) } ?? false
       }
+      if passing, problem == .failed { problem = .waiting }
       if !passing { Perf.mark("send.refused \(error)") }
       // Kept first: only what is on the disk may say that it waits. Any other is kept for a tap on its bar ("Not Sent · Tap
       // to Retry"), never dropped.
@@ -527,11 +525,6 @@ final class Inbox {
       resendKept(accounts: accounts, friends: friends)
       return YoEnd(words: waits ? Self.requestWaiting : notSent, problem: problem, kept: true)
     }
-  }
-
-  /// The state was another process's for a moment: soon over.
-  private static func busy(_ error: Error) -> Bool {
-    if case YoError.Save(let message) = error { ["Busy", "TurnEnded"].contains(Diagnostics.saveKind(message)) } else { false }
   }
 
   /// Under its number, never without: none of it, no events, where the core had it before.

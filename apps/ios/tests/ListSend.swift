@@ -103,7 +103,7 @@ extension Task where Success == Never, Failure == Never {
 enum YoError: Error { case Save(message: String), Network, Clock, Closed, NotOnYo, Blocked, GroupEmpty, Outdated, Held, Unconfirmed, Replaced, Refused(status: UInt16) }
 enum ProductText: Sendable { case notSent, notOnYo, blocked, needsUpdate, confirmNewKey, confirmKey, groupEmpty, waitingToSend }
 enum ProductLanguage { case english }
-enum ProductProblem { case noConnection, notOnYo, blocked, failed, waiting, notSent, wrongClock, storageFull }
+enum ProductProblem { case noConnection, serverUnreachable, tooManyTries, notOnYo, blocked, failed, waiting, notSent, wrongClock, storageFull }
 struct ProductWait: Equatable, Sendable { let text: ProductText, short: ProductText, queued: Bool }
 enum SendTarget: Sendable { case group(id: String), contact(id: String) }
 enum MessageKind: Sendable { case yo }
@@ -121,6 +121,13 @@ func productMediaWaitOf(error: YoError) -> ProductWait? {
   switch error {
   case .Network, .Save, .Refused(429), .Refused(503): ProductWait(text: .waitingToSend, short: .waitingToSend, queued: false)
   default: productWaitOf(error: error)
+  }
+}
+func yoGoesLater(error: YoError) -> Bool {
+  switch error {
+  case .Network, .Clock, .Closed, .Refused(429), .Refused(503): true
+  case .Save("Busy"), .Save("the turn on the state ended"), .Save("Full"): true
+  default: false
   }
 }
 func retryLater(error: YoError) -> Bool {
@@ -232,6 +239,8 @@ enum Username { static func skeleton(_ name: String) -> String { name } }
     case YoError.Network: .noConnection
     case YoError.Clock: .wrongClock
     case YoError.Save("Full"): .storageFull
+    case YoError.Refused(429): .tooManyTries
+    case YoError.Refused(503): .serverUnreachable
     default: .failed
     }
   }
@@ -399,8 +408,8 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
       await check(to, .Closed, .waitingToSend, problem: .waiting, kept: 1)
       await check(to, .Replaced, .waitingToSend, problem: .waiting, kept: 1)
       // Not queued (a name only) with the hub's limit or the hub away: kept here, it waits all the same.
-      await check(to, .Refused(status: 429), .waitingToSend, problem: .failed, kept: 1)
-      await check(to, .Refused(status: 503), .waitingToSend, problem: .failed, kept: 1)
+      await check(to, .Refused(status: 429), .waitingToSend, problem: .tooManyTries, kept: 1)
+      await check(to, .Refused(status: 503), .waitingToSend, problem: .serverUnreachable, kept: 1)
     }
     await check(ann, .NotOnYo, .notOnYo, problem: .notOnYo)
     await check(ann, .Blocked, .blocked, problem: .blocked)

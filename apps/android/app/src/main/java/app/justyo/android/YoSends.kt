@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import uniffi.yo.ProductProblem
 import uniffi.yo.ProductText
 import uniffi.yo.YoException
+import uniffi.yo.yoGoesLater
 
 /** What a Yo needs around it ([Repository]; a test's hub, disk and clock). */
 internal interface YoWays<C : Any> {
@@ -134,7 +135,8 @@ internal class YoSends<C : Any>(
         // This phone's clock or full storage: the same, for a while. Of any other failure to save it nothing could be said, and
         // nobody would know what to do: the bar asks.
         val phone = phoneInTheWay(e)
-        val passing = closed || e is NotNow || phone != null || e !is YoException.Save && mediaWaitOf(e) != null
+        // The core says which pass, the same on both phones.
+        val passing = e is NotNow || e is YoException && yoGoesLater(e)
         // Kept first: only what is on disk may say that it waits. A reason of its own is the bar's clear end; any other Yo is
         // kept, for its time or for the bar's tap ("Not Sent · Tap to Retry"), never dropped.
         // Signed out as it was: nothing is kept for the next account, nor told.
@@ -154,7 +156,7 @@ internal class YoSends<C : Any>(
             // Why. "Not Sent" for one that waits would ask for a second one; what the person has to set right for it stays said.
             if (waits && phone != null) { phoneSaid = phone; ways.banner(phone, true) }
             else if (wait == null && !told) ways.banner(when {
-                waits -> if (e is YoException.Network || closed || e is NotNow) ProductProblem.WAITING else Problems.problemOf(e)
+                waits -> Problems.problemOf(e).let { if (it == ProductProblem.NO_CONNECTION || it == ProductProblem.FAILED) ProductProblem.WAITING else it }
                 passing && unsent.full -> ProductProblem.STORAGE_FULL
                 else -> Problems.problemOf(e).let { if (it == ProductProblem.FAILED) ProductProblem.NOT_SENT else it }
             }, false)
