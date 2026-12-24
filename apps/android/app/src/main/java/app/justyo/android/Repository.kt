@@ -425,6 +425,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun press(key: String, down: Boolean) = present { press(it, key, down) }
     private val seen = TakenIn()
     private val removedUsers = mutableSetOf<String>()
+    /** Who came by what arrived since the start (iOS `arrivedUsers`): the storage may have a friend made on another device
+     *  only a moment later, and a Yo from someone removed there is seen here. Under `changes`. */
+    private val arrivedUsers = mutableSetOf<String>()
     @Volatile private var foreground = false
     /** Yo in front, taking touches (resumed): a Yo arriving now is seen on its bar, not notified. Leaving pauses at
      *  once, but the stop that ends `foreground` comes only after the switch's animation (up to 2 s measured): a Yo
@@ -2160,7 +2163,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val keptFriends = try { allFriends(c) } catch (_: YoException.State) { return@withLock }
         val groups = try { c.groups() } catch (_: YoException.State) { return@withLock }
         val contactsByUser = contacts.associateBy { it.user }
-        val rows = FriendRows(state.value.friends)
+        val storage = keptFriends.map { it.user }.toSet()
+        arrivedUsers -= storage // there now: missing later, they were removed
+        fun gone(user: String?, blocked: Boolean, request: Boolean) = removedElsewhere(user, blocked, request, storage, arrivedUsers)
+        val rows = FriendRows(state.value.friends.filter { !gone(it.user, it.blocked, it.request) })
         for (kept in keptFriends) {
             val old = rows.of(kept.user)
             val contact = contactsByUser[kept.user]
@@ -2169,7 +2175,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 ?: Friend(name = name, color = kept.color?.toInt() ?: nextColor(rows.rows), user = kept.user, blocked = kept.blocked, bot = kept.bot)
             rows.put(row)
         }
-        var friends = mergeContacts(rows.rows, contacts.filter { listed(it, listOfNotNull(rows.of(it.user)), asking) })
+        // The core keeps a friend removed on another device as a contact: no reason to bring the bar back.
+        var friends = mergeContacts(rows.rows, contacts.filter {
+            !gone(it.user, it.blocked, !it.accepted) && listed(it, listOfNotNull(rows.of(it.user)), asking) })
         keepNames(c, keptFriends, friends)
         friends = mergeGroups(friends, groups); forgetLeft(groups)
         // Removed or blocked on another device: nothing of theirs is kept.
@@ -2259,9 +2267,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         changes.withLock {
             if (source !== client) return
             for (event in events) when (event) {
-                is YoEvent.Message -> removedUsers.remove(event.user)
-                is YoEvent.NewChat -> removedUsers.remove(event.user)
-                is YoEvent.Sent -> removedUsers.remove(event.user)
+                is YoEvent.Message -> { removedUsers.remove(event.user); arrivedUsers += event.user }
+                is YoEvent.NewChat -> { removedUsers.remove(event.user); arrivedUsers += event.user }
+                is YoEvent.Sent -> { removedUsers.remove(event.user); arrivedUsers += event.user }
                 else -> Unit
             }
             // A Yo from someone already on the list shows at once; the list's refresh (core lists, the encrypted
@@ -2443,7 +2451,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         unsentYos.drop(friend.target)
         // Out of the core under the list's lock: a refresh running with the storage read before would put them back
         // (`keepNames`). Their Yos nobody saw go with the bar (`listFriends`).
-        changes.withLock { friend.user?.let { client?.removeFriend(it); removedUsers.add(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
+        changes.withLock { friend.user?.let { client?.removeFriend(it); removedUsers.add(it); arrivedUsers.remove(it) }; mutable.update { it.copy(friends = it.friends.filter { f -> f.key != friend.key }) }; listFriends(); persist() }
         client?.let(::store)
     }
     suspend fun block(friend: Friend, blocked: Boolean) { client?.setBlocked(friend.target, blocked); if (blocked) forgetUndelivered(friend.user); refreshContact(friend, blocked = blocked); client?.let(::store); media.wake() }
@@ -2629,7 +2637,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             file.delete(vault.read("state-key"))
             synchronized(undeliveredLock) { sessions.clearing {
                 vault.clear(); passkeyBackup = false; undeliveredShown = emptySet()
-                seen.clear(); unseen.clear(); removedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
+                seen.clear(); unseen.clear(); removedUsers.clear(); arrivedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
                 synchronized(listLock) {
                     listJob?.cancel();unseenJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()
                     val replacedText = if (replaced) replacedNote.text(context) else null
@@ -2723,6 +2731,11 @@ internal class FriendRows(friends: List<Friend>) {
  *  linked later each was a "Yo Request from Yo User". */
 internal fun listed(contact: YoContact, friends: List<Friend>, asking: Set<String>): Boolean =
     contact.accepted || contact.blocked || contact.user in asking || friends.any { it.user == contact.user }
+/** Whether [user] was a friend and is none any more: the account's [storage] does not have them, so another device took
+ *  them off (iOS `Friends.take`). Requests are not kept there, a blocked one stays to unblock, and who [arrived] may be in it
+ *  only later. An empty storage says nothing: it may not have been read yet. */
+internal fun removedElsewhere(user: String?, blocked: Boolean, request: Boolean, storage: Set<String>, arrived: Set<String>): Boolean =
+    user != null && !blocked && !request && storage.isNotEmpty() && user !in storage && user !in arrived
 /** Whether the storage's [kept] lacks what its bar [row] shows. A name that is there stays: it may be another device's. */
 internal fun nameDue(kept: YoFriend, row: Friend, placeholder: String): Boolean =
     row.name != placeholder && !row.request && (kept.name == null && storableName(row.name) != null || kept.color == null)

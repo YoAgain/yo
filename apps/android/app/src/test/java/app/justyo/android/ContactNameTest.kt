@@ -50,6 +50,19 @@ class ContactNameTest {
         assertEquals("stays to unblock", true, listed(contact.copy(blocked = true), emptyList(), emptySet()))
     }
 
+    /** Removed on another device: off the list here too, though the core still has the contact. */
+    @Test fun aFriendRemovedOnAnotherDeviceLeavesTheList() {
+        fun gone(user: String?, blocked: Boolean = false, request: Boolean = false, storage: Set<String> = setOf("leo"), arrived: Set<String> = emptySet()) =
+            removedElsewhere(user, blocked, request, storage, arrived)
+        assertEquals(true, gone("mia"))
+        assertEquals("still a friend", false, gone("leo"))
+        assertEquals("only typed", false, gone(null))
+        assertEquals("requests are not kept there", false, gone("mia", request = true))
+        assertEquals("stays to unblock", false, gone("mia", blocked = true))
+        assertEquals("made on another device just now, or their Yo came", false, gone("mia", arrived = setOf("mia")))
+        assertEquals("the storage was not read yet", false, gone("mia", storage = emptySet()))
+    }
+
     /** Contacts merged into the rows: by user, else by the name of one kept without a user; new ones at the end. */
     @Test fun contactsFindTheirRows() {
         fun contact(user: String, handle: String, accepted: Boolean = true) = uniffi.yo.YoContact(user = user, handles = listOf(handle),
