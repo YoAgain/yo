@@ -759,7 +759,6 @@ struct WaysBack: Sendable, Equatable {
 
   /// `devices`: the account's; nil: not known (offline), and none is said to be the only one.
   init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, ownDoors: [Data], devices: Int?) {
-    let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
     let clouds = doors.filter { $0.kind == 3 && !ownDoors.contains($0.id) }
     cloud =
       clouds.isEmpty ? nil : clouds.contains { $0.confirmed } ? trKey("Used") : trKey("Not confirmed")
