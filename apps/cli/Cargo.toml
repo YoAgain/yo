@@ -36,3 +36,5 @@ yo-core = { path = "../../core", features = ["test-support"] }
 yo-tests = { path = "../../core/tests" }
 oy-hub = { workspace = true }
 rusqlite = { workspace = true }
+# The test hub's certificate (HTTP/3 needs one).
+rcgen = "=0.14.12"

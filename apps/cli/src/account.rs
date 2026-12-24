@@ -360,7 +360,7 @@ impl Line {
                 path,
                 headers,
                 body,
-                Duration::from_secs(60),
+                time_for(body.len()),
                 MAX_RESPONSE,
                 &mut written,
                 ok_only,
@@ -387,7 +387,6 @@ impl Line {
             .get_or_init(|| {
                 reqwest::blocking::Client::builder()
                     .tls_backend_preconfigured(line_tls()?)
-                    .timeout(Duration::from_secs(60))
                     .pool_idle_timeout(None)
                     .http2_keep_alive_interval(Some(KEEPALIVE))
                     .http2_keep_alive_while_idle(true)
@@ -400,6 +399,7 @@ impl Line {
             .map_err(Clone::clone)?;
         let url = format!("{base}{path}");
         let mut request = client.request(method.parse().map_err(|_| "method")?, url).body(body.to_vec());
+        request = request.timeout(time_for(body.len()));
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -431,6 +431,12 @@ impl Line {
         }
         Ok((status, told))
     }
+}
+
+/// How long a request may take: a minute, and for its body as long as a line of 0.25 Mbit/s needs (a video passed on);
+/// at most the 300 s the hub gives an upload.
+fn time_for(body: usize) -> Duration {
+    Duration::from_secs((60 + body as u64 / 31_250).min(300))
 }
 
 /// The hub's URL `base` with its host swapped for `host`; the scheme and the port stay.
@@ -1142,6 +1148,14 @@ mod tests {
         ask(transport(&config).unwrap().as_ref());
         assert_eq!(hosts(), [near], "forgotten with the process");
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_large_upload_gets_the_time_a_slow_line_needs() {
+        assert_eq!(time_for(0), Duration::from_secs(60));
+        assert_eq!(time_for(512 << 10), Duration::from_secs(76));
+        // 9 MB at 0.5 Mbit/s take 155 s.
+        assert_eq!(time_for(9_000_000), Duration::from_secs(300));
     }
 
     #[test]

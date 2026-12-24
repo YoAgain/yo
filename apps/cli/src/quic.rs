@@ -108,6 +108,10 @@ impl Quic {
             };
             parts.headers.append(name, value);
         }
+        // HTTP/3 names no length by itself, and the hub takes a blob only with its exact one (spec 4.1, tickets).
+        if !body.is_empty() {
+            parts.headers.insert(http::header::CONTENT_LENGTH, body.len().into());
+        }
         let request = http::Request::from_parts(parts, ());
         let result = state.runtime.block_on(async {
             let (connection, mut sender) = match self.sender(state).await {
@@ -232,6 +236,9 @@ impl Quic {
 mod tests {
     use super::*;
 
+    /// `OFF` is the process's: the tests that make requests go one after the other.
+    static ONE: Mutex<()> = Mutex::new(());
+
     fn tls() -> rustls::ClientConfig {
         rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()
@@ -251,6 +258,8 @@ mod tests {
 
     #[test]
     fn no_quic_answer_turns_http3_off_with_nothing_sent() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        OFF.store(false, Ordering::Relaxed);
         // Nobody listens on this UDP port: the handshake gets no answer.
         let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let quic = Quic::new(&format!("https://127.0.0.1:{port}"), tls()).unwrap();
@@ -261,5 +270,87 @@ mod tests {
         assert!(started.elapsed() < HANDSHAKE + Duration::from_secs(1));
         assert!(OFF.load(Ordering::Relaxed));
         assert!(matches!(get(), Err(Failed::Unreachable(_))));
+    }
+
+    /// A hub over HTTP/3 on this machine: answers `200`, and says of each request its `content-length` headers and how
+    /// many bytes came.
+    fn hub() -> (u16, rustls::ClientConfig, std::sync::mpsc::Receiver<(Vec<String>, usize)>) {
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let cert = made.cert.der().clone();
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut server = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.clone()], key.into())
+            .unwrap();
+        server.alpn_protocols = vec![b"h3".to_vec()];
+        let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(server).unwrap();
+        let (told, seen) = std::sync::mpsc::channel();
+        let (up, port) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+            runtime.block_on(async move {
+                let config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+                // Where `localhost` resolves first.
+                let at = tokio::net::lookup_host(("localhost", 0)).await.unwrap().next().unwrap();
+                let endpoint = quinn::Endpoint::server(config, at).unwrap();
+                up.send(endpoint.local_addr().unwrap().port()).unwrap();
+                while let Some(connecting) = endpoint.accept().await {
+                    let connection = h3_quinn::Connection::new(connecting.await.unwrap());
+                    let mut connection = h3::server::Connection::<_, Bytes>::new(connection).await.unwrap();
+                    while let Ok(Some(resolver)) = connection.accept().await {
+                        let (request, mut stream) = resolver.resolve_request().await.unwrap();
+                        let lengths = request.headers().get_all(http::header::CONTENT_LENGTH).iter();
+                        let lengths = lengths.map(|v| v.to_str().unwrap().to_owned()).collect();
+                        let mut came = 0;
+                        while let Some(chunk) = stream.recv_data().await.unwrap() {
+                            came += chunk.remaining();
+                        }
+                        told.send((lengths, came)).unwrap();
+                        stream.send_response(http::Response::new(())).await.unwrap();
+                        stream.finish().await.unwrap();
+                    }
+                }
+            });
+        });
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert).unwrap();
+        let client =
+            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        (port.recv().unwrap(), client, seen)
+    }
+
+    /// The hub takes a blob's upload only with its exact length named (spec 4.1, tickets), which HTTP/3 does not add by
+    /// itself: a small photo's, a large one's; none for a request without a body, one only if the caller names it too.
+    #[test]
+    fn a_body_goes_with_its_length() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        OFF.store(false, Ordering::Relaxed);
+        let (port, tls, seen) = hub();
+        let quic = Quic::new(&format!("https://localhost:{port}"), tls).unwrap();
+        let named = [("content-length".to_owned(), "3".to_owned())];
+        for (method, size, headers) in [
+            ("PUT", 20_000, &[][..]),
+            ("PUT", 512_000, &[]),
+            ("PUT", 9_000_000, &[]),
+            ("GET", 0, &[]),
+            ("PUT", 3, &named),
+        ] {
+            let body = vec![7u8; size];
+            let sent =
+                quic.request_into(method, "/x", headers, &body, Duration::from_secs(30), 1024, &mut Vec::new(), false);
+            let status = sent.map(|(status, _)| status).map_err(|f| match f {
+                Failed::Unreachable(e) | Failed::Broken(e) => e,
+            });
+            assert_eq!(status, Ok(200));
+            let expected = if size == 0 { vec![] } else { vec![size.to_string()] };
+            assert_eq!(seen.recv_timeout(Duration::from_secs(5)).unwrap(), (expected, size));
+        }
     }
 }
