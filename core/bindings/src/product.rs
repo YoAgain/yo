@@ -89,7 +89,6 @@ pub enum Text {
     CheckDateTime,
     ThatsYou,
     InviteAddYo,
-    CodeMismatch,
     InviteYo,
     AddAndYo,
     Cancel,
@@ -280,6 +279,11 @@ pub fn product_text(text: Text, lang: Language) -> String {
 #[uniffi::export]
 pub fn product_invited_you(name: String, lang: Language) -> String {
     product::invited_you(&name, lang)
+}
+
+#[uniffi::export]
+pub fn product_code_mismatch(name: String, lang: Language) -> String {
+    product::code_mismatch(&name, lang)
 }
 
 #[uniffi::export]

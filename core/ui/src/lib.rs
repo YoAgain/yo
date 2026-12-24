@@ -121,7 +121,6 @@ copy! {
     CheckDateTime => ("Check Your Phone’s Date & Time", "Datum & Uhrzeit des Telefons prüfen"),
     ThatsYou => ("That’s You", "Das bist du"),
     InviteAddYo => ("Add to your list and send a Yo?", "Zu deiner Liste hinzufügen und ein Yo senden?"),
-    CodeMismatch => ("This code doesn’t match the account.", "Der Code passt nicht zu diesem Konto."),
     InviteYo => ("Send a Yo?", "Ein Yo senden?"),
     AddAndYo => ("Add & Yo", "Hinzufügen & Yo"),
     Cancel => ("Cancel", "Abbrechen"),
@@ -216,6 +215,18 @@ pub fn invited_you(name: &str, lang: Language) -> String {
     match lang {
         Language::English => format!("{name} invited you"),
         Language::German => format!("{name} hat dich eingeladen"),
+    }
+}
+
+/// A scanned code that names another account key than the hub (OyIP §2.3): nobody is added.
+pub fn code_mismatch(name: &str, lang: Language) -> String {
+    match lang {
+        Language::English => {
+            format!("This code doesn’t belong to {name}’s account. Ask them to show you their code again.")
+        }
+        Language::German => {
+            format!("Dieser Code gehört nicht zum Konto von {name}. Lass dir den Code noch einmal zeigen.")
+        }
     }
 }
 
@@ -752,6 +763,10 @@ mod tests {
         assert_eq!(Text::NoSuchUser.get(English), "No Such User");
         assert_eq!(invited_you("Mia", English), "Mia invited you");
         assert_eq!(invited_you("Mia", German), "Mia hat dich eingeladen");
+        assert_eq!(
+            code_mismatch("Mia", English),
+            "This code doesn’t belong to Mia’s account. Ask them to show you their code again."
+        );
         // A scanned invite asks before it adds and sends (both apps' alert).
         assert_eq!(Text::InviteAddYo.get(English), "Add to your list and send a Yo?");
         assert_eq!(Text::InviteYo.get(English), "Send a Yo?");

@@ -133,7 +133,7 @@
 "Look" = "모양";
 "Mark %@ as Verified?" = "%@ 님을 인증됨으로 표시할까요?";
 "Mark as Verified" = "인증됨으로 표시";
-"Matches the Code" = "코드와 일치";
+"Matches the Code You Scanned" = "스캔한 코드와 일치";
 "Measuring…" = "측정 중…";
 "Message limit reached. Please try again later." = "메시지 한도에 도달했어요. 나중에 다시 시도하세요.";
 "Message the Yo team" = "Yo 팀에 메시지 보내기";

@@ -109,7 +109,7 @@
     <string name="recovery_help_passkey">En option, sauvegarde la clé de ton compte avec une clé d’accès. Ton verrouillage d’écran ou ton gestionnaire de mots de passe la déverrouille sur un nouveau téléphone.</string>
     <string name="refill_pending">Clés à renouveler</string>
     <string name="safety_mismatch">Ce code ne correspond pas. Vérifie que tu as scanné le code de ce contact.</string>
-    <string name="matches_code">Correspond au code</string>
+    <string name="matches_code">Correspond au code scanné</string>
     <string name="services_connected">Connecté</string>
     <string name="services_connected_since">Connecté depuis le %1$s</string>
     <string name="services_connecting">Connexion…</string>

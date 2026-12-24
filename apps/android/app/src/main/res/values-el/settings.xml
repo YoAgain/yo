@@ -109,7 +109,7 @@
     <string name="recovery_help_passkey">Προαιρετικά, κράτα αντίγραφο του κλειδιού λογαριασμού με ένα passkey. Το κλείδωμα οθόνης ή ο διαχειριστής κωδικών πρόσβασης το ξεκλειδώνει σε νέο τηλέφωνο.</string>
     <string name="refill_pending">Εκκρεμεί αναπλήρωση κλειδιών</string>
     <string name="safety_mismatch">Ο κωδικός δεν ταιριάζει. Βεβαιώσου ότι σάρωσες τον κωδικό αυτής της επαφής.</string>
-    <string name="matches_code">Ταιριάζει με τον κωδικό</string>
+    <string name="matches_code">Ταιριάζει με τον σαρωμένο κωδικό</string>
     <string name="services_connected">Συνδεδεμένη</string>
     <string name="services_connected_since">Συνδεδεμένη από %1$s</string>
     <string name="services_connecting">Σύνδεση…</string>

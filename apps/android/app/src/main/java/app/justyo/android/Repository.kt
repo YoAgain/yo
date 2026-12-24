@@ -1763,7 +1763,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // No answer: the banner says why (`Problems`), the name stays in the field for another try.
         val found = c.whois(name) ?: error(copy(ProductText.NO_SUCH_USER))
         if (c !== client) return
-        if (mark != null && !uniffi.yo.codeMatches(found.user, found.accountKey, mark)) error(copy(ProductText.CODE_MISMATCH))
+        if (mark != null && !uniffi.yo.codeMatches(found.user, found.accountKey, mark)) error(uniffi.yo.productCodeMismatch(found.username ?: name, Words))
         val known = known(found.username ?: name, found.user)
         if (known != null && mark != null) matched(c, known.user, found.accountKey)
         if (known != null) { showSent(known, copy(ProductText.ALREADY_ADDED)); return }
@@ -1815,8 +1815,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val mark = invitedMark(invited)
         val taken = suspend { mutable.update { it.copy(pendingInvite = null) }; changes.withLock { persist() } }
         // What is wrong with it is said in the invite's dialog, with only OK (as iOS).
-        fun problem(text: ProductText) = mutable.update { it.copy(invitation = Invitation(name.uppercase(), null, false, copy(text))) }
-        if (usernameSkeleton(name) == usernameSkeleton(state.value.username ?: "")) { taken(); problem(ProductText.THATS_YOU); return }
+        fun problem(text: String) = mutable.update { it.copy(invitation = Invitation(name.uppercase(), null, false, text)) }
+        if (usernameSkeleton(name) == usernameSkeleton(state.value.username ?: "")) { taken(); problem(copy(ProductText.THATS_YOU)); return }
         val found = try { c.whois(name) } catch (e: CancellationException) { throw e } catch (e: Exception) {
             if (e is YoException.Replaced) throw e
             if (c !== client) return
@@ -1826,9 +1826,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         if (c !== client || state.value.pendingInvite != invited) return
         taken()
-        if (found == null) { problem(ProductText.NO_SUCH_USER); return }
+        if (found == null) { problem(copy(ProductText.NO_SUCH_USER)); return }
         val key = mark?.let { found.accountKey }
-        if (mark != null && !uniffi.yo.codeMatches(found.user, found.accountKey, mark)) { problem(ProductText.CODE_MISMATCH); return }
+        if (mark != null && !uniffi.yo.codeMatches(found.user, found.accountKey, mark)) { problem(uniffi.yo.productCodeMismatch(found.username ?: name, Words)); return }
         val spelled = found.username ?: name
         val known = known(spelled, found.user)
         // On the list already: the code says it now, whatever the dialog's answer.

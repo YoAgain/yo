@@ -133,7 +133,7 @@
 "Look" = "Apparence";
 "Mark %@ as Verified?" = "Marquer %@ comme vérifié ?";
 "Mark as Verified" = "Marquer comme vérifié";
-"Matches the Code" = "Correspond au code";
+"Matches the Code You Scanned" = "Correspond au code scanné";
 "Measuring…" = "Mesure…";
 "Message limit reached. Please try again later." = "Limite de messages atteinte. Réessaie plus tard.";
 "Message the Yo team" = "Écrire à l’équipe Yo";

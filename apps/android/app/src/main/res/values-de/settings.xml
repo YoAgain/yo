@@ -109,7 +109,7 @@
     <string name="recovery_help_passkey">Optional: Sichere deinen Account-Schlüssel mit einem Passkey. Deine Displaysperre oder dein Passwort-Manager entsperrt ihn auf einem neuen Telefon.</string>
     <string name="refill_pending">Schlüssel werden ergänzt</string>
     <string name="safety_mismatch">Der Code passt nicht. Prüfe, ob du den Code dieses Kontakts gescannt hast.</string>
-    <string name="matches_code">Passt zum Code</string>
+    <string name="matches_code">Passt zum gescannten Code</string>
     <string name="services_connected">Verbunden</string>
     <string name="services_connected_since">Verbunden seit %1$s</string>
     <string name="services_connecting">Verbinde …</string>

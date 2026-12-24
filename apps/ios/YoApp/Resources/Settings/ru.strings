@@ -133,7 +133,7 @@
 "Look" = "Оформление";
 "Mark %@ as Verified?" = "Отметить %@ проверенным?";
 "Mark as Verified" = "Отметить проверенным";
-"Matches the Code" = "Совпадает с кодом";
+"Matches the Code You Scanned" = "Совпадает с отсканированным кодом";
 "Measuring…" = "Измерение…";
 "Message limit reached. Please try again later." = "Лимит сообщений исчерпан. Попробуйте позже.";
 "Message the Yo team" = "Написать команде Yo";

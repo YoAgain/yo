@@ -287,7 +287,7 @@ extension FriendList {
     case .noSuchUser: return .problem(ProductText.noSuchUser.english)
     case .found(let found, let owners, let isBot, let named):
       if let mark, !codeMatches(user: found, accountKey: named, mark: mark) {
-        return .problem(ProductText.codeMismatch.english)
+        return .problem(productCodeMismatch(name: owners ?? name, lang: .english))
       }
       key = named
       user = found

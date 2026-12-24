@@ -368,7 +368,7 @@ private struct ContactDetail: View {
       }
       // Their own code named this key: less than verified, so said quietly.
       if state.contact?.code == true {
-        Text(tr("Matches the Code")).font(.subheadline).foregroundStyle(.secondary)
+        Text(tr("Matches the Code You Scanned")).font(.subheadline).foregroundStyle(.secondary)
       }
     }
     .frame(maxWidth: .infinity)

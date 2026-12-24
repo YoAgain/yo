@@ -8,6 +8,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.*
@@ -80,7 +82,10 @@ internal fun readQr(image: ImageProxy): com.google.zxing.Result {
         val disposed=AtomicBoolean(false)
         val completed=AtomicBoolean(false)
         val display=Preview.Builder().build().also { it.surfaceProvider=preview.surfaceProvider }
-        val analysis=ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+        // At CameraX's 640 × 480 a friend's code on their phone read only from a hand's width away.
+        val analysis=ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(
+                android.util.Size(1280,960),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build()).build()
         val main=ContextCompat.getMainExecutor(context)
         val future=ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider?=null

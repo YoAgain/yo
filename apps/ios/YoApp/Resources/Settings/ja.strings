@@ -133,7 +133,7 @@
 "Look" = "外観";
 "Mark %@ as Verified?" = "%@を確認済みにしますか？";
 "Mark as Verified" = "確認済みにする";
-"Matches the Code" = "コードと一致";
+"Matches the Code You Scanned" = "スキャンしたコードと一致";
 "Measuring…" = "測定中…";
 "Message limit reached. Please try again later." = "メッセージの上限に達しました。しばらくしてからお試しください。";
 "Message the Yo team" = "Yoチームにメッセージ";

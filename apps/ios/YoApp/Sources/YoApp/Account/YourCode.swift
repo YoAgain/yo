@@ -198,7 +198,7 @@ struct QRCard: View {
         (row < 7 && column < 7) || (row < 7 && column >= count - 7) || (row >= count - 7 && column < 7)
       }
       func clear(_ row: Int, _ column: Int) -> Bool {
-        code.cleared && abs(Double(row) - mid) < Double(count) * 0.13 && abs(Double(column) - mid) < Double(count) * 0.19
+        code.cleared && abs(Double(row) - mid) < Double(count) * 0.10 && abs(Double(column) - mid) < Double(count) * 0.145
       }
       var fill = Path()
       for row in 0..<count {
@@ -219,7 +219,7 @@ struct QRCard: View {
       context.stroke(rings, with: .color(.amethyst), lineWidth: module)
       if code.cleared {
         context.draw(
-          Text("Yo").font(.custom("Montserrat-Bold", fixedSize: module * 6.4)).foregroundStyle(Color.amethyst),
+          Text("Yo").font(.custom("Montserrat-Bold", fixedSize: module * 5)).foregroundStyle(Color.amethyst),
           at: CGPoint(x: size.width / 2, y: size.height / 2))
       }
     }

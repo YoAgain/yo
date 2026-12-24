@@ -810,24 +810,25 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     // The list's Invite: the chooser once on top of the sheet, the code left under it for scanning.
     var shared by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (shareOnOpen && !shared) { shared = true; share() } }
-    FittedSheet(onDismissRequest = onClose, containerColor = Amethyst, contentColor = Color.White,
-        // Half height, as iOS's own-code card from the profile row's QR button.
-        height = 0.5f) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+    FittedSheet(onDismissRequest = onClose, containerColor = Amethyst, contentColor = Color.White) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val width = maxWidth.value
             val height = maxHeight.value
-            val gap = (height * 0.04f).coerceIn(14f, 36f)
             val nameSize = inviteNameSize(typeface, name, width - 32f, 36f)  // a bar of the list
             val wantsSize = inviteWantsSize(nameSize)
-            val around = BarHeight.value + gap * 0.5f + wantsSize * 1.22f + gap * 0.8f + gap * 0.5f + 22f + gap * 0.7f + 48f + 16f
-            val side = maxOf(120f, minOf(260f, (width - 40f) * 260f / 296f, (height - around) * 260f / 296f))
+            // As wide as on the iPhone (200 of 281, the white around it apart), for scanning at arm's length. Short of
+            // height the bar and the gaps go first, the code's width only when even that is not enough.
+            fun around(bar: Float, gap: Float) = bar + gap * 2.5f + wantsSize * 1.22f + 22f + 48f + 16f
+            val side = maxOf(96f, minOf(400f, width * 200f / 281f, (height - around(48f, 8f)) * 260f / 296f))
+            val left = height - side - 2 * invitePadding(side)
+            val gap = ((left - around(48f, 0f)) / 2.5f).coerceIn(8f, 24f)
+            val bar = (left - around(0f, gap)).coerceIn(48f, BarHeight.value)
             val padding = invitePadding(side)
             val cardWidth = side + 2 * padding
             fun Float.fixedSp() = with(density) { dp.toSp() }
-            Column(Modifier.fillMaxSize().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                // The buttons at the bottom, the rest free-standing above them.
-                Spacer(Modifier.weight(1f))
-                BasicText(name, Modifier.fillMaxWidth().height(BarHeight).background(inviteColor(name)).padding(horizontal = 16.dp).wrapContentHeight(),
+            // Scrolls where not even the smallest code fits (a phone on its side).
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                BasicText(name, Modifier.fillMaxWidth().height(bar.dp).background(inviteColor(name)).padding(horizontal = 16.dp).wrapContentHeight(),
                     maxLines = 1, softWrap = false,
                     style = TextStyle(fontFamily = YoFont, fontSize = nameSize.fixedSp(), color = Color.White, textAlign = TextAlign.Center),
                     autoSize = TextAutoSize.StepBased(minFontSize = (nameSize * 0.5f).fixedSp(), maxFontSize = nameSize.fixedSp()))
@@ -847,9 +848,8 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                     maxLines = 1, softWrap = false,
                     style = TextStyle(fontFamily = YoFont, fontSize = 18f.fixedSp(), color = Color.White, textAlign = TextAlign.Center),
                     autoSize = TextAutoSize.StepBased(minFontSize = 9f.fixedSp(), maxFontSize = 18f.fixedSp()))
-                Spacer(Modifier.weight(1f))
                 val colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                // At half height the code is small: the buttons keep the room their words need.
+                // On a short screen the code is small: the buttons keep the room their words need.
                 Row(Modifier.width(maxOf(cardWidth, minOf(width - 32f, 300f)).dp).padding(top = (gap * 0.7f).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         // Android (13+, the app's least is 14) shows its own toast for the copy.
@@ -889,14 +889,14 @@ private fun inviteWantsSize(nameSize: Float) = kotlin.math.round(nameSize * 0.34
 private fun invitePadding(side: Float) = kotlin.math.round(side * 18f / 260f)
 
 /** justyo.co/NAME's code, for the page and the picture alike: square amethyst modules and finder eyes, "Yo" in the
- * cleared centre (error correction H carries it), in a square of [side] at [left], [top]. */
+ * cleared centre (error correction Q carries it), in a square of [side] at [left], [top]. */
 private fun drawInviteQr(canvas: Canvas, code: InviteCode, left: Float, top: Float, side: Float, typeface: android.graphics.Typeface?) {
     val matrix = code.matrix
     val count = matrix.width
     val m = side / count
     val mid = (count - 1) / 2.0
     fun eye(r: Int, k: Int) = (r < 7 && k < 7) || (r < 7 && k >= count - 7) || (r >= count - 7 && k < 7)
-    fun clear(r: Int, k: Int) = code.cleared && kotlin.math.abs(r - mid) < count * 0.13 && kotlin.math.abs(k - mid) < count * 0.19
+    fun clear(r: Int, k: Int) = code.cleared && kotlin.math.abs(r - mid) < count * 0.10 && kotlin.math.abs(k - mid) < count * 0.145
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Amethyst.toArgb() }
     for (r in 0 until count) for (k in 0 until count) {
         if (matrix[k, r].toInt() != 1 || eye(r, k) || clear(r, k)) continue
@@ -913,7 +913,7 @@ private fun drawInviteQr(canvas: Canvas, code: InviteCode, left: Float, top: Flo
     }
     if (code.cleared) {
         paint.typeface = typeface
-        paint.textSize = m * 6.4f
+        paint.textSize = m * 5
         paint.textAlign = Paint.Align.CENTER
         canvas.drawText("Yo", left + side / 2, top + side / 2 - (paint.ascent() + paint.descent()) / 2, paint)
     }
@@ -922,7 +922,7 @@ private fun drawInviteQr(canvas: Canvas, code: InviteCode, left: Float, top: Flo
 /** The code for NAME's link, read back from the picture: should "Yo" in the centre keep it from reading, it goes without. */
 private fun inviteCode(context: Context, name: String, mark: String?): InviteCode {
     val link = codeLink(name, mark)
-    val matrix = com.google.zxing.qrcode.encoder.Encoder.encode(link, ErrorCorrectionLevel.H).matrix
+    val matrix = com.google.zxing.qrcode.encoder.Encoder.encode(link, ErrorCorrectionLevel.Q).matrix
     val cleared = InviteCode(matrix, true)
     val picture = inviteCard(context, name, cleared)
     return try { if (readQr(picture) == link) cleared else InviteCode(matrix, false) } finally { picture.recycle() }

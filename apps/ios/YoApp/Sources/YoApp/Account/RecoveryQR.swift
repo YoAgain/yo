@@ -30,11 +30,12 @@ enum RecoveryQR {
     return UIImage(cgImage: cg)
   }
 
-  /// The modules of a Yo code (error correction H, which carries the cleared centre with "Yo"), drawn by `QRCard`.
+  /// The modules of a Yo code, drawn by `QRCard`. Error correction Q: it carries the cleared centre with "Yo" and a
+  /// smear, and its larger modules than H's read from further away (the mark of the key made the text longer).
   static func contactMatrix(text: String) -> QRMatrix? {
     let generator = CIFilter.qrCodeGenerator()
     generator.message = Data(text.utf8)
-    generator.correctionLevel = "H"
+    generator.correctionLevel = "Q"
     guard let qr = generator.outputImage, let cg = context.createCGImage(qr, from: qr.extent) else { return nil }
     let width = cg.width
     guard width > 0, cg.height == width else { return nil }

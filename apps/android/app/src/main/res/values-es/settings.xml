@@ -109,7 +109,7 @@
     <string name="recovery_help_passkey">Si quieres, guarda la clave de tu cuenta con una llave de acceso. Tu bloqueo de pantalla o tu gestor de contraseñas la desbloquea en un teléfono nuevo.</string>
     <string name="refill_pending">Recarga pendiente</string>
     <string name="safety_mismatch">Ese código no coincide. Comprueba que escaneaste el código de este contacto.</string>
-    <string name="matches_code">Coincide con el código</string>
+    <string name="matches_code">Coincide con el código escaneado</string>
     <string name="services_connected">Conectado</string>
     <string name="services_connected_since">Conectado desde el %1$s</string>
     <string name="services_connecting">Conectando…</string>
