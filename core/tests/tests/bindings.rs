@@ -3605,8 +3605,6 @@ fn a_turn_says_which_step_it_is_at() {
 #[derive(Clone, Copy, PartialEq)]
 enum Way {
     Open,
-    /// No network.
-    Lost,
     /// Held until the test lets go, then no network.
     HeldThenLost,
     /// The hub asks for a pause.
@@ -3632,7 +3630,6 @@ impl HttpTransport for Line {
         let lost = || HttpResult { status: 0, body: Vec::new(), error: Some("offline".into()), headers: Vec::new() };
         let delivers = method == "POST" && path == *self.to.lock().unwrap();
         match way {
-            Way::Lost => lost(),
             Way::HeldThenLost if delivers => {
                 self.held.lock().unwrap().send(()).unwrap();
                 self.release.lock().unwrap().recv().unwrap();
