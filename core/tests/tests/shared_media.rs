@@ -345,3 +345,121 @@ fn how_much_it_saves() {
         }
     }
 }
+
+/// What becomes of the upload that is shared (`open=1`); any other gets through.
+#[derive(Clone, Copy, PartialEq)]
+enum First {
+    Arrives,
+    /// The hub never sees it.
+    Lost,
+    /// The hub has it, the app never hears so: ended for the one beside it, or the line broke.
+    Unheard,
+}
+struct Losing(Counting, Arc<std::sync::Mutex<First>>);
+impl HttpTransport for Losing {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let first = if method == "PUT" && path.contains("open=1") { *self.1.lock().unwrap() } else { First::Arrives };
+        let gone = || HttpResult { status: 0, body: Vec::new(), error: Some("gone".into()), headers: Vec::new() };
+        match first {
+            First::Arrives => self.0.request(method, path, headers, body),
+            First::Lost => gone(),
+            First::Unheard => {
+                assert_eq!(self.0.request(method, path, headers, body).status, 201, "the hub took it");
+                gone()
+            }
+        }
+    }
+}
+
+/// One photo for two friends whose shared upload has a second try beside it under the same id, an upload of its own
+/// (Android's `UploadRace`). Whichever gets there, and in whichever order: each friend has it once, it counts once
+/// against the sender's room at the hub, and nothing of it is left there once both took it.
+/// Not `beside`: the second is the same upload tried again.
+fn two_tries(first: First, second_before: bool, beside: bool) {
+    let sealed = || yo::seal_media(vec![7; 40_000], 40, 30).unwrap();
+    let size = sealed().ciphertext.len() as u64;
+    let mut config = oy_hub::config::Config::for_tests();
+    // Room for the photo of both friends if each has its own, not for a third.
+    config.limits.blob_bytes_stored_per_user = size * 5 / 2;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let way = Arc::new(std::sync::Mutex::new(first));
+    let transport = Arc::new(Losing(Counting(Http::new(hub.url()), Arc::default()), way.clone()));
+    let name = username(random_u64() % 1_000_000_000);
+    let ann = register_on(transport, Disk::new(), vec![7; 32], name, None, None, None, 0, String::new()).unwrap();
+    let friends = [(); 2].map(|()| someone(&hub, Disk::new(), &Arc::default()));
+
+    let one = sealed();
+    let to = || contact(&friends[0]);
+    let own = |c: &YoClient| c.upload_media_to(to(), one.media.clone(), one.ciphertext.clone());
+    let shared = |c: &YoClient| c.upload_media_shared(to(), "pick".into(), one.media.clone(), one.ciphertext.clone());
+    if second_before {
+        own(&ann).unwrap();
+    }
+    let named = shared(&ann);
+    assert_eq!(named.is_ok(), first == First::Arrives);
+    if !second_before && first == First::Unheard && !beside {
+        *way.lock().unwrap() = First::Arrives;
+        assert_eq!(shared(&ann).unwrap().media.id, one.media.id);
+    } else if !second_before {
+        own(&ann).unwrap();
+    }
+    let media = named.map_or(one.media.clone(), |shared| shared.media);
+    assert_eq!(media.id, one.media.id, "one id, whichever was first");
+    ann.send(to(), MessageKind::Photo { media }).unwrap();
+    // The other friend's, after it.
+    *way.lock().unwrap() = First::Arrives;
+    let two = sealed();
+    let media = ann.upload_media_shared(contact(&friends[1]), "pick".into(), two.media, two.ciphertext).unwrap().media;
+    ann.send(contact(&friends[1]), MessageKind::Photo { media }).unwrap();
+    let close = || {
+        ann.core_for_tests(|c| c.age_shared_media_for_tests());
+        ann.sync(0).unwrap();
+    };
+    close();
+    let took: Vec<YoMedia> = (friends.iter())
+        .map(|friend| {
+            let mut photos = photos(friend);
+            assert_eq!(photos.len(), 1, "once");
+            let media = photos.remove(0);
+            assert!(friend.fetch_media(media.clone()).unwrap().is_some(), "there");
+            friend.ack_media(media.id.clone()).unwrap();
+            media
+        })
+        .collect();
+    close();
+    for (friend, media) in friends.iter().zip(took) {
+        assert_eq!(friend.fetch_media(media).unwrap(), None, "nothing left at the hub");
+    }
+    // The whole room is there again: two more fit.
+    for _ in 0..2 {
+        let more = sealed();
+        ann.upload_media_to(to(), more.media, more.ciphertext).expect("its room is free");
+    }
+}
+
+#[test]
+fn beside_a_shared_upload_the_second_is_there_alone() {
+    two_tries(First::Lost, false, true);
+}
+
+#[test]
+fn beside_a_shared_upload_the_second_is_there_first() {
+    two_tries(First::Arrives, true, true);
+}
+
+#[test]
+fn beside_a_shared_upload_the_second_comes_after_it() {
+    two_tries(First::Arrives, false, true);
+}
+
+#[test]
+fn beside_a_shared_upload_nobody_heard_of_the_second_counts() {
+    two_tries(First::Unheard, false, true);
+}
+
+#[test]
+fn a_shared_upload_nobody_heard_of_is_tried_again() {
+    two_tries(First::Unheard, false, false);
+}

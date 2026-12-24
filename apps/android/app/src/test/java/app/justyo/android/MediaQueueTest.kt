@@ -124,6 +124,50 @@ class MediaQueueTest {
         assertEquals("one upload of its own", 1, uploads.size)
     }
 
+    /** What a shared upload does as its second try runs beside it: [first] waits and fails when that one is there, [both] get there. */
+    private fun besideShared(first: Boolean, second: Boolean) = runBlocking {
+        val own = CopyOnWriteArrayList<String>(); val again = java.util.concurrent.atomic.AtomicInteger()
+        val core = object : Core("A", answer = { }) {
+            override fun uploadMediaShared(target: SendTarget, share: String, media: YoMedia, ciphertext: ByteArray): SharedUpload {
+                val way = checkNotNull(UploadRace.current.get()); val friend = (target as SendTarget.Contact).id
+                // Only the first friend's hangs, once.
+                if (friend != "one" || again.getAndIncrement() > 0) return super.uploadMediaShared(target, share, media, ciphertext)
+                way.race.begin(UploadRace.Lines(okhttp3.OkHttpClient(), okhttp3.OkHttpClient()))
+                val end = System.nanoTime() + 5_000_000_000
+                while (way.race.under && System.nanoTime() < end) Thread.sleep(5)
+                if (first) return super.uploadMediaShared(target, share, media, ciphertext)
+                assertEquals("ended for the one that is there", second, way.over)
+                throw YoException.Network("ended")
+            }
+            override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
+                assertTrue("only beside the first", UploadRace.current.get()?.second == true)
+                own += (target as SendTarget.Contact).id
+                if (!second) throw YoException.Network("gone")
+                return emptyList()
+            }
+        }
+        sessions.begin(core)
+        picked("A", "one", "two")
+        queue.wake()
+        if (!first && !second) {
+            until("both failed, it waits") { again.get() == 1 && queue.went("1") == false && queue.went("2") == true }
+            android.os.SystemClock.now += Backoff.waitMs(1) + 1
+            queue.retry()
+        }
+        until("both went") { queue.went("1") == true && queue.went("2") == true }
+        assertEquals("one second try", listOf("one"), own)
+        assertEquals("a Yo for each, once", 2, core.asked.size)
+        assertEquals("sent", 2, said.count { it == "sent" })
+        // There by the second alone, the first friend's Yo names that; else both name the shared one.
+        if (second && !first) assertTrue(core.asked.contains(1))
+        else assertEquals("one upload for both", 1, core.asked.toSet().size)
+        assertTrue("nothing kept", kept.names().none { it.startsWith("out-") })
+    }
+    @Test fun aSecondTryBesideASharedUploadIsThereFirst() = besideShared(first = false, second = true)
+    @Test fun aSecondTryAndTheSharedUploadAreBothThere() = besideShared(first = true, second = true)
+    @Test fun aSecondTryFailsAndTheSharedUploadIsThere() = besideShared(first = true, second = false)
+    @Test fun aSharedUploadAndItsSecondTryFailAndItGoesLater() = besideShared(first = false, second = false)
+
     private suspend fun until(what: String, done: suspend () -> Boolean) = try {
         withTimeout(10_000) { while (!done()) delay(10) }
     } catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("$what: $said", e) }
