@@ -197,6 +197,57 @@ class HubLinesTest {
         for (it in listOf(upload, signUp, write)) assertFalse(it.ends(200))
     }
 
+    /** An upload whose bytes leave as [sent] says; its times a fiftieth of the phone's (200 ms, then 60). */
+    private fun rising(by: Unanswered, node: Boolean = true, sent: () -> Long) =
+        ask("PUT", "/v1/blobs/t/x").also { by.Upload(last, lines.signed, node, 200, 60, sent) }
+    /** As [unanswered], the time that passes its own (the test's `now` stands). */
+    private fun running(there: Boolean = true, front: Boolean = true) =
+        Unanswered(lines, 300, System::nanoTime, { front }, { questions.incrementAndGet(); there }, {})
+
+    @Test fun anUploadAtASilentNodeIsLostSoonAndGoesAgain() {
+        val by = running(); val began = System.nanoTime(); val look = ask("GET", "/v1/inbox?wait=25"); val tag = asked(last)
+        // All of it left at once, a ping now and then: nothing comes back.
+        val upload = rising(by) { 200_000 + (System.nanoTime() - began) / 1_000_000 }
+        assertTrue("it hung for 70 s", upload.ends(2_000)); assertEquals(0, upload.code)
+        assertTrue("the inbox waits there no more either", look.ends(1_000)); assertFalse("lost, so the node rests", tag.cut)
+        ask("PUT", "/v1/blobs/t/y").let { answerLast(); assertTrue(it.ends(2_000)); assertEquals(200, it.code) }
+    }
+
+    @Test fun aSlowUploadGoesOnHoweverLongItTakes() {
+        val began = System.nanoTime()
+        // The app handed all over long ago; it leaves at twice QUIET in each window.
+        val upload = rising(running()) { (System.nanoTime() - began) / 1_000_000 * (2 * QUIET / 200) }
+        assertFalse(upload.ends(2_000)); assertEquals("nobody asked", 0, questions.get())
+        answerAll(); assertTrue(upload.ends(2_000)); assertEquals(200, upload.code)
+    }
+
+    /** A tunnel: nothing leaves, then the network is back and the upload sends on just as the hub was asked. */
+    @Test fun anUploadThatGoesOnAfterAPauseIsLeft() {
+        val left = java.util.concurrent.atomic.AtomicLong()
+        val by = Unanswered(lines, 300, System::nanoTime, { true }, { questions.incrementAndGet(); left.addAndGet(QUIET); true }, {})
+        val going = thread { while (questions.get() == 0) Thread.sleep(1); repeat(150) { left.addAndGet(QUIET); Thread.sleep(10) } }
+        val upload = rising(by) { left.get() }
+        going.join(); assertFalse(upload.ends(50)); assertTrue(questions.get() > 0)
+        answerAll(); assertTrue(upload.ends(2_000)); assertEquals(200, upload.code)
+    }
+
+    @Test fun anUploadIsLeftWithoutTheHubInTheBackgroundOrUncounted() {
+        for ((by, sent) in listOf(running(there = false) to 0L, running(front = false) to 0L, running() to -1L)) {
+            val upload = rising(by) { sent }
+            assertFalse(upload.ends(900)); answerLast(); assertTrue(upload.ends(2_000)); assertEquals(200, upload.code)
+        }
+    }
+
+    @Test fun theSharedNameHasTwiceTheTime() {
+        val upload = rising(running(), node = false) { 0 }
+        assertFalse(upload.ends(350)); assertTrue(upload.ends(2_000))
+    }
+
+    @Test fun onlyATicketsBlobIsAnUpload() {
+        assertTrue(HubLines.upload("PUT", "/v1/blobs/t/x"))
+        assertFalse(HubLines.upload("GET", "/v1/blobs/t/x")); assertFalse(HubLines.upload("PUT", "/v1/storage")); assertFalse(HubLines.upload("POST", "/v1/ohttp"))
+    }
+
     @Test fun whatHasAnAnswerIsLeftAlone() {
         val by = unanswered(true); val line = lines.signed
         val send = ask("GET", "/v1/storage"); by.Watch(last, line, false).end()

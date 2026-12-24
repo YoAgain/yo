@@ -66,6 +66,7 @@ class HubTransport(
         val started = System.nanoTime()
         var look: HubLines.Look? = null
         var watch: Unanswered.Watch? = null
+        var rising: Unanswered.Upload? = null
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
             val asked = inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path)
@@ -81,10 +82,12 @@ class HubTransport(
             val kind = listOfNotNull(if (client === anonymous) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
             traced = asked.let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
             val call = client.newCall(request)
-            if (HubLines.due(asked[0], asked[1], body.size))
-                watch = unanswered.Watch(call, client, node = request.url.host != Hub.url.toHttpUrl().host)
+            val node = request.url.host != Hub.url.toHttpUrl().host
+            if (HubLines.due(asked[0], asked[1], body.size)) watch = unanswered.Watch(call, client, node)
+            if (HubLines.upload(method, path))
+                rising = unanswered.Upload(call, client, node) { android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()) }
             call.execute().use { response ->
-                watch?.end()
+                watch?.end(); rising?.end()
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
                     if (response.code == 426) { stopped.set(true); unsupported() }
@@ -117,7 +120,7 @@ class HubTransport(
             val dates = refusedForDates(e)
             if (!attestation) { if (dates) clockOff(started) else reached(false, started) }
             HttpResult(0u, byteArrayOf(), if (dates) "clock: $unreachable" else unreachable, emptyList())
-        } finally { watch?.end() }
+        } finally { watch?.end(); rising?.end() }
     }
     override fun opened(method: String, path: String, status: UShort) {
         if (path == "/v1/attest" || path == "/v1/attest/challenge") return

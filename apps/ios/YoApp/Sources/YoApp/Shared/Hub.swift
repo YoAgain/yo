@@ -263,7 +263,10 @@ final class HubTransport: HttpTransport {
   }
   /// The app is in front (never set in an extension): only there a silent nearest node is looked for.
   static let front = Atomic(false)
-  private static let nodes = SilentNodes {
+  private static let nodes = SilentNodes(there: there)
+  private static let uploads = StuckUploads(there: there)
+  /// Whether the hub's shared name answers on a connection nobody had before.
+  @Sendable private static func there() async -> Bool {
     guard front.load(ordering: .relaxed) else { return false }
     var request = URLRequest(url: Hub.url, timeoutInterval: 5)
     request.httpMethod = "HEAD"
@@ -273,7 +276,7 @@ final class HubTransport: HttpTransport {
       front.load(ordering: .relaxed) else { return false }
     // First: what ends now says nothing about the hub.
     Availability.reached(started: started)
-    HubTrail.note?("the nearest node is silent")
+    HubTrail.note?("silent, and the hub answers")
     return true
   }
   /// What may be asked twice and is answered at once: a delivery (it keeps its number), a lookup, a plain read.
@@ -468,6 +471,9 @@ final class HubTransport: HttpTransport {
         wait: longPoll)
     }
     defer { if let atNode { Self.nodes.end(atNode) } }
+    let rising = outerMethod == "PUT" && outerPath.hasPrefix("/v1/blobs/t/")
+      ? Self.uploads.begin(task, node: relayHost != nil) : nil
+    defer { if let rising { Self.uploads.end(rising) } }
     do {
       if let access { try access.start(task) }
       else { task.resume() }
@@ -487,7 +493,7 @@ final class HubTransport: HttpTransport {
       _ = done.wait(timeout: .now() + 5)
     }
     if let error = answer.result.error {
-      let told = HubAnswer.told(error, failure: answer.failure, timedOut: cut || atNode?.lost == true)
+      let told = HubAnswer.told(error, failure: answer.failure, timedOut: cut || atNode?.lost == true || rising?.lost == true)
       answer.result = HttpResult(status: 0, body: Data(), error: told, headers: [])
     }
     if let traced {

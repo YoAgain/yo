@@ -236,6 +236,84 @@ final class HubProbe: Sendable {
   }
 }
 
+/// A photo or video on its way up with nothing leaving any more and no answer: at a silent node or on a dead connection it
+/// hung for its whole time (70 s and more). What tells it from a slow one is `left`, the bytes that really left the phone,
+/// not those the session counts: a slow line has them wait in the phone's own buffer. Less than `quiet` in all for `after`
+/// seconds (at the nearest node; twice that at the hub's shared name, which may only take its time), the hub answers on a
+/// fresh connection, and still nothing for `again` seconds (a network just back sends on by itself): it ends as lost and
+/// goes again as after any lost connection; put twice, the hub keeps the one it has (409). Whatever else the phone sends
+/// only puts that off.
+final class StuckUploads: Sendable {
+  /// None of an upload's: pings, acknowledgements, a question or two. One that slow (1.6 kB/s) never ends in time.
+  static let quiet: UInt64 = 16_384
+  final class Asked: Sendable {
+    fileprivate let ended = Atomic(false), over = Atomic(false)
+    /// Ended here: for the core a lost request, not one the app cut off (`HubAnswer.told`).
+    var lost: Bool { ended.load(ordering: .acquiring) }
+  }
+  private let after: Double, again: Double
+  private let left: @Sendable () -> UInt64?
+  private let there: @Sendable () async -> Bool
+
+  init(after: Double = 10, again: Double = 3, left: @escaping @Sendable () -> UInt64? = StuckUploads.bytesOut,
+    there: @escaping @Sendable () async -> Bool
+  ) {
+    (self.after, self.again, self.left, self.there) = (after, again, left, there)
+  }
+
+  func begin(_ task: URLSessionTask, node: Bool) -> Asked {
+    let one = Asked()
+    let window = Duration.seconds(node ? after : 2 * after)
+    Task.detached { [after, again, left, there] in
+      var looks: [(at: ContinuousClock.Instant, left: UInt64, counted: Int64)] = []
+      func over() -> Bool { one.over.load(ordering: .acquiring) || task.state != .running }
+      while true {
+        // Not told by this system: nothing is known, nothing is done.
+        guard let now = left() else { return }
+        looks.append((.now, now, task.countOfBytesSent))
+        while looks.count > 1, looks[looks.count - 1].at - looks[1].at >= window { looks.removeFirst() }
+        let (first, last) = (looks[0], looks[looks.count - 1])
+        if last.at - first.at >= window, last.left &- first.left < Self.quiet, task.countOfBytesReceived == 0,
+          await there(), !over(), let asked = left()
+        {
+          try? await Task.sleep(for: .seconds(again))
+          guard !over() else { return }
+          if let then = left(), then &- asked < Self.quiet / 4, task.countOfBytesReceived == 0 {
+            one.ended.store(true, ordering: .releasing)
+            return task.cancel()
+          }
+          looks = []
+        }
+        try? await Task.sleep(for: .seconds(after / 5))
+        if over() { return }
+      }
+    }
+    return one
+  }
+  func end(_ one: Asked) { one.over.store(true, ordering: .releasing) }
+
+  /// What left by every interface but the phone's own loop, since it started.
+  static func bytesOut() -> UInt64? {
+    #if canImport(Darwin)
+    var all: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&all) == 0 else { return nil }
+    defer { freeifaddrs(all) }
+    var sum: UInt64 = 0, next = all
+    while let one = next {
+      if one.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_LINK), one.pointee.ifa_flags & UInt32(IFF_LOOPBACK) == 0,
+        let data = one.pointee.ifa_data?.assumingMemoryBound(to: if_data.self)
+      {
+        sum += UInt64(data.pointee.ifi_obytes)
+      }
+      next = one.pointee.ifa_next
+    }
+    return sum
+    #else
+    return nil
+    #endif
+  }
+}
+
 /// The nearest node silent while the hub's shared name answers (Oy spec 4.1 Relay): what is asked there waited its whole
 /// time, 60 s and more. One whose answer is due and that has not a byte after `after` seconds has the shared name asked,
 /// on a connection nobody had before. That answers: the request ends as lost, and with it all else that is as silent at

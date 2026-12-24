@@ -103,6 +103,8 @@ internal class HubLines(
             "GET" -> path.substringBefore('?').let { p -> READS.any(p::startsWith) }
             else -> false
         }
+        /** A photo's or video's way up: a ticket's blob. Put twice, the hub keeps the one it has (409). */
+        fun upload(method: String, path: String) = method == "PUT" && path.startsWith("/v1/blobs/t/")
         /** Whether an answer is due at once, and it may be asked twice: a small one, and never the inbox's long wait. */
         fun due(method: String, path: String, size: Int) =
             size <= 65_536 && if (looks(method, path)) !waits.containsMatchIn(path) else again(method, path)
@@ -151,4 +153,46 @@ internal class Unanswered(
         fun end() { over = true; next.cancel(false) }
     }
     companion object { const val SAME_MS = 3_000L }
+
+    /** An upload in front with nothing on its way any more and no answer: at a silent node or on a dead connection it
+     *  hung for its whole time (70 s). What tells it from a slow one is [sent], the bytes that really left the phone
+     *  (Android's count for this app), not those the app handed over: a slow line has them wait in the phone's own
+     *  buffer, for minutes too. Less than [QUIET] in all for [quietMs] (at the nearest node; twice that at the hub's
+     *  shared name, which may only take its time), and the hub answers when asked apart, and still nothing for
+     *  [againMs] (a network just back sends on by itself): lost, as [HubLines.dead]. It goes again as after any lost
+     *  connection. Anything else on its way only puts that off. */
+    inner class Upload(
+        private val call: Call, private val line: OkHttpClient, private val node: Boolean,
+        private val quietMs: Long = 10_000, private val againMs: Long = 3_000, private val sent: () -> Long,
+    ) {
+        @Volatile private var over = false
+        /** When looked, and what had left by then. */
+        private val looks = ArrayDeque(listOf(clock() to sent()))
+        @Volatile private var next = later(quietMs / 5)
+        private fun later(ms: Long) = timer.schedule({ runCatching { look() } }, ms, TimeUnit.MILLISECONDS)
+        private fun done() = over || call.isCanceled()
+        private fun look() {
+            if (done()) return
+            val (at, now) = clock() to sent()
+            // Not told by this Android: nothing is known, nothing is done.
+            if (now < 0) return
+            looks.addLast(at to now)
+            val window = TimeUnit.MILLISECONDS.toNanos(if (node) quietMs else 2 * quietMs)
+            // The newest look that is a window ago stays as its beginning.
+            while (looks.size > 1 && at - looks[1].first >= window) looks.removeFirst()
+            val (since, had) = looks.first()
+            if (!front() || at - since < window || now - had >= QUIET || !answers()) { next = later(quietMs / 5); return }
+            val asked = sent()
+            next = timer.schedule({ runCatching {
+                if (done()) return@runCatching
+                if (front() && sent() - asked < QUIET / 4) lines.dead(call, line, node, ready)
+                else { looks.clear(); looks.addLast(clock() to sent()); next = later(quietMs / 5) }
+            } }, againMs, TimeUnit.MILLISECONDS)
+        }
+        fun end() { over = true; next.cancel(false) }
+    }
 }
+
+/** Bytes in [Unanswered.Upload]'s window that are none of an upload's: pings, acknowledgements, a question or two. An
+ *  upload that slow (1.6 kB/s) never ends within a request's time. */
+internal const val QUIET = 16_384L

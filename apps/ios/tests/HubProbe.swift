@@ -334,5 +334,57 @@ do {
   try? await Task.sleep(for: .seconds(2))
   precondition(!waits.lost && beside.task.state == .running, "the node answered: its long wait goes on")
 }
+
+// 7. A photo on its way up at a silent node: over soon, not after its whole time; one whose bytes still leave, however
+// slowly, never, nor one while the hub does not answer, or while the system does not say what leaves.
+do {
+  final class Left: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: UInt64? = 0, questions = 0
+    func add(_ more: UInt64) { lock.withLock { bytes = bytes.map { $0 + more } } }
+    func unknown() { lock.withLock { bytes = nil } }
+    func ask() { lock.withLock { questions += 1 } }
+    var now: UInt64? { lock.withLock { bytes } }
+    var asked: Int { lock.withLock { questions } }
+  }
+  let sessions = make(probe: 3)
+  func upload(_ left: Left, node: Bool = true, there: Bool = true) -> (Sending, StuckUploads.Asked, StuckUploads) {
+    let uploads = StuckUploads(after: 1, again: 0.3, left: { left.now }) { left.ask(); return there }
+    var asked = request("/upload", 60, body: Data(repeating: 1, count: 100_000))
+    asked.setValue("near", forHTTPHeaderField: "X-Node")
+    let sending = Sending(sessions, asked)
+    return (sending, uploads.begin(sending.task, node: node), uploads)
+  }
+  hub.silence([])
+  hub.silence(nodes: ["near"])
+  let (stuck, one, _) = upload(Left())
+  let ended = await stuck.ended(within: 3)
+  precondition(ended && one.lost, "a photo at a silent node is lost soon")
+
+  let slow = Left(), (going, two, _) = upload(slow)
+  for _ in 0..<40 { slow.add(StuckUploads.quiet / 8); try? await Task.sleep(for: .seconds(0.1)) }
+  precondition(going.task.state == .running && !two.lost && slow.asked == 0, "a slow one goes on")
+
+  // Nothing leaves for a while (a tunnel), then it goes on just as the hub was asked.
+  let pause = Left(), (back, three, _) = upload(pause)
+  while pause.asked == 0 { try? await Task.sleep(for: .seconds(0.01)) }
+  for _ in 0..<20 { pause.add(StuckUploads.quiet / 4); try? await Task.sleep(for: .seconds(0.1)) }
+  precondition(back.task.state == .running && !three.lost, "one that goes on after a pause is left")
+
+  let offline = upload(Left(), there: false), none = Left()
+  none.unknown()
+  let untold = upload(none), shared = upload(Left(), node: false)
+  try? await Task.sleep(for: .seconds(1.7))
+  precondition(shared.0.task.state == .running, "the shared name has twice the time")
+  try? await Task.sleep(for: .seconds(1.8))
+  precondition(shared.1.lost && !offline.1.lost && !untold.1.lost, "no hub, or no count: nothing ends")
+  precondition(offline.0.task.state == .running && untold.0.task.state == .running, "they go on")
+
+  let done = upload(Left())
+  done.2.end(done.1)
+  try? await Task.sleep(for: .seconds(2))
+  precondition(!done.1.lost, "one that is over is left alone")
+  precondition((StuckUploads.bytesOut() ?? 1) > 0, "this system's own count")
+}
 print("hub-probe: ok")
 exit(0)
