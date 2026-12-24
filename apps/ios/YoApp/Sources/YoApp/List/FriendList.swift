@@ -128,8 +128,8 @@ struct FriendList: View {
   @State var leftAt: Date?
   @State var cameraPrepared = false
   @State var listScrolling = false
-  /// The bars that just changed place: a tap on them waits a moment.
-  @State var movedLock: (ids: Set<String>, until: Date)?
+  /// Who stood where before the bars changed place: a tap on another person than that goes nowhere for a moment.
+  @State var tapPlaces = TapPlaces()
   /// While bars are tapped the order stays: the newest waits here until `tapQuiet` passed and no finger is down.
   @State var tapQuiet = Date.distantPast
   @State var fingersDown: Set<UUID> = []
@@ -137,7 +137,6 @@ struct FriendList: View {
   @State var heldSince: Date?
   @State var heldFlush: Task<Void, Never>?
   static let tapQuietSeconds = 1.5
-  static let reorderTapLock = 0.5
   static let heldOrderCap = 8.0
   @AppStorage(SettingKey.leftHanded) var leftHanded = false
   @State var camera = Camera()
@@ -560,7 +559,9 @@ struct FriendList: View {
             row(friend, shade: shaded.shade, metrics: rowMetrics)
               .modifier(FlightRowLayer(bar: bars.of(friend)))
               .onGeometryChange(for: Bars.Place?.self) { proxy in
-                proxy.bounds(of: .scrollView).map { Bars.Place(frame: proxy.frame(in: .scrollView), viewport: $0.height) }
+                proxy.bounds(of: .scrollView).map {
+                  Bars.Place(frame: proxy.frame(in: .scrollView), viewport: $0.height, top: proxy.frame(in: .global).minY)
+                }
               } action: { bars.of(friend).place = $0 }
               .id(friend.key.uuidString)
               .transaction {
@@ -773,6 +774,7 @@ struct FriendList: View {
       },
       holdDrag: { recordZoom(friend, y: $0, bar: $1, height: $2) },
       press: { pressed(friend.key, $0) },
+      touched: { bars.of(friend).finger = $0 },
       flyBegan: { id in
         HitchScene.event("photo stack fly", then: cameraOn ? "camera" : "list")
         bars.awaitingThumbnail.remove(id)

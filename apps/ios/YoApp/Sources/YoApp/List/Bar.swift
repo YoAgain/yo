@@ -45,6 +45,7 @@ struct LiveBar: View, @MainActor Equatable {
   let cancelHold: () -> Void
   var holdDrag: (CGFloat, CGRect, CGFloat) -> Void = { _, _, _ in }
   let press: (Bool) -> Void
+  let touched: (CGFloat) -> Void
   let flyBegan: (UUID) -> Void
   let view: (ThumbnailTouch) -> Void
   let action: (CGPoint?) -> Void
@@ -57,7 +58,7 @@ struct LiveBar: View, @MainActor Equatable {
         : (bar.countdownStarted ?? .distantFuture),
       outgoingItems: bar.outgoing.isEmpty ? (bar.sendingBatch?.items ?? bar.sentStack) : bar.outgoing,
       undoAvailable: !bar.outgoing.isEmpty, sending: bar.sendingBatch != nil, sendSeconds: bar.seconds, stop: stop,
-      media: friend.request ? [] : media, mediaMarkCount: bar.modelMarkCount, mediaSign: bar.modelMediaSign, yo: friend.request ? nil : yo, hint: hint, hold: hold, cancelHold: cancelHold, holdDrag: holdDrag, press: press, flyBegan: flyBegan, view: view, faded: friend.gone && !bar.hasNotice,
+      media: friend.request ? [] : media, mediaMarkCount: bar.modelMarkCount, mediaSign: bar.modelMediaSign, yo: friend.request ? nil : yo, hint: hint, hold: hold, cancelHold: cancelHold, holdDrag: holdDrag, press: press, touched: touched, flyBegan: flyBegan, view: view, faded: friend.gone && !bar.hasNotice,
       // A request's line brings its own "#" ("Yo Request: #FAMILIE") and is shown whole, smaller where it must be.
       icon: friend.group != nil && isName ? "person.3.fill" : nil,
       bot: friend.bot && isName, line: friend.request ? .title : bar.modelLine,
@@ -175,6 +176,8 @@ struct RowButton: View {
   /// Filming: the held finger drawn out of the bar (where it is, the bar, the window's height) zooms the camera.
   var holdDrag: (CGFloat, CGRect, CGFloat) -> Void = { _, _, _ in }
   var press: (Bool) -> Void = { _ in }
+  /// Where on the screen a finger came down on the bar.
+  var touched: (CGFloat) -> Void = { _ in }
   var flyBegan: (UUID) -> Void = { _ in }
   var view: (ThumbnailTouch) -> Void = { _ in }
   var faded = false
@@ -203,7 +206,7 @@ struct RowButton: View {
     _ title: String, count: Int = 1, color: Color, cameraOn: Bool = false, recording: Bool = false, outgoing: Date? = nil,
     outgoingItems: [FriendList.Outgoing] = [], undoAvailable: Bool = true, sending: Bool = false,
     sendSeconds: Double = FriendList.sendDelay, stop: @escaping () -> Void = {},
-    media: [Arrival] = [], mediaMarkCount: Int = 0, mediaSign: String = "", yo: FriendList.Landing? = nil, hint: String? = nil, hold: ((Bool, CGPoint?) -> Void)? = nil, cancelHold: @escaping () -> Void = {}, holdDrag: @escaping (CGFloat, CGRect, CGFloat) -> Void = { _, _, _ in }, press: @escaping (Bool) -> Void = { _ in }, flyBegan: @escaping (UUID) -> Void = { _ in },
+    media: [Arrival] = [], mediaMarkCount: Int = 0, mediaSign: String = "", yo: FriendList.Landing? = nil, hint: String? = nil, hold: ((Bool, CGPoint?) -> Void)? = nil, cancelHold: @escaping () -> Void = {}, holdDrag: @escaping (CGFloat, CGRect, CGFloat) -> Void = { _, _, _ in }, press: @escaping (Bool) -> Void = { _ in }, touched: @escaping (CGFloat) -> Void = { _ in }, flyBegan: @escaping (UUID) -> Void = { _ in },
     view: @escaping (ThumbnailTouch) -> Void = { _ in }, faded: Bool = false, icon: String? = nil,
     bot: Bool = false, line: ListLine = .title, action: @escaping (CGPoint?) -> Void
   ) {
@@ -230,6 +233,7 @@ struct RowButton: View {
     self.cancelHold = cancelHold
     self.holdDrag = holdDrag
     self.press = press
+    self.touched = touched
     self.flyBegan = flyBegan
     self.view = view
     self.faded = faded
@@ -272,6 +276,7 @@ struct RowButton: View {
           }
         }
       }, observesHold: hold != nil, spareControls: cameraOn, pressed: { down in
+        if down { touched(stationaryTouch.origin.y) }
         if cameraOn { shutterDown = down }
       }, dragged: { y, bar, height in
         if holding { holdDrag(y, bar, height) }

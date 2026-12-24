@@ -37,11 +37,15 @@ extension FriendList {
       /// Where the bar stands in the list's viewport (its frame there, and the viewport's height): a reorder keeps a
       /// touched bar at this place. Not observed: it changes with every scrolled frame.
       @ObservationIgnored var place: Place?
+      /// Where on the screen the finger came down on this bar, until its tap was looked at (`tapLocked`).
+      @ObservationIgnored var finger: CGFloat?
     }
 
     struct Place: Equatable {
       let frame: CGRect
       let viewport: CGFloat
+      /// Its upper edge on the screen, as a finger is measured.
+      let top: CGFloat
     }
 
     @ObservationIgnored var each: [UUID: Bar] = [:]
@@ -94,7 +98,7 @@ extension FriendList {
   }
 
   func send(to friend: Friend, origin: CGPoint?) {
-    // A group's bar just shrank back: a tap in the next half second on a bar that slid under the finger goes nowhere.
+    // The bars just changed place: a tap that meets another person than stood there goes nowhere.
     guard !tapLocked(friend) else { return }
     tapped(friend.key)
     // A request asks first (spec 3.3): a tap on its bar is the yes.

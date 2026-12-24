@@ -331,7 +331,11 @@ extension FriendList {
     heldOrder = nil
     heldSince = nil
     let old = listOrder
-    let moved = !old.isEmpty
+    var places: [String: Range<Double>] = [:]
+    for id in old {
+      guard let place = UUID(uuidString: id).flatMap({ bars.each[$0]?.place }) else { continue }
+      places[id] = Double(place.top)..<Double(place.top + max(0, place.frame.height))
+    }
     // In one frame, no sliding: the bars stand in their new places at once.
     var instant = Transaction(); instant.disablesAnimations = true
     withTransaction(instant) {
@@ -340,9 +344,8 @@ extension FriendList {
       listOrder = order
       if promote { friends.promoteBatch(order.reversed().compactMap(UUID.init(uuidString:))) }
     }
-    // Rows slid: only the bars that changed place take no tap for a moment.
-    if moved, let first = order.indices.first(where: { $0 >= old.count || old[$0] != order[$0] }) {
-      movedLock = (Set(order[first...]), Date.now + Self.reorderTapLock)
+    if !old.isEmpty, let first = order.indices.first(where: { $0 >= old.count || old[$0] != order[$0] }) {
+      tapPlaces.reordered(moved: Set(order[first...]), places: places, now: .now)
     }
   }
 
@@ -360,10 +363,11 @@ extension FriendList {
     tapQuiet = Date.now + Self.tapQuietSeconds
   }
 
-  /// A tap ignored: the bar just changed place.
+  /// A tap ignored: the bars just changed place, and another person stood under the finger before.
   func tapLocked(_ friend: Friend) -> Bool {
-    guard let moved = movedLock, Date.now < moved.until else { return false }
-    return moved.ids.contains(friend.key.uuidString)
+    let bar = bars.of(friend)
+    defer { bar.finger = nil }
+    return tapPlaces.locked(friend.key.uuidString, y: bar.finger.map(Double.init), now: .now)
   }
 
   func orderHeld(_ now: Date) -> Bool {
