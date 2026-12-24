@@ -63,6 +63,10 @@ impl File {
 }
 
 impl yo::StateLock for File {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> Result<(), YoError> {

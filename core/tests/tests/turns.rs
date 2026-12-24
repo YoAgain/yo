@@ -6,12 +6,147 @@ use std::thread::ThreadId;
 use yo::{HttpResult, HttpTransport, MessageKind, SendTarget, YoClient, YoEvent};
 use yo_tests::{random_u64, username, AppClient, Disk, Fault, Http, Process, TestHub};
 
+/// The way of each Yo in a run of chance, in the order it was: a seed does not make the same run twice.
+#[derive(Default)]
+struct Trace {
+    lines: Mutex<Vec<String>>,
+    /// The database's files as an inbox was acknowledged, by the trace's line: what was saved by then.
+    saved: Mutex<Vec<(usize, yo_tests::Files)>>,
+    /// Whose inbox: the path a delivery to them has.
+    to: Mutex<String>,
+}
+
+impl Trace {
+    fn note(&self, line: String) -> usize {
+        let mut lines = self.lines.lock().unwrap();
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        lines.push(format!("{at} {line}"));
+        lines.len()
+    }
+
+    /// One request with its answer, if it is about the inbox watched. `lost`: whoever asked does not get the answer.
+    fn request(&self, who: &str, method: &str, path: &str, body: &[u8], answer: &HttpResult, lost: bool) {
+        use oyip::net::api;
+        let hash = |envelope: &[u8]| oyip::b64(&oyip::sha256(envelope)[..6]);
+        let lost = if lost { " LOST" } else { "" };
+        let status = answer.status;
+        if method == "POST" && *path == *self.to.lock().unwrap() {
+            let copies = oyip::decode::<api::Copies>(body).map_or(Vec::new(), |c| c.copies);
+            let copies: Vec<String> =
+                copies.iter().map(|c| format!("{}:{}", c.device, hash(c.envelope.as_slice()))).collect();
+            self.note(format!("{who} POSTED {status}{lost} {copies:?}"));
+        } else if method == "GET" && path.starts_with("/v1/inbox?") {
+            let items = oyip::decode::<api::Inbox>(&answer.body).map_or(Vec::new(), |inbox| inbox.items);
+            let items: Vec<String> =
+                items.iter().map(|i| format!("{}:{}", i.id, hash(i.envelope.as_slice()))).collect();
+            self.note(format!("{who} FETCHED {status}{lost} {path} {items:?}"));
+        } else if method == "POST" && path == api::INBOX_ACK {
+            let ids = oyip::decode::<api::Ack>(body).map_or(Vec::new(), |ack| ack.ids);
+            self.note(format!("{who} ACKED {status}{lost} {ids:?}"));
+        }
+    }
+
+    /// All of it into a folder of its own, with what each acknowledged state holds.
+    fn keep(&self, seed: u64, more: &str) {
+        let dir = std::env::var("YO_TRACE_DIR").map_or_else(|_| std::env::temp_dir(), Into::into);
+        let dir: std::path::PathBuf = dir.join(format!("chance-{seed}-{}", random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut held = String::new();
+        for (line, files) in self.saved.lock().unwrap().drain(..) {
+            let disk = Disk::new();
+            // Into a folder of its own, not over the run's.
+            disk.put_back(
+                files.into_iter().map(|(path, bytes)| (disk.dir().join(path.file_name().unwrap()), bytes)).collect(),
+            );
+            let client = YoClient::open_db(
+                Arc::new(Slow(Http::unrecorded(String::new()), 0)),
+                disk.db(),
+                vec![7; 32],
+                true,
+                None,
+            );
+            held += &format!("at line {line}: {}\n", client.map_or_else(|e| format!("{e:?}"), |c| what_is_held(&c)));
+        }
+        std::fs::write(dir.join("trace.txt"), self.lines.lock().unwrap().join("\n")).unwrap();
+        std::fs::write(dir.join("held.txt"), held).unwrap();
+        std::fs::write(dir.join("end.txt"), more).unwrap();
+        println!("KEPT {}", dir.display());
+    }
+}
+
+/// The Yos a state holds for the app, handed out or not yet, and the count of what it saw.
+fn what_is_held(client: &YoClient) -> String {
+    client.core_for_tests(|c| {
+        let state = c.saved().state;
+        let yos = |events: &[yo_core::Event]| -> Vec<String> {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    yo_core::Event::Message { user, sent_at_ms, .. } => Some(format!("{user}@{sent_at_ms}")),
+                    yo_core::Event::GroupMessage { user, sent_at_ms, .. } => Some(format!("{user}@{sent_at_ms}g")),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (events, handed) = (yos(&state.events), yos(&state.handed));
+        format!("seen {} deferred {} events {events:?} handed {handed:?}", state.seen.len(), state.deferred.len())
+    })
+}
+
+/// What two clients have of each other, for a run that fails.
+fn between(one: &YoClient, app: &YoClient) -> String {
+    let user = one.user_id();
+    let theirs = one.core_for_tests(|c| {
+        let state = c.saved().state;
+        let of = state
+            .contacts
+            .get(&app.user_id())
+            .map(|c| (c.profile_key.is_some(), c.key_held_gen, c.key_gen, c.key_refused_at, c.accepted, c.written_to));
+        let out: Vec<_> = state
+            .outbox
+            .iter()
+            .map(|o| (o.user == app.user_id(), o.audience.len(), o.as_request, o.device.is_some(), o.refused))
+            .collect();
+        format!("{of:?} waiting {} out {out:?} groups {}", c.waiting(), state.groups.len())
+    });
+    let ours = app.core_for_tests(|c| {
+        let state = c.saved().state;
+        let of = state.contacts.get(&user).map(|c| {
+            let given = (c.key_due, c.key_given, c.key_given_gen, c.key_tries, c.key_unheard.len());
+            (given, c.accepted, c.blocked, c.chat, c.devices.len(), c.outdated_at, c.written_to, c.gone)
+        });
+        let own = (state.profile_key_gen, state.access_key_told, state.block_access_due, state.key_walk.clone());
+        let out = state.outbox.iter().filter(|o| o.user == user).count();
+        let key = state.contacts.get(&user).map(|c| (c.profile_key.is_some(), c.key_refused_at, c.keys_aside.len()));
+        let listed = state.lists.friend(&user).map(|f| (f.removed.value, f.blocked.value));
+        let stored = state.lists.key(&user).map(|k| k.value.is_some());
+        let whose = (state.profile_key_taken, state.key_walk_gen, state.storage.profile_key_delivered.value.0);
+        format!(
+            "own {own:?} {whose:?} of them {of:?} their key {key:?} listed {listed:?} stored {stored:?} for them {out} of {}",
+            state.outbox.len()
+        )
+    });
+    format!("they hold {theirs}; app {ours}")
+}
+
+/// What a client's steps left in memory as under way, though none is.
+fn under_way(client: &YoClient) -> Vec<String> {
+    client.core_for_tests(|c| c.under_way())
+}
+
+/// Pauses and work it still has after its time to do it all.
+fn still_waits(client: &YoClient) -> Vec<String> {
+    client.core_for_tests(|c| c.still_waits(120_000))
+}
+
 /// The turns taken so far, each with the requests made in it ("POST v1/inbox/ack").
 #[derive(Default)]
 pub struct Turns {
     owner: Mutex<Option<ThreadId>>,
     taken: Mutex<Vec<Vec<String>>>,
     outside: Mutex<Vec<String>>,
+    /// In a run of chance: who this is there.
+    trace: Mutex<Option<(String, Arc<Trace>)>>,
 }
 
 impl Turns {
@@ -31,6 +166,10 @@ impl Turns {
 struct Turn(Arc<Process>, Arc<Turns>);
 
 impl yo::StateLock for Turn {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> Result<(), yo::YoError> {
@@ -60,14 +199,11 @@ impl HttpTransport for Line {
         let route = path.split('?').next().unwrap().split('/').filter(|p| !p.is_empty()).take(3);
         let route: Vec<&str> = route.map(|p| if p.len() > 16 { "ID" } else { p }).collect();
         self.1.note(format!("{method} {}", route.join("/")));
-        let headers: Vec<(String, String)> = headers.into_iter().map(|h| (h.name, h.value)).collect();
-        match yo_core::Transport::request_headers(self.0.as_ref(), &method, &path, &headers, &body) {
-            Ok((r, said)) => {
-                let headers = said.into_iter().map(|(name, value)| yo::Header { name, value }).collect();
-                HttpResult { status: r.status, body: r.body, error: None, headers }
-            }
-            Err(e) => HttpResult { status: 0, body: Vec::new(), error: Some(e), headers: Vec::new() },
+        let answer = plain(&self.0, &method, &path, headers, &body);
+        if let Some((who, trace)) = &*self.1.trace.lock().unwrap() {
+            trace.request(who, &method, &path, &body, &answer, false);
         }
+        answer
     }
 }
 
@@ -274,6 +410,10 @@ fn busy() -> yo::YoError {
 }
 
 impl yo::StateLock for Refused {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
     fn lock(&self) -> Result<(), yo::YoError> {
         use std::sync::atomic::Ordering::SeqCst;
@@ -554,6 +694,10 @@ struct Says {
 }
 
 impl yo::StateLock for Says {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> Result<(), yo::YoError> {
@@ -707,6 +851,10 @@ struct Lost {
 }
 
 impl yo::StateLock for Lost {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
     fn lock(&self) -> Result<(), yo::YoError> {
         self.process.hold();
@@ -801,6 +949,80 @@ fn a_save_that_fails_after_a_failed_look_hides_no_yo() {
     });
 }
 
+/// A save fails, once or for the rest of the turn, whichever of a call with more than one: another device changed the
+/// storage, so did this one, and a Yo came. The step goes on without the storage; the call may fail, the Yo shows once.
+#[test]
+fn a_save_that_fails_within_a_step_hides_no_yo() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let hub = linking();
+    let (a, friend) = friends(&hub);
+    let line = || Arc::new(Slow(a.http.clone(), 0));
+    let request = yo::link_start(line()).unwrap();
+    a.client.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+    let linked = yo::link_wait(line(), request, 5).unwrap().expect("the bundle");
+    let theirs = Disk::new();
+    let (name, secret) = (linked.username, Some(linked.account_secret));
+    let key = linked.legacy_storage_key;
+    let other = YoClient::register_username_db(
+        line(),
+        theirs.db(),
+        vec![7; 32],
+        None,
+        name,
+        secret,
+        key,
+        None,
+        None,
+        0,
+        String::new(),
+        None,
+    )
+    .unwrap();
+    other.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    other.set_zk_params(yo_tests::zk_params()).unwrap();
+    for _ in 0..3 {
+        a.client.maintenance().unwrap();
+        other.maintenance().unwrap();
+        friend.client.maintenance().unwrap();
+    }
+    a.client.acknowledge_events();
+    let (app, _, lock) = losing(&a);
+    let (mut wrong, mut failed, mut hand) = (Vec::new(), 0, false);
+    for call in ["sync", "maintenance"] {
+        for all in [false, true] {
+            for left in 0..16 {
+                let case = format!("{call}, all {all}, the {left}th save");
+                hand = !hand;
+                other.set_left_handed(hand);
+                other.maintenance().unwrap();
+                // Its word that the storage changed is in, the storage not asked for yet.
+                app.sync(0).unwrap();
+                app.acknowledge_events();
+                app.set_left_handed(!hand);
+                yo_to(&friend, &a);
+                lock.all.store(all, SeqCst);
+                lock.left.store(left, SeqCst);
+                let came = if call == "sync" { app.sync(0) } else { app.maintenance() };
+                lock.left.store(NEVER, SeqCst);
+                failed += usize::from(came.is_err());
+                let told = came.as_ref().map(Vec::len).map_err(|error| format!("{error:?}"));
+                let mut shown = came.map_or(0, |events| yos(&events));
+                for _ in 0..4 {
+                    shown += yos(&app.sync(0).unwrap());
+                    // The app takes note of all it got so far.
+                    app.acknowledge_events();
+                }
+                if shown != 1 {
+                    wrong.push(format!("{case}: {shown} of 1, {told:?}"));
+                }
+            }
+        }
+    }
+    println!("{failed} calls failed, {} wrong", wrong.len());
+    assert!(failed > 0, "a save failed");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// One more process that may send, as the app sees it: always ours to take.
 struct Ours;
 
@@ -882,6 +1104,544 @@ fn a_call_that_fails_late_hides_no_yo() {
     });
 }
 
+/// What goes wrong at one place of a call.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wrong {
+    /// That once: the turn refused, the save not made, the request not sent.
+    Once,
+    /// From there on: the turn refused, lost for the rest of it, no network.
+    On,
+    /// The hub had the request, its answer is lost.
+    Unanswered,
+    /// The process ends there: before the save, before the request.
+    Dies,
+    /// The process ends there: the hub had the request.
+    DiesAfter,
+}
+
+/// The places of a call where something can fail, counted: each turn taken, each look whether it is held still (three in
+/// a save, the last right before the commit), each request.
+struct Places {
+    disk: Arc<Disk>,
+    owner: Owner,
+    /// Places until something goes wrong.
+    left: std::sync::atomic::AtomicI64,
+    how: Mutex<Wrong>,
+    /// Went wrong at: what it was.
+    at: Mutex<Option<String>>,
+    /// The turn taken now is lost.
+    lost: std::sync::atomic::AtomicBool,
+    /// Requests of threads without the turn while it was held.
+    strays: Mutex<Vec<String>>,
+}
+
+impl Places {
+    fn new(disk: &Arc<Disk>) -> Arc<Places> {
+        Arc::new(Places {
+            disk: disk.clone(),
+            owner: Default::default(),
+            left: NEVER.into(),
+            how: Mutex::new(Wrong::Once),
+            at: Mutex::default(),
+            lost: false.into(),
+            strays: Mutex::default(),
+        })
+    }
+
+    fn wrong_at(&self, left: i64, how: Wrong) {
+        *self.how.lock().unwrap() = how;
+        *self.at.lock().unwrap() = None;
+        self.left.store(left, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// All goes well again; where it did not.
+    fn over(&self) -> Option<String> {
+        let strays = std::mem::take(&mut *self.strays.lock().unwrap());
+        assert!(strays.is_empty(), "asked by another thread than the turn's: {strays:?}");
+        self.left.store(NEVER, std::sync::atomic::Ordering::SeqCst);
+        self.at.lock().unwrap().take()
+    }
+
+    /// What goes wrong here, if something does.
+    fn here(&self, what: impl FnOnce() -> String) -> Option<Wrong> {
+        let how = *self.how.lock().unwrap();
+        match self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => *self.at.lock().unwrap() = Some(what()),
+            left if left < 0 && how == Wrong::On => {}
+            _ => return None,
+        }
+        Some(how)
+    }
+
+    /// The files are whole then: taken in a turn.
+    fn dies(&self) {
+        if *self.owner.lock().unwrap() == Some(std::thread::current().id()) {
+            return self.disk.freeze();
+        }
+        let turn = Process::new(&self.disk);
+        let held = turn.hold_within(std::time::Duration::from_millis(500));
+        self.disk.freeze();
+        if held {
+            turn.release();
+        }
+    }
+}
+
+struct EveryTurn(Arc<Process>, Arc<Places>);
+
+impl yo::StateLock for EveryTurn {
+    fn front(&self) -> bool {
+        true
+    }
+
+    fn doing(&self, _: String) {}
+
+    fn lock(&self) -> Result<(), yo::YoError> {
+        let wrong = if self.1.disk.is_frozen() { None } else { self.1.here(|| "turn".into()) };
+        match wrong {
+            Some(Wrong::Dies | Wrong::DiesAfter) => self.1.dies(),
+            Some(_) => return Err(busy()),
+            None => {}
+        }
+        self.0.hold();
+        *self.1.owner.lock().unwrap() = Some(std::thread::current().id());
+        Ok(())
+    }
+
+    fn held(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        assert!(yo::StateLock::held(self.0.as_ref()));
+        if self.1.disk.is_frozen() {
+            return true;
+        }
+        match self.1.here(|| "save".into()) {
+            Some(Wrong::Dies | Wrong::DiesAfter) => self.1.dies(),
+            Some(Wrong::On) => self.1.lost.store(true, SeqCst),
+            Some(_) => return false,
+            None => {}
+        }
+        !self.1.lost.load(SeqCst)
+    }
+
+    fn unlock(&self, _: bool) {
+        self.1.lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        *self.1.owner.lock().unwrap() = None;
+        self.0.release();
+    }
+}
+
+struct EveryLine(Arc<Http>, Arc<Places>);
+
+impl HttpTransport for EveryLine {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let none = |why: &str| HttpResult { status: 0, body: Vec::new(), error: Some(why.into()), headers: Vec::new() };
+        if self.1.disk.is_frozen() {
+            return none("dead");
+        }
+        // The turn's time, and its end by iOS, hold for its own thread's requests only. The inbox is asked beside the
+        // deliveries, on no turn's behalf.
+        let owner = *self.1.owner.lock().unwrap();
+        if owner.is_some_and(|owner| owner != std::thread::current().id()) && !path.starts_with("/v1/inbox?") {
+            self.1.strays.lock().unwrap().push(format!("{method} {path}"));
+        }
+        let route = || format!("{method} {}", path.chars().take(24).collect::<String>());
+        match self.1.here(route) {
+            Some(Wrong::Once | Wrong::On) => none("lost"),
+            Some(Wrong::Dies) => {
+                self.1.dies();
+                none("dead")
+            }
+            Some(how) => {
+                plain(&self.0, &method, &path, headers, &body);
+                if how == Wrong::DiesAfter {
+                    self.1.dies();
+                }
+                none("its answer lost")
+            }
+            None => plain(&self.0, &method, &path, headers, &body),
+        }
+    }
+}
+
+/// A client on `who`'s state that can fail at every place; without a turn, as Android's.
+fn everywhere(disk: &Arc<Disk>, http: &Arc<Http>, guest: bool, turn: bool) -> (Arc<YoClient>, Arc<Places>) {
+    let places = Places::new(disk);
+    let lock: Arc<dyn yo::StateLock> = Arc::new(EveryTurn(Process::new(disk), places.clone()));
+    let line = Arc::new(EveryLine(http.clone(), places.clone()));
+    let client = YoClient::open_db(line, disk.db(), vec![7; 32], guest, turn.then_some(lock)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    client.set_zk_params(yo_tests::zk_params()).unwrap();
+    (client, places)
+}
+
+/// A hub that links devices, with no limit in the way.
+fn linking() -> TestHub {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().add_devices = true;
+    TestHub::start_with(config, "127.0.0.1:0")
+}
+
+/// The same with the vault enforced.
+fn vaulted() -> TestHub {
+    vaulting(true)
+}
+
+/// The same with the vault, the old path off or not yet.
+fn vaulting(enforced: bool) -> TestHub {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().add_devices = true;
+    config.yo_mut().vault = true;
+    config.yo_mut().vault_enforce = enforced;
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    TestHub::start_with(config, "127.0.0.1:0")
+}
+
+/// Another device of `a`'s account, let into its vault.
+fn vault_sibling(a: &Watched) -> (Arc<YoClient>, Arc<Disk>) {
+    let line = || Arc::new(Slow(a.http.clone(), 0));
+    let request = yo::link_start(line()).unwrap();
+    a.client.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+    let linked = yo::link_wait(line(), request, 5).unwrap().expect("the bundle");
+    let theirs = Disk::new();
+    let other = YoClient::register_linked_db(line(), theirs.db(), vec![7; 32], None, linked, 0, String::new()).unwrap();
+    other.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    other.set_zk_params(yo_tests::zk_params()).unwrap();
+    (other, theirs)
+}
+
+/// The account's other device: of this build, or a real command line of an older one.
+enum Other {
+    New((Arc<YoClient>, Arc<Disk>)),
+    Old(OldCli),
+}
+
+impl Other {
+    fn settles(&self) {
+        match self {
+            Other::New((other, _)) => _ = other.maintenance().unwrap(),
+            Other::Old(cli) => _ = cli.run(&["sync", "--wait", "0"]),
+        }
+    }
+
+    /// It writes into the storage both share.
+    fn changes(&self, hand: bool, new: String) {
+        match self {
+            Other::New((other, _)) => {
+                other.set_left_handed(hand);
+                other.accept(new).ok();
+                other.maintenance().unwrap();
+            }
+            Other::Old(cli) => {
+                cli.run(&["friends", "add", &new]);
+                self.settles();
+            }
+        }
+    }
+}
+
+struct OldCli {
+    dir: Arc<Disk>,
+    flags: Vec<String>,
+}
+
+impl OldCli {
+    fn command(&self, args: &[&str]) -> std::process::Command {
+        let mut command = std::process::Command::new(std::env::var_os("YO_OLD_CLI").unwrap());
+        command.args(&self.flags).args(args).env("HOME", self.dir.dir()).stdin(std::process::Stdio::null());
+        command
+    }
+
+    /// What it said; it must have worked.
+    fn run(&self, args: &[&str]) -> String {
+        let out = self.command(args).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "the old one: {args:?}: {said} {}", String::from_utf8_lossy(&out.stderr));
+        println!("OLD {} {}", args[0], said.trim().replace('\n', " "));
+        said
+    }
+
+    fn linked(hub: &TestHub, a: &Watched) -> OldCli {
+        let dir = Disk::new();
+        let state = dir.dir().join("old").to_string_lossy().into_owned();
+        let keys = [
+            oyip::b64(&yo_tests::trust_root()),
+            oyip::b64(&yo_tests::zk_params()),
+            oyip::b64(&yo_tests::ohttp_config()),
+        ];
+        let [root, zk, ohttp] = keys;
+        let flags =
+            ["--state", &state, "--hub", &hub.url(), "--trust-root", &root, "--zk-params", &zk, "--ohttp-key", &ohttp];
+        let flags = flags.into_iter().map(str::to_owned).chain(["--json".to_owned()]).collect();
+        let cli = OldCli { dir, flags };
+        let said = cli.dir.dir().join("said");
+        let file = std::fs::File::create(&said).unwrap();
+        let mut signs_in =
+            cli.command(&["signin", "--link"]).stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
+        let code = (0..200).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let text = std::fs::read_to_string(&said).unwrap();
+            let at = text.find("yo-link")?;
+            let ends = |c: char| !(c.is_ascii_alphanumeric() || "_.:-".contains(c));
+            let code = &text[at..];
+            code.find(ends).map(|end| code[..end].to_owned())
+        });
+        let code = code.unwrap_or_else(|| panic!("no code: {}", std::fs::read_to_string(&said).unwrap()));
+        a.client.link_approve(yo::link_offer(code).unwrap()).unwrap();
+        assert!(signs_in.wait().unwrap().success(), "{}", std::fs::read_to_string(&said).unwrap());
+        cli
+    }
+}
+
+/// Another device of `a`'s account.
+fn sibling(a: &Watched) -> (Arc<YoClient>, Arc<Disk>) {
+    let line = || Arc::new(Slow(a.http.clone(), 0));
+    let request = yo::link_start(line()).unwrap();
+    a.client.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+    let linked = yo::link_wait(line(), request, 5).unwrap().expect("the bundle");
+    let (name, secret, storage) = (linked.username, Some(linked.account_secret), linked.legacy_storage_key);
+    let theirs = Disk::new();
+    let (db, key, token) = (theirs.db(), vec![7; 32], String::new());
+    let other =
+        YoClient::register_username_db(line(), db, key, None, name, secret, storage, None, None, 0, token, None)
+            .unwrap();
+    other.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    other.set_zk_params(yo_tests::zk_params()).unwrap();
+    (other, theirs)
+}
+
+/// A Yo as the app knows it: from whom, of when, in which group.
+type Known = (String, u64, String);
+
+fn known(events: &[YoEvent]) -> Vec<Known> {
+    let of = |event: &YoEvent| match event {
+        YoEvent::Message { user, sent_at_ms, .. } => Some((user.clone(), *sent_at_ms, String::new())),
+        YoEvent::GroupMessage { user, sent_at_ms, group, .. } => Some((user.clone(), *sent_at_ms, group.clone())),
+        _ => None,
+    };
+    events.iter().filter_map(of).collect()
+}
+
+/// `call` with something wrong at its first place, its second, and so on until it has no more: once, from there on, the
+/// answer lost, the process ending. Before it a friend, a group and a stranger wrote, another device changed the storage
+/// and so did this one. After it all goes well: each Yo shows once, whether the call failed or not, without a restart if
+/// the process lives. What the app got it takes note of by name, as the apps do. Nothing is left for a restart.
+fn at_every_place(call: &str, kind: &str) {
+    let vault = kind == "vault";
+    if kind == "old" && std::env::var_os("YO_OLD_CLI").is_none() {
+        return println!("no YO_OLD_CLI: left out");
+    }
+    let hub = if vault { vaulted() } else { linking() };
+    let (a, friend) = friends(&hub);
+    if vault {
+        a.client.set_vault_mode(yo::vault_mode(Arc::new(Slow(a.http.clone(), 0))).unwrap()).unwrap();
+        a.client.migrate_to_vault(None).unwrap();
+    }
+    let group = friend.client.create_group("G".into(), vec![a.client.user_id()]).unwrap().id;
+    let other = match kind {
+        "old" => Other::Old(OldCli::linked(&hub, &a)),
+        "vault" => Other::New(vault_sibling(&a)),
+        _ => Other::New(sibling(&a)),
+    };
+    for _ in 0..3 {
+        let events = a.client.maintenance().unwrap();
+        a.client.acknowledge(events);
+        other.settles();
+        friend.client.maintenance().unwrap();
+    }
+    a.client.accept_group(group.clone()).unwrap();
+    // Closed: a process that ended has nothing open as the next one starts.
+    let Watched { disk, client, http, .. } = a;
+    let me = client.user_id();
+    drop(client);
+    let service_first = call == "saved" || call == "notified";
+    let turn = call != "unsaved";
+    let open = |guest| everywhere(&disk, &http, guest, turn);
+    let (mut app, mut places) = open(false);
+    let (mut wrong, mut most, mut hand) = (Vec::new(), 0, false);
+    let settle = |app: &YoClient, shown: &mut Vec<Known>| {
+        for _ in 0..4 {
+            friend.client.maintenance().unwrap();
+            let events = app.sync(0).unwrap();
+            shown.extend(known(&events));
+            app.acknowledge(events);
+        }
+    };
+    for how in [Wrong::Once, Wrong::On, Wrong::Unanswered, Wrong::Dies, Wrong::DiesAfter] {
+        for left in 0.. {
+            settle(&app, &mut Vec::new());
+            assert_eq!(under_way(&app), Vec::<String>::new(), "{how:?} at {left}: left behind");
+            hand = !hand;
+            let (stranger, new) = (watched(&hub), watched(&hub));
+            other.changes(hand, new.client.user_id());
+            app.set_left_handed(!hand);
+            for from in [&friend, &stranger] {
+                from.client.send(SendTarget::Contact { id: me.clone() }, MessageKind::Yo).unwrap();
+            }
+            friend.client.send(SendTarget::Group { id: group.clone() }, MessageKind::Yo).unwrap();
+            let mut service = service_first.then(|| open(true));
+            if call == "saved" {
+                let (service, _) = service.as_ref().unwrap();
+                service.sync(0).unwrap();
+            }
+            let faults = service.as_ref().filter(|_| call == "notified").map_or(&places, |(_, places)| places).clone();
+            let to = |who: &Watched| SendTarget::Contact { id: who.client.user_id() };
+            // A Yo of the app's own waits: telling what was seen takes it along.
+            if call == "seen" {
+                let theirs = yo_tests::user_id(&new.client.user_id());
+                http.fault(&oyip::net::api::deliver_path(&theirs), Fault::Answer(500));
+                _ = app.send(to(&new), MessageKind::Yo);
+                http.faults.lock().unwrap().clear();
+                assert!(app.waiting() > 0, "{call}: {how:?} at the {left}th: it waits");
+            }
+            faults.wrong_at(left, how);
+            let went = match call {
+                "sync" => app.sync(0),
+                "maintenance" => app.maintenance(),
+                "saved" => app.saved_events(),
+                "notified" => service.as_ref().unwrap().0.sync(0),
+                "unsaved" => app.sync_unsaved(0).and_then(|events| {
+                    if disk.is_frozen() {
+                        Ok(events)
+                    } else {
+                        app.save_received().map(|()| events)
+                    }
+                }),
+                "seen" => app.mark_seen(vec![friend.client.user_id(), format!("group:{group}")]).map(|_| Vec::new()),
+                "send" => app.send(to(&friend), MessageKind::Yo),
+                "send to somebody new" => app.send(to(&new), MessageKind::Yo),
+                "send to a group" => app.send(SendTarget::Group { id: group.clone() }, MessageKind::Yo),
+                "contact" => app.set_blocked(new.client.user_id(), true).map(|()| Vec::new()),
+                "a new group" => app.create_group("N".into(), vec![friend.client.user_id()]).map(|made| made.events),
+                "a group renamed" => app.rename_group(group.clone(), "Other".into()),
+                "somebody added" => app.add_to_group(group.clone(), vec![new.client.user_id()]),
+                call => panic!("{call}"),
+            };
+            let at = faults.over();
+            let case = format!("{call}: {how:?} at the {left}th, {at:?}, {:?}", went.as_ref().map(Vec::len));
+            let died = disk.is_frozen();
+            let failed = went.is_err();
+            let mut shown = Vec::new();
+            if !died && call != "notified" {
+                let events = went.unwrap_or_default();
+                shown.extend(known(&events));
+                app.acknowledge(events);
+            }
+            service = None;
+            drop(service);
+            if died {
+                drop(app);
+                disk.thaw();
+                (app, places) = open(false);
+            }
+            settle(&app, &mut shown);
+            // What the app sent: once, or not at all if it was told so.
+            if let Some(to) = [("send", &friend), ("send to somebody new", &new)].iter().find(|(c, _)| *c == call) {
+                let came = known(&to.1.client.sync(0).unwrap()).len();
+                if came > 1 || came == 0 && !failed && !died {
+                    // The friend's inbox was read in `settle`: only somebody new is counted here.
+                    if call != "send" || came > 1 {
+                        wrong.push(format!("{case}: the Yo sent came {came} times"));
+                    }
+                }
+            }
+            if call == "seen" {
+                let came = known(&new.client.sync(0).unwrap()).len();
+                if came != 1 {
+                    wrong.push(format!("{case}: the Yo that waited came {came} times"));
+                }
+            }
+            // Nothing waits for a restart.
+            if left % 4 == 0 {
+                drop(app);
+                (app, places) = open(false);
+                let events = app.saved_events().unwrap();
+                if !known(&events).is_empty() {
+                    wrong.push(format!("{case}: {} came only after a restart", known(&events).len()));
+                }
+                shown.extend(known(&events));
+                app.acknowledge(events);
+            }
+            let all = shown.len();
+            shown.sort();
+            shown.dedup();
+            if all != 3 || shown.len() != 3 {
+                wrong.push(format!("{case}: {} of 3 shown, {all} times", shown.len()));
+            }
+            most = most.max(left);
+            if at.is_none() {
+                break;
+            }
+            assert!(left < 400, "{case}: no end");
+        }
+    }
+    app.core_for_tests(|c| {
+        let state = c.saved().state;
+        println!(
+            "{call}: vault {}, locked {}, unread {}",
+            state.vault.is_some(),
+            state.storage_locked,
+            state.storage_unread.len()
+        );
+        assert_eq!((state.vault.is_some(), state.storage_locked), (vault, false));
+    });
+    println!("{call}, {kind}: {most} places, {} wrong", wrong.len());
+    assert!(most > 1, "{call}: something can go wrong");
+    assert!(wrong.is_empty(), "{call}: {} wrong: {wrong:#?}", wrong.len());
+}
+
+macro_rules! at_every_place {
+    ($($name:ident: $call:literal, $kind:literal);* $(;)?) => {
+        $(#[test]
+        fn $name() {
+            at_every_place($call, $kind);
+        })*
+    };
+}
+
+at_every_place! {
+    a_sync_that_fails_anywhere_hides_no_yo: "sync", "plain";
+    a_maintenance_that_fails_anywhere_hides_no_yo: "maintenance", "plain";
+    a_look_at_what_is_saved_that_fails_anywhere_hides_no_yo: "saved", "plain";
+    a_notification_that_fails_anywhere_hides_no_yo: "notified", "plain";
+    a_sync_shown_before_its_save_that_fails_anywhere_hides_no_yo: "unsaved", "plain";
+    a_send_that_fails_anywhere_hides_no_yo: "send", "plain";
+    a_send_to_somebody_new_that_fails_anywhere_hides_no_yo: "send to somebody new", "plain";
+    a_send_to_a_group_that_fails_anywhere_hides_no_yo: "send to a group", "plain";
+    what_was_seen_told_as_it_fails_anywhere_hides_no_yo: "seen", "plain";
+    a_contact_changed_as_it_fails_anywhere_hides_no_yo: "contact", "plain";
+    a_new_group_that_fails_anywhere_hides_no_yo: "a new group", "plain";
+    a_group_renamed_as_it_fails_anywhere_hides_no_yo: "a group renamed", "plain";
+    somebody_added_as_it_fails_anywhere_hides_no_yo: "somebody added", "plain";
+    a_sync_that_fails_anywhere_with_a_vault_hides_no_yo: "sync", "vault";
+    a_maintenance_that_fails_anywhere_with_a_vault_hides_no_yo: "maintenance", "vault";
+    a_look_at_what_is_saved_that_fails_anywhere_with_a_vault_hides_no_yo: "saved", "vault";
+    a_notification_that_fails_anywhere_with_a_vault_hides_no_yo: "notified", "vault";
+    a_sync_shown_before_its_save_that_fails_anywhere_with_a_vault_hides_no_yo: "unsaved", "vault";
+    a_send_that_fails_anywhere_with_a_vault_hides_no_yo: "send", "vault";
+    a_send_to_somebody_new_that_fails_anywhere_with_a_vault_hides_no_yo: "send to somebody new", "vault";
+    a_send_to_a_group_that_fails_anywhere_with_a_vault_hides_no_yo: "send to a group", "vault";
+    what_was_seen_told_as_it_fails_anywhere_with_a_vault_hides_no_yo: "seen", "vault";
+    a_contact_changed_as_it_fails_anywhere_with_a_vault_hides_no_yo: "contact", "vault";
+    a_new_group_that_fails_anywhere_with_a_vault_hides_no_yo: "a new group", "vault";
+    a_group_renamed_as_it_fails_anywhere_with_a_vault_hides_no_yo: "a group renamed", "vault";
+    somebody_added_as_it_fails_anywhere_with_a_vault_hides_no_yo: "somebody added", "vault";
+    a_sync_that_fails_anywhere_with_an_old_device_hides_no_yo: "sync", "old";
+    a_maintenance_that_fails_anywhere_with_an_old_device_hides_no_yo: "maintenance", "old";
+    a_look_at_what_is_saved_that_fails_anywhere_with_an_old_device_hides_no_yo: "saved", "old";
+    a_notification_that_fails_anywhere_with_an_old_device_hides_no_yo: "notified", "old";
+    a_sync_shown_before_its_save_that_fails_anywhere_with_an_old_device_hides_no_yo: "unsaved", "old";
+    a_send_that_fails_anywhere_with_an_old_device_hides_no_yo: "send", "old";
+    a_send_to_somebody_new_that_fails_anywhere_with_an_old_device_hides_no_yo: "send to somebody new", "old";
+    a_send_to_a_group_that_fails_anywhere_with_an_old_device_hides_no_yo: "send to a group", "old";
+    what_was_seen_told_as_it_fails_anywhere_with_an_old_device_hides_no_yo: "seen", "old";
+    a_contact_changed_as_it_fails_anywhere_with_an_old_device_hides_no_yo: "contact", "old";
+    a_new_group_that_fails_anywhere_with_an_old_device_hides_no_yo: "a new group", "old";
+    a_group_renamed_as_it_fails_anywhere_with_an_old_device_hides_no_yo: "a group renamed", "old";
+    somebody_added_as_it_fails_anywhere_with_an_old_device_hides_no_yo: "somebody added", "old";
+}
+
 /// A line each request takes `ms` on, as a slow phone network.
 struct Slow(Arc<Http>, u64);
 
@@ -907,6 +1667,7 @@ fn plain(http: &Http, method: &str, path: &str, headers: Vec<yo::Header>, body: 
 
 /// A line that fails now and then (the request lost, or its answer), and ends with the process.
 struct Chance {
+    meddler: Arc<Meddler>,
     http: Arc<Http>,
     disk: Arc<Disk>,
     owner: Owner,
@@ -914,6 +1675,8 @@ struct Chance {
     /// Requests until the process dies.
     left: std::sync::atomic::AtomicI64,
     calm: Calm,
+    who: String,
+    trace: Arc<Trace>,
 }
 
 type Owner = Arc<Mutex<Option<ThreadId>>>;
@@ -935,6 +1698,10 @@ struct Owned {
 type Calm = Arc<std::sync::atomic::AtomicBool>;
 
 impl yo::StateLock for Owned {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
     fn lock(&self) -> Result<(), yo::YoError> {
         use std::sync::atomic::Ordering::SeqCst;
@@ -972,6 +1739,18 @@ impl yo::StateLock for Owned {
 }
 
 impl Chance {
+    /// Asks the hub, noted.
+    fn asks(&self, method: &str, path: &str, headers: Vec<yo::Header>, body: &[u8], lost: bool) -> HttpResult {
+        if method == "POST" && path == oyip::net::api::INBOX_ACK {
+            let files = self.disk.snapshot();
+            let line = self.trace.note(format!("{} acknowledges", self.who));
+            self.trace.saved.lock().unwrap().push((line, files));
+        }
+        let answer = plain(&self.http, method, path, headers, body);
+        self.trace.request(&self.who, method, path, body, &answer, lost);
+        answer
+    }
+
     /// Both processes die now: nothing they write or ask from here on is known after it. The files are whole then:
     /// taken in a turn.
     fn dies(&self) {
@@ -1006,15 +1785,16 @@ impl HttpTransport for Chance {
             return none("dead");
         }
         if self.calm.load(std::sync::atomic::Ordering::SeqCst) {
-            return plain(&self.http, &method, &path, headers, &body);
+            return self.asks(&method, &path, headers, &body, false);
         }
         let left = self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         let chance = next(&self.seed) % 100;
         if left <= 0 {
             // Before or after the hub had it.
             if left == 0 && chance.is_multiple_of(2) {
-                plain(&self.http, &method, &path, headers, &body);
+                self.asks(&method, &path, headers, &body, true);
             }
+            self.trace.note(format!("{} DIES at {method} {path}", self.who));
             self.dies();
             return none("the process died");
         }
@@ -1022,17 +1802,164 @@ impl HttpTransport for Chance {
         match chance {
             0..4 => none("lost"),
             4..8 => {
-                plain(&self.http, &method, &path, headers, &body);
+                self.asks(&method, &path, headers, &body, true);
                 none("its answer lost")
             }
-            _ => plain(&self.http, &method, &path, headers, &body),
+            // The phone's clock is off, or the hub's: refused with a time, a wrong one now and then.
+            8..11 if headers.iter().any(|h| h.name.eq_ignore_ascii_case(oyip::net::request::HEADER_SIGNATURE)) => {
+                let off = if chance == 8 { 3_600_000 } else { 0 };
+                let body = oyip::net::request::clock_body(yo_core::wall_ms() + off);
+                HttpResult { status: 401, body, error: None, headers: Vec::new() }
+            }
+            _ => {
+                let inbox = method == "GET" && path.trim_start_matches('/').starts_with("v1/inbox?");
+                let mut answer = self.asks(&method, &path, headers, &body, false);
+                let asked = path.trim_start_matches('/');
+                let about = ["v1/lookup", "v1/group"].iter().any(|kind| asked.starts_with(kind))
+                    || inbox && chance.is_multiple_of(4);
+                // Under a turn nobody else could change anything.
+                if about && *self.owner.lock().unwrap() != Some(std::thread::current().id()) {
+                    self.meddler.now();
+                }
+                // An inbox in two halves, the second one with what the first had.
+                if inbox && answer.status == 200 && chance.is_multiple_of(3) && !path.contains("split=2") {
+                    answer.status = 206;
+                }
+                answer
+            }
+        }
+    }
+}
+
+/// While a question is on its way, its answer waits until somebody changed what it is about.
+#[derive(Default)]
+struct Meddler {
+    at: Mutex<Option<std::sync::mpsc::SyncSender<std::sync::mpsc::SyncSender<()>>>>,
+    /// How often a change was made before the answer was here, by what changed.
+    done: Mutex<std::collections::BTreeMap<&'static str, usize>>,
+}
+
+impl Meddler {
+    /// Called with an answer in hand: whoever meddles does it now, unless they are at it already.
+    fn now(&self) {
+        let Some(at) = self.at.lock().unwrap().clone() else { return };
+        let (done, wait) = std::sync::mpsc::sync_channel(1);
+        if at.try_send(done).is_ok() {
+            _ = wait.recv_timeout(std::time::Duration::from_millis(700));
+        }
+    }
+}
+
+/// Somebody whose devices, groups and place on A's list change in the middle of A's questions. Their Yos are not
+/// counted meanwhile; at the end each comes through both ways.
+struct Pal {
+    who: Watched,
+    second: Mutex<Option<Watched>>,
+    group: Mutex<Option<String>>,
+}
+
+impl Pal {
+    fn new(hub: &TestHub) -> Pal {
+        Pal { who: watched(hub), second: Mutex::default(), group: Mutex::default() }
+    }
+
+    fn id(&self) -> String {
+        self.who.client.user_id()
+    }
+
+    /// Each of their devices reads, answers and writes to `me`, alone and in their group.
+    fn writes(&self, hub: &TestHub, me: &str, dice: u64) {
+        let second = self.second.lock().unwrap();
+        for one in [Some(&self.who), second.as_ref()].into_iter().flatten() {
+            _ = one.client.maintenance();
+            _ = one.client.send(SendTarget::Contact { id: me.to_owned() }, MessageKind::Yo);
+        }
+        let mut group = self.group.lock().unwrap();
+        match &*group {
+            None if dice.is_multiple_of(2) => {
+                *group = self.who.client.create_group("P".into(), vec![me.to_owned()]).ok().map(|g| g.id);
+            }
+            // Whoever left comes back.
+            Some(id) => _ = self.who.client.add_to_group(id.clone(), vec![me.to_owned()]),
+            None => {}
+        }
+        if let Some(id) = &*group {
+            _ = self.who.client.send(SendTarget::Group { id: id.clone() }, MessageKind::Yo);
+        }
+        _ = hub;
+    }
+
+    /// One change, of what A's question may be about.
+    fn changes(
+        &self,
+        hub: &TestHub,
+        app: &YoClient,
+        writers: &[(Watched, Option<String>)],
+        dice: u64,
+        came: &mut dyn FnMut(Vec<YoEvent>),
+    ) -> &'static str {
+        let (id, at) = (self.id(), (dice >> 8) as usize);
+        let group = writers.iter().filter_map(|(w, g)| Some((w, g.clone()?))).nth(at % 3);
+        match dice % 12 {
+            0 | 1 => app.set_blocked(id, true).map_or("not set aside", |()| "set aside"),
+            2 | 3 => app.set_blocked(id, false).map_or("not taken back", |()| "taken back"),
+            4 => app.remove_friend(id).map_or("no removal", |()| "off the list"),
+            5 => match app.accept(id) {
+                Ok(got) => {
+                    came(got);
+                    "accepted"
+                }
+                Err(_) => "no yes",
+            },
+            6 | 7 => {
+                let mut second = self.second.lock().unwrap();
+                match second.take() {
+                    Some(old) => {
+                        let out = self.who.client.remove_device_by_key(old.client.device_key()).is_ok();
+                        *second = (!out).then_some(old);
+                        if out {
+                            "a device out"
+                        } else {
+                            "no device out"
+                        }
+                    }
+                    None => {
+                        let c = &self.who.client;
+                        *second = Some(account(hub, &Disk::new(), c.username().unwrap(), Some(c.account_secret())));
+                        "a device in"
+                    }
+                }
+            }
+            8 | 9 => match group {
+                Some((writer, group)) => match writer.client.add_to_group(group, vec![id]) {
+                    Ok(_) => "into a group",
+                    Err(_) => "no way into a group",
+                },
+                None => "no group",
+            },
+            10 => match group {
+                Some((writer, group)) => match writer.client.remove_from_group(group, vec![id]) {
+                    Ok(_) => "out of a group",
+                    Err(_) => "no way out of a group",
+                },
+                None => "no group",
+            },
+            _ => match self.group.lock().unwrap().clone().map(|group| app.leave_group(group)) {
+                Some(Ok(got)) => {
+                    came(got);
+                    "this account left"
+                }
+                _ => "no group left",
+            },
         }
     }
 }
 
 /// Chance decides: strangers, friends and groups write; the app and its notification service read on one database,
 /// their line fails, the turn is refused at any step and lost before any write, and both
-/// processes die in the middle of anything, again and again; an app that does not die goes on, sending too. Every Yo is shown once and only once.
+/// processes die in the middle of anything, again and again; an app that does not die goes on, sending too. The hub
+/// refuses the time, answers the inbox in halves, and has it full; another device of the account comes, writes into its
+/// storage and is removed, which gives the vault a new key. Every Yo is shown once and only once.
 #[test]
 fn whatever_ends_when_every_yo_comes_once() {
     let runs = std::env::var("YO_TURN_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(3u64);
@@ -1047,19 +1974,35 @@ fn whatever_ends_when_every_yo_comes_once() {
 fn chance(seed: u64) {
     use std::collections::BTreeMap;
     use std::sync::atomic::Ordering::SeqCst;
-    let hub = TestHub::start();
+    let mut config = oy_hub::config::Config::for_tests();
+    let vault = seed & 2 == 0;
+    // Into its vault in the middle of a question, or before all of it.
+    let late = vault && seed & 4 == 0;
+    config.yo_mut().add_devices = true;
+    config.yo_mut().vault = vault;
+    config.yo_mut().vault_enforce = vault;
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
     let disk = Disk::new();
     let dice = Mutex::new(seed);
     let owner = Owner::default();
+    let trace = Arc::new(Trace::default());
+    let opened = std::sync::atomic::AtomicUsize::new(0);
+    let meddler = Arc::new(Meddler::default());
     let open = |guest: bool, left: i64| {
+        let who = format!("{}{}", if guest { "service" } else { "app" }, opened.fetch_add(1, SeqCst));
+        trace.note(format!("{who} opens, dies after {left}"));
         let calm = Calm::new(true.into());
         let line = Arc::new(Chance {
+            meddler: meddler.clone(),
             http: Http::unrecorded(hub.url()),
             disk: disk.clone(),
             owner: owner.clone(),
             seed: Mutex::new(next(&dice) | 1),
             left: left.into(),
             calm: calm.clone(),
+            who,
+            trace: trace.clone(),
         });
         let turn = Arc::new(Owned {
             process: Process::new(&disk),
@@ -1080,7 +2023,7 @@ fn chance(seed: u64) {
         let (name, key, lock) = (username(random_u64() % 1_000_000_000), vec![7; 32], Process::new(&disk));
         let token = String::new();
         let a = YoClient::register_username_db(
-            line,
+            line.clone(),
             disk.db(),
             key,
             Some(lock),
@@ -1093,15 +2036,38 @@ fn chance(seed: u64) {
             token,
             None,
         );
-        a.unwrap().user_id()
+        let a = a.unwrap();
+        if vault && !late {
+            a.set_vault_mode(yo::vault_mode(line).unwrap()).unwrap();
+            a.migrate_to_vault(None).unwrap();
+        }
+        a.user_id()
     };
+    let moves = |app: &YoClient| {
+        let mode = yo::vault_mode(Arc::new(Slow(Http::unrecorded(hub.url()), 0))).unwrap();
+        app.set_vault_mode(mode)?;
+        app.migrate_to_vault(None)
+    };
+    let moved = std::sync::atomic::AtomicBool::new(!late);
+    let pals: Vec<Pal> = (0..2).map(|_| Pal::new(&hub)).collect();
+    let theirs: Vec<String> = pals.iter().map(Pal::id).collect();
+    *trace.to.lock().unwrap() = oyip::net::api::deliver_path(&yo_tests::user_id(&me));
+    // The account's other device, on a line that works: what it showed.
+    let mut other: Option<Arc<YoClient>> = None;
+    let (mut joined, mut removed) = (0, 0);
+    // Their files stay as long as they may be written.
+    let mut others = Vec::new();
     let (mut sent, mut deaths) = (0, 0);
     let mut groups = 0;
     let mut writers: Vec<(Watched, Option<String>)> = Vec::new();
+    // By sender and whether to a group: how many were sent.
+    let mut wrote: BTreeMap<(String, bool), usize> = BTreeMap::new();
+    let mut said = Vec::new();
     // By sender, group and time: how often shown.
     let mut shown: BTreeMap<(String, String, u64), usize> = BTreeMap::new();
     // Shown by an app that died as it said so: they come once more, and it knows them by their time.
     let mut unsure = std::collections::BTreeSet::new();
+    let told = trace.clone();
     let mut show = |events: Vec<YoEvent>, died: bool| {
         for event in events {
             let yo = match event {
@@ -1109,6 +2075,7 @@ fn chance(seed: u64) {
                 YoEvent::GroupMessage { group, user, sent_at_ms, .. } => (user, group, sent_at_ms),
                 _ => continue,
             };
+            told.note(format!("SHOWN {}@{}{} died {died}", yo.0, yo.2, if yo.1.is_empty() { "" } else { "g" }));
             if !unsure.remove(&yo) {
                 *shown.entry(yo.clone()).or_default() += 1;
             }
@@ -1118,10 +2085,66 @@ fn chance(seed: u64) {
         }
     };
     let mut living = None;
-    for _ in 0..14 {
+    let full = next(&dice) % 40;
+    for step in 0..14 {
+        // Full once in some runs: more than one page of the hub's.
+        if full == step && !writers.is_empty() {
+            for _ in 0..oyip::net::limits::MAX_INBOX_FETCH + 20 {
+                let (writer, _) = &writers[0];
+                let to = SendTarget::Contact { id: me.clone() };
+                let went = writer.client.send(to, MessageKind::Yo).is_ok();
+                trace.note(format!("{} SENT {went}", writer.client.user_id()));
+                sent += usize::from(went);
+                *wrote.entry((writer.client.user_id(), false)).or_default() += usize::from(went);
+            }
+        }
+        if other.is_none() && next(&dice).is_multiple_of(4) {
+            let (app, calm) = living.take().unwrap_or_else(|| open(false, i64::MAX / 2));
+            calm.store(true, SeqCst);
+            if !moved.swap(true, SeqCst) {
+                moves(&app).unwrap();
+            }
+            let line = || Arc::new(Slow(Http::unrecorded(hub.url()), 0));
+            let request = yo::link_start(line()).unwrap();
+            app.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+            let linked = yo::link_wait(line(), request, 5).unwrap().expect("the bundle");
+            let theirs = Disk::new();
+            let (db, key) = (theirs.db(), vec![7; 32]);
+            others.push(theirs);
+            let new = match vault {
+                true => YoClient::register_linked_db(line(), db, key, None, linked, 0, String::new()),
+                false => {
+                    let (name, secret) = (linked.username, Some(linked.account_secret));
+                    YoClient::register_username_db(
+                        line(),
+                        db,
+                        key,
+                        None,
+                        name,
+                        secret,
+                        linked.legacy_storage_key,
+                        None,
+                        None,
+                        0,
+                        String::new(),
+                        None,
+                    )
+                }
+            };
+            let new = new.unwrap();
+            new.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+            new.set_zk_params(yo_tests::zk_params()).unwrap();
+            other = Some(new);
+            joined += 1;
+            trace.note("the other device is there".into());
+            calm.store(false, SeqCst);
+            living = Some((app, calm));
+        }
         for _ in 0..next(&dice) % 5 {
             if writers.len() < 7 && (writers.is_empty() || next(&dice).is_multiple_of(2)) {
-                writers.push((watched(&hub), None));
+                let writer = watched(&hub);
+                *writer.turns.trace.lock().unwrap() = Some((writer.client.user_id(), trace.clone()));
+                writers.push((writer, None));
             }
             let at = next(&dice) as usize % writers.len();
             let (writer, group) = &mut writers[at];
@@ -1135,22 +2158,79 @@ fn chance(seed: u64) {
                 _ => SendTarget::Contact { id: me.clone() },
             };
             // A stranger may send only so many before an answer.
-            if writer.client.send(target, MessageKind::Yo).is_ok() {
+            let in_group = matches!(target, SendTarget::Group { .. });
+            trace.note(format!("{} sends, group {in_group}", writer.client.user_id()));
+            let went = writer.client.send(target, MessageKind::Yo);
+            trace.note(format!("{} SENT {:?}", writer.client.user_id(), went.as_ref().map(Vec::len)));
+            if went.is_ok() {
                 sent += 1;
+                *wrote.entry((writer.client.user_id(), in_group)).or_default() += 1;
             }
         }
+        pals.iter().for_each(|pal| pal.writes(&hub, &me, next(&dice)));
         let dies = match next(&dice) % 3 {
             0 => i64::MAX / 2,
             _ => 1 + (next(&dice) % 60) as i64,
         };
         let service_dies = 1 + (next(&dice) % 30) as i64;
         let (app, calm) = living.take().unwrap_or_else(|| open(false, dies));
-        let (service, _) = open(true, service_dies);
+        let (service, service_calm) = open(true, service_dies);
         let front = next(&dice).is_multiple_of(2);
         let to: Vec<String> = writers.iter().map(|(writer, _)| writer.client.user_id()).collect();
         let sends: Vec<Option<String>> =
             (0..5).map(|_| to.get(next(&dice) as usize % (to.len() + 2)).cloned()).collect();
+        let removes = other.as_ref().filter(|_| next(&dice).is_multiple_of(3)).map(|other| other.device_key());
+        let remove_at = next(&dice) as usize % 5;
+        let taken_out = std::sync::atomic::AtomicBool::new(false);
+        let accepts = to.get(next(&dice) as usize % (to.len() + 1)).cloned();
+        let (go, comes) = std::sync::mpsc::sync_channel::<std::sync::mpsc::SyncSender<()>>(0);
+        *meddler.at.lock().unwrap() = Some(go);
+        let comes = Mutex::new(comes);
+        let (busy, brought) = (Mutex::new(()), Mutex::new(Vec::new()));
+        let ways = next(&dice) | 1;
         let events = std::thread::scope(|s| {
+            s.spawn(|| {
+                let ways = Mutex::new(ways);
+                while let Ok(done) = comes.lock().unwrap().recv() {
+                    let way = next(&ways);
+                    // Until what it brings is noted, nothing is told to be shown.
+                    let at_it = busy.lock().unwrap();
+                    let what = match way.is_multiple_of(3) && !moved.load(SeqCst) {
+                        true => match moves(&app) {
+                            Ok(_) => {
+                                moved.store(!disk.is_frozen(), SeqCst);
+                                "into the vault"
+                            }
+                            Err(_) => "no way into the vault",
+                        },
+                        false => {
+                            pals[(way >> 4) as usize % pals.len()].changes(&hub, &app, &writers, way >> 6, &mut |got| {
+                                if !disk.is_frozen() {
+                                    brought.lock().unwrap().push(got);
+                                }
+                            })
+                        }
+                    };
+                    drop(at_it);
+                    let what = if done.try_send(()).is_ok() { what } else { "too late" };
+                    trace.note(format!("MEANWHILE {what}"));
+                    *meddler.done.lock().unwrap().entry(what).or_default() += 1;
+                }
+            });
+            // The other device writes into the same storage meanwhile; removed in the middle of it, it fails.
+            if let Some(other) = &other {
+                s.spawn(|| {
+                    for _ in 0..3 {
+                        _ = other.sync(0);
+                        if let Some(id) = &accepts {
+                            let yes = other.accept(id.clone());
+                            trace.note(format!("the other device says yes to {id}: {:?}", yes.map(|e| e.len())));
+                        }
+                        let went = other.maintenance();
+                        trace.note(format!("the other device's round: {:?}", went.map(|e| e.len())));
+                    }
+                });
+            }
             s.spawn(|| {
                 service.read_inbox_for(20_000);
                 _ = service.sync(0);
@@ -1160,6 +2240,8 @@ fn chance(seed: u64) {
                 // Shown, the core not told so yet: dying now, the app gets them once more. Living on, it does not.
                 let mut untold = Vec::new();
                 let tell = |untold: &mut Vec<_>, events: &mut Vec<_>| {
+                    let _all = busy.lock().unwrap();
+                    untold.append(&mut brought.lock().unwrap());
                     calm.store(true, SeqCst);
                     app.acknowledge_events();
                     calm.store(false, SeqCst);
@@ -1167,6 +2249,11 @@ fn chance(seed: u64) {
                     events.extend(untold.drain(..).map(|got| (got, died)));
                 };
                 for (round, to) in sends.into_iter().enumerate() {
+                    if let Some(key) = removes.as_ref().filter(|_| round >= remove_at) {
+                        if !taken_out.load(SeqCst) && app.remove_device_by_key(key.clone()).is_ok() {
+                            taken_out.store(!disk.is_frozen(), SeqCst);
+                        }
+                    }
                     let sent = to.map(|id| app.send(SendTarget::Contact { id }, MessageKind::Yo));
                     if let (Some(Ok(got)), false) = (sent, disk.is_frozen()) {
                         untold.push(got);
@@ -1175,9 +2262,22 @@ fn chance(seed: u64) {
                     // Shown only while it lives.
                     let Ok(got) = got else { continue };
                     if !disk.is_frozen() {
+                        let threads = got.iter().filter_map(|event| match event {
+                            YoEvent::Message { user, .. } => Some(user.clone()),
+                            YoEvent::GroupMessage { group, .. } => Some(group.clone()),
+                            _ => None,
+                        });
+                        let threads: Vec<String> = threads.collect();
                         untold.push(got);
                         tell(&mut untold, &mut events);
+                        if !threads.is_empty() {
+                            _ = app.mark_seen(threads);
+                        }
                     }
+                }
+                {
+                    let _all = busy.lock().unwrap();
+                    untold.append(&mut brought.lock().unwrap());
                 }
                 match disk.is_frozen() {
                     true => events.extend(untold.into_iter().map(|got| (got, true))),
@@ -1185,9 +2285,37 @@ fn chance(seed: u64) {
                 }
                 events
             });
-            app.join().unwrap()
+            let events = app.join();
+            // Whoever meddles ends with the last who can ask.
+            *meddler.at.lock().unwrap() = None;
+            events.unwrap()
         });
         events.into_iter().for_each(|(events, died)| show(events, died));
+        // By a call that was still under way then.
+        let rest = brought.into_inner().unwrap();
+        rest.into_iter().for_each(|got| show(got, disk.is_frozen()));
+        if taken_out.load(SeqCst) {
+            other = None;
+            removed += 1;
+            trace.note("the other device is out".into());
+        }
+        // Why either gave something up, if one did.
+        if !disk.is_frozen() {
+            for (name, client, calm) in [("app", &app, &calm), ("service", &service, &service_calm)] {
+                let was = calm.swap(true, SeqCst);
+                said.push(client.core_for_tests(|c| format!("{step} {name}: {} {:?}", c.dropped(), c.drop_reasons())));
+                // Envelopes of a save that failed are unsaved in truth, until the next one.
+                let left: Vec<String> = under_way(client)
+                    .into_iter()
+                    .filter(|what| what != "envelopes unsaved" && what != "a save due")
+                    .collect();
+                if !left.is_empty() {
+                    trace.keep(seed, &format!("left behind by {name} in step {step}: {left:?}\n{}", said.join("\n")));
+                    panic!("seed {seed}: left behind by {name} in step {step}: {left:?}");
+                }
+                calm.store(was, SeqCst);
+            }
+        }
         drop(service);
         match disk.is_frozen() {
             true => {
@@ -1198,19 +2326,267 @@ fn chance(seed: u64) {
             false => living = Some((app, calm)),
         }
         disk.thaw();
+        trace.note(format!("step {step} over"));
     }
     // Quiet: all that is still on its way comes, to the app that lives still, if one does.
     let (app, calm) = living.unwrap_or_else(|| open(false, i64::MAX / 2));
     calm.store(true, SeqCst);
-    for _ in 0..8 {
+    let mut stuck = Vec::new();
+    for round in 0..8 {
         writers.iter().for_each(|(writer, _)| _ = writer.client.maintenance().unwrap());
-        show(app.maintenance().unwrap(), false);
+        match app.maintenance() {
+            Ok(events) => show(events, false),
+            Err(error) => {
+                println!("STUCK in quiet round {round}: {error:?}, {}", what_is_held(&app));
+                trace.note(format!("STUCK in quiet round {round}: {error:?}"));
+                stuck.push(round);
+            }
+        }
         app.acknowledge_events();
     }
+    if stuck.contains(&7) {
+        // What the apps do now and then: whether that frees it.
+        let synced = app.vault_sync();
+        let after = app.maintenance();
+        println!("STUCK to the end; a vault sync {synced:?}, then {:?}", after.as_ref().map(Vec::len));
+        show(after.unwrap_or_default(), false);
+    }
+    // Who was refused meanwhile waits its minute, then sends again.
+    let waits = |c: &YoClient| c.core_for_tests(|c| c.waiting()) > 0;
+    // Both of its clocks.
+    let later_by = |c: &YoClient, minutes: u64| {
+        let later = move || yo_core::wall_ms() + minutes * 61_000;
+        c.core_for_tests(|c| {
+            c.pass_time_for_tests(61_000);
+            c.set_clock(Arc::new(later));
+        });
+    };
+    for minute in 1..=3 {
+        let late: Vec<&YoClient> = writers.iter().map(|(w, _)| &*w.client).filter(|c| waits(c)).collect();
+        if late.is_empty() {
+            break;
+        }
+        println!("WAITS seed {seed}: {} senders, minute {minute}", late.len());
+        for one in &late {
+            let user = one.user_id();
+            println!("WAITS FOR {user}: {}", between(one, &app));
+        }
+        for _ in 0..3 {
+            for one in &late {
+                later_by(one, minute);
+                _ = one.maintenance();
+            }
+            if minute == 3 {
+                later_by(&app, minute);
+            }
+            show(app.maintenance().unwrap(), false);
+            app.acknowledge_events();
+        }
+    }
+    // Whatever changed, in the end each of theirs comes through, both ways, to and from every device they have.
+    for pal in &pals {
+        app.set_blocked(pal.id(), false).unwrap();
+        show(app.accept(pal.id()).unwrap(), false);
+    }
+    let settle = |show: &mut dyn FnMut(Vec<YoEvent>, bool)| {
+        let mut came = Vec::new();
+        for _ in 0..4 {
+            show(app.maintenance().unwrap(), false);
+            app.acknowledge_events();
+            for (n, pal) in pals.iter().enumerate() {
+                let second = pal.second.lock().unwrap();
+                for (at, one) in [Some(&pal.who), second.as_ref()].into_iter().enumerate() {
+                    let Some(one) = one else { continue };
+                    let got = one.client.maintenance().unwrap();
+                    came.extend(got.into_iter().filter_map(|e| match e {
+                        YoEvent::Message { user, sent_at_ms, .. } if user == me => Some((n, at, sent_at_ms)),
+                        _ => None,
+                    }));
+                    one.client.acknowledge_events();
+                }
+            }
+        }
+        came
+    };
+    settle(&mut show);
+    let begun = yo_core::wall_ms();
+    let (mut writes, mut on_the_way) = (Vec::new(), Vec::new());
+    for (n, pal) in pals.iter().enumerate() {
+        show(app.send(SendTarget::Contact { id: pal.id() }, MessageKind::Yo).unwrap(), false);
+        let second = pal.second.lock().unwrap();
+        for (at, one) in [Some(&pal.who), second.as_ref()].into_iter().enumerate() {
+            if let Some(one) = one {
+                let got = one.client.send(SendTarget::Contact { id: me.clone() }, MessageKind::Yo).unwrap();
+                on_the_way.extend(got.into_iter().filter_map(|e| match e {
+                    YoEvent::Message { user, sent_at_ms, .. } if user == me => Some((n, at, sent_at_ms)),
+                    _ => None,
+                }));
+                writes.push((n, at));
+            }
+        }
+    }
+    let mut came = settle(&mut show);
+    came.extend(on_the_way);
+    let counted = |came: &[(usize, usize, u64)]| {
+        let mut reached: Vec<(usize, usize)> = came.iter().map(|(n, at, _)| (*n, *at)).collect();
+        reached.sort_unstable();
+        let new = shown_now(&trace);
+        let of = |id: &String| {
+            let at = |l: &String| l.split_once(&format!("SHOWN {id}@"))?.1.split(' ').next()?.parse::<u64>().ok();
+            new.iter().filter_map(at).filter(|at| *at >= begun).count()
+        };
+        (reached, theirs.iter().map(of).collect::<Vec<usize>>())
+    };
+    let due: Vec<usize> = (0..pals.len()).map(|n| writes.iter().filter(|(pal, _)| *pal == n).count()).collect();
+    let mut end = counted(&came);
+    for minute in 1..=3 {
+        let all = pals.iter().flat_map(|pal| {
+            let second = pal.second.lock().unwrap().as_ref().map(|one| one.client.clone());
+            [Some(pal.who.client.clone()), second].into_iter().flatten()
+        });
+        let late: Vec<Arc<YoClient>> = all.chain([app.clone()]).filter(|c| waits(c)).collect();
+        if end == (writes.clone(), due.clone()) || late.is_empty() {
+            break;
+        }
+        println!("WAITS seed {seed}: {} of those who changed, minute {minute}", late.len());
+        late.iter().for_each(|c| later_by(c, 3 + minute));
+        // The time passes for the app too, though nothing waits there: it may have something to finish for the account's
+        // other device.
+        if !waits(&app) {
+            later_by(&app, 3 + minute);
+        }
+        came.extend(settle(&mut show));
+        end = counted(&came);
+    }
+    // Devices nobody here knows are looked up so many times a day only: with the next day, what waited for that comes.
+    let (spent, parked) = app.core_for_tests(|c| {
+        let state = c.saved().state;
+        (state.recovery_lookups.1, state.deferred.len())
+    });
+    if end != (writes.clone(), due.clone()) && (parked > 0 || spent >= yo_core::RECOVERY_LOOKUPS_PER_DAY / 2) {
+        println!("LIMIT seed {seed}: {spent} lookups, {end:?} of {writes:?} {due:?}, {}", what_is_held(&app));
+        app.core_for_tests(|c| c.reset_recovery_limits_for_tests());
+        came.extend(settle(&mut show));
+        end = counted(&came);
+    }
+    let (reached, from) = end;
+    let meanwhile = std::mem::take(&mut *meddler.done.lock().unwrap());
+    if reached != writes || from != due {
+        for pal in &pals {
+            let second = pal.second.lock().unwrap();
+            for one in [Some(&pal.who), second.as_ref()].into_iter().flatten() {
+                let more = one.client.core_for_tests(|c| {
+                    let state = c.saved().state;
+                    let of = state.contacts.get(&me).map(|c| (c.accepted, c.blocked, c.devices.len(), c.unconfirmed));
+                    let pin = state.identities.get(&me).map(|pin| (pin.serial, pin.devices.len()));
+                    format!(
+                        "{of:?} {pin:?} {:?} waiting {} {:?}",
+                        state.recovery_lookups,
+                        c.waiting(),
+                        c.drop_reasons()
+                    )
+                });
+                println!("PAL HOLDS {}: {} {more}", pal.id(), what_is_held(&one.client));
+                println!("PAL HAS {}: {}", pal.id(), between(&one.client, &app));
+            }
+        }
+        let ours = app.core_for_tests(|c| {
+            let state = c.saved().state;
+            let of = |id: &String| state.contacts.get(id).map(|c| (c.accepted, c.blocked, c.gone, c.devices.len()));
+            format!("{:?} waiting {} {:?}", theirs.iter().map(of).collect::<Vec<_>>(), c.waiting(), c.drop_reasons())
+        });
+        println!("PAL HOLDS app: {ours}");
+        trace.keep(
+            seed,
+            &format!("pals: reached {reached:?} of {writes:?}, from them {from:?} of {due:?}, {meanwhile:?}"),
+        );
+    }
+    assert_eq!((reached, from), (writes, due), "seed {seed}: whoever changed meanwhile, {meanwhile:?}");
+    // Nobody's memory says that something is under way, and the app's has nothing left to do.
+    let mut left: Vec<String> = under_way(&app).into_iter().map(|what| format!("app: {what}")).collect();
+    left.extend(still_waits(&app).into_iter().map(|what| format!("app still: {what}")));
+    for (writer, _) in &writers {
+        left.extend(under_way(&writer.client).into_iter().map(|what| format!("{}: {what}", writer.client.user_id())));
+    }
+    for pal in &pals {
+        let second = pal.second.lock().unwrap();
+        for one in [Some(&pal.who), second.as_ref()].into_iter().flatten() {
+            left.extend(under_way(&one.client).into_iter().map(|what| format!("{}, who changed: {what}", pal.id())));
+        }
+    }
+    if !left.is_empty() {
+        println!("LEFT seed {seed}: {left:?}");
+        trace.keep(seed, &format!("left {left:?}\n{}", said.join("\n")));
+    }
     let twice: Vec<_> = shown.iter().filter(|(_, times)| **times > 1).collect();
+    if !twice.is_empty() {
+        trace.keep(seed, &format!("twice {twice:?}"));
+    }
     assert!(twice.is_empty(), "seed {seed}: twice: {twice:?}");
+    shown.retain(|(user, _, _), _| !theirs.contains(user));
+    if shown.len() != sent {
+        let mut came: BTreeMap<(String, bool), usize> = BTreeMap::new();
+        shown.keys().for_each(|(user, group, _)| *came.entry((user.clone(), !group.is_empty())).or_default() += 1);
+        println!("sent {wrote:?}\nshown {came:?}");
+        for (writer, group) in &writers {
+            let state = writer
+                .client
+                .core_for_tests(|c| format!("waiting {} dropped {} {:?}", c.waiting(), c.dropped(), c.drop_reasons()));
+            println!("{} group {group:?}: {state}", writer.client.user_id());
+        }
+        said.push(app.core_for_tests(|c| format!("end: {} {:?}", c.dropped(), c.drop_reasons())));
+        println!("vault {vault}, {deaths} deaths, {joined} came, {removed} went\n{}", said.join("\n"));
+        println!("still held: {}", what_is_held(&app));
+        let out = |when: &str| {
+            let view = app.core_for_tests(|c| c.outbox_view());
+            println!("APP OUT {when}: {view:?}");
+        };
+        out("before");
+        // Whether they come later, and when: looked for on, but wrong all the same.
+        let before = shown.len();
+        for minute in 1..=30u64 {
+            let later = move || {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+                now.as_millis() as u64 + minute * 61_000
+            };
+            writers.iter().for_each(|(writer, _)| {
+                writer.client.core_for_tests(|c| {
+                    c.pass_time_for_tests(61_000);
+                    c.set_clock(Arc::new(later));
+                });
+                _ = writer.client.maintenance();
+            });
+            app.core_for_tests(|c| {
+                c.pass_time_for_tests(61_000);
+                c.set_clock(Arc::new(later));
+            });
+            for event in app.maintenance().unwrap_or_default() {
+                let (user, at) = match event {
+                    YoEvent::Message { user, sent_at_ms, .. } => (user, sent_at_ms),
+                    YoEvent::GroupMessage { user, sent_at_ms, .. } => (user + " in a group", sent_at_ms),
+                    _ => continue,
+                };
+                println!("LATER, after {minute} min: {user}@{at}");
+            }
+        }
+        out("half an hour on");
+        trace.keep(seed, &format!("sent {wrote:?}\nshown {before}: {came:?}\n{}", said.join("\n")));
+    }
+    if !stuck.is_empty() && shown.len() == sent {
+        trace.keep(seed, &format!("stuck {stuck:?}\n{}", said.join("\n")));
+    }
     assert_eq!(shown.len(), sent, "seed {seed}: each of them");
-    println!("seed {seed}: {sent} Yos, {deaths} deaths");
+    assert!(left.is_empty(), "seed {seed}: left behind: {left:?}");
+    assert!(stuck.is_empty(), "seed {seed}: all came, but the app's maintenance failed in quiet rounds {stuck:?}");
+    println!(
+        "seed {seed}: {sent} Yos, {deaths} deaths, vault {vault}, {joined} devices came, {removed} went, \
+         meanwhile {meanwhile:?}"
+    );
+}
+
+/// What was shown so far, by the trace.
+fn shown_now(trace: &Trace) -> Vec<String> {
+    trace.lines.lock().unwrap().iter().filter(|l| l.contains(" SHOWN ")).cloned().collect()
 }
 
 /// An inbox at the hub in two halves whose second one hangs until `go`: a bad network in the middle of a step.
@@ -1287,4 +2663,984 @@ fn whose_device_it_is_never_waits_for_the_network() {
         assert_ne!(new.client.device_key(), before.1);
         assert_eq!(whose(&a.client), before);
     });
+}
+
+/// What a step asked under its turns: at most one request each, and that one changes something at the hub. What only
+/// asks goes without the turn.
+fn one_at_most(who: &Watched, step: &str) {
+    let (turns, _) = who.turns.since();
+    let asks = |r: &String| r.starts_with("GET") || r.ends_with("/lookup") || r.ends_with("/group-credential");
+    for turn in &turns {
+        assert!(turn.len() <= 1, "{step}: {} requests in one turn: {turn:?}", turn.len());
+        assert!(!turn.iter().any(asks), "{step}: asked under a turn: {turn:?}");
+    }
+}
+
+/// The rule for every look at the inbox and every time the app comes back in front, whatever waits there: no turn is
+/// held for more than one request, so on a slow line nobody waits for more than one either.
+#[test]
+fn no_turn_is_held_for_more_than_one_request() {
+    let hub = TestHub::start();
+    let a = registered(&hub, &Disk::new());
+    // The registration's own turn is not looked at: no other process knows the account before it ends.
+    a.turns.since();
+    a.client.maintenance().unwrap();
+    one_at_most(&a, "the first time in front, after the registration");
+    let others: Vec<Watched> = (0..5).map(|_| watched(&hub)).collect();
+    others.iter().for_each(|other| yo_to(other, &a));
+    a.turns.since();
+    assert_eq!(yos(&a.client.sync(0).unwrap()), 5, "five strangers, all at once");
+    one_at_most(&a, "Yos of five strangers");
+    a.client.sync(0).unwrap();
+    one_at_most(&a, "the work after them");
+    for other in &others {
+        a.client.accept(other.client.user_id()).unwrap();
+    }
+    for _ in 0..3 {
+        a.client.maintenance().unwrap();
+        others.iter().for_each(|other| _ = other.client.maintenance().unwrap());
+    }
+    a.turns.since();
+    let mut groups = Vec::new();
+    for (n, other) in others.iter().enumerate().take(4) {
+        let group = other.client.create_group(format!("G{n}"), vec![a.client.user_id()]).unwrap().id;
+        other.client.send(SendTarget::Group { id: group.clone() }, MessageKind::Yo).unwrap();
+        groups.push(group);
+    }
+    a.turns.since();
+    assert_eq!(group_yos(&a.client.sync(0).unwrap()), 4, "Yos of four new groups, with the very sync that read them");
+    one_at_most(&a, "Yos of four new groups");
+    a.client.maintenance().unwrap();
+    one_at_most(&a, "the work after them");
+    // Back after a while: Yos, and the groups changed meanwhile.
+    for (n, other) in others.iter().enumerate().take(4) {
+        other.client.maintenance().unwrap();
+        (0..3).for_each(|_| yo_to(other, &a));
+        other.client.rename_group(groups[n].clone(), format!("H{n}")).unwrap();
+        other.client.send(SendTarget::Group { id: groups[n].clone() }, MessageKind::Yo).unwrap();
+    }
+    a.turns.since();
+    let events = a.client.maintenance().unwrap();
+    assert_eq!((yos(&events), group_yos(&events)), (12, 4));
+    one_at_most(&a, "back in front");
+    assert!(a.client.groups().unwrap().iter().all(|g| g.name.starts_with('H')), "the groups as they are now");
+}
+
+fn group_yos(events: &[YoEvent]) -> usize {
+    events.iter().filter(|e| matches!(e, YoEvent::GroupMessage { .. })).count()
+}
+
+/// Yos of strangers and friends show in the order they were sent, though a stranger has to be looked up first.
+#[test]
+fn nobody_passes_a_stranger_who_wrote_first() {
+    let hub = TestHub::start();
+    let (a, friend) = friends(&hub);
+    let strangers: Vec<Watched> = (0..3).map(|_| watched(&hub)).collect();
+    let mut sent = Vec::new();
+    for stranger in &strangers {
+        for from in [stranger, &friend, stranger] {
+            yo_to(from, &a);
+            sent.push(from.client.user_id());
+        }
+    }
+    let shown: Vec<String> = (a.client.sync(0).unwrap().into_iter())
+        .filter_map(|e| match e {
+            YoEvent::Message { user, .. } => Some(user),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, sent);
+}
+
+/// How long a process waited for its turns and held them (ms).
+#[derive(Default)]
+struct Times {
+    longest: std::sync::atomic::AtomicU64,
+    since: Mutex<Option<std::time::Instant>>,
+}
+
+struct Timed(Arc<Process>, Arc<Times>);
+
+impl yo::StateLock for Timed {
+    fn front(&self) -> bool {
+        true
+    }
+
+    fn doing(&self, _: String) {}
+    fn lock(&self) -> Result<(), yo::YoError> {
+        self.0.hold();
+        *self.1.since.lock().unwrap() = Some(std::time::Instant::now());
+        Ok(())
+    }
+
+    fn held(&self) -> bool {
+        yo::StateLock::held(self.0.as_ref())
+    }
+
+    fn unlock(&self, _: bool) {
+        let held = self.1.since.lock().unwrap().take().unwrap().elapsed().as_millis() as u64;
+        self.1.longest.fetch_max(held, std::sync::atomic::Ordering::SeqCst);
+        self.0.release();
+    }
+}
+
+/// A on `disk`, opened again over a line of `ms` a request; the longest of its turns.
+fn slowly(hub: &TestHub, disk: &Arc<Disk>, ms: u64, guest: bool) -> (Arc<YoClient>, Arc<Times>) {
+    let times = Arc::new(Times::default());
+    let lock: Arc<dyn yo::StateLock> = Arc::new(Timed(Process::new(disk), times.clone()));
+    let line = Arc::new(Slow(Http::new(hub.url()), ms));
+    let client = YoClient::open_db(line, disk.db(), vec![7; 32], guest, Some(lock)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    client.set_zk_params(yo_tests::zk_params()).unwrap();
+    (client, times)
+}
+
+/// A's database with Yos of five strangers and of four new groups waiting at the hub, and a friend of A's.
+fn much_waits(hub: &TestHub) -> (Arc<Disk>, Vec<Watched>) {
+    let disk = Disk::new();
+    let a = {
+        let lock: Arc<dyn yo::StateLock> = Process::new(&disk);
+        let name = username(random_u64() % 1_000_000_000);
+        let line = Arc::new(Slow(Http::new(hub.url()), 0));
+        let (key, token) = (vec![7; 32], String::new());
+        YoClient::register_username_db(line, disk.db(), key, Some(lock), name, None, None, None, None, 0, token, None)
+            .unwrap()
+    };
+    a.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    a.set_zk_params(yo_tests::zk_params()).unwrap();
+    a.maintenance().unwrap();
+    let others: Vec<Watched> = (0..10).map(|_| watched(hub)).collect();
+    let to_a = |from: &Watched| {
+        from.client.send(SendTarget::Contact { id: a.user_id() }, MessageKind::Yo).unwrap();
+    };
+    others[..5].iter().for_each(to_a);
+    a.sync(0).unwrap();
+    for friend in &others[..5] {
+        a.accept(friend.client.user_id()).unwrap();
+    }
+    for _ in 0..3 {
+        a.maintenance().unwrap();
+        others[..5].iter().for_each(|friend| _ = friend.client.maintenance().unwrap());
+    }
+    a.acknowledge_events();
+    let me = a.user_id();
+    drop(a);
+    for stranger in &others[5..] {
+        stranger.client.send(SendTarget::Contact { id: me.clone() }, MessageKind::Yo).unwrap();
+    }
+    for (n, friend) in others.iter().enumerate().take(4) {
+        let group = friend.client.create_group(format!("G{n}"), vec![me.clone()]).unwrap().id;
+        friend.client.send(SendTarget::Group { id: group }, MessageKind::Yo).unwrap();
+    }
+    (disk, others)
+}
+
+/// Measured (`--ignored --nocapture`): the longest turn while much waits, how long a Yo sent meanwhile takes to be
+/// queued and out, and how long the notification service takes for a Yo that comes meanwhile.
+#[test]
+#[ignore = "measures time"]
+fn how_long_turns_are_held() {
+    use std::time::{Duration, Instant};
+    for ms in [50, 500, 2_000] {
+        let hub = TestHub::start();
+        let (disk, others) = much_waits(&hub);
+        let (a, times) = slowly(&hub, &disk, ms, false);
+        let me = a.user_id();
+        let began = Instant::now();
+        let (shown, all, sent, (read, notified)) = std::thread::scope(|s| {
+            let app = s.spawn(|| {
+                let first = a.maintenance().unwrap();
+                (yos(&first) + group_yos(&first), began.elapsed())
+            });
+            std::thread::sleep(Duration::from_millis(ms + ms / 2));
+            let sending = s.spawn(|| {
+                let at = Instant::now();
+                a.send(SendTarget::Contact { id: others[0].client.user_id() }, MessageKind::Yo).unwrap();
+                at.elapsed()
+            });
+            others[1].client.send(SendTarget::Contact { id: me }, MessageKind::Yo).unwrap();
+            let service = s.spawn(|| {
+                let at = Instant::now();
+                let (guest, _) = slowly(&hub, &disk, ms, true);
+                guest.read_inbox_for(20_000);
+                let came = guest.sync(0).unwrap();
+                (yos(&came) + group_yos(&came), at.elapsed())
+            });
+            let (shown, all) = app.join().unwrap();
+            (shown, all, sending.join().unwrap(), service.join().unwrap())
+        });
+        println!(
+            "HELD {ms} ms a request: longest turn {} ms; all of it {} ms, {shown} Yos; a Yo sent meanwhile {} ms; the \
+             notification service {} ms, {read} Yos",
+            times.longest.load(std::sync::atomic::Ordering::SeqCst),
+            all.as_millis(),
+            sent.as_millis(),
+            notified.as_millis()
+        );
+    }
+}
+
+/// A line on which the account is signed out by another process as the first sender is looked up.
+struct SignedOut(Arc<Http>, Arc<Disk>, std::sync::atomic::AtomicUsize);
+
+impl HttpTransport for SignedOut {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        use std::sync::atomic::Ordering::SeqCst;
+        if path == "/v1/lookup" && self.2.fetch_add(1, SeqCst) == 0 {
+            self.1.db().clear().unwrap();
+        } else if self.2.load(SeqCst) > 0 {
+            self.2.fetch_add(usize::from(path != "/v1/lookup"), SeqCst);
+        }
+        plain(&self.0, &method, &path, headers, &body)
+    }
+}
+
+/// Signed out while a look at the inbox asks for what it needs without the turn: what is under way ends, nothing more
+/// goes for that account, and nothing of it is saved.
+#[test]
+fn a_sync_stops_asking_once_its_account_went_away() {
+    let hub = TestHub::start();
+    let a = watched(&hub);
+    a.client.sync(0).unwrap();
+    let strangers: Vec<Watched> = (0..12).map(|_| watched(&hub)).collect();
+    strangers.iter().for_each(|stranger| yo_to(stranger, &a));
+    let line = Arc::new(SignedOut(a.http.clone(), a.disk.clone(), Default::default()));
+    let lock = Process::new(&a.disk);
+    let client = YoClient::open_db(line.clone(), a.disk.db(), vec![7; 32], false, Some(lock)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    let went = client.sync(0);
+    assert!(matches!(went, Err(yo::YoError::Closed)), "{:?}", went.map(|e| e.len()));
+    let asked = line.2.load(std::sync::atomic::Ordering::SeqCst);
+    assert!((1..=8).contains(&asked), "only those asked together with the first: {asked}");
+    assert_eq!(a.disk.word(), None, "nothing saved");
+}
+
+/// The turn is refused before any step of a look at the inbox, once or from then on (the background time is over). The
+/// app lives on, and each Yo shows in it, once: what a step saved as handed out is handed out.
+#[test]
+fn a_turn_refused_between_two_rounds_hides_no_yo() {
+    let hub = TestHub::start();
+    let (a, friend) = friends(&hub);
+    let (app, turn) = refusing(&a, false);
+    // What `friends` left: shown before, to the client before this one.
+    app.sync(0).unwrap();
+    app.acknowledge_events();
+    let mut wrong = Vec::new();
+    for (front, by_guest) in [(false, false), (true, false), (false, true)] {
+        for long in [1, NEVER] {
+            for left in 0..10 {
+                let stranger = watched(&hub);
+                [&friend, &stranger, &friend].into_iter().for_each(|from| yo_to(from, &a));
+                let mut shown = 0;
+                if by_guest {
+                    let (service, turn) = refusing(&a, true);
+                    turn.from(left, long);
+                    _ = service.sync(0);
+                } else {
+                    turn.from(left, long);
+                    let came = if front { app.maintenance() } else { app.sync(0) };
+                    shown += came.map_or(0, |events| yos(&events));
+                    turn.from(NEVER, 0);
+                }
+                for _ in 0..4 {
+                    shown += yos(&app.sync(0).unwrap());
+                }
+                if shown != 3 {
+                    wrong.push(format!("front {front}, guest {by_guest}, {long} from the {left}th: {shown} of 3"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The notification service took Yos in; the app's next step is a Yo of its own to somebody it has to ask about, which
+/// hands them out, and the turn is refused at any step of it. Whether that Yo is told as failed or not, what came shows.
+#[test]
+fn a_yo_sent_as_the_turn_is_refused_hides_no_yo_that_came() {
+    let hub = TestHub::start();
+    let (a, friend) = friends(&hub);
+    let (app, turn) = refusing(&a, false);
+    app.sync(0).unwrap();
+    app.acknowledge_events();
+    let (service, _) = refusing(&a, true);
+    let (mut wrong, mut failed) = (Vec::new(), 0);
+    for long in [1, NEVER] {
+        for left in 0..10 {
+            let (stranger, new) = (watched(&hub), watched(&hub));
+            [&friend, &stranger, &friend].into_iter().for_each(|from| yo_to(from, &a));
+            service.sync(0).unwrap();
+            turn.from(left, long);
+            let sent = app.send(SendTarget::Contact { id: new.client.user_id() }, MessageKind::Yo);
+            turn.from(NEVER, 0);
+            failed += usize::from(sent.is_err());
+            let error = sent.as_ref().err().map(|error| format!("{error:?}"));
+            let mut shown = sent.map_or(0, |events| yos(&events));
+            for _ in 0..4 {
+                shown += yos(&app.sync(0).unwrap());
+            }
+            if shown != 3 {
+                wrong.push(format!("{long} from the {left}th: {shown} of 3, {error:?}"));
+            }
+            app.acknowledge_events();
+        }
+    }
+    assert!(failed > 0, "the turn was refused");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What happens to the account at the `left`th request after the inbox was read.
+struct After(Arc<Http>, std::sync::atomic::AtomicI64, Box<dyn Fn() + Send + Sync>);
+
+impl HttpTransport for After {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        use std::sync::atomic::Ordering::SeqCst;
+        let inbox = method == "GET" && path.starts_with("/v1/inbox");
+        if !inbox && self.1.load(SeqCst) < NEVER && self.1.fetch_sub(1, SeqCst) == 0 {
+            self.2();
+        }
+        let answer = plain(&self.0, &method, &path, headers, &body);
+        if inbox && self.1.load(SeqCst) >= NEVER {
+            self.1.fetch_sub(NEVER, SeqCst);
+        }
+        answer
+    }
+}
+
+/// Signed out by another process at any request after the inbox was read in front: the app is told `Closed`, though
+/// Yos came before, and shows nothing of that account.
+#[test]
+fn an_account_that_went_away_in_front_is_told() {
+    let hub = TestHub::start();
+    let (mut wrong, mut gone) = (Vec::new(), 0);
+    for left in 0..8 {
+        let (a, friend) = friends(&hub);
+        let stranger = watched(&hub);
+        yo_to(&friend, &a);
+        yo_to(&stranger, &a);
+        let disk = a.disk.clone();
+        let clear = Box::new(move || disk.db().clear().unwrap());
+        let line = Arc::new(After(a.http.clone(), (NEVER + left).into(), clear));
+        let lock = Process::new(&a.disk);
+        let app = YoClient::open_db(line.clone(), a.disk.db(), vec![7; 32], false, Some(lock)).unwrap();
+        app.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+        app.set_zk_params(yo_tests::zk_params()).unwrap();
+        let went = app.maintenance();
+        if a.disk.word().is_some() {
+            continue;
+        }
+        gone += 1;
+        if !matches!(went, Err(yo::YoError::Closed)) {
+            wrong.push(format!("at the {left}th request: {:?}", went.map(|events| events.len())));
+        }
+    }
+    assert!(gone > 1, "{gone}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// This device is removed from its account after the inbox was read in front, while the app works on what came: the app
+/// is told `Replaced`, though Yos came before.
+#[test]
+fn a_device_replaced_in_front_is_told() {
+    let hub = TestHub::start();
+    let (mut wrong, mut told) = (Vec::new(), 0);
+    let signed = ["/v1/storage", "/v1/access-key", "/v1/prekeys", "/v1/certificate", "/v1/inbox/ack"];
+    for left in 0..8 {
+        let (a, friend) = friends(&hub);
+        let stranger = watched(&hub);
+        yo_to(&friend, &a);
+        yo_to(&stranger, &a);
+        let http = a.http.clone();
+        let out = Box::new(move || {
+            // Each as often as it may be asked.
+            for path in signed.into_iter().cycle().take(20) {
+                http.fault(path, Fault::Answer(410));
+            }
+        });
+        let line = Arc::new(After(a.http.clone(), (NEVER + left).into(), out));
+        let lock = Process::new(&a.disk);
+        let app = YoClient::open_db(line.clone(), a.disk.db(), vec![7; 32], false, Some(lock)).unwrap();
+        app.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+        app.set_zk_params(yo_tests::zk_params()).unwrap();
+        let went = app.maintenance();
+        let faults = a.http.faults.lock().unwrap().len();
+        if faults == 0 || faults == 20 {
+            continue; // not come to, or nothing signed was asked after it
+        }
+        told += 1;
+        if !matches!(went, Err(yo::YoError::Replaced)) {
+            wrong.push(format!("at the {left}th request: {:?}", went.map(|events| events.len())));
+        }
+    }
+    assert!(told > 0, "{told}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A contact changed and a group made: the same rule. Who is told of what is as before.
+#[test]
+fn a_changed_contact_and_a_new_group_hold_no_turn_for_more_than_one_request() {
+    let hub = TestHub::start();
+    let a = watched(&hub);
+    let others: Vec<Watched> = (0..6).map(|_| watched(&hub)).collect();
+    for other in &others {
+        yo_to(other, &a);
+    }
+    a.client.sync(0).unwrap();
+    others.iter().for_each(|other| _ = a.client.accept(other.client.user_id()).unwrap());
+    for _ in 0..3 {
+        a.client.maintenance().unwrap();
+        others.iter().for_each(|other| _ = other.client.maintenance().unwrap());
+    }
+    a.turns.since();
+    let ids: Vec<String> = others.iter().map(|other| other.client.user_id()).collect();
+    let group = a.client.create_group("G".into(), ids).unwrap().id;
+    one_at_most(&a, "a new group of seven");
+    for other in &others {
+        other.client.maintenance().unwrap();
+        assert_eq!(other.client.groups().unwrap().iter().filter(|g| g.id == group).count(), 1, "told at once");
+    }
+    a.turns.since();
+    a.client.set_blocked(others[0].client.user_id(), true).unwrap();
+    let (turns, _) = a.turns.since();
+    assert!(turns.concat().iter().any(|r| r == "PUT v1/access-key"), "the hub knows the new key: {turns:?}");
+    let asks = |r: &String| r.starts_with("GET") || r.ends_with("/lookup");
+    assert!(turns.iter().all(|turn| turn.len() <= 1 && !turn.iter().any(asks)), "a contact: {turns:?}");
+    yo_to(&others[0], &a);
+    yo_to(&others[1], &a);
+    assert_eq!(yos(&a.client.sync(0).unwrap()), 1, "nothing of the blocked one");
+    a.client.set_blocked(others[0].client.user_id(), false).unwrap();
+    one_at_most(&a, "unblocked");
+}
+
+/// Whichever answer is lost while a group is made or a contact changed: asked again there is one group, and the change
+/// holds.
+#[test]
+fn an_answer_lost_in_a_changed_contact_or_a_new_group_is_made_up_for() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    let patterns = ["/v1/groups", "/v1/group", "/v1/lookup", "/v1/storage", "/v1/access-key", "/v1/envelopes", "/v1/"];
+    for (n, pattern) in patterns.into_iter().enumerate() {
+        for fault in [Fault::LoseAnswer, Fault::Answer(500)] {
+            let name = format!("G{n}{}", matches!(fault, Fault::LoseAnswer));
+            a.http.fault(pattern, fault);
+            let made = a.client.create_group(name.clone(), vec![b.client.user_id()]);
+            a.http.faults.lock().unwrap().clear();
+            if made.is_err() {
+                a.client.create_group(name.clone(), vec![b.client.user_id()]).unwrap();
+            }
+            for _ in 0..2 {
+                a.client.maintenance().unwrap();
+                b.client.maintenance().unwrap();
+            }
+            for who in [&a, &b] {
+                let named = who.client.groups().unwrap().iter().filter(|g| g.name == name).count();
+                assert_eq!(named, 1, "{pattern} {name}");
+            }
+        }
+        for fault in [Fault::LoseAnswer, Fault::Answer(500)] {
+            a.http.fault(pattern, fault);
+            a.client.set_blocked(b.client.user_id(), true).unwrap();
+            a.http.faults.lock().unwrap().clear();
+            a.client.maintenance().unwrap();
+            yo_to(&b, &a);
+            assert_eq!(yos(&a.client.sync(0).unwrap()), 0, "{pattern}: blocked");
+            a.client.set_blocked(b.client.user_id(), false).unwrap();
+            for _ in 0..2 {
+                a.client.maintenance().unwrap();
+                b.client.maintenance().unwrap();
+            }
+        }
+    }
+}
+
+/// A line that fails at once for what `cut` says, as a phone offline, or a hub that takes no storage now.
+struct Cut {
+    http: Arc<Http>,
+    cut: Mutex<Option<&'static str>>,
+    failed: std::sync::atomic::AtomicUsize,
+}
+
+impl HttpTransport for Cut {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        if self.cut.lock().unwrap().is_some_and(|cut| path.contains(cut)) {
+            let failed = self.failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert!(failed < 200, "asked {failed} times in one call: {method} {path}");
+            return HttpResult { status: 0, body: Vec::new(), error: Some("offline".into()), headers: Vec::new() };
+        }
+        plain(&self.http, &method, &path, headers, &body)
+    }
+}
+
+/// Offline, or with the storage out of reach, a changed contact and a new group come to an end: what does not go now goes
+/// with a later sync. The change holds at once here.
+#[test]
+fn a_changed_contact_and_a_new_group_offline_come_to_an_end() {
+    in_time(|at| {
+        use std::sync::atomic::Ordering::SeqCst;
+        let hub = TestHub::start();
+        for cut in ["/v1/", "/v1/storage", "/v1/storage/pages", "/v1/inbox/"] {
+            for group in [false, true] {
+                *at.lock().unwrap() = format!("{cut}, group {group}");
+                let (a, b) = friends(&hub);
+                let c = watched(&hub);
+                yo_to(&c, &a);
+                assert_eq!(yos(&a.client.sync(0).unwrap()), 1);
+                a.client.accept(c.client.user_id()).unwrap();
+                a.client.maintenance().unwrap();
+                a.client.acknowledge_events();
+                let line = Arc::new(Cut { http: a.http.clone(), cut: Mutex::new(Some(cut)), failed: 0.into() });
+                let lock: Arc<dyn yo::StateLock> = Process::new(&a.disk);
+                let app = YoClient::open_db(line.clone(), a.disk.db(), vec![7; 32], false, Some(lock)).unwrap();
+                app.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+                app.set_zk_params(yo_tests::zk_params()).unwrap();
+                _ = app.set_blocked(c.client.user_id(), true);
+                if group {
+                    _ = app.create_group("N".into(), vec![b.client.user_id()]);
+                }
+                println!("{cut}, group {group}: {} requests failed", line.failed.load(SeqCst));
+                *line.cut.lock().unwrap() = None;
+                yo_to(&b, &a);
+                let mut shown = 0;
+                for _ in 0..4 {
+                    shown += yos(&app.maintenance().unwrap());
+                    app.acknowledge_events();
+                    b.client.maintenance().unwrap();
+                }
+                assert_eq!(shown, 1, "{cut}, group {group}: b's Yo");
+                assert_eq!(app.waiting(), 0, "{cut}, group {group}");
+                yo_to(&b, &a);
+                assert_eq!(yos(&app.sync(0).unwrap()), 1, "{cut}, group {group}: b has the new key");
+            }
+        }
+    });
+}
+
+/// Another device of `a`'s account, both settled.
+fn second_device(a: &Watched) -> (Arc<YoClient>, Arc<Disk>) {
+    let line = || Arc::new(Slow(a.http.clone(), 0));
+    let request = yo::link_start(line()).unwrap();
+    a.client.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+    let linked = yo::link_wait(line(), request, 5).unwrap().expect("the bundle");
+    let (name, secret, storage) = (linked.username, Some(linked.account_secret), linked.legacy_storage_key);
+    let theirs = Disk::new();
+    let (db, key, token) = (theirs.db(), vec![7; 32], String::new());
+    let other =
+        YoClient::register_username_db(line(), db, key, None, name, secret, storage, None, None, 0, token, None)
+            .unwrap();
+    other.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    other.set_zk_params(yo_tests::zk_params()).unwrap();
+    for _ in 0..3 {
+        a.client.maintenance().unwrap();
+        other.maintenance().unwrap();
+    }
+    a.client.acknowledge_events();
+    other.acknowledge_events();
+    other.take_seen().unwrap();
+    (other, theirs)
+}
+
+/// Each delivery tries to take the turn while it is on its way, as the notification service does; or the process ends
+/// with it, before the hub has it or after.
+struct Telling {
+    http: Arc<Http>,
+    disk: Arc<Disk>,
+    free: Mutex<Vec<bool>>,
+    dies: Mutex<Option<bool>>,
+}
+
+impl HttpTransport for Telling {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let none = || HttpResult { status: 0, body: Vec::new(), error: Some("dead".into()), headers: Vec::new() };
+        if self.disk.is_frozen() {
+            return none();
+        }
+        if method == "POST" && path.starts_with("/v1/inbox/") && path != oyip::net::api::INBOX_ACK {
+            if let Some(arrives) = self.dies.lock().unwrap().take() {
+                if arrives {
+                    plain(&self.http, &method, &path, headers, &body);
+                }
+                self.disk.freeze();
+                return none();
+            }
+            let other = Process::new(&self.disk);
+            let free = other.hold_within(std::time::Duration::from_millis(300));
+            if free {
+                other.release();
+            }
+            self.free.lock().unwrap().push(free);
+        }
+        plain(&self.http, &method, &path, headers, &body)
+    }
+}
+
+fn telling(disk: &Arc<Disk>, http: &Arc<Http>) -> (Arc<YoClient>, Arc<Telling>) {
+    let line =
+        Arc::new(Telling { http: http.clone(), disk: disk.clone(), free: Mutex::default(), dies: Mutex::default() });
+    let lock: Arc<dyn yo::StateLock> = Process::new(disk);
+    let client = YoClient::open_db(line.clone(), disk.db(), vec![7; 32], false, Some(lock)).unwrap();
+    client.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    client.set_zk_params(yo_tests::zk_params()).unwrap();
+    (client, line)
+}
+
+/// What was shown is told to the account's other devices without the turn: on a slow network the notification service
+/// waited for it, and iOS may suspend the app in a long turn. Told once.
+#[test]
+fn what_was_shown_is_told_without_the_turn() {
+    let hub = linking();
+    let (a, b) = friends(&hub);
+    let (other, _theirs) = second_device(&a);
+    let (app, line) = telling(&a.disk, &a.http);
+    app.sync(0).unwrap();
+    app.acknowledge_events();
+    yo_to(&b, &a);
+    assert_eq!(yos(&app.sync(0).unwrap()), 1);
+    app.acknowledge_events();
+    line.free.lock().unwrap().clear();
+    app.mark_seen(vec![b.client.user_id()]).unwrap();
+    let free = std::mem::take(&mut *line.free.lock().unwrap());
+    assert_eq!(free, [true], "another process has the turn while it is on its way");
+    assert_eq!(app.waiting(), 0);
+    assert_eq!(yos(&other.sync(0).unwrap()), 1);
+    let told = other.take_seen().unwrap();
+    assert_eq!(told.iter().map(|t| t.thread.clone()).collect::<Vec<_>>(), [b.client.user_id()]);
+    app.mark_seen(vec![b.client.user_id()]).unwrap();
+    assert!(line.free.lock().unwrap().is_empty(), "told already");
+    assert_eq!(yos(&app.sync(0).unwrap()), 0);
+}
+
+/// The process ends between the turn and the hub, or with the hub's answer on its way: the next one tells it, the other
+/// device hears it once, and no Yo is lost or shown twice.
+#[test]
+fn a_process_that_ends_as_it_tells_what_was_shown_tells_it_when_it_runs_again() {
+    let hub = linking();
+    let (a, b) = friends(&hub);
+    let (other, _theirs) = second_device(&a);
+    // Closed: only the process that ends has the database open as its files are put back.
+    let Watched { disk, client, http, .. } = a;
+    let me = client.user_id();
+    drop(client);
+    let write = || b.client.send(SendTarget::Contact { id: me.clone() }, MessageKind::Yo).unwrap();
+    let (mut app, mut line) = telling(&disk, &http);
+    app.sync(0).unwrap();
+    app.acknowledge_events();
+    for arrives in [false, true, false, true] {
+        write();
+        assert_eq!(yos(&app.sync(0).unwrap()), 1, "{arrives}");
+        app.acknowledge_events();
+        write();
+        *line.dies.lock().unwrap() = Some(arrives);
+        _ = app.mark_seen(vec![b.client.user_id()]);
+        assert!(disk.is_frozen(), "{arrives}: it told nobody");
+        drop((app, line));
+        disk.thaw();
+        (app, line) = telling(&disk, &http);
+        assert_eq!(app.unread(), 0, "{arrives}: what was shown stays so");
+        let (mut shown, mut theirs, mut told) = (0, 0, 0);
+        for _ in 0..4 {
+            shown += yos(&app.sync(0).unwrap());
+            app.acknowledge_events();
+            theirs += yos(&other.sync(0).unwrap());
+            other.acknowledge_events();
+            told += other.take_seen().unwrap().len();
+        }
+        assert_eq!((shown, theirs, told, app.waiting()), (1, 2, 1, 0), "{arrives}");
+        app.mark_seen(vec![b.client.user_id()]).unwrap();
+        other.sync(0).unwrap();
+        other.take_seen().unwrap();
+    }
+}
+
+/// A Yo waits for a friend who has a new phone by now: the delivery reads the inbox. What it read shows, once, wherever
+/// the turn is refused and whether the app lives on or starts anew.
+#[test]
+fn a_yo_read_as_what_was_shown_is_told_is_not_hidden() {
+    in_time(|at| {
+        let hub = linking();
+        let (a, mut b) = friends(&hub);
+        let _other = second_device(&a); // it and its files
+        let (mut app, _, mut turn) = troubled(&a, false);
+        app.sync(0).unwrap();
+        app.acknowledge_events();
+        let (mut wrong, mut read) = (Vec::new(), 0);
+        for anew in [false, true] {
+            for long in [1, NEVER] {
+                // One delivery takes the turn for each round: past the last of them, too.
+                for left in 0..24 {
+                    let case = format!("anew {anew}, {long} from the {left}th");
+                    *at.lock().unwrap() = case.clone();
+                    yo_to(&b, &a);
+                    assert_eq!(yos(&app.sync(0).unwrap()), 1, "{case}: before");
+                    app.acknowledge_events();
+                    let old = b.client.user_id();
+                    let phone = b.client.device_key();
+                    // The friend's own delivery fails, not the one beside it to this account's other device.
+                    let to = oyip::net::api::deliver_path(&yo_tests::user_id(&old));
+                    a.http.fault(&to, Fault::Answer(500));
+                    _ = app.send(SendTarget::Contact { id: old.clone() }, MessageKind::Yo);
+                    a.http.faults.lock().unwrap().clear();
+                    assert_eq!(app.waiting(), 1, "{case}: it waits");
+                    yo_to(&b, &a);
+                    b = account(&hub, &Disk::new(), b.client.username().unwrap(), Some(b.client.account_secret()));
+                    // In the old phone's place, not beside it.
+                    b.client.remove_device_by_key(phone).unwrap();
+                    turn.from(left, long);
+                    _ = app.mark_seen(vec![old]);
+                    turn.from(NEVER, 0);
+                    if anew {
+                        (app, _, turn) = troubled(&a, false);
+                    }
+                    let mut shown = yos(&app.saved_events().unwrap());
+                    read += shown;
+                    for _ in 0..4 {
+                        shown += yos(&app.sync(0).unwrap());
+                    }
+                    app.acknowledge_events();
+                    if shown != 1 {
+                        wrong.push(format!("{case}: {shown} of 1"));
+                    }
+                    b.client.maintenance().unwrap();
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(read > 0, "no delivery read the inbox");
+        println!("read by the delivery: {read} of 96");
+    });
+}
+
+/// The one-time step into the vault and its upkeep ask the hub about ten things: none of them under a turn with another
+/// one, in the dry run and with the old path off. On a slow network all of it was one turn.
+#[test]
+fn making_the_vault_holds_no_turn_for_more_than_one_request() {
+    for enforced in [false, true] {
+        let mut config = oy_hub::config::Config::for_tests();
+        config.yo_mut().vault = true;
+        config.yo_mut().vault_enforce = enforced;
+        yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+        let hub = TestHub::start_with(config, "127.0.0.1:0");
+        let (a, b) = friends(&hub);
+        a.client.set_vault_mode(yo::vault_mode(Arc::new(Slow(a.http.clone(), 0))).unwrap()).unwrap();
+        a.turns.since();
+        let key = yo_tests::backup::recovery_key([8; 16]);
+        assert!(matches!(a.client.migrate_to_vault(Some(key)).unwrap(), yo::YoMigrated::Made { .. }));
+        let (turns, outside) = a.turns.since();
+        let told = |requests: &[String]| requests.iter().filter(|r| r.contains("vault/report")).count();
+        println!("VAULT enforced {enforced}: {} turns {turns:?}, outside {outside:?}", turns.len());
+        assert!(turns.iter().all(|requests| requests.len() <= 1), "enforced {enforced}: {turns:?}");
+        assert_eq!(told(&turns.concat()) + told(&outside), 1, "the operator hears of it once");
+        a.client.keychain_door_saved().unwrap();
+        a.turns.since();
+        a.client.vault_sync().unwrap();
+        one_at_most(&a, "keeping up with the vault");
+        yo_to(&b, &a);
+        assert_eq!(yos(&a.client.sync(0).unwrap()), 1);
+    }
+}
+
+/// Making the vault with something wrong at its first place, its second, and so on: the next start ends it, the
+/// keychain door handed out opens the account on a new phone, and the Yos before and after it come, once.
+#[test]
+fn a_vault_made_with_a_failure_anywhere_opens_and_hides_no_yo() {
+    let hub = vaulted();
+    let (mut wrong, mut most) = (Vec::new(), 0);
+    for how in [Wrong::Once, Wrong::On, Wrong::Unanswered, Wrong::Dies, Wrong::DiesAfter] {
+        for left in 0.. {
+            let (a, friend) = friends(&hub);
+            let Watched { disk, client, http, .. } = a;
+            let me = client.user_id();
+            drop(client);
+            let (mut app, places) = everywhere(&disk, &http, false, true);
+            app.sync(0).unwrap();
+            app.acknowledge_events();
+            app.set_vault_mode(yo::YoVaultMode::Enforced).unwrap();
+            let write = || friend.client.send(SendTarget::Contact { id: me.clone() }, MessageKind::Yo).unwrap();
+            write();
+            places.wrong_at(left, how);
+            let first = match app.migrate_to_vault(None) {
+                Ok(yo::YoMigrated::Made { keychain }) => Some(keychain),
+                _ => None,
+            };
+            let at = places.over();
+            let case = format!("{how:?} at the {left}th, {at:?}, made {}", first.is_some());
+            let died = disk.is_frozen();
+            drop(app);
+            if died {
+                disk.thaw();
+            }
+            app = everywhere(&disk, &http, false, true).0;
+            match app.migrate_to_vault(None) {
+                Ok(yo::YoMigrated::Made { keychain }) => {
+                    if !died && first.is_some_and(|first| first != keychain) {
+                        wrong.push(format!("{case}: another door handed out"));
+                    }
+                    write();
+                    let line = Arc::new(Slow(http.clone(), 0));
+                    let door = yo::YoDoorSecret::Keychain { secret: keychain };
+                    app.keychain_door_saved().unwrap();
+                    app.vault_sync().unwrap();
+                    let mut shown = 0;
+                    for _ in 0..3 {
+                        shown += yos(&app.sync(0).unwrap());
+                        app.acknowledge_events();
+                    }
+                    if shown != 2 {
+                        wrong.push(format!("{case}: {shown} of 2 Yos"));
+                    }
+                    if let Err(error) = YoClient::register_through_door_db(
+                        line,
+                        Disk::new().db(),
+                        vec![7; 32],
+                        None,
+                        door,
+                        0,
+                        "".into(),
+                    ) {
+                        wrong.push(format!("{case}: the door does not open: {error:?}"));
+                    }
+                    if !matches!(app.migrate_to_vault(None), Ok(yo::YoMigrated::Done)) {
+                        wrong.push(format!("{case}: not done"));
+                    }
+                }
+                other => wrong.push(format!("{case}: the next start: {other:?}")),
+            }
+            most = most.max(left);
+            if at.is_none() {
+                break;
+            }
+            assert!(left < 200, "{case}: no end");
+        }
+    }
+    println!("VAULT made: {most} places, {} wrong", wrong.len());
+    assert!(most > 5);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The app and the notification service at work while the vault is made, and the app twice at it, Yos coming in all the
+/// while: one vault, one keychain door, which opens it, and every Yo once.
+#[test]
+fn a_vault_made_beside_other_processes_is_one_and_hides_no_yo() {
+    for enforced in [true, false] {
+        let hub = vaulting(enforced);
+        let mode = || if enforced { yo::YoVaultMode::Enforced } else { yo::YoVaultMode::DryRun };
+        for round in 0..15 {
+            let (a, friend) = friends(&hub);
+            let me = a.client.user_id();
+            a.client.acknowledge_events();
+            let (twin, _) = everywhere(&a.disk, &a.http, false, true);
+            let (service, _) = everywhere(&a.disk, &a.http, true, true);
+            a.client.set_vault_mode(mode()).unwrap();
+            twin.set_vault_mode(mode()).unwrap();
+            let made = |app: &YoClient| match app.migrate_to_vault(None) {
+                Ok(yo::YoMigrated::Made { keychain }) => Some(keychain),
+                _ => None,
+            };
+            let mut came = Vec::new();
+            let doors = std::thread::scope(|all| {
+                all.spawn(|| (0..6).for_each(|_| drop(service.sync(0))));
+                all.spawn(|| {
+                    for _ in 0..5 {
+                        friend.client.send(SendTarget::Contact { id: me.clone() }, MessageKind::Yo).unwrap();
+                    }
+                });
+                let other = all.spawn(|| made(&twin));
+                [made(&a.client), other.join().unwrap()]
+            });
+            let case = format!("enforced {enforced}, round {round}, made {:?}", doors.each_ref().map(Option::is_some));
+            drop((twin, service));
+            let yo::YoMigrated::Made { keychain } = a.client.migrate_to_vault(None).unwrap() else {
+                panic!("{case}: no vault")
+            };
+            assert!(doors.iter().flatten().all(|door| *door == keychain), "{case}: two doors");
+            a.client.keychain_door_saved().unwrap();
+            a.client.vault_sync().unwrap();
+            for _ in 0..3 {
+                came.extend(known(&a.client.sync(0).unwrap()));
+                a.client.acknowledge_events();
+            }
+            let all = came.len();
+            came.sort();
+            came.dedup();
+            assert_eq!((came.len(), all), (5, 5), "{case}: the Yos");
+            let door = yo::YoDoorSecret::Keychain { secret: keychain };
+            let line = Arc::new(Slow(a.http.clone(), 0));
+            let phone =
+                YoClient::register_through_door_db(line, Disk::new().db(), vec![7; 32], None, door, 0, "".into());
+            assert!(phone.is_ok(), "{case}: the door does not open: {:?}", phone.err());
+            assert!(matches!(a.client.migrate_to_vault(None).unwrap(), yo::YoMigrated::Done), "{case}");
+        }
+    }
+}
+
+/// Both devices of an account from before the vault update at once: one makes it, the other is let in; the keychain door
+/// opens it, and a Yo comes to both, once.
+#[test]
+fn two_devices_at_the_vault_at_once_end_up_in_one() {
+    let hub = vaulting(false);
+    for round in 0..12 {
+        let case = format!("round {round}");
+        let (a, friend) = friends(&hub);
+        let (b, _theirs) = sibling(&a);
+        for app in [&*a.client, &*b] {
+            app.sync(0).unwrap();
+            app.acknowledge_events();
+            app.set_vault_mode(yo::YoVaultMode::DryRun).unwrap();
+        }
+        yo_to(&friend, &a);
+        std::thread::scope(|all| {
+            all.spawn(|| a.client.migrate_to_vault(None));
+            b.migrate_to_vault(None)
+        })
+        .unwrap();
+        let (mut doors, mut shown) = (Vec::new(), [0, 0]);
+        for _ in 0..4 {
+            for (app, shown) in [&*a.client, &*b].into_iter().zip(&mut shown) {
+                if let yo::YoMigrated::Made { keychain } = app.migrate_to_vault(None).unwrap() {
+                    app.keychain_door_saved().unwrap();
+                    doors.push(keychain);
+                }
+                app.vault_sync().unwrap();
+                *shown += yos(&app.sync(0).unwrap());
+                app.acknowledge_events();
+            }
+        }
+        assert_eq!(doors.len(), 1, "{case}: one made it");
+        assert!(a.client.has_vault() && b.has_vault(), "{case}: both hold it");
+        assert_eq!(shown, [1, 1], "{case}: the Yo");
+        let door = yo::YoDoorSecret::Keychain { secret: doors.remove(0) };
+        let line = Arc::new(Slow(a.http.clone(), 0));
+        let phone = YoClient::register_through_door_db(line, Disk::new().db(), vec![7; 32], None, door, 0, "".into());
+        assert!(phone.is_ok(), "{case}: the door does not open: {:?}", phone.err());
+    }
+}
+
+/// A turn refused at once is tried again for a moment, in the middle of a delivery too: the Yo goes, once, and the call
+/// does not end with it waiting.
+#[test]
+fn a_turn_refused_for_a_moment_holds_up_no_yo_and_sends_none_twice() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    let (app, _, turn) = troubled(&a, false);
+    app.sync(0).unwrap();
+    app.acknowledge_events();
+    let path = oyip::net::api::deliver_path(&yo_tests::user_id(&b.client.user_id()));
+    for long in 1..=3 {
+        for left in 0..6 {
+            let went = || a.http.sent.lock().unwrap().iter().filter(|(_, to, _)| *to == path).count();
+            let before = went();
+            turn.from(left, long);
+            app.send(SendTarget::Contact { id: b.client.user_id() }, MessageKind::Yo).unwrap();
+            turn.from(NEVER, 0);
+            assert_eq!((went() - before, app.waiting()), (1, 0), "{long} from the {left}th");
+            assert_eq!(yos(&b.client.sync(0).unwrap()), 1, "{long} from the {left}th");
+        }
+    }
 }

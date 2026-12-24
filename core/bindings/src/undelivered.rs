@@ -2,7 +2,7 @@
 //! into the client's state in the very save that has it in the outbox again (`Client::for_command`): that state alone says
 //! what went, whatever the file has. The file is written with every change, under the lock it was made under.
 
-use super::{events, Client, MessageKind, SendTarget, YoClient, YoError, YoEvent};
+use super::{Client, MessageKind, SendTarget, YoClient, YoError, YoEvent};
 use oy_client::AppContent;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -96,31 +96,19 @@ impl YoUndelivered {
         let mut begun = client.with(begin)?;
         if let Some(None) = begun {
             received = client.with(|c| c.open_chat(user))??.1;
-            begun = match client.with(begin) {
-                Ok(begun) => begun,
-                Err(error) => return client.failed_after(received, error),
-            };
+            begun = client.with(begin)?;
         }
         match begun {
-            None => {
-                client.keep(received);
-                return Ok(None);
-            }
+            None => return Ok(None),
             Some(Some(deliveries)) => yo_core::shared::Locked::forget(client, &deliveries),
             Some(None) => {
                 let sent = client
                     .with(|c| due(c).then(|| c.for_command(Some(&again.id), |c| c.send(user, again.content.clone()))));
-                match sent.and_then(|sent| Ok(sent.transpose()?)) {
-                    Ok(Some(sent)) => received.extend(sent),
-                    Ok(None) => {
-                        client.keep(received);
-                        return Ok(None);
-                    }
-                    Err(error) => return client.failed_after(received, error),
-                }
+                let Some(sent) = sent?.transpose()? else { return Ok(None) };
+                received.extend(sent);
             }
         }
-        Ok(Some(events(Ok(received))?))
+        Ok(Some(client.hand_after(received)))
     }
 
     /// Of `users`, those whose later Yo the hub has: none waits, and none ended whose event the app did not take yet.
@@ -145,8 +133,9 @@ fn tap(number: &str) -> String {
 /// the older ones it went for too (plain Yos go again as one); `sent`, by user: those went, their own events may be
 /// acknowledged already.
 fn ended_unheard(client: &YoClient, sent: &[(String, Again)]) -> Result<HashSet<String>, YoError> {
-    let (new, ended) = client.with(|c| {
-        let new = c.saved_for_app()?;
+    client.with(|c| {
+        // The app gets them with its next look (`given`).
+        c.saved_for_app()?;
         let mut ended = Vec::new();
         c.acknowledge_only(|event| {
             if let Event::NotSent { user, group: None, sent_at_ms, content } = event {
@@ -167,11 +156,8 @@ fn ended_unheard(client: &YoClient, sent: &[(String, Again)]) -> Result<HashSet<
         if !again.is_empty() {
             c.acknowledge_only(|event| again.iter().any(|(.., heard)| heard == event));
         }
-        Ok::<_, YoError>((new, ended.into_iter().map(|((user, _), ..)| user).collect()))
-    })??;
-    // The app gets them with its next look.
-    client.keep(new);
-    Ok(ended)
+        Ok(ended.into_iter().map(|((user, _), ..)| user).collect())
+    })?
 }
 
 #[uniffi::export]

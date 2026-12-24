@@ -721,6 +721,10 @@ impl Process {
 }
 
 impl yo::StateLock for Process {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> std::result::Result<(), yo::YoError> {
@@ -742,6 +746,10 @@ impl yo::StateLock for Process {
 pub struct Alone(pub Arc<Disk>);
 
 impl yo::StateLock for Alone {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> std::result::Result<(), yo::YoError> {

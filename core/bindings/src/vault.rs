@@ -10,6 +10,7 @@ use oyip::net::vault::{DoorOpen, VaultState, DOOR_PASSKEY, DOOR_RECOVERY_KEY, MA
 use oyip::seal::vault::DoorSecret;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use yo_core::shared;
 use yo_core::statedb::Loaded;
 use yo_core::Client;
 
@@ -170,7 +171,7 @@ impl YoClient {
     /// The one-time step at start, where the hub offers the vault. `recovery_key`: the one this device holds (from
     /// before), so its door goes in at once. A failure changes nothing; the next start tries again.
     pub fn migrate_to_vault(&self, recovery_key: Option<String>) -> Result<YoMigrated, YoError> {
-        Ok(match self.with(|c| c.migrate_to_vault(recovery_key.as_deref()))?? {
+        Ok(match shared::migrate_to_vault(self, recovery_key.as_deref())? {
             Migrated::NotOffered => YoMigrated::NotOffered,
             Migrated::Made { keychain } => YoMigrated::Made { keychain: keychain.to_vec() },
             Migrated::Waiting => YoMigrated::Waiting,
@@ -211,7 +212,7 @@ impl YoClient {
 
     /// Keeps up with the vault: a newer vault key, a sibling or a linked device let in.
     pub fn vault_sync(&self) -> Result<(), YoError> {
-        Ok(self.with(|c| c.vault_sync())??)
+        shared::vault_sync(self)
     }
 
     /// Whether this device holds the vault.
@@ -287,7 +288,7 @@ impl YoClient {
     /// only where the keychain is to have one: never because an item is not there.
     pub fn keychain_door(&self, held: Vec<Vec<u8>>) -> Result<Vec<u8>, YoError> {
         let held = held.into_iter().filter_map(|secret| key_of(secret).ok()).collect::<Vec<_>>();
-        Ok(self.with(|c| c.keychain_door(&held))??.to_vec())
+        Ok(shared::keychain_door(self, &held)?.to_vec())
     }
 
     /// The person confirmed a door (typed part of the recovery key back, saved its code).

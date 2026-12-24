@@ -135,6 +135,9 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
 
   func doing(step: String) { Self.access?.doing(step) }
 
+  /// Nobody says so in an extension (`foreground` is the app's).
+  func front() -> Bool { SharedAccess.foreground?() == true && !SharedAccess.inRequest }
+
   func unlock(saved: Bool) {
     Self.give()
     if saved { StateChanged.post() }

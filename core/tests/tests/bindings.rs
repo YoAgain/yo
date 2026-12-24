@@ -1311,6 +1311,10 @@ fn a_refused_shared_turn_can_be_retried() {
         unlocks: AtomicUsize,
     }
     impl yo::StateLock for Retry {
+        fn front(&self) -> bool {
+            true
+        }
+
         fn doing(&self, _: String) {}
 
         fn lock(&self) -> Result<(), yo::YoError> {
@@ -1372,6 +1376,10 @@ fn a_turn_taken_back_writes_nothing_and_the_next_step_starts_from_the_database()
         revoked: AtomicBool,
     }
     impl yo::StateLock for Revocable {
+        fn front(&self) -> bool {
+            true
+        }
+
         fn doing(&self, _: String) {}
 
         fn lock(&self) -> Result<(), yo::YoError> {
@@ -2521,6 +2529,10 @@ fn a_v2_link_goes_on_after_a_lost_answer() {
 /// An iPhone's main thread, which never gets the turn.
 struct NoTurn;
 impl yo::StateLock for NoTurn {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> Result<(), yo::YoError> {
@@ -3667,7 +3679,9 @@ fn a_later_yo_that_ended_unheard_keeps_the_photo() {
     });
     kept.took(Vec::new(), a.clone(), 1);
     assert!(kept.contents(b.user_id()) == [a_photo(1)], "not handed out yet");
-    kept.took(a.saved_events().unwrap(), a.clone(), 1);
+    // The app got it from the sync already: it comes once.
+    assert!(a.saved_events().unwrap().is_empty());
+    kept.took(told, a.clone(), 1);
     assert!(kept.contents(b.user_id()) == [a_photo(1), MessageKind::Yo]);
 }
 
@@ -3991,6 +4005,10 @@ impl yo::StateLock for Told {
         true
     }
     fn unlock(&self, _: bool) {}
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, step: String) {
         let waits = step.contains(" waits for ");
         self.0.lock().unwrap().push(step);

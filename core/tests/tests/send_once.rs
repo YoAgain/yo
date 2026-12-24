@@ -67,6 +67,10 @@ impl HttpTransport for Phone {
 struct Turn(Arc<Process>, Arc<AtomicBool>, Arc<Disk>);
 
 impl yo::StateLock for Turn {
+    fn front(&self) -> bool {
+        true
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> Result<(), YoError> {
