@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 import UIKit
 
@@ -6,12 +7,22 @@ import UIKit
 /// iOS had refused it. Until the app is there (`AppDelegate`) none is given.
 enum BackgroundTime {
   private static let app = Mutex<UIApplication?>(nil)
+  private static let watch = Mutex((BackgroundWatch(), front: { @Sendable in false }))
+
+  /// `front`: Yo is not in the background.
+  static func start(front: @escaping @Sendable () -> Bool) { watch.withLock { $0.front = front } }
 
   static func ready(_ application: UIApplication) { app.withLock { $0 = application } }
 
   static func begin(_ name: String, over: @escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier {
-    guard let application = app.withLock({ $0 }) else { return .invalid }
-    return application.beginBackgroundTask(withName: name, expirationHandler: over)
+    let application = app.withLock { $0 }
+    let id = application?.beginBackgroundTask(withName: name, expirationHandler: over) ?? .invalid
+    let front = watch.withLock { $0.front }()
+    let never = watch.withLock {
+      $0.0.answered(given: id != .invalid, front: front, at: ProcessInfo.processInfo.systemUptime)
+    }
+    if never { Diagnostics.record(NSError(domain: "BackgroundTime", code: application == nil ? 1 : 2)) }
+    return id
   }
   static func end(_ id: UIBackgroundTaskIdentifier) { app.withLock { $0 }?.endBackgroundTask(id) }
 }

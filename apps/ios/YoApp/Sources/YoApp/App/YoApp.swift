@@ -90,10 +90,11 @@ struct YoApp: App {
   private let notifications: NotificationDelegate
 
   init() {
-    Perf.mark("launch.init state \(UIApplication.shared.applicationState.rawValue)")
+    Perf.mark("launch.init")
     PerfProbe.watchLaunchLag()
     PerfProbe.profileLaunch()
     let foreground = ForegroundTurns()
+    BackgroundTime.start(front: { foreground.isFront })
     StateStorage.access = StateAccessTime(front: { foreground.isFront })
     Launch.start()
     // A stuck "Offline" reported with the trail of the way to the hub (and one the last run was ended in).
@@ -691,9 +692,8 @@ extension SignInStep {
         forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
       ) { _ in MainActor.assumeIsolated { timesLeft += 1 } }
     }
-    let application = UIApplication.shared
     let phone = Phone(
-      left: { timesLeft }, inBackground: { application.applicationState == .background },
+      left: { timesLeft }, inBackground: { UIApplication.shared.applicationState == .background },
       untilInFront: { await Reconnect.untilInFront() },
       begin: {
         let task = Ended()
