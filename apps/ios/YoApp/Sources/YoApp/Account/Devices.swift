@@ -25,6 +25,12 @@ import YoCore
     return vault ?? false
   }
 
+  /// Whether the hub said so this run (`check`), not only the last time.
+  static var heard: Bool { asked }
+
+  /// Whether the hub said this run that the old path still holds.
+  static var oldPathHolds: Bool { asked && enforce == false }
+
   /// The hub's vault mode for this build: not shown (an older build, a pause, a hub without it), the dry run (the
   /// iCloud Keychain item of before stays the account's), or the old path off.
   static func vaultMode() async -> YoVaultMode {
@@ -155,14 +161,14 @@ extension AccountStore {
     let cloud = FileManager.default.ubiquityIdentityToken != nil
     let own = await keychainOpens()
     let door = ownDoor
-    let aside = account.flatMap { SyncedAccount.doorAside($0.userID) }
+    let aside = account.flatMap { try? SyncedAccount.doorAside($0.userID) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
       let status = client.backupStatus(cloudSignedIn: cloud && own)
       var devices: Int?
       if case .onlyThisDevice = status { devices = try? client.ownDevices().count }
       return WaysBack(client.vaultDoors(), status,
-        ownDoor: [door, aside].contains { $0.map { client.keychainDoorCurrent(secret: $0) } ?? false }, devices: devices)
+        ownDoors: [door, aside].compactMap { $0.flatMap { keychainDoorId(secret: $0) } }, devices: devices)
     }
   }
 
@@ -172,7 +178,7 @@ extension AccountStore {
   }
 
   /// This iPhone's own iCloud Keychain has the account and opens it: "On" in Security. A door
-  /// another device renewed since opens nothing any more, nor does the account key alone once the vault holds.
+  /// taken out since opens nothing any more, nor does the account key alone once the vault holds.
   func keychainOpens() async -> Bool {
     guard let client, keychainRecoveryActive else { return false }
     let door = ownDoor
@@ -747,14 +753,16 @@ struct LinkThisDevicePage: View {
 struct WaysBack: Sendable, Equatable {
   enum Nudge: Sendable { case none, secondWay, onlyLinkedDevices, onlyThisDevice }
   /// Another device's cloud copy: the vault does not say whose (an Android's Google backup), nor whether it ever got
-  /// there, only whether it was used.
+  /// there, only whether it was used. This iPhone's own door is not among them.
   let cloud: String?
   let nudge: Nudge
 
   /// `devices`: the account's; nil: not known (offline), and none is said to be the only one.
-  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, ownDoor: Bool, devices: Int?) {
+  init(_ doors: [YoVaultDoor], _ status: YoBackupStatus, ownDoors: [Data], devices: Int?) {
     let door = { (kind: UInt8) in doors.first { $0.kind == kind } }
-    cloud = ownDoor ? nil : door(3).map { $0.confirmed ? trKey("Used") : trKey("Not confirmed") }
+    let clouds = doors.filter { $0.kind == 3 && !ownDoors.contains($0.id) }
+    cloud =
+      clouds.isEmpty ? nil : clouds.contains { $0.confirmed } ? trKey("Used") : trKey("Not confirmed")
     nudge =
       switch status {
       case .keychainOnly: .secondWay

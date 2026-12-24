@@ -9,6 +9,13 @@ enum SyncedRestore {
   static func removesItem(after error: Error) -> Bool { false }
 
   /// Whether the account key goes into the item: without a word from the hub, unless this device knows that the account
-  /// is its vault's, or a vault's door is there already.
-  static func takesKey(storedIsDoor: Bool, inVault: Bool) -> Bool { !storedIsDoor && !inVault }
+  /// is its vault's, a vault's door is there already, or it signed in or up and the hub has not said yet
+  /// whether the old path is off (`modeDue`).
+  static func takesKey(storedIsDoor: Bool, inVault: Bool, modeDue: Bool) -> Bool {
+    !storedIsDoor && !inVault && !modeDue
+  }
+
+  /// Whether this iPhone sees to its keychain door (the core gives the one there back while it opens the vault): it
+  /// noted that one is to come (`doorDue`), or its iCloud Keychain has the account. Neither: the person took it out.
+  static func keepsDoor(doorDue: Bool, inKeychain: Bool) -> Bool { doorDue || inKeychain }
 }

@@ -57,6 +57,19 @@ class AccountRulesTest {
         assertFalse(SyncedAccountRules.toCloud(wanted = false, endToEnd = true))
     }
 
+    /** A Google item that could not be read is not one without a door: no other is made for it. */
+    @Test fun aGoogleItemNotReadIsNotNone() {
+        val (kept, stored) = byteArrayOf(1) to byteArrayOf(2)
+        for (here in listOf(null, kept)) assertThrows(IllegalStateException::class.java) {
+            SyncedAccountRules.doors(here, false) { error("no answer") }
+        }
+        assertEquals(listOf(kept), SyncedAccountRules.doors(kept, true) { error("not asked") })
+        // The one here opens nothing any more: another phone of this Google account may have written the current one.
+        assertEquals(listOf(kept, stored), SyncedAccountRules.doors(kept, false) { stored })
+        assertEquals(listOf(stored), SyncedAccountRules.doors(null, false) { stored })
+        assertEquals(emptyList<ByteArray>(), SyncedAccountRules.doors(null, false) { null })
+    }
+
     /** No automatic sign-in into a signed-out item, the account another phone took, or while a mark waits. */
     @Test fun theAutomaticSignInRespectsSignOutReplacementAndWaitingMarks() {
         val item = SyncedItem("Mia", byteArrayOf(1, 2), key, false, true, true, false, "code", null, syncedItemVersion(), null)

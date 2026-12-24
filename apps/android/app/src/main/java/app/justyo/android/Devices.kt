@@ -57,7 +57,7 @@ private fun YoDevice.platform() = devicePlatform(app)
 }
 
 /** Whether this phone's own cloud copy is a way back: once the vault alone opens the account ([enforced]) it holds only a
- *  door, and one another device renewed since ([ownDoor] false) opens nothing. */
+ *  door, and one taken out since ([ownDoor] false) opens nothing. */
 internal fun ownCopyOpens(backedUp: Boolean, ownDoor: Boolean, enforced: Boolean): Boolean = backedUp && (ownDoor || !enforced)
 
 /** Reads the vault for Settings: the [doors] as the hub has them now, or the copy here where it is not reached, and
@@ -71,12 +71,13 @@ internal suspend fun readVault(doors: suspend () -> List<YoVaultDoor>, show: (Li
 /** What Security tells of the ways back into the account (Oy spec 2.6) beside its own switches: another device's cloud
  *  copy and the nudge. [devices]: the account's; null: not known (offline), and none is said to be the only one. */
 internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passkeys: Boolean = passkeysOffered(),
-    ownDoor: Boolean = false, devices: Int? = null) {
+    ownDoor: ByteArray? = null, devices: Int? = null) {
     private fun door(doors: List<YoVaultDoor>, kind: Int) = doors.firstOrNull { it.kind.toInt() == kind }
     /** Another device's cloud copy: the vault does not say whose (an iPhone's iCloud Keychain, another Android's Google
-     *  backup), nor whether it ever got there, only whether it was used. None for this phone's own door (`ownDoor`),
-     *  made with the vault whether or not it is backed up. */
-    val cloudBackup = door(doors, 3)?.takeIf { !ownDoor }?.let { if (it.confirmed) R.string.ways_used else R.string.ways_not_confirmed }
+     *  backup), nor whether it ever got there, only whether it was used. This phone's own door ([ownDoor],
+     *  its id) is not among them, whether or not it is backed up. */
+    val cloudBackup = doors.filter { it.kind.toInt() == 3 && !it.id.contentEquals(ownDoor) }.takeIf { it.isNotEmpty() }
+        ?.let { clouds -> if (clouds.any { it.confirmed }) R.string.ways_used else R.string.ways_not_confirmed }
     val nudge = when (status) {
         // A phone that can make no passkey (F-Droid below Android 14) is told of the recovery key alone.
         YoBackupStatus.KEYCHAIN_ONLY -> if (passkeys) R.string.ways_second else R.string.ways_second_key

@@ -57,6 +57,8 @@ enum SyncedAccount {
   nonisolated(unsafe) static var pending: Set<Data> = []
   static func dropRecoveryKey(_: Data, inVault: Bool) {}
   static func needsSave(_ user: Data) -> Bool { pending.contains(user) }
+  static func doorDue(_: Data) -> Bool { false }
+  static func modeDue(_: Data) -> Bool { false }
   static func load(_ user: Data) -> SyncedItem? { items[user] }
   static func save(_ account: Account, secret: Data, onlyIfMissing: Bool = false, inVault: Bool) {
     if items[account.userID]?.door != nil { pending.remove(account.userID) } else { pending.insert(account.userID) }
@@ -202,7 +204,7 @@ SyncedAccount.pending = []
 
 // "Only this device" is for the only one there is: not beside others, nor where their number is not known.
 @MainActor func nudge(_ devices: Int?, _ status: YoBackupStatus = .onlyThisDevice) -> WaysBack.Nudge {
-  WaysBack([], status, ownDoor: false, devices: devices).nudge
+  WaysBack([], status, ownDoors: [], devices: devices).nudge
 }
 check(nudge(1) == .onlyThisDevice, "the only one")
 for devices in [2, 3, nil] as [Int?] { check(nudge(devices) == .onlyLinkedDevices, "\(String(describing: devices)) called the only one") }

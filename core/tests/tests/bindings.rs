@@ -2356,7 +2356,15 @@ fn a_sign_in_that_broke_off_goes_on_with_its_device() {
     assert!(new.has_vault() && new.in_vault() && new.vault_enforced());
     new.vault_sync().unwrap();
     old.vault_sync().unwrap();
-    new.renew_keychain_door().expect("it has its place in the vault");
+    let door = new.keychain_door(vec![]).expect("it has its place in the vault");
+    assert_eq!(new.keychain_door(vec![]).unwrap(), door, "the same until the app saved it");
+    new.keychain_door_saved().unwrap();
+    assert!(new.keychain_door_current(door.clone()));
+    let held = vec![vec![], vec![1; 31], vec![1; 32], door.clone()];
+    assert_eq!(new.keychain_door(held).unwrap(), door, "the one that opens the vault, beside damaged ones");
+    let id = yo::keychain_door_id(door.clone()).unwrap();
+    assert!(new.vault_doors().iter().any(|d| d.kind == 3 && d.id == id), "found among the vault's doors");
+    assert!(yo::keychain_door_id(vec![1; 31]).is_none());
 
     // A sibling wrote the vault between the tries: never written over with what this device read before.
     old.vault_sync().unwrap();
@@ -2384,6 +2392,44 @@ fn a_sign_in_that_broke_off_goes_on_with_its_device() {
     let again = through(&http, &disk).map(|_| ()).map_err(|e| e.to_string());
     assert_eq!((answered, again), (true, Ok(())));
     assert_eq!(devices(), before + 1);
+}
+
+/// Signing in on a second phone never costs the first one its keychain door (Oy spec 2.6), in the dry run and after:
+/// each has its own, kept over a start, and a new phone comes back through either.
+#[test]
+fn two_phones_each_keep_their_own_keychain_door() {
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    for enforce in [false, true] {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c.yo_mut().vault = true;
+        c.yo_mut().vault_enforce = enforce;
+        let hub = TestHub::start_with(c, "127.0.0.1:0");
+        let app = || Arc::new(App(Http::new(hub.url())));
+        let through = |door: yo::YoDoorSecret, disk: &Arc<Disk>| {
+            YoClient::register_through_door_db(app(), disk.db(), vec![7; 32], None, door, 0, String::new()).unwrap()
+        };
+        let first = client(&hub, &username(random_u64() % 1_000_000_000), "FIRST", Disk::new());
+        first.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+        let yo::YoMigrated::Made { keychain } = first.migrate_to_vault(None).unwrap() else { panic!("not made") };
+        first.keychain_door_saved().unwrap();
+        let key = first.new_vault_recovery_key().unwrap();
+        let disk = Disk::new();
+        let second = through(yo::YoDoorSecret::RecoveryKey { key }, &disk);
+        let door = second.keychain_door(vec![]).unwrap();
+        // Ended before the app saved it: the same one after a start, not another.
+        drop(second);
+        let second = reopen(app(), disk, vec![7; 32]).unwrap();
+        assert_eq!(second.keychain_door(vec![]).unwrap(), door);
+        second.keychain_door_saved().unwrap();
+        first.vault_sync().unwrap();
+        assert!(first.keychain_door_current(keychain.clone()), "enforced {enforce}: the first phone's still opens");
+        assert_eq!(first.keychain_door(vec![keychain.clone()]).unwrap(), keychain);
+        for secret in [keychain, door] {
+            let phone = through(yo::YoDoorSecret::Keychain { secret }, &Disk::new());
+            assert_eq!(phone.user_id(), first.user_id(), "enforced {enforce}");
+        }
+    }
 }
 
 /// What a device knows by itself of its account's vault, for the synced keychain item: linked into one, also with the

@@ -171,7 +171,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val own = ownCopyOpens()
         val status = c.backupStatus(own)
         val devices = if (status == YoBackupStatus.ONLY_THIS_DEVICE) runCatching { c.ownDevices().size }.getOrNull() else null
-        WaysBack(c.vaultDoors(), status, ownDoor = ownDoor(c), devices = devices)
+        WaysBack(c.vaultDoors(), status, ownDoor = vault.read("keychain-door")?.let(::keychainDoorId), devices = devices)
     }
     private fun ownDoor(c: YoClient) = vault.read("keychain-door")?.let { c.keychainDoorCurrent(it) } == true
     /** This phone's own cloud copy is there and opens the account: "On" in Security. */
@@ -259,7 +259,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun disconnectService(user: String) = checkNotNull(client).disconnectService(user)
 
     private val accountTurn = sessions.turn
-    /** One vault step at a time: two at once each made a keychain door, and the replaced one could stay here. */
+    /** One vault step at a time: two at once could each save another keychain door. */
     private val vaultTurn = Any()
     /** Yos that did not go, by target (`unsent-yos`): the bar says "Not Sent · Tap to Retry" until a tap sent them; those
      *  without a network wait and go by themselves ([repeater]). */
@@ -833,7 +833,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             vault.write(PASSKEY_NONE, byteArrayOf(1)) // a new account has none
             // YoGPT is there from the start, stored with the account so a restore knows its name.
             runCatching { add("YoGPT", yo = false) }
-            syncItem()
+            syncItemOnceHeard()
             refresh(); consumeInvite(); listen(); Push.register(context)
         } finally { mutable.update { it.copy(busy = false) } }
     }
@@ -874,9 +874,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private val pendingReplacement = MutableStateFlow<Replacement?>(null)
     internal val replacement = pendingReplacement.asStateFlow()
 
+    /**
+     * Signs up, or an account of before in by its key. The key stays out of the Google item until the hub said that the
+     * old path still holds (`vaultHeard`), noted before anything can break off. With the old path off the vault is made
+     * first, then its door goes in (`syncItemOnceHeard`); until then the item there stays, the way back should this phone
+     * be lost now.
+     */
     private suspend fun registerCore(name: String, account: ByteArray, attest: YoAttest? = null,
         replace: UByte? = null, seed: ByteArray? = null, storageKey: ByteArray? = null): YoClient {
         val key = vault.secret("state-key")
+        vault.write("vault-mode-due", byteArrayOf(1))
         var number = replace
         while (true) {
             try {
@@ -924,7 +931,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.copy(username = c.username(), secured = same, recovery = recovered, recoverySaved = !same || recovered != null,
             recoveryPasskey = passkeyBackup, broken = false, friends = emptyList()) }
         persist(); refresh(); consumeInvite(); listen(); Push.register(context)
-        syncItem()
+        syncItemOnceHeard()
     }
 
     suspend fun link(linked: YoLinked, replace: UByte?) {
@@ -939,11 +946,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private suspend fun linkIntoVault(linked: YoLinked) = accountTurn.withLock {
         check(client == null)
         val key = vault.secret("state-key")
+        vault.delete("keychain-door"); vault.write("vault-mode-due", byteArrayOf(1))
         val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
         recordRegistration(c)
         pin(c); sessions.begin(c); vault.delete("left"); vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
         // Gone on with after a lost answer, it has the vault only later: the door is made then (`vaultStepOnline`).
-        if (c.hasVault()) vault.write("keychain-door", c.renewKeychainDoor()) else vault.delete("keychain-door")
+        vaultHeard(c); runCatching { keepDoor(c) }
         // The recovery key is the person's alone with the vault, on no phone (issue #20): its door says there is one.
         val doors = c.vaultDoors()
         passkeyBackup = doors.any { it.kind.toInt() == 2 }
@@ -978,21 +986,25 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.copy(username = c.username() ?: item.username, secured = code != null,
             recovery = code, recoverySaved = true, broken = false, friends = emptyList()) }
         persist(); refresh(); consumeInvite(); listen(); Push.register(context)
-        syncItem()
+        syncItemOnceHeard()
     }
 
     /**
      * A new phone through the vault's door (Oy spec 2.6); false: the hub has no such door (an account from before the
-     * vault, or a hub without it), and the backup of before is asked. Not through the keychain: a new keychain door.
+     * vault, or a hub without it), and the backup of before is asked. Not through the keychain: a keychain door of its
+     * own (`keepDoor`; broken off, at the next step: none kept here is the note).
      */
     private suspend fun restoreThroughDoor(door: YoDoorSecret): Boolean {
         val key = vault.secret("state-key")
+        // The account key stays out of the Google item until the hub said that the old path still holds (`vaultHeard`).
+        vault.write("vault-mode-due", byteArrayOf(1))
         val c = try {
             YoClient.registerThroughDoorDb(transport, file.database(key), key, null, door, 0u, "")
-        } catch (_: YoException.NotOnYo) { return false }
+        } catch (_: YoException.NotOnYo) { vault.delete("vault-mode-due"); return false }
         recordRegistration(c)
         pin(c); sessions.begin(c); vault.delete("left"); vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
-        if (door !is YoDoorSecret.Keychain) vault.write("keychain-door", c.renewKeychainDoor())
+        vaultHeard(c)
+        if (door !is YoDoorSecret.Keychain) runCatching { keepDoor(c) }
         // A recovery key typed in is not kept (issue #20): with the vault it is the person's alone.
         vault.delete("recovery"); vault.delete("recovery-pending")
         val doors = c.vaultDoors()
@@ -1078,14 +1090,41 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
     }
 
+    /**
+     * This phone's keychain door (Oy spec 2.6), its own beside the other devices': the one kept here (or in the Google
+     * item) while it opens the vault, else a new one (never made for want of an answer, or replaced by an app of
+     * before). Kept here, on this phone alone, until a sign-out: none here is one never made, not one taken out.
+     * Throws when the Google item could not be read: it may hold a door, so none is made; the next step asks again.
+     */
+    private fun keepDoor(c: YoClient): Unit = synchronized(vaultTurn) {
+        if (c !== client || !c.hasVault()) return
+        val kept = vault.read("keychain-door")
+        // No Google item to go into: only the migration's.
+        if (BuildConfig.FLOSS && kept == null) return
+        val held = SyncedAccountRules.doors(kept, kept?.let(c::keychainDoorCurrent) == true) {
+            if (BuildConfig.FLOSS) null
+            else synced.read()?.takeIf { it.userId.contentEquals(c.userId().hexBytes()) }?.let(::syncedItemDoor)
+        }
+        val door = c.keychainDoor(held)
+        // Signed out meanwhile: nothing of it is the next account's.
+        sessions.ifNow(c) { if (!door.contentEquals(kept)) vault.write("keychain-door", door) } ?: return
+        c.keychainDoorSaved()
+    }
+
+    /** The hub's mode for this build (issue #20): not shown (an older build, or paused), the dry run (the account key
+     *  stays the Google item's), or the old path off. Not answered: the last one stays. Off, but not noted by the core
+     *  now: the account key stays out until it is (`vault-mode-due`). */
+    private fun vaultHeard(c: YoClient) {
+        val mode = runCatching { vaultMode(transport) }.getOrNull() ?: return
+        if (mode == YoVaultMode.ENFORCED && !c.inVault()) sessions.ifNow(c) { vault.write("vault-mode-due", byteArrayOf(1)) }
+        if (mode != YoVaultMode.NOT_SHOWN && runCatching { c.setVaultMode(mode) }.isFailure) return
+        sessions.ifNow(c) { vault.delete("vault-mode-due") }
+    }
+
     private fun vaultStepOnline(c: YoClient) {
         runCatching {
             noteBeforeVault(c)
-            // The hub's mode for this build (issue #20): not shown (an older build, or paused), the dry run (the
-            // account key stays the Google item's), or the old path off. Not answered: the last one stays.
-            runCatching { vaultMode(transport) }.getOrNull()?.let { mode ->
-                if (mode != YoVaultMode.NOT_SHOWN) c.setVaultMode(mode)
-            }
+            vaultHeard(c)
             // Only the passkey opens the backup of before, and no vault takes that door over: none is made until there is
             // a recovery key again.
             val passkeyOnly = !c.hasVault() && state.value.secured && !vault.has("recovery")
@@ -1099,11 +1138,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
             c.vaultSync()
             if (c === client && c.hasVault()) {
-                if (vault.read("keychain-door") == null) {
-                    val door = c.renewKeychainDoor()
-                    sessions.ifNow(c) { vault.write("keychain-door", door) } ?: return
-                    syncItem()
-                }
+                val before = vault.read("keychain-door")
+                runCatching { keepDoor(c) }
+                if (vault.read("keychain-door")?.contentEquals(before) == false) syncItem()
                 runCatching { confirmSavedKey(c) }
                 if (vault.has(PASSKEY_NONE)) {
                     val devices = if (made is YoMigrated.Made) runCatching { c.ownDevices().size }.getOrNull() else null
@@ -1132,9 +1169,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // recovery key (Oy spec 2.6), while it is the vault's door. In the dry run the item stays as before.
         val enforcedVault = c.hasVault() && c.vaultEnforced()
         val door = vault.read("keychain-door")?.takeIf { enforcedVault && c.keychainDoorCurrent(it) }
-        val stored = runCatching { synced.read() }.getOrNull()?.takeIf { it.userId.contentEquals(item.userId) }
+        val read = runCatching { synced.read() }
+        val stored = read.getOrNull()?.takeIf { it.userId.contentEquals(item.userId) }
+        // Not read is not none: a door may be there, and the account key never goes over one.
+        val storedIsDoor = read.isFailure || stored?.let(::syncedItemDoor) != null
         val written = SyncedAccountRules.toWrite(item, door?.let { syncedItemWithDoor(item, it) }, stored,
-            stored?.let(::syncedItemDoor) != null, c.inVault(), state.value.googleBackup)
+            storedIsDoor, c.inVault() || vault.has("vault-mode-due"), state.value.googleBackup)
         // Signed out while it was put together: it may hold what is the next account's.
         if (c !== client) return
         val cloud = written != null && runCatching { synced.write(written, state.value.googleBackup) }.getOrDefault(false)
@@ -1144,12 +1184,19 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         sessions.ifNow(c) { mutable.update { it.copy(backedUp = cloud, backupMissingReason = missing) } }
     }
 
+    /** After a registration by the account key: what may go in now, the rest once the vault's step is through. */
+    private fun syncItemOnceHeard() {
+        syncItem()
+        scope.launch(Dispatchers.IO) { syncItemAgain() }
+    }
+
     /** Not backed up yet: in a vault its door first, which may still be to make. */
     private fun syncItemAgain() {
         client?.let {
             // Asked in the turn: a step under way (the start's) may just have made it.
             synchronized(vaultTurn) {
-                if (it.inVault() && (!it.hasVault() || vault.read("keychain-door") == null)) vaultStep(it)
+                val doorless = if (it.hasVault()) !ownDoor(it) else it.inVault()
+                if (doorless || vault.has("vault-mode-due")) vaultStep(it)
             }
         }
         syncItem()

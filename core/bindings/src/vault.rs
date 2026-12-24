@@ -48,6 +48,13 @@ pub(crate) fn set_up(client: &mut Client) {
     client.allow_vault_remake(VAULT_REMAKE.load(Ordering::SeqCst));
 }
 
+/// The id a keychain door's secret goes by in the vault (`YoVaultDoor::id`): which door is this device's own. None: no
+/// door's secret.
+#[uniffi::export]
+pub fn keychain_door_id(secret: Vec<u8>) -> Option<Vec<u8>> {
+    Some(DoorSecret::keychain(&key_of(secret).ok()?).id().to_vec())
+}
+
 /// What the migration did (`YoClient::migrate_to_vault`).
 #[derive(Debug, uniffi::Enum)]
 pub enum YoMigrated {
@@ -189,15 +196,14 @@ impl YoClient {
         self.shared.admitted || self.vault_enforced()
     }
 
-    /// Whether `secret` is the vault's keychain door now (not replaced by a newer one): checked before a secret kept
-    /// aside in the dry run is written over the item of before.
+    /// Whether `secret` is one of the vault's keychain doors now: what the app says of its own keychain.
     pub fn keychain_door_current(&self, secret: Vec<u8>) -> bool {
         let Ok(secret) = key_of(secret) else { return false };
         self.known(|c| c.keychain_door_current(&secret))
     }
 
-    /// The app saved the keychain door's secret (`YoMigrated::Made`) in the synced keychain: it is not handed out
-    /// again, and once the old path is off the backup of before goes.
+    /// The app saved the keychain door's secret (`YoMigrated::Made`, `keychain_door`) in the synced keychain: it is not
+    /// handed out again, and once the old path is off the backup of before goes.
     pub fn keychain_door_saved(&self) -> Result<(), YoError> {
         Ok(self.with(|c| c.keychain_door_saved())??)
     }
@@ -274,9 +280,13 @@ impl YoClient {
         Ok(self.with(|c| c.rename_passkey_door(&id, &name))??)
     }
 
-    /// A new keychain door: its secret, for `synced_item_with_door`.
-    pub fn renew_keychain_door(&self) -> Result<Vec<u8>, YoError> {
-        Ok(self.with(|c| c.renew_keychain_door())??.to_vec())
+    /// This device's keychain door: its secret, to save (`synced_item_with_door`), then `keychain_door_saved`. `held`:
+    /// the ones the app has, the first that opens the vault given back; else a new one beside the other devices', the
+    /// same again until it is saved. One that is no door's secret at all (a damaged item) opens nothing either. Asked
+    /// only where the keychain is to have one: never because an item is not there.
+    pub fn keychain_door(&self, held: Vec<Vec<u8>>) -> Result<Vec<u8>, YoError> {
+        let held = held.into_iter().filter_map(|secret| key_of(secret).ok()).collect::<Vec<_>>();
+        Ok(self.with(|c| c.keychain_door(&held))??.to_vec())
     }
 
     /// The person confirmed a door (typed part of the recovery key back, saved its code).

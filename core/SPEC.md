@@ -126,14 +126,21 @@ only, never Yo's live app); Yo's section sets none. In Yo:
   make a vault again that a test network's operator reset (`allow_vault_remake`).
 
 - **Doors.** The recovery key (64 characters, shown in blocks of 4, once, when it is made: no device and not the vault
-  keeps it; a lost one is replaced by a new one), passkeys (several, at most 14, each its own door in a password
+  keeps it; a lost one is replaced by a new one), passkeys (several, at most 7, each its own door in a password
   manager; removing one draws a new vault key; their names live in the vault), the synced keychain (iCloud Keychain /
-  Google Block Store, automatic; none in the floss build). The synced keychain item holds only the keychain door's
-  secret (item version 4), never the account key or the recovery key. In the dry run the item of before stays the
-  account's until day X; the door's secret waits beside it, on iOS in a synced item of its own, on Android on the phone
-  only. The account key goes into the item without asking the hub, unless this device knows by itself that the account is
-  its vault's (`in_vault`: linked into one, or the old path off): then only a door does, and until it has one the item
-  stays as it is and the app says that there is no backup. A door in the item is never replaced by the account key.
+  Google Block Store, automatic; none in the floss build): each device its own beside the others' (at most 8, OyIP
+  §2.6), so signing in on one never costs another its way back. One iPhones share by one iCloud Keychain is one door.
+  Signing in through the vault notes on the device that a door is to come, until it is saved: only by that note is one
+  made up for later. At each start a device's door that opens nothing any more (an app of before replaced it) is made
+  anew, in the dry run too; an iCloud Keychain item the person took out stays out. The synced keychain item holds only
+  the keychain door's secret (item version 4), never the account key or the recovery key. In the dry run the item of
+  before stays the account's until day X; an item that could not be read is not one that is not there: no door is made
+  and nothing written for it. The door's secret waits beside it, on iOS in a synced item of its own, on
+  Android on the phone only. The account key goes into the item without asking the hub, unless this device knows by
+  itself that the account is its vault's (`in_vault`: linked into one, or the old path off): then only a door does,
+  and until it has one (or while a device signed in through the vault has not heard yet whether the old path is off, or
+  one that heard so could not note it) the item stays as it is and the app says that there is no backup. A door in the
+  item is never replaced by the account key.
 - **Migration.** At each start the app runs the one-time step where the hub offers the vault; the item is rewritten as a
   door item only after the core checked the vault at the hub. A new phone comes back through the keychain door on its
   own (Android: with a tap on the saved account); typing the recovery key or using a passkey tries the vault's door

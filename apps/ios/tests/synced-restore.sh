@@ -27,10 +27,16 @@ for (name, error) in failures where SyncedRestore.removesItem(after: error) {
   fatalError("\(name) takes the synced item out")
 }
 print("ok: \(failures.count) failures keep the synced item")
-guard SyncedRestore.takesKey(storedIsDoor: false, inVault: false) else { fatalError("no vault: not backed up") }
-for (door, vault) in [(true, false), (false, true), (true, true)] where SyncedRestore.takesKey(storedIsDoor: door, inVault: vault) {
-  fatalError("the account key over a vault's door: stored door \(door), in the vault \(vault)")
+guard SyncedRestore.takesKey(storedIsDoor: false, inVault: false, modeDue: false) else {
+  fatalError("no vault: not backed up")
 }
+for n in 1..<8 where SyncedRestore.takesKey(storedIsDoor: n & 1 != 0, inVault: n & 2 != 0, modeDue: n & 4 != 0) {
+  fatalError("the account key over a vault's door: \(n)")
+}
+guard SyncedRestore.keepsDoor(doorDue: true, inKeychain: false) else { fatalError("a door never made is not made") }
+guard SyncedRestore.keepsDoor(doorDue: false, inKeychain: true) else { fatalError("a dead door is not made anew") }
+guard !SyncedRestore.keepsDoor(doorDue: false, inKeychain: false) else { fatalError("an item taken out comes back") }
+print("ok: a door only where one is due or the account is in the keychain")
 print("ok: the account key goes in without a vault only")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \

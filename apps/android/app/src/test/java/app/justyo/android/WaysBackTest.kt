@@ -11,7 +11,7 @@ import uniffi.yo.YoVaultDoor
 class WaysBackTest {
     private fun cloud(used: Boolean?, own: Boolean = false) = WaysBack(
         listOfNotNull(used?.let { YoVaultDoor(3u, byteArrayOf(1), 0u, it, null, null) }),
-        YoBackupStatus.SAFE, passkeys = true, ownDoor = own).cloudBackup
+        YoBackupStatus.SAFE, passkeys = true, ownDoor = byteArrayOf(1).takeIf { own }).cloudBackup
 
     @Test fun anIPhonesKeychainIsNotThisPhonesGoogleBackup() {
         assertEquals(R.string.ways_not_confirmed, cloud(used = false))
@@ -70,7 +70,25 @@ class WaysBackTest {
         assertEquals("not asked for", null, readVault({ door }, { shown = it }, null))
     }
 
-    /** Another device renewed the vault's door: the copy here opens nothing once the account key no longer does. */
+    /** Each device has a door of its own: used once any of them was, whichever comes first. */
+    @Test fun severalCloudCopiesAreOneLine() {
+        fun line(vararg used: Boolean) = WaysBack(used.map { YoVaultDoor(3u, byteArrayOf(1), 0u, it, null, null) },
+            YoBackupStatus.SAFE, passkeys = true).cloudBackup
+        assertEquals(R.string.ways_used, line(false, true))
+        assertEquals(R.string.ways_not_confirmed, line(false, false))
+        assertEquals(null, line())
+    }
+
+    /** An iPhone's beside this phone's own: that one is told of, by itself. */
+    @Test fun anothersCopyIsToldBesideThisPhonesOwn() {
+        fun line(own: Boolean, other: Boolean) = WaysBack(listOf(YoVaultDoor(3u, byteArrayOf(1), 0u, own, null, null),
+            YoVaultDoor(3u, byteArrayOf(2), 0u, other, null, null)), YoBackupStatus.SAFE, passkeys = true,
+            ownDoor = byteArrayOf(1)).cloudBackup
+        assertEquals(R.string.ways_used, line(own = false, other = true))
+        assertEquals("used was this phone's own", R.string.ways_not_confirmed, line(own = true, other = false))
+    }
+
+    /** The vault's door was taken out: the copy here opens nothing once the account key no longer does. */
     @Test fun aCopyWithAnOldDoorIsNoWayBack() {
         assertEquals(false, ownCopyOpens(backedUp = true, ownDoor = false, enforced = true))
         assertEquals(true, ownCopyOpens(backedUp = true, ownDoor = true, enforced = true))
