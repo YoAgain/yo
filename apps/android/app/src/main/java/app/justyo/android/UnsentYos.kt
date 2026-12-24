@@ -13,7 +13,7 @@ import org.json.JSONObject
  *
  *  With the widget taps (their work's ids) whose Yo is one of them, in the same write: that work run anew leaves the Yo to
  *  this. */
-internal class UnsentYos(private val vault: Secrets, private val clock: () -> Long = System::currentTimeMillis,
+internal class UnsentYos(private val vault: Secrets, private val reserve: Reserve? = null, private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = { android.util.Log.w("Yo", it) }) {
     /** Oldest first. */
     private val yos = mutableMapOf<String, List<String>>()
@@ -24,6 +24,8 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
     private val tried = mutableSetOf<String>()
     /** Since when this phone is in the way of what waits there. */
     private val phone = mutableMapOf<String, Long>()
+    /** Those whose bars ask only as there was no room to keep them: they go by themselves once there is ([roomAgain]). */
+    private val noRoom = mutableSetOf<String>()
     /** Those that wait and are on disk. */
     private var written = emptyMap<String, List<String>>()
     /** All that is on disk, and since when there is each of this process. */
@@ -51,7 +53,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
     @Synchronized fun add(target: String, number: String, tap: String?, offline: Boolean = false, phone: Boolean = false): Boolean {
         val before = yos[target].orEmpty()
         val held = number in before
-        if (!offline) this.offline -= target else if (before.isEmpty()) this.offline += target
+        if (!offline) this.offline -= target else if (before.isEmpty() || target in noRoom) this.offline += target
         if (!held) { yos[target] = before + number; since[number] = clock() }
         note(target, tap)
         return waitsOn(target, phone)
@@ -69,10 +71,14 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
     }
     /** Saved, and whether [target]'s wait. */
     private fun waitsOn(target: String, phone: Boolean): Boolean {
+        noRoom -= target
         if (target in offline && !inTime(target, phone)) offline -= target
         if (target !in offline) this.phone -= target
         save()
-        if (target in offline && !written[target].orEmpty().containsAll(yos[target].orEmpty())) { offline -= target; this.phone -= target }
+        if (target in offline && !written[target].orEmpty().containsAll(yos[target].orEmpty())) {
+            offline -= target; this.phone -= target
+            if (full) noRoom += target
+        }
         return target in offline
     }
     private fun inTime(target: String, phone: Boolean): Boolean {
@@ -109,6 +115,8 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
         if (over().isNotEmpty()) save()
         return over().all { clock() - (since[it] ?: 0) in 0..KNOWN_MS }
     }
+    /** There is room again: what only lacked it waits like any other, and goes by itself. */
+    @Synchronized fun roomAgain() = noRoom.filter { count(it) > 0 }.forEach { offline += it; waitsOn(it, false) }
     /** That one did not go. [offline]: it goes by itself; not where another failed meanwhile ([tapped]: all were tried, and
      *  the time [phone] may take begins anew). As [add]. */
     @Synchronized fun stays(target: String, offline: Boolean, tapped: Boolean, phone: Boolean = false): Boolean {
@@ -146,9 +154,12 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
     }
     /** Signed out: off the disk at once, whatever else the sign-out still has to do. */
     @Synchronized fun clear() {
-        yos.clear(); offline.clear(); taps.clear(); tried.clear(); phone.clear(); written = emptyMap()
+        yos.clear(); offline.clear(); taps.clear(); tried.clear(); phone.clear(); noRoom.clear(); written = emptyMap()
         try { vault.delete(NAME); there = emptySet() } catch (e: Exception) { log("unsent not deleted: ${e::class.simpleName}") }
     }
+
+    /** Before the phone is full. */
+    @Synchronized fun keepRoom() { reserve?.fill() }
 
     private fun save() {
         val kept = JSONObject(yos.mapValues { it.value.size })
@@ -156,7 +167,7 @@ internal class UnsentYos(private val vault: Secrets, private val clock: () -> Lo
             .put(OFFLINE, JSONArray(offline.toList())).put(NUMBERS, JSONObject(yos.mapValues { JSONArray(it.value) }))
             .put(PHONE, JSONObject(phone.toMap())).toString()
         try {
-            vault.write(NAME, kept.toByteArray())
+            reserve.write { vault.write(NAME, kept.toByteArray()) }
             full = false; written = offline.associateWith { yos[it].orEmpty() }; there = yos.values.flatten().toSet(); since.keys.retainAll(there)
         } catch (e: Exception) {
             full = StorageFullGate.isFull(e)

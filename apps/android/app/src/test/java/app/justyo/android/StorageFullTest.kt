@@ -40,20 +40,40 @@ class StorageFullTest {
 
     private val full = IOException("write failed: ENOSPC (No space left on device)")
 
-    /** The hint hides after 6 s; the next photo that cannot be kept says it again, never nothing. */
+    /** Whatever took the hint away; the next photo that cannot be kept says it again, never nothing. */
     @Test fun anActionOnAFullPhoneAlwaysSaysSo() {
         Problems.clear(); StorageFull.written()
         val hint = uniffi.yo.productProblemText(uniffi.yo.ProductProblem.STORAGE_FULL, Words)
         for (time in 1..3) {
             Problems.report(full)
             assertEquals("time $time", hint, Problems.text.value)
-            Problems.resolve(uniffi.yo.ProductProblem.STORAGE_FULL)  // as after its 6 s
+            Problems.resolve(uniffi.yo.ProductProblem.STORAGE_FULL)
         }
         StorageFull.failed(full)
         assertNull("a write in the background: once", Problems.text.value)
         Problems.report(full)
         StorageFull.written()
         assertNull("room again: the hint goes", Problems.text.value)
+    }
+
+    /** It hid after 6 s on a phone as full as before, and what waited began again only with a tap or a write that happened to
+     *  fit (2UHdwJrcvx). */
+    @Test fun theHintStaysUntilThereIsRoomAndThenYoGoesOn() {
+        Problems.clear(); StorageFull.written()
+        val hint = uniffi.yo.productProblemText(uniffi.yo.ProductProblem.STORAGE_FULL, Words)
+        val room = java.util.concurrent.atomic.AtomicBoolean(false); val again = java.util.concurrent.CountDownLatch(1)
+        StorageFull.room = room::get; StorageFull.again = again::countDown; StorageFull.every = 50
+        try {
+            assertTrue("an I/O error with no room is that", StorageFull.failed(uniffi.yo.YoException.Save("Io/4618")))
+            StorageFull.written()
+            Thread.sleep(6_500)
+            assertEquals("still full, still said", hint, Problems.text.value)
+            assertEquals(1, again.count)
+            room.set(true)
+            assertTrue("by itself", again.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertNull("room again: the hint goes", Problems.text.value)
+            assertFalse("with room it is another failure", StorageFull.failed(uniffi.yo.YoException.Save("Io/4618")))
+        } finally { StorageFull.room = { true }; StorageFull.again = {}; StorageFull.every = 5_000 }
     }
 
     /** The preview is only a preview: without room for it the photo itself is still kept, and the phone still told full. */

@@ -151,6 +151,8 @@ data class AppState(
     val sent: Long = 0, val received: Long = 0, val pendingInvite: String? = null,
     val keepConnection: Boolean = false,
     val lastSync: Long? = null, val firstYo: Boolean = false, val notice: String? = null, val appIcon: String? = null,
+    /** The account is there, but this phone's storage is in the way of opening it ([waiting] says so): it goes on by itself. */
+    val storageWaits: Boolean = false,
     /** A scanned or tapped invite, verified by the hub, waiting for "Add & Yo" (not saved). */
     val invitation: Invitation? = null,
     /** A service to connect, waiting for "Allow" (not saved). */
@@ -178,7 +180,9 @@ data class AppState(
     fun withDevice() = copy(deviceAdded = true, devicesChanged = devicesChanged + 1)
     /** The account cannot be opened, for good: also after waiting for the hub, whose page would else stay for ever. */
     fun cannotOpen(why: String, cause: Exception? = null) =
-        copy(loading = false, waiting = null, broken = true, brokenBy = cause?.let(YoWork::fallbackCode), error = why)
+        copy(loading = false, waiting = null, storageWaits = false, broken = true, brokenBy = cause?.let(YoWork::fallbackCode), error = why)
+    /** Not opened for now, for the storage's sake: nothing is broken and nobody is signed out. */
+    fun storageInTheWay(why: String) = copy(loading = false, updating = false, waiting = why, storageWaits = true)
     /** What a push's fallback counts meanwhile: why, by the exception's kind, never its text. */
     val brokenCode: String get() = listOfNotNull("stateBroken", brokenBy).joinToString("/")
     /** What the list and the screens over it draw: without the counters and clocks every Yo and every sync change

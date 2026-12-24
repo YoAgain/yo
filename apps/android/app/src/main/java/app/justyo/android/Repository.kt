@@ -257,7 +257,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private val vaultTurn = Any()
     /** Yos that did not go, by target (`unsent-yos`): the bar says "Not Sent · Tap to Retry" until a tap sent them; those
      *  without a network wait and go by themselves ([repeater]). */
-    private val unsentYos = UnsentYos(vault)
+    private val unsentYos = UnsentYos(vault, Reserve(java.io.File(context.noBackupFilesDir, "reserve")))
     /** Targets with media that did not go (`MediaQueue.unsent`), under the same lock. */
     private val mediaUnsent = mutableSetOf<String>()
     /** What nobody got: those bars say "Not Delivered" until the person decides. */
@@ -523,11 +523,30 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             retryPushOff()
             // A process may have ended while viewing or normalizing media. Plain temporary files never survive a launch.
             clearTemporaryMedia()
+            StorageFull.room = { context.noBackupFilesDir.hasRoom() }
+            StorageFull.again = { unsentYos.roomAgain(); unsentYos.keepRoom(); repeater.now(); online.trySend(Unit); media.wake() }
+            untilStorage(::storageWaits) { openAccount() }
+        } catch (e: Exception) {
+            mutable.update { it.cannotOpen(friendlyError(context,e), e) }
+        }
+    }
+    /** This phone's storage is in the way of the account: said while it is, and tried again (`untilStorage`). */
+    private fun storageWaits(e: Exception) {
+        val full = StorageFull.failed(e) || !context.noBackupFilesDir.hasRoom()
+        android.util.Log.w("Yo", "account not opened, its storage is in the way: ${YoWork.fallbackCode(e)}")
+        // Open already: only what comes after it waits.
+        if (client != null) mutable.update { it.copy(loading = false) }
+        else mutable.update { it.storageInTheWay(if (full) productProblemText(ProductProblem.STORAGE_FULL, Words) else friendlyError(context, e)) }
+    }
+    /** Opens what is saved, or signs in from what is kept. Again from the start after the storage was in the way; an
+     *  account open by then stays open. */
+    private suspend fun openAccount() {
+        val restored = client ?: run {
             // The one migration: an older install's sign-in is kept first (`migrate`), then its files go.
             try { migrate() } catch (e: YoException.Network) {
                 mutable.update { it.copy(loading = false, updating = true) }
                 if (foreground) keepResuming()
-                return@launch
+                return
             }
             val cached = vault.read("ui")?.let { JSONObject(String(it)) }
             cached?.optJSONArray("removed")?.let { array -> for (i in 0 until array.length()) removedUsers.add(array.getString(i)) }
@@ -541,13 +560,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 pendingInvite = cached.stringOrNull("invite"), appIcon = cached.stringOrNull("appIcon"),
                 googleBackup = cached.optBoolean("googleBackup", true) && backupWanted(),
             ) }
+            cached?.optJSONArray("counted")?.let { marks -> seen.restore(List(marks.length()) { marks.getString(it) }) }
             unseen.restore(cached?.optJSONArray("unseen")?.objects()?.map(UnseenYo::from).orEmpty())
             notifications.restore(cached?.optJSONObject("notified"))
             // An opt-out of before only in `ui`: kept where it outlives a sign-out.
             if (cached?.optBoolean("googleBackup", true) == false) vault.write("google-backup", byteArrayOf(0))
             if (cached == null) mutable.update { it.copy(googleBackup = backupWanted()) }
             val key = vault.read("state-key")
-            val restored = if (file.exists()) {
+            val saved = if (file.exists()) {
                 key ?: error(context.getString(R.string.ui_state_key_missing_use_your_recovery_key))
                 val db = file.database(key)
                 // A kept sign-in of `migrate` saved before the hub answered is finished by `finishMigration`.
@@ -555,67 +575,70 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     openOrWait(db, key)?.also { stuck.trail.note("account opened") }
                 } else null
             } else null
-            if (restored != null) {
+            if (saved != null) {
                 vault.delete("migration"); vault.delete("migration-storage")
-                pin(restored)
+                pin(saved)
                 // Before the client is there to sync (Yo opened meanwhile, `active`): one thread at a time shows Yos.
                 loadUnsent()
                 media.load()
                 showUnseen()
-                sessions.begin(restored)
-                val restoredHasVault = restored.hasVault()
-                val restoredPasskey = if (restoredHasVault) restored.vaultDoors().any { it.kind.toInt() == 2 } else null
-                if (restoredPasskey != null) passkeyBackup = restoredPasskey
-                mutable.update {
-                    // Signed in by the passkey from a backup without its key: there is no key here.
-                    val passkeyOnly = !restoredHasVault && it.secured && !vault.has("recovery")
-                    it.copy(
-                        username = restored.username(),
-                        recoverySaved = it.recoverySaved && !passkeyOnly,
-                        recovery = vault.read("recovery")?.decodeToString(),
-                        hasVault = restoredHasVault,
-                        recoveryPasskey = restoredPasskey ?: (it.recoveryPasskey || passkeyOnly),
-                    ).showing(restoredHasVault, restored.vaultDoors())
-                }
-                absorb(restored.savedEvents(), restored)
-                refresh(); showUndelivered()
-                refreshMedia()
-                media.wake()
-                repeater.ask()
-                cleanupOwnDevice(restored)
-                scope.launch(Dispatchers.IO) {
-                    vaultStep(restored)
-                    // A key made here that the hub does not have yet (shared, perhaps): saved, if none can be replaced. In
-                    // any doubt nothing happens until the next start; the badge stays, the person may never have seen it.
-                    // Before the Google item, which may take its time.
-                    runCatching { saveRecovery(null, rescue = restored) }
-                    syncItem()
-                }
-            } else if (state.value.username != null) error(context.getString(R.string.ui_account_state_missing_use_your_recovery_key))
-            // The automatic sign-in (iOS: from the iCloud Keychain): an old install's kept sign-in, else the synced item.
-            if (restored == null && !finishMigration()) {
-                val unmarked = !settleSynced()
-                val item = runCatching { synced.read() }.getOrNull()
-                if (SyncedAccountRules.signsIn(item, vault.read("left"), unmarked)) runCatching { signIn(item!!) }.onFailure {
-                    // Cancelled on the page of a full account: not tried by itself again. The Sign In card still has it.
-                    if (it is ReplacementCancelled) vault.write("left", item!!.userId)
-                }
+                sessions.begin(saved)
             }
-            if (client == null && vault.read(OwnDeviceCleanup.REMOVED_INACTIVE_KEY) != null) {
-                vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
-                mutable.update { it.copy(error = context.getString(R.string.device_removed_inactive)) }
-            }
-            mutable.update { it.copy(loading = false) }
-            if (foreground) {
-                if (client != null) Push.register(context)
-                listen()
-                if (state.value.updating) keepResuming()
-            }
-            readInstallReferrer()
-            consumeInvite()
-        } catch (e: Exception) {
-            mutable.update { it.cannotOpen(friendlyError(context,e), e) }
+            saved
         }
+        if (restored != null) {
+            val restoredHasVault = restored.hasVault()
+            val restoredPasskey = if (restoredHasVault) restored.vaultDoors().any { it.kind.toInt() == 2 } else null
+            if (restoredPasskey != null) passkeyBackup = restoredPasskey
+            mutable.update {
+                // Signed in by the passkey from a backup without its key: there is no key here.
+                val passkeyOnly = !restoredHasVault && it.secured && !vault.has("recovery")
+                it.copy(
+                    username = restored.username(),
+                    recoverySaved = it.recoverySaved && !passkeyOnly,
+                    recovery = vault.read("recovery")?.decodeToString(),
+                    hasVault = restoredHasVault,
+                    recoveryPasskey = restoredPasskey ?: (it.recoveryPasskey || passkeyOnly),
+                ).showing(restoredHasVault, restored.vaultDoors())
+            }
+            absorb(restored.savedEvents(), restored)
+            refresh(); showUndelivered()
+            refreshMedia()
+            media.wake()
+            repeater.ask()
+            cleanupOwnDevice(restored)
+            scope.launch(Dispatchers.IO) {
+                vaultStep(restored)
+                // A key made here that the hub does not have yet (shared, perhaps): saved, if none can be replaced. In
+                // any doubt nothing happens until the next start; the badge stays, the person may never have seen it.
+                // Before the Google item, which may take its time.
+                runCatching { saveRecovery(null, rescue = restored) }
+                syncItem()
+            }
+        } else if (state.value.username != null) error(context.getString(R.string.ui_account_state_missing_use_your_recovery_key))
+        // The automatic sign-in (iOS: from the iCloud Keychain): an old install's kept sign-in, else the synced item.
+        if (restored == null && !finishMigration()) {
+            val unmarked = !settleSynced()
+            val item = runCatching { synced.read() }.getOrNull()
+            if (SyncedAccountRules.signsIn(item, vault.read("left"), unmarked)) runCatching { signIn(item!!) }.onFailure {
+                // Cancelled on the page of a full account: not tried by itself again. The Sign In card still has it.
+                if (it is ReplacementCancelled) vault.write("left", item!!.userId)
+                if (client == null && storageInTheWay(it)) throw it
+            }
+        }
+        if (client == null && vault.read(OwnDeviceCleanup.REMOVED_INACTIVE_KEY) != null) {
+            vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+            mutable.update { it.copy(error = context.getString(R.string.device_removed_inactive)) }
+        }
+        mutable.update { it.copy(loading = false, waiting = null, storageWaits = false) }
+        StorageFull.written()
+        if (foreground) {
+            if (client != null) Push.register(context)
+            listen()
+            if (state.value.updating) keepResuming()
+        }
+        readInstallReferrer()
+        consumeInvite()
     }
     /**
      * The saved account. A registration the hub has not answered yet waits for the hub, which the page says
@@ -642,15 +665,19 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      */
     private fun migrate() {
         if (!file.hasOld()) return
-        if (vault.read("migration") == null) {
+        var found = vault.read("migration") != null
+        if (!found) {
             val username = vault.read("ui")?.let { JSONObject(String(it)).stringOrNull("username") }
             val identity = file.legacy(vault.read("state-key"))
             pendingSignIn(username, identity, vault.read("recovery")?.decodeToString())?.let { item ->
                 identity?.storageKey?.let { vault.write("migration-storage", it) }
                 vault.write("migration", syncedItemEncode(item))
+                found = true
             }
         }
-        vault.clear(); file.deleteOld()
+        vault.clear()
+        // Its sign-in is kept: gone. None was found in them: aside, whole.
+        if (found) file.deleteOld() else file.setOldAside()
     }
 
     /**
@@ -667,6 +694,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             mutable.update { it.copy(updating = false) }
             return true
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            // Kept, and gone on with once there is room (`untilStorage`).
+            if (client == null && storageInTheWay(e)) throw e
             // Not signed in: offline or the hub busy for now (`retryLater`, as iOS), kept for later; refused for good
             // (account gone, name another's), signed out as an old install without a key. Signed in and a later
             // step failed: done all the same.
@@ -687,7 +716,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         resuming = scope.launch(Dispatchers.IO) {
             var pause = 2_000L
             while (isActive && foreground && state.value.updating) {
-                try { resumeUpdate() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                try { untilStorage(::storageWaits) { resumeUpdate() } } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     mutable.update { it.copy(error = friendlyError(context, e)) }
                 }
                 if (!state.value.updating) break
@@ -700,6 +729,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private suspend fun resumeUpdate() {
         try { migrate() } catch (e: YoException.Network) { return }
         if (!finishMigration()) mutable.update { it.copy(updating = false) }
+        mutable.update { it.copy(waiting = null, storageWaits = false) }
         if (client != null) { listen(); Push.register(context) }
     }
 
@@ -727,6 +757,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      *  held an arriving Yo off its bar. Each writes the newest state when its turn comes. */
     private val saving = Mutex()
     private suspend fun persist() = saving.withLock {
+        val counted = seen.marks() // before the state: what is marked is in it
         val s = state.value
         vault.write("ui", JSONObject().put("username", s.username).put("friends", JSONArray(s.friends.map { it.json() }))
             .put("byFriend",JSONObject(s.byFriend)).put("lastSent",JSONObject(s.lastSent)).put("lastReceived",JSONObject(s.lastReceived))
@@ -735,7 +766,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .put("sent", s.sent).put("received", s.received).put("invite", s.pendingInvite).put("removed", JSONArray(removedUsers.toList()))
             .put("googleBackup", s.googleBackup)
             .put("unseen", s.friends.map { it.target }.toSet().let { on -> JSONArray(unseen.all().filter { it.target in on }.map { it.json() }) })
-            .put("notified", notifications.save())
+            .put("notified", notifications.save()).put("counted", JSONArray(counted))
             .toString().toByteArray())
     }
     /**
@@ -1794,7 +1825,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             else -> copy(ProductText.NOT_SENT)
         }
     }
-    private fun loadUnsent() { unsentYos.load(); unsentYos.targets().forEach(::markUnsent) }
+    private fun loadUnsent() { unsentYos.load(); unsentYos.keepRoom(); unsentYos.targets().forEach(::markUnsent) }
     /** The bar of `target` says "Not Sent · Tap to Retry" while a Yo or media for it waits after a failed try. */
     private fun markUnsent(target: String) {
         val friend = friendOf(target) ?: return
@@ -2109,6 +2140,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                             else -> ListKind.YO
                         })
                         recordStat(friend, true, minOf(event.sentAtMs, Long.MAX_VALUE.toULong()).toLong())
+                        seen.counted("sent/${friend.target}/${event.sentAtMs}")
                     }
                 }
                 if (event is YoEvent.IdentityChanged) {
@@ -2183,6 +2215,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             // Before its bar shows it; saved with the list, before the core forgets it (`absorb`).
             unseen.add(UnseenYo(id, friend.target, user, sentAt, listKind(kind), name))
             arrival(friend, user, kind, id, sentAt, bars)
+            seen.counted(id)
             if (name == null) crashes.countNotificationFallback(if (group == null) "unknownSender" else "unknownGroupSender")
         }
         if (!inFront) news += YoNews(friend.target, id, listKind(kind), friend, name, user, sender?.color,
@@ -2374,6 +2407,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      */
     suspend fun signOut(byPerson: Boolean = false, replaced: Boolean = false, change: String? = "signedOut".takeIf { byPerson },
         only: Long? = null) = sessions.signOut(only) {
+        // From "Can't Open Your Account": the state may still open one day, so it goes aside first. Not moved: nothing
+        // is signed out, and this says so.
+        if (state.value.broken && client == null) file.setAside()
         client?.userId()?.let { user ->
             if (change != null) vault.write("synced-pending", "$change $user".toByteArray())
             if (replaced) vault.write("left", user.hexBytes())
@@ -2446,7 +2482,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         /** Set once Google Play's answer about this install's referrer was final (`readInstallReferrer`). */
         const val REFERRER_READ = "install-referrer-read"
         /** A failed one-time sign-in that is tried again later, not dropped: a network error, a busy hub, a save. */
-        fun keepsPendingSignIn(error: Exception) = error is YoException && retryLater(error)
+        fun keepsPendingSignIn(error: Exception) = error is YoException && retryLater(error) || storageInTheWay(error)
 
         /** An old install's sign-in to keep (`migrate`): its name, and its account key or else its recovery key. */
         fun pendingSignIn(username: String?, identity: LegacyIdentity?, recovery: String?): SyncedItem? {

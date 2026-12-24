@@ -113,7 +113,7 @@ class YoSendsTest {
         val job = SupervisorJob()
         val scope = CoroutineScope(world.time + job + CoroutineExceptionHandler { _, e -> if (e !is Ended) failures += e })
         val sessions = Sessions<Core>()
-        val unsent = UnsentYos(world, { world.time.now + world.off }) {}.also { it.load() }
+        val unsent = UnsentYos(world, clock = { world.time.now + world.off }) {}.also { it.load() }
         val sends = YoSends(sessions, unsent, scope, this, world.time)
         /** The name only: its user comes with the first that went. */
         val known = HashSet<String>()
@@ -252,7 +252,7 @@ class YoSendsTest {
         /** Yo ends here: what says that it waits is on disk, but for the last half second. */
         fun end() {
             val young = recent.count { time.now - it <= 600 }
-            val disk = UnsentYos(world, { 0 }) {}.let { kept ->
+            val disk = UnsentYos(world, clock = { 0 }) {}.let { kept ->
                 val was = world.dead; world.dead = true // reads only
                 runCatching { kept.load() }; world.dead = was; kept
             }
@@ -403,7 +403,7 @@ class YoSendsTest {
         assertTrue("$refused", refused is YoException.Save)
         world.full = false
         app.sends.ready(core)
-        assertEquals("off the disk", emptyMap<String, List<String>>(), UnsentYos(world, { run.time.now }) {}.also { it.load() }.numbers())
+        assertEquals("off the disk", emptyMap<String, List<String>>(), UnsentYos(world, clock = { run.time.now }) {}.also { it.load() }.numbers())
     }
 
     /** Failed just as the account signs out: it is not kept past the sign-out's clearing, and nothing is told. */

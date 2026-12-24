@@ -51,8 +51,9 @@ object Problems {
     internal fun ofPhone(problem: ProductProblem) = problem == ProductProblem.WRONG_CLOCK || problem == ProductProblem.STORAGE_FULL
 
     /** Stays until the hub answers: what goes by itself (the core's `passing`), and a wrong clock, which nothing
-     *  corrects until the person sets it; the first request that goes through then (a 2xx) ends it. */
-    internal fun standing(problem: ProductProblem) = productProblemPassing(problem) || problem == ProductProblem.WRONG_CLOCK
+     *  corrects until the person sets it; the first request that goes through then (a 2xx) ends it. The full storage stays
+     *  until there is room ([StorageFull.look]). */
+    internal fun standing(problem: ProductProblem) = productProblemPassing(problem) || ofPhone(problem)
 
     /** What this phone itself lacks for an action (no screen lock), in its own words; it hides after 6 s as well. */
     fun say(text: String, retry: (() -> Unit)? = null) = add(text, false, retry)
@@ -61,6 +62,7 @@ object Problems {
         active.remove(problem)?.expiry?.cancel()
         val entry = Entry(retry, null)
         active[problem] = entry
+        if (problem == ProductProblem.STORAGE_FULL) StorageFull.look()
         if (!passing) entry.expiry = scope.launch { delay(6000); resolve(problem, entry) }
         publish()
     }

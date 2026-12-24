@@ -35,7 +35,7 @@ class UnsentYosTest {
         /** The core's outbox: the numbers in it, or that were. */
         val sent = mutableListOf<String>()
         var time = 1_000_000_000L
-        fun kept() = UnsentYos(this, { time }) {}.also { it.load() }
+        fun kept() = UnsentYos(this, clock = { time }) {}.also { it.load() }
     }
     /** The app since it started: what it holds in memory. [cutAt]: that step is its last. */
     private class App(val disk: Disk, var hub: Hub, var cutAt: Int = -1, val cut: Cut = Cut.Ended) {
@@ -221,4 +221,50 @@ class UnsentYosTest {
     }
 
     private companion object { const val TO = "friend" }
+
+    /** No room to keep it: its bar asks, as it would be gone with Yo. Room again while Yo is open: it goes by itself. One
+     *  that failed for another reason still asks. */
+    @Test fun whatOnlyLackedRoomGoesOnceThereIs() {
+        val disk = Disk(); val unsent = disk.kept()
+        disk.full = true
+        assertFalse(unsent.add(TO, null, offline = true, phone = true))
+        assertFalse(unsent.add(TO, null, offline = true, phone = true))
+        assertFalse(unsent.add("other", null, offline = false))
+        unsent.roomAgain()
+        assertTrue("still full", unsent.offline().isEmpty() && unsent.waits(TO))
+        disk.full = false
+        unsent.roomAgain()
+        assertEquals(listOf(TO), unsent.offline())
+        assertEquals("both, none twice", 2, unsent.count(TO))
+        assertTrue(unsent.waits("other"))
+        assertEquals("on disk", listOf(TO), disk.kept().offline())
+    }
+
+    /** The phone is full, and Yo ends: what was tapped then is on disk, by the room held for it, as long as there is some. */
+    @Test fun aYoOfAFullPhoneOutlastsTheProcess() {
+        val file = java.io.File.createTempFile("reserve", null)
+        try {
+            val reserve = Reserve(file).also { it.fill() }
+            assertEquals(Reserve.SIZE, file.length())
+            val disk = object : Secrets by Disk() {
+                val files = mutableMapOf<String, ByteArray>()
+                var room = 0L
+                override fun read(name: String) = files[name]
+                /** Only what the reserve gave since the last one is free. */
+                override fun write(name: String, value: ByteArray) {
+                    if (room - file.length() < value.size) throw java.io.IOException("ENOSPC")
+                    room = file.length(); files[name] = value
+                }
+            }
+            disk.room = file.length()
+            val unsent = UnsentYos(disk, reserve, { 1_000L }) {}
+            repeat(16) { assertTrue("waits: $it", unsent.add(TO, "n$it", null, offline = true, phone = true)) }
+            val after = UnsentYos(disk, reserve, { 1_000L }) {}.also { it.load() }
+            assertEquals("each once, in turn", List(16) { "n$it" }, after.numbers()[TO])
+            assertFalse("used up: never said to wait", unsent.add(TO, "last", null, offline = true, phone = true))
+            assertTrue(unsent.waits(TO))
+            unsent.keepRoom()
+            assertEquals("held again", Reserve.SIZE, file.length())
+        } finally { file.delete() }
+    }
 }

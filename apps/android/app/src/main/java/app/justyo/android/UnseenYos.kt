@@ -18,16 +18,29 @@ internal data class UnseenYo(val id: String, val target: String, val user: Strin
 internal class TakenIn {
     private val ids = LinkedHashSet<String>()
     private val kept = HashSet<String>()
+    /** The newest that are on their bar and in the count, short: saved with the count. What the core could not save (the
+     *  phone's storage full) comes from the hub again after a restart, and was counted twice then (2UHdwJrcvx). */
+    private val counted = LinkedHashSet<String>()
+    private val before = HashSet<String>()
 
-    @Synchronized fun first(id: String): Boolean {
+    @Synchronized fun first(id: String): Boolean = new(id) && mark(id) !in before
+    private fun new(id: String): Boolean {
         if (!ids.add(id)) return false
         if (ids.size > 2000) ids.remove(ids.first())
         return true
     }
-    @Synchronized fun kept(id: String): Boolean = first(id).also { if (it) kept += id }
+    /** It is on its bar and in the count now, not sooner: saved before that, it would be in neither. */
+    @Synchronized fun counted(id: String) { counted += mark(id); if (counted.size > MOST) counted.remove(counted.first()) }
+    @Synchronized fun marks(): List<String> = counted.toList()
+    @Synchronized fun restore(marks: List<String>) { before += marks; counted += marks }
+    private fun mark(id: String) = java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+        .take(8).joinToString("") { "%02x".format(it) }
+    @Synchronized fun kept(id: String): Boolean = new(id).also { if (it) kept += id }
     /** Once: `YoShade` knows the ones notified. */
     @Synchronized fun handedAgain(id: String): Boolean = kept.remove(id)
-    @Synchronized fun clear() { ids.clear(); kept.clear() }
+    @Synchronized fun clear() { ids.clear(); kept.clear(); counted.clear(); before.clear() }
+
+    private companion object { const val MOST = 500 }
 }
 
 /**

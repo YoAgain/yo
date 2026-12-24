@@ -30,7 +30,16 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import uniffi.yo.YoException
 
-class YoApplication : Application(), CameraXConfig.Provider {
+class YoApplication : Application(), CameraXConfig.Provider, androidx.work.Configuration.Provider {
+    /** WorkManager with its own store not to be written (this phone full) ended Yo at every start: Yo goes on, and it looks
+     *  again at the next start. Any other failure of it ends Yo as before. */
+    override val workManagerConfiguration get() = androidx.work.Configuration.Builder()
+        .setInitializationExceptionHandler(::workFailed).setSchedulingExceptionHandler(::workFailed).build()
+    private fun workFailed(error: Throwable) {
+        if (!workStorageInTheWay(error)) throw error
+        android.util.Log.w("Yo", "WorkManager: its storage is in the way: ${(error.cause ?: error).javaClass.simpleName}")
+    }
+
     override fun getCameraXConfig(): CameraXConfig {
         val default = Camera2Config.defaultConfig()
         val manager = getSystemService(CameraManager::class.java)
@@ -50,6 +59,8 @@ class YoApplication : Application(), CameraXConfig.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // At each start, as its own initializer did (AndroidManifest.xml): what was planned before a force stop is again.
+        WorkManager.getInstance(this)
         Hub.init(this)
         Quic.start(this)
         if (Build.VERSION.SDK_INT >= 35) appScope.launch { publishWidgetPreviews(this@YoApplication) }
@@ -73,6 +84,11 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         if (state.broken) {
             if (inputData.getBoolean("urgent", false)) repo.pushFallback(state.brokenCode)
             return@withContext Result.failure()
+        }
+        // The storage is in the way of the account: this work again later, a widget's tap is not lost.
+        if (state.storageWaits) {
+            if (runAttemptCount == 0 && inputData.getBoolean("urgent", false)) repo.pushFallback("save")
+            return@withContext Result.retry()
         }
         if (state.username == null) return@withContext Result.success()
         val began = repo.sessions.now

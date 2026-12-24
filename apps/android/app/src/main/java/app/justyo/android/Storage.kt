@@ -109,7 +109,8 @@ fun atomicWrite(file: File, data: ByteArray) {
     file.parentFile?.mkdirs()
     val atomic = AtomicFile(file)
     val stream = atomic.startWrite()
-    try { stream.write(data); atomic.finishWrite(stream) } catch (error: Exception) { atomic.failWrite(stream); throw error }
+    // `finishWrite` only logs a sync that failed, and puts the file in place all the same.
+    try { stream.write(data); stream.fd.sync(); atomic.finishWrite(stream) } catch (error: Exception) { atomic.failWrite(stream); throw error }
 }
 
 /**
@@ -146,16 +147,40 @@ class CoreState(context: Context, private val diagnostics: StateDiagnostics) {
 
     fun deleteOld() = old().forEach { it.delete() }
 
+    /** The old install's files no key was found in: aside, never deleted. Throws when they do not move. */
+    fun setOldAside() = moveAside(old(), dir)
+
     @Synchronized fun database(key: ByteArray): StateDb =
         db ?: StateDb.openFresh(path.path, key, diagnostics).also { db = it }
 
     /** What the core committed is on the disk now, not some 30 s later (`stateToDisk`). */
     fun toDisk() = stateToDisk(path)
 
+    /** The state that does not open, for a sign-in anew: aside, whole (its key stays, `Vault.KEPT`), never deleted. Throws
+     *  when it does not move; then it stays. */
+    fun setAside() {
+        synchronized(this) { db = null }
+        moveAside(dir.listFiles().orEmpty().filter { it.name.startsWith("yo-state-v3") }, dir)
+    }
+
     fun delete(key: ByteArray?) {
         if (key != null && exists()) runCatching { database(key).clear() }
         synchronized(this) { db = null }
         dir.listFiles().orEmpty().filter { it.name.startsWith("yo-state-v3") }.forEach { it.delete() }
+    }
+}
+
+/** [files] into a folder of their own under `yo-aside`, all or none: a database never parts from its write-ahead log. */
+internal fun moveAside(files: List<File>, dir: File) {
+    if (files.isEmpty()) return
+    val place = File(File(dir, "yo-aside"), java.util.UUID.randomUUID().toString())
+    if (!place.mkdirs()) throw java.io.IOException()
+    val moved = mutableListOf<File>()
+    for (file in files) {
+        if (file.renameTo(File(place, file.name))) { moved += file; continue }
+        moved.forEach { File(place, it.name).renameTo(it) }
+        place.delete()
+        throw java.io.IOException()
     }
 }
 
