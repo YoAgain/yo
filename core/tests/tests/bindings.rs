@@ -1829,6 +1829,8 @@ fn a_device_off_for_long_says_once_that_yos_are_missing() {
         drain(&used);
         drain(&off);
     }
+    // What it has, the hub knows: its room is free for the Yos.
+    off.maintenance().unwrap();
     let mut came = 0;
     for _ in 0..8 {
         friend.send_yo(name.clone()).unwrap();
