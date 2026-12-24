@@ -12,7 +12,9 @@ import android.view.Surface
 import android.view.OrientationEventListener
 import androidx.camera.core.MirrorMode
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageAnalysis
@@ -39,6 +41,7 @@ import uniffi.yo.productCameraZoomChoices
 import uniffi.yo.productCameraZoomNext
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.*
 import kotlin.coroutines.resume
@@ -117,14 +120,22 @@ class YoCamera(private val context: Context) {
                     .build()
                 val movie = VideoCapture.Builder(recorder).setTargetRotation(rotation)
                     .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build()
-                camera?.cameraInfo?.zoomState?.removeObservers(owner)
-                // QR codes are read only where the camera runs all four streams as they are: a phone that would
-                // have to share one stream for them, or cannot at all, reads none (photos and videos come first).
-                val codes = codeAnalysis()
-                val all = runCatching { p.getCameraInfo(selector).isSessionConfigSupported(SessionConfig(listOf(preview,photo,movie,codes))) }
-                camera = if (all.getOrDefault(false)) try { p.bindToLifecycle(owner,selector,preview,photo,movie,codes) }
-                    catch (_: IllegalArgumentException) { p.unbindAll(); p.bindToLifecycle(owner,selector,preview,photo,movie) }
-                else p.bindToLifecycle(owner,selector,preview,photo,movie)
+                camera?.cameraInfo?.run { zoomState.removeObservers(owner); cameraState.removeObservers(owner) }
+                // QR codes are read only where the camera runs all four use cases; preview and video then share a
+                // stream, and the codes' own is the first to get smaller (photos and videos come first). In large
+                // frames where that works, then in small ones, else not at all.
+                val info = p.getCameraInfo(selector)
+                var bound: Camera? = null
+                for (size in if (front in smallCodes) listOf(SmallCodes) else listOf(LargeCodes, SmallCodes)) {
+                    val codes = codeAnalysis(info, size)
+                    val all = runCatching { info.isSessionConfigSupported(SessionConfig(listOf(preview,photo,movie,codes))) }
+                    if (!all.getOrDefault(false)) continue
+                    try { bound = p.bindToLifecycle(owner,selector,preview,photo,movie,codes) }
+                    catch (_: IllegalArgumentException) { p.unbindAll(); continue }
+                    if (size == LargeCodes) watchPicture(owner, view, request, bound, failed)
+                    break
+                }
+                camera = bound ?: p.bindToLifecycle(owner,selector,preview,photo,movie)
                 image=photo; video=movie; zoom=1f; heldZoomStart=null
                 // The range is known once the camera runs: the choices follow it.
                 camera?.cameraInfo?.zoomState?.observe(owner) { range ->
@@ -138,21 +149,51 @@ class YoCamera(private val context: Context) {
             }
         },ContextCompat.getMainExecutor(context))
     }
-    /** Small frames, four a second, read off the main thread; the analyzer drops each at once while filming. */
-    private fun codeAnalysis(): ImageAnalysis {
+    /** A phone may take the large code frames on and then show nothing: the stream setup fails, or the camera is open
+     *  and no picture comes. Then it is bound again with the small ones, as this lens is from there on (until the app
+     *  ends): never a camera without its picture for the codes' sake. */
+    private fun watchPicture(owner: LifecycleOwner, view: PreviewView, request: Int, bound: Camera, failed: (String) -> Unit) {
+        fun small(why: String) {
+            if (request != binding) return
+            Log.w("YoCamera", "Small code frames: $why")
+            smallCodes += front
+            bind(owner, view, failed)
+        }
+        bound.cameraInfo.cameraState.observe(owner) {
+            if (it.error?.code == CameraState.ERROR_STREAM_CONFIG) main.post { small("stream setup") }
+        }
+        var dark = 0
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                if (request != binding || view.previewStreamState.value == PreviewView.StreamState.STREAMING) return
+                // In the background, or still opening (in use elsewhere): no sign of anything.
+                val state = bound.cameraInfo.cameraState.value
+                val open = state?.type == CameraState.Type.OPEN && state.error == null &&
+                    owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                dark = if (open) dark + 1 else 0
+                if (dark >= 3) small("no picture") else main.postDelayed(this, 1_000)
+            }
+        }, 1_000)
+    }
+    /** Frames of [size] or the next the phone has, at most four a second, read off the main thread; the analyzer drops
+     *  each at once while filming. */
+    private fun codeAnalysis(info: CameraInfo, size: android.util.Size): ImageAnalysis {
         codeReader?.shutdown()
         val reader = java.util.concurrent.Executors.newSingleThreadExecutor().also { codeReader = it }
         val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(
-                android.util.Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+            .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(size,
+                if (size == LargeCodes) ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                else ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                .apply { if (size == LargeCodes) setResolutionFilter { sizes, _ -> smoothSizes(info, sizes) } }.build())
             .build()
-        var last = 0L
+        var next = 0L
         analysis.setAnalyzer(reader) { image ->
             try {
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (filming || now - last < 250) return@setAnalyzer
-                last = now
-                val raw = readQr(image).text.trim()
+                if (filming || now < next) return@setAnalyzer
+                // A slow phone reads less often: an eighth of one core at most.
+                val raw = try { readQr(image).text.trim() }
+                finally { next = now + maxOf(250L, 8 * (android.os.SystemClock.elapsedRealtime() - now)) }
                 val code = if (parseLinkOffer(raw) != null) raw else inviteOf(raw.toUri()) ?: return@setAnalyzer
                 main.post { if (!filming) codes?.invoke(listOf(code)) }
             } catch (_: com.google.zxing.NotFoundException) { /* No code in this frame. */ }
@@ -160,6 +201,17 @@ class YoCamera(private val context: Context) {
             finally { image.close() }
         }
         return analysis
+    }
+    /** Large frames only where the camera gives them at 30 a second (one that says nothing about it counts as slow):
+     *  its slowest stream sets the pace of the preview and the video too. */
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun smoothSizes(info: CameraInfo, sizes: List<android.util.Size>): List<android.util.Size> {
+        val map = runCatching { androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
+            .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) }.getOrNull()
+        return sizes.filter { size ->
+            size.width * size.height <= SmallCodes.width * SmallCodes.height ||
+                (runCatching { map?.getOutputMinFrameDuration(android.graphics.ImageFormat.YUV_420_888, size) }.getOrNull() ?: 0L) in 1L..33_400_000L
+        }.ifEmpty { sizes }
     }
     /** The zoom a filming hold started at; the finger drawn out of the bar zooms from there, lifted it goes back. */
     private var heldZoomStart: Float? = null
@@ -286,6 +338,11 @@ class YoCamera(private val context: Context) {
         video = null
     }
 }
+/** The frames codes are read in: at 640 × 480 a friend's code on their phone reads only from a hand's width away. */
+private val LargeCodes = android.util.Size(1280, 960)
+private val SmallCodes = android.util.Size(640, 480)
+/** The lenses (true: the front one) that showed no picture with the large frames. */
+private val smallCodes = mutableSetOf<Boolean>()
 /** Media limits and encoding, the core's (`yo_ui`). A longer shared video is refused: Android has no trimmer. */
 internal val VideoLimitMs = uniffi.yo.productVideoLimitMs().toLong()
 /** How long a stopped recording may take to finalize before it counts as failed (a stuck encoder). */

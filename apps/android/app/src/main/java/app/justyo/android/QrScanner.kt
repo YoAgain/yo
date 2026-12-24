@@ -44,7 +44,9 @@ internal fun scanned(result: com.google.zxing.Result): ScannedQr {
 internal fun readQr(image: ImageProxy): com.google.zxing.Result {
     val plane=image.planes.first();val width=image.width;val height=image.height
     val data=ByteArray(width*height);val buffer=plane.buffer
-    for(row in 0 until height) for(col in 0 until width) data[row*width+col]=buffer.get(row*plane.rowStride+col*plane.pixelStride)
+    // The luminance plane is packed (a pixel stride of 1), so a row is copied at once.
+    if(plane.pixelStride==1) for(row in 0 until height) { buffer.position(row*plane.rowStride);buffer.get(data,row*width,width) }
+    else for(row in 0 until height) for(col in 0 until width) data[row*width+col]=buffer.get(row*plane.rowStride+col*plane.pixelStride)
     val source=PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false)
     return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)),mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
 }
