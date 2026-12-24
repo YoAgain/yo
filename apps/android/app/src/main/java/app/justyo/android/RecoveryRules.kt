@@ -1,5 +1,10 @@
 package app.justyo.android
 
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
 /** Saving could put a recovery key in another's place: asked first. `sure`: the hub said there is one. */
 internal class RecoveryReplaces(val sure: Boolean) : Exception()
 
@@ -69,5 +74,9 @@ internal class RecoveryScreenTurn {
         /** The passkey was asked in between, whose sheet paused the screen itself: that was no leaving. */
         fun asked() { began = turn }
         val goesOn: Boolean get() = !gone && began == turn
+        /** Whether the key may show now: the screen is in front again (as iOS `stillHere`). Left out of the password manager,
+         *  no pause tells it, and the key would stand in the recent apps. */
+        suspend fun inFront(screen: Flow<Lifecycle.State>, ms: Long = 5_000): Boolean =
+            withTimeoutOrNull(ms) { screen.first { it == Lifecycle.State.RESUMED || !goesOn } } == Lifecycle.State.RESUMED && goesOn
     }
 }

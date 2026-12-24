@@ -85,6 +85,22 @@ class RecoveryRulesTest {
         assertFalse("began elsewhere", RecoveryRules.noPasskeyBefore(none = false, moved = true, devices = 1))
     }
 
+    /** The password manager gave its answer, but Yo is not in front again: the key stays off the screen. */
+    @Test fun theKeyShowsOnlyInFront() = kotlinx.coroutines.runBlocking {
+        val state = kotlinx.coroutines.flow.MutableStateFlow(androidx.lifecycle.Lifecycle.State.CREATED)
+        val screen = RecoveryScreenTurn()
+        val step = screen.Step()
+        screen.left(); step.asked()
+        assertTrue("nothing tells that it was left", step.goesOn)
+        assertFalse("in the recent apps", step.inFront(state, 50))
+        state.value = androidx.lifecycle.Lifecycle.State.STARTED
+        assertFalse("paused", step.inFront(state, 50))
+        state.value = androidx.lifecycle.Lifecycle.State.RESUMED
+        assertTrue("back in Yo", step.inFront(state, 50))
+        screen.left()
+        assertFalse("left since", step.inFront(state, 50))
+    }
+
     @Test fun thePasskeysSheetIsNoLeavingOfTheKeysScreen() {
         val screen = RecoveryScreenTurn()
         val step = screen.Step()

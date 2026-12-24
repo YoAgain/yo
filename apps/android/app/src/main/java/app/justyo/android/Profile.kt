@@ -1710,6 +1710,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     var replacing by remember { mutableStateOf<Pair<Boolean, () -> Unit>?>(null) }
     // A step begun in one turn of the screen ends with it: paused or gone, nothing is shown or handed over any more.
     val screen = remember { object { val turn = RecoveryScreenTurn(); var name: String? = null } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     /** Every way the key leaves this screen: saved at the hub first, and only then `give`; not saved, it stays here. */
     fun keepThen(replace: Boolean = false, give: () -> Unit) {
         if (busy) return
@@ -1718,7 +1719,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         model.repository.command {
             try {
                 screen.name = keepRecovery(replace) { withContext(Dispatchers.Main) { Passkeys.assert(context).also { step.asked() } } }
-                withContext(Dispatchers.Main) { if (step.goesOn) give() }
+                withContext(Dispatchers.Main) { if (step.inFront(lifecycle.lifecycle.currentStateFlow)) give() }
             } catch (e: CancellationException) { throw e } catch (e: RecoveryReplaces) {
                 replacing = e.sure to { keepThen(true, give) }
             } catch (_: androidx.credentials.exceptions.GetCredentialCancellationException) {
@@ -1758,7 +1759,6 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         val bitmap = recoveryCard(context, s.username.orEmpty(), key)
         try { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) } finally { bitmap.recycle() }
     })
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     // Gone from the screen however it went (closed, done, the activity made again): with the vault the key it showed
     // is forgotten (shown once, kept nowhere, issue #20).
     DisposableEffect(Unit) { onDispose { screen.turn.close(); model.repository.forgetShownRecovery() } }
