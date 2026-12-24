@@ -301,6 +301,14 @@ fn waiting_entries(c: &Client, target: &shared::Target) -> Vec<yo_core::OutboxEn
     c.outbox_view().into_iter().filter(ours).collect()
 }
 
+/// How long `send_waits` lets a delivery under way end before it says that a Yo waits.
+const UNDER_WAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether some of what waits for `target` is being posted now, or goes right after that.
+fn under_way(c: &Client, target: &shared::Target) -> bool {
+    waiting_entries(c, target).iter().any(|e| e.reason == yo_core::OutboxReason::Sending)
+}
+
 /// Whether the hub has nothing yet of what was sent to `target`: a group's reached someone once it took one member's.
 fn all_waits(c: &Client, target: &shared::Target) -> bool {
     let waiting = waiting_entries(c, target);
@@ -2800,7 +2808,17 @@ impl YoClient {
     /// while no other member's went. Also when the outbox cannot be read (iOS took the turn back): nobody knows then.
     pub fn send_waits(&self, target: SendTarget) -> Option<product::ProductWait> {
         let target = target.into();
-        self.look(|c| all_waits(c, &target)).unwrap_or(true).then(product::product_wait_to_send)
+        // Queued behind what is on its way to them already (the key of an "Accept and Yo"): that way takes it along, and
+        // the hub's answer is there in a moment.
+        let until = std::time::Instant::now() + UNDER_WAY;
+        loop {
+            let (waits, under_way) =
+                self.look(|c| (all_waits(c, &target), under_way(c, &target))).unwrap_or((true, false));
+            if !waits || !under_way || std::time::Instant::now() >= until {
+                return waits.then(product::product_wait_to_send);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// Yos received since the app last showed them, by the app or the notification service: the badge.

@@ -3305,6 +3305,44 @@ fn nse_memory_with_many_contacts() {
     }
 }
 
+/// "Accept and Yo" online, the inbox read meanwhile as the apps do: the Yo is with the hub, the bar never says "Waiting to
+/// Send". It did where the Yo was queued behind the key of the yes, on its way in the inbox's thread.
+#[test]
+fn a_yes_and_its_yo_do_not_wait_online() {
+    let hub = TestHub::start();
+    let base = random_u64() % 1_000_000_000;
+    let pa = username(base);
+    let a = client(&hub, &pa, "ALICE", Disk::new());
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                _ = a.sync(1);
+            }
+        });
+        let mut waited = Vec::new();
+        for n in 0..10 {
+            let b = client(&hub, &username(base + 1 + n), "BOB", Disk::new());
+            b.send_yo(pa.clone()).unwrap();
+            let asks = || a.request_users().unwrap().contains(&b.user_id());
+            for _ in 0..200 {
+                if asks() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(asks(), "the request came");
+            a.accept(b.user_id()).unwrap();
+            a.send_yo(b.user_id()).unwrap();
+            if a.send_waits(yo::SendTarget::Contact { id: b.user_id() }).is_some() || a.waiting_unheld() > 0 {
+                waited.push(n);
+            }
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(waited.is_empty(), "said to wait: {waited:?}");
+    });
+}
+
 /// A Yo the core took and the hub did not: `send` succeeds, `send_waits` says it waits, to a friend however named and to
 /// a group nobody of got it yet; none once the hub has it.
 #[test]
