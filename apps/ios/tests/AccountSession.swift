@@ -195,6 +195,10 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
 @MainActor final class MediaOutbox { func clear(wiping: Bool = false) { log.append(wiping ? "outbox, not read again" : "outbox") } }
 @MainActor enum ShareInbox { static func clear() { log.append("shares") } }
 @MainActor enum LateYo { static func forgetAll() { log.append("late") } }
+@MainActor final class NotSentYet {
+  static let shared = NotSentYet()
+  func forget() { log.append("notice") }
+}
 
 @main struct Checks {
   static let ann = Data([1]), ben = Data([2])
@@ -246,7 +250,7 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
     YoApp.wire(store, Friends(), Inbox(), MediaOutbox())
     log = []
     store.replaced(client)
-    for what in ["kept Yos", "friends", "shares", "late", "outbox, not read again"] {
+    for what in ["kept Yos", "friends", "shares", "late", "notice", "outbox, not read again"] {
       check(log.contains(what), "without a window \(what) stay: \(log)")
     }
     check(log.last == "outbox, not read again", "the outbox counts as read until its files went: \(log)")
