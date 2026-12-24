@@ -21,6 +21,9 @@ pub const KEPT_MS: u64 = 28 * 24 * 60 * 60 * 1000;
 struct Kept {
     /// Plain Yos go again as one: when the newest was sent.
     yo: Option<u64>,
+    /// When that one ended, up to 30 days after: its line is kept from then.
+    #[serde(default)]
+    yo_ended: u64,
     /// Photos and videos, each with when it was sent, oldest first.
     media: Vec<(u64, Content)>,
     /// A later Yo to them is on its way: once the hub has it, this is over.
@@ -52,9 +55,11 @@ impl Kept {
         self.yo.max(self.media.last().map(|(at, _)| *at)).unwrap_or_default()
     }
 
-    fn put(&mut self, at: u64, content: Content) {
+    fn put(&mut self, at: u64, content: Content, now: u64) {
         if content.media().is_none() {
-            self.yo = self.yo.max(Some(at));
+            if self.yo < Some(at) {
+                (self.yo, self.yo_ended) = (Some(at), now);
+            }
             return;
         }
         match self.media.iter_mut().find(|(_, media)| *media == content) {
@@ -103,7 +108,7 @@ impl Undelivered {
     pub fn add(&mut self, user: &str, sent_at_ms: u64, content: Content, now: u64) {
         let kept = self.0.entry(user.to_owned()).or_default();
         kept.later = false;
-        kept.put(sent_at_ms, content);
+        kept.put(sent_at_ms, content, now);
         self.expire(now);
         while self.0.len() > MOST_USERS {
             let Some(oldest) = self.0.iter().min_by_key(|(_, kept)| kept.at()).map(|(user, _)| user.clone()) else {
@@ -118,7 +123,7 @@ impl Undelivered {
         let old = |at: u64| now.saturating_sub(at) > KEPT_MS;
         self.0.retain(|_, kept| {
             kept.media.retain(|(at, _)| !old(*at));
-            kept.yo = kept.yo.filter(|at| !old(*at));
+            kept.yo = kept.yo.filter(|at| !old(kept.yo_ended.max(*at)));
             !kept.is_empty()
         });
     }
@@ -271,6 +276,33 @@ mod tests {
         assert!(kept.later().is_empty());
         kept.sent_at("a", T + 1);
         assert_eq!(kept.later(), ["a"]);
+    }
+
+    /// The outbox gives up after 30 days, longer than something sent is kept: the line went as it came.
+    #[test]
+    fn a_yo_that_waited_30_days_is_still_told() {
+        let day = KEPT_MS / 28;
+        let (mut kept, end) = (Undelivered::default(), T + 30 * day);
+        kept.add("a", T, Content::Yo, end);
+        let ids = kept.ids();
+        assert_eq!((kept.users(), ids.len()), (vec!["a".to_owned()], 1));
+        let mut kept = Undelivered::read(&kept.save("me"), "me");
+        // Heard of again: the same one, kept no longer.
+        kept.add("a", T, Content::Yo, end + day);
+        kept.expire(end + KEPT_MS);
+        assert_eq!(kept.ids(), ids);
+        kept.expire(end + KEPT_MS + 1);
+        assert!(kept.users().is_empty());
+        // Its file is gone at the hub: nothing there to send again.
+        kept.add("a", T, photo(1), end);
+        assert!(kept.users().is_empty());
+        // As a version before kept it.
+        let old = br#"{"of":"me","kept":{"a":{"yo":5,"media":[]}}}"#;
+        let mut kept = Undelivered::read(old, "me");
+        kept.expire(5 + KEPT_MS);
+        assert_eq!(kept.users(), ["a"]);
+        kept.expire(6 + KEPT_MS);
+        assert!(kept.users().is_empty());
     }
 
     #[test]
