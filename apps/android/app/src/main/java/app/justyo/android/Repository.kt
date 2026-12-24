@@ -425,10 +425,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      *  once, but the stop that ends `foreground` comes only after the switch's animation (up to 2 s measured): a Yo
      *  meanwhile went to the bar of an app no longer on screen, without a notification. */
     @Volatile private var inFront = false
+    /** Nothing is before Yo. Lost as the recent apps open: on Android 16 Yo is told by the activity, on Android 13 only by the
+     *  window's focus. The pause waits until Yo is swiped out of them, and Yo ends some 100 ms after it. */
+    @Volatile private var onTop = false
+    fun onTop(on: Boolean) { onTop = on; if (!on) left() }
     fun resumed(on: Boolean) {
         inFront = on
         present { tick(it) }
-        if (!on) left()
         // A notification goes with its bar's Yos (`done`); here only those with none waiting: seen as the process ended.
         if (on) scope.launch(Dispatchers.IO) {
             state.first { !it.loading }
@@ -1486,9 +1489,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .apply { setReferenceCounted(false) }
     }.getOrNull()
     /** Android soon takes the network from an app nobody sees, and halts it: a photo on its way, or a Yo that waited for a
-     *  network, stayed until Yo was opened again. A worker keeps both for up to ten minutes at a time. As Yo is paused:
-     *  swiped out of the recent apps it ends before it is told that it stopped; and as it stopped, for what came between. */
-    private fun left() { if (client != null) command { if (goesOn() && !inFront) YoWork.enqueue(context, "left") } }
+     *  network, stayed until Yo was opened again. A worker keeps both for up to ten minutes at a time. As something
+     *  else comes before Yo: swiped out of the recent apps it has no time for it later; and as it stopped, for what came between. */
+    private fun left() { if (client != null) command { if (goesOn() && !onTop) YoWork.enqueue(context, "left") } }
     private suspend fun goesOn() = media.goesOn() || sends.goesOn()
     /** The worker's, after Yo was left (it runs with a network): what is on its way or waits goes. False: something is still
      *  to be tried again. */

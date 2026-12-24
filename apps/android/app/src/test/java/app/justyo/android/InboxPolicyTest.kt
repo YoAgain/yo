@@ -16,4 +16,14 @@ class InboxPolicyTest {
         assertEquals(ExistingWorkPolicy.APPEND_OR_REPLACE, YoWork.inboxPolicy(listOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED)))
         assertEquals(ExistingWorkPolicy.APPEND_OR_REPLACE, YoWork.inboxPolicy(null))
     }
+
+    @Test fun oneNotTriedYetIsKeptAsYoIsLeftAndOneThatWaitsForItsNextTryIsNot() {
+        val (enqueued, running, blocked) = listOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED)
+        assertEquals(true, YoWork.comesSoon(listOf(WorkInfo.State.SUCCEEDED to 0, enqueued to 0)))
+        assertEquals(true, YoWork.comesSoon(listOf(running to 1, blocked to 0)))
+        assertEquals(false, YoWork.comesSoon(listOf(enqueued to 1, blocked to 0)))
+        assertEquals(false, YoWork.comesSoon(listOf(running to 0)))
+        assertEquals(false, YoWork.comesSoon(listOf(WorkInfo.State.SUCCEEDED to 0)))
+        assertEquals(false, YoWork.comesSoon(emptyList()))
+    }
 }

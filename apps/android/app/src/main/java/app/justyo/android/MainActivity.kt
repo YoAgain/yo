@@ -208,6 +208,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() { super.onResume(); model.repository.resumed(true); model.refreshNotifications() }
     override fun onPause() { model.repository.resumed(false); super.onPause() }
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) { super.onTopResumedActivityChanged(isTopResumedActivity); model.repository.onTop(isTopResumedActivity) }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); model.repository.onTop(hasFocus) }
     override fun onStart() { super.onStart(); model.repository.active(true) }
     override fun onStop() { model.repository.active(false); super.onStop() }
 }

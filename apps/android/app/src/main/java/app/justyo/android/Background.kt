@@ -101,7 +101,8 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 }
                 "inbox" -> syncWithRetries(repo)
                 // Later and later, up to every five hours; what fails for good ends by itself (`Backoff`).
-                "left" -> if (!repo.finishSends()) return@withContext Result.retry()
+                "left" -> if (repo.finishSends()) cancelLeftAgain(applicationContext) else return@withContext Result.retry()
+                "left-again" -> repo.finishSends()
                 "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
                     unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
                 // floss: fetches as a wake would. A Yo that waited here shows that the push app wakes Yo no more.
@@ -174,10 +175,14 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 // The same for a push's inbox pass: one waiting (a retry WorkManager times by the wall clock, and
                 // after the clock was set back and a restart, for hours: no Yo was notified meanwhile) is replaced
                 // and the new one runs now; one running is followed, not cut (what it took in would go unnotified).
-                // So for what is still on its way as Yo is left.
-                "inbox", "left" -> manager.enqueueUniqueWork("yo-$action", inboxPolicy(runCatching {
-                    manager.getWorkInfosForUniqueWork("yo-$action").get(2, TimeUnit.SECONDS).map { it.state }
-                }.getOrNull()), work)
+                // So for what is still on its way as Yo is left; but there one not tried yet stays: Yo may end right now,
+                // the old one cancelled and the new one not planned.
+                "inbox", "left" -> {
+                    val there = runCatching { manager.getWorkInfosForUniqueWork("yo-$action").get(2, TimeUnit.SECONDS) }.getOrNull()
+                    if (action == "left") if (there != null && comesSoon(there.map { it.state to it.runAttemptCount })) return there.first().id
+                    manager.enqueueUniqueWork("yo-$action", inboxPolicy(there?.map { it.state }), work)
+                    if (action == "left") enqueueLeftAgain(context)
+                }
                 else -> manager.enqueueUniqueWork("yo-$action", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
             }
             return work.id
@@ -215,6 +220,20 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
                 .setInputData(workDataOf("action" to "deferred")).build())
         }
+
+        /** Yo swiped away as "left" was running already: Android counts it as ended and plans it again, but may not look at
+         *  what it planned until something else is due (Android 16: not in 25 minutes). So something else is. */
+        private fun enqueueLeftAgain(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("yo-left-again", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<YoWork>().setInitialDelay(1, TimeUnit.MINUTES)
+                    .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+                    .setInputData(workDataOf("action" to "left-again")).build())
+        }
+        private fun cancelLeftAgain(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("yo-left-again") }
+
+        /** Among the ones there ([works]: state and tries) is one not tried yet, with no wait of WorkManager's own before it. */
+        internal fun comesSoon(works: List<Pair<WorkInfo.State, Int>>) = works.any { it.first == WorkInfo.State.ENQUEUED && it.second == 0 } ||
+            works.any { it.first == WorkInfo.State.RUNNING } && works.any { it.first == WorkInfo.State.BLOCKED }
 
         /** How a push's inbox pass joins the ones there ([states], null if unknown): after one running, else instead. */
         internal fun inboxPolicy(states: List<WorkInfo.State>?): ExistingWorkPolicy =
