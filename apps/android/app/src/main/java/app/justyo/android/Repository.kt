@@ -92,7 +92,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** A friend without a name yet. */
     private val yoUser = context.getString(R.string.yo_user)
     val transport = HubTransport(context.getString(R.string.hub_unreachable), reached = { ok, started -> connection.reached(ok, started) },
-        clockOff = { connection.clockOff(it) }, anew = { online.trySend(Unit); repeater.now() }) { mutable.update { it.copy(update = true) } }
+        clockOff = { connection.clockOff(it) }, anew = { media.renewed(); online.trySend(Unit); repeater.now(); command { media.connected(sure = false) } }) { mutable.update { it.copy(update = true) } }
     /** "Offline" (`Reachability`), else what an action ran into (`Problems`), a tap on it tries again. */
     private inner class Connection {
         /** Told to [stuck]: a long or killed-in episode is reported. */

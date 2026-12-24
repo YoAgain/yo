@@ -62,8 +62,10 @@ internal object Backoff {
     const val CONFIRM_MS = 60_000L
     /** The wait (ms) after the `tries`-th failed try. */
     fun waitMs(tries: Int): Long = (30_000L shl (tries - 1).coerceIn(0, 6)).coerceAtMost(1_800_000L)
-    /** The same without a connection. A network that comes ends it. */
-    fun offlineMs(tries: Int): Long = 5_000L shl (tries - 1).coerceIn(0, 6)
+    /** The same without a connection. A network that comes ends it. [renewed]: it ended with its dead connection, and
+     *  there are new ones: at once, twice. */
+    fun offlineMs(tries: Int, renewed: Boolean = false): Long =
+        if (renewed && tries <= 2) 0 else 5_000L shl (tries - 1).coerceIn(0, 6)
     fun givesUp(tries: Int) = tries >= UPLOAD_TRIES
     /** No connection and the hub's limit (`429`) are no failed try: it waits longer each time as well, never for a tap. */
     fun limitedTries(tries: Int) = (tries + 1).coerceAtMost(UPLOAD_TRIES - 1)
@@ -134,6 +136,10 @@ class MediaQueue(
     private var unsentTargets = emptySet<String>()
     /** Counts the networks that came ([connected]): a try begun before one and failed after it says nothing of it. */
     @Volatile private var networks = 0
+    /** Counts new connections made because those there were dead ([renewed]): a try from before goes again at once on
+     *  them, but it counts, so one that never gets through waits longer each time. */
+    @Volatile private var renewals = 0
+    fun renewed() { renewals++ }
     /** A tap on the bar or the banner: the wait between tries ends now. */
     private val nudge = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private fun publishUnsent() {
@@ -359,8 +365,8 @@ class MediaQueue(
      *  to Send": without a connection or past the hub's limit for as long as it takes, with a hub that only answers errors
      *  up to its last try. That one, and one the hub refused, waits for a tap: "Not Sent · Tap to Retry". The banner says
      *  why. One whose key is to be confirmed first did not fail: it keeps its place. With the session it [began] in over,
-     *  nothing. [network]: `networks` as the try began. */
-    private suspend fun missed(item: Outgoing, error: Exception, version: Int, began: Session<YoClient>, network: Int) {
+     *  nothing. [network], [renewal]: `networks` and `renewals` as the try began. */
+    private suspend fun missed(item: Outgoing, error: Exception, version: Int, began: Session<YoClient>, network: Int, renewal: Int) {
         val c = began.client
         // Its group is over (nobody else in it, or this account out of it): it can never go.
         if (groupMediaOver(error, item.target) {
@@ -384,7 +390,9 @@ class MediaQueue(
                     problem == ProductProblem.NO_CONNECTION || problem == ProductProblem.TOO_MANY_TRIES ->
                         Backoff.limitedTries((latest.stands as? Stands.Limited)?.tries ?: 0).let {
                             val offline = problem == ProductProblem.NO_CONNECTION
-                            Stands.Limited(it, now + if (offline) Backoff.offlineMs(it) else Backoff.waitMs(it), offline)
+                            val wait = if (offline) Backoff.offlineMs(it, renewed = renewal != renewals) else Backoff.waitMs(it)
+                            if (wait == 0L) nudge.trySend(Unit)
+                            Stands.Limited(it, now + wait, offline)
                         }
                     else -> (((latest.stands as? Stands.Again)?.tries ?: 0) + 1).let {
                         if (Backoff.givesUp(it)) return@waits
@@ -434,7 +442,7 @@ class MediaQueue(
                         items.filter { !it.uploaded && it.stands.due(now) && it.owner == c.userId() }.map { item ->
                             async(Dispatchers.IO) { slots.withPermit {
                                 if(c !== client() || version != generation) return@withPermit
-                                val network = networks
+                                val network = networks; val renewal = renewals
                                 try {
                                     val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@withPermit
                                     absorb(c, c.uploadMediaTo(sendTarget(item.target), item.media, data))
@@ -443,14 +451,14 @@ class MediaQueue(
                                             outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, stands=if(it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }; saveOut(); publishPreviews()
                                         }
                                     }
-                                } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version, began, network) }
+                                } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version, began, network, renewal) }
                             } }
                         }.awaitAll()
                     }
                     val blockedTargets = mutableSetOf<String>()
                     for (item in items) {
                         if (item.target in blockedTargets || c !== client() || generation != version) continue
-                        val network = networks
+                        val network = networks; val renewal = renewals
                         try {
                             if (item.owner != c.userId()) continue
                             val latest = gate.withLock { outgoing.firstOrNull { it.id == item.id } }
@@ -486,7 +494,7 @@ class MediaQueue(
                                 absorb(c, events)
                             }, after = { e -> if (!StorageFull.failed(e)) android.util.Log.w("YoMedia", "after a send", e) })
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { blockedTargets += item.target; missed(item, e, version, began, network) }
+                        catch (e: Exception) { blockedTargets += item.target; missed(item, e, version, began, network, renewal) }
                     }
                     for (item in pending) {
                         if (c !== client() || version != generation) break
