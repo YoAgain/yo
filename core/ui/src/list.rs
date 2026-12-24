@@ -7,8 +7,7 @@
 //! Order: latest activity first. Reordering waits through presses, recording, undo rings, flights and a camera
 //! session, then applies in one batch; arrival clocks start after it. Media stays until seen; a request shows no
 //! counts or media until accepted. A plain Yo loses one "!" per Yo after the first.
-//! The notice bar shows the highest current notice: a pending deletion (with Undo), hub offline, the latest send
-//! failure. Clearing one reveals the next; replacing it or going to the background commits a pending deletion.
+//! The notice bar shows the highest current notice: hub offline, the latest send failure. Clearing one reveals the next.
 use crate::{Language, Text, MOST_BANGS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,8 +119,6 @@ pub enum Input {
     },
     /// A group reply keeps its Yos on the bar for another solid period.
     KeepAlive(String),
-    Delete(String),
-    UndoDelete,
     Connectivity {
         offline: bool,
         failure: Option<String>,
@@ -173,16 +170,8 @@ pub struct Sender {
     pub count: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Deletion {
-    pub id: String,
-    pub name: String,
-    pub deadline: u64,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub banner: Option<String>,
-    pub deletion: Option<Deletion>,
-    pub committed_deletes: Vec<String>,
     pub rows: Vec<Row>,
     pub locked_row: Option<String>,
     pub next_tick: Option<u64>,
@@ -244,9 +233,6 @@ impl State {
 pub struct List {
     offline: bool,
     failure: Option<String>,
-    pending_delete: Option<Deletion>,
-    deleted: BTreeSet<String>,
-    committed_deletes: Vec<String>,
     now: u64,
     sequence: u64,
     friends: BTreeMap<String, Friend>,
@@ -279,7 +265,6 @@ impl List {
     /// All of `inputs` in order, as `apply` one by one, with one snapshot after the last: a snapshot copies the whole
     /// list, and hundreds of them kept an app from opening (#54).
     pub fn apply_all(&mut self, now: u64, inputs: Vec<Input>) -> Snapshot {
-        self.committed_deletes.clear();
         for input in inputs {
             self.take(now, input);
         }
@@ -309,7 +294,6 @@ impl List {
         }
         match input {
             Input::Friends(friends) => {
-                self.deleted.retain(|id| friends.iter().any(|f| &f.id == id));
                 // A new bar starts below all others (the add row's neighbour); the Yo the person's add sends says
                 // "Sent Yo" there and lifts it, as any Yo sent does.
                 if !self.friends.is_empty() {
@@ -459,12 +443,7 @@ impl List {
                     }
                 }
             }
-            Input::Foreground(active) => {
-                self.background = !active;
-                if !active {
-                    self.commit_delete();
-                }
-            }
+            Input::Foreground(active) => self.background = !active,
             Input::RowsVisible(ids) => self.visible = ids.into_iter().collect(),
             Input::Flight(active) => self.flight = active,
             Input::RequestArrived(mut friend) => {
@@ -513,19 +492,6 @@ impl List {
                     run.solid_count = run.count;
                 }
             }
-            Input::Delete(id) => {
-                if self.friends.contains_key(&id) && !self.deleted.contains(&id) {
-                    self.commit_delete();
-                    let name = self.friends[&id].name.clone();
-                    self.pending_delete = Some(Deletion { id, name, deadline: self.now.saturating_add(3_000) });
-                    if self.background {
-                        self.commit_delete();
-                    }
-                }
-            }
-            Input::UndoDelete => {
-                self.pending_delete = None;
-            }
             Input::Connectivity { offline, failure } => {
                 self.offline = offline;
                 self.failure = failure;
@@ -537,12 +503,6 @@ impl List {
             self.recording = None;
         }
         self.flush();
-    }
-    fn commit_delete(&mut self) {
-        if let Some(deletion) = self.pending_delete.take() {
-            self.deleted.insert(deletion.id.clone());
-            self.committed_deletes.push(deletion.id);
-        }
     }
     fn notice(&mut self, id: String, text: String, rise: bool) {
         self.sequence = self.sequence.saturating_add(1);
@@ -566,13 +526,12 @@ impl List {
     fn advance(&mut self, now: u64) {
         let now = now.max(self.now);
         // A pending move starts the visible clock at its deadline, even when no tick arrived then.
-        // Expiring notices, undo windows and deletions can also settle pending moves.
+        // Expiring notices and undo windows can also settle pending moves.
         loop {
             let boundary = self
                 .batch_at
                 .filter(|_| !self.frozen())
                 .into_iter()
-                .chain(self.pending_delete.as_ref().map(|d| d.deadline))
                 .chain(self.states.values().filter_map(|s| s.outgoing.map(|(_, _, until)| until)))
                 .chain(self.states.values().filter_map(|s| s.sent.as_ref().filter(|s| s.rise).map(|s| s.until)))
                 .min()
@@ -592,7 +551,6 @@ impl List {
         for (id, state) in &mut self.states {
             let watched = !self.camera
                 && !self.background
-                && !self.pending_delete.as_ref().is_some_and(|d| &d.id == id)
                 && !state.run.as_ref().is_some_and(|r| r.waiting_order)
                 && self.visible.contains(id)
                 && !self.friends.get(id).is_some_and(|f| f.request);
@@ -634,13 +592,9 @@ impl List {
             self.rise(id);
             self.batch_at = Some(now);
         }
-        if self.pending_delete.as_ref().is_some_and(|d| d.deadline <= now) {
-            self.commit_delete();
-        }
     }
     fn frozen(&self) -> bool {
-        self.pending_delete.is_some()
-            || self.camera
+        self.camera
             || !self.pressed.is_empty()
             || self.recording.is_some()
             || self.flight
@@ -671,9 +625,6 @@ impl List {
     }
     pub fn snapshot(&self) -> Snapshot {
         let mut next = Vec::new();
-        if let Some(d) = &self.pending_delete {
-            next.push(d.deadline);
-        }
         if !self.frozen() {
             if let Some(at) = self.batch_at {
                 next.push(at.max(self.now));
@@ -695,9 +646,6 @@ impl List {
             .order
             .iter()
             .filter_map(|id| {
-                if self.deleted.contains(id) || self.pending_delete.as_ref().is_some_and(|d| &d.id == id) {
-                    return None;
-                }
                 let f = self.friends.get(id)?;
                 let empty = State::default();
                 let s = self.states.get(id).unwrap_or(&empty);
@@ -838,15 +786,7 @@ impl List {
             })
             .collect();
         Snapshot {
-            banner: if self.pending_delete.is_some() {
-                None
-            } else if self.offline {
-                Some("Offline".into())
-            } else {
-                self.failure.clone()
-            },
-            deletion: self.pending_delete.clone(),
-            committed_deletes: self.committed_deletes.clone(),
+            banner: if self.offline { Some("Offline".into()) } else { self.failure.clone() },
             rows,
             locked_row: locked,
             next_tick: next.into_iter().min(),
@@ -935,70 +875,13 @@ mod tests {
         }
     }
     #[test]
-    fn what_a_batch_deletes_is_told_once() {
-        let mut l = model();
-        l.apply(0, Input::Delete("b".into()));
-        let done = l.apply_all(1, vec![Input::Foreground(false), receive("a"), Input::Tick]);
-        assert_eq!(done.committed_deletes, ["b"]);
-        assert!(l.apply_all(2, Vec::new()).committed_deletes.is_empty());
-    }
-    #[test]
-    fn deletion_has_priority_and_reveals_latest_connection_notice() {
+    fn offline_hides_a_failure_until_it_is_over() {
         let mut l = model();
         l.apply(0, Input::Connectivity { offline: true, failure: Some("Retry send".into()) });
         assert_eq!(l.snapshot().banner.as_deref(), Some("Offline"));
-        l.apply(1, Input::Delete("b".into()));
-        assert!(l.snapshot().banner.is_none());
-        l.apply(2, Input::Connectivity { offline: false, failure: Some("Retry send".into()) });
-        assert!(l.snapshot().banner.is_none());
-        assert_eq!(l.apply(3, Input::UndoDelete).banner.as_deref(), Some("Retry send"));
-        assert!(l.apply(4, Input::Connectivity { offline: false, failure: None }).banner.is_none());
-    }
-    #[test]
-    fn deletion_undo_preserves_order_and_activity() {
-        let mut l = model();
-        l.apply(0, receive("b"));
-        l.apply(300, Input::Tick);
-        let before = row(&l, "b");
-        let original = order(&l);
-        let pending = l.apply(300, Input::Delete("b".into()));
-        assert_eq!(pending.deletion.unwrap().deadline, 3300);
-        assert!(!order(&l).contains(&"b".into()));
-        l.apply(3299, Input::UndoDelete);
-        assert_eq!(order(&l), original);
-        assert_eq!(row(&l, "b").yo_count, before.yo_count);
-        assert_eq!(row(&l, "b").yo_token, before.yo_token);
-        assert!(l.apply(3300, Input::Tick).committed_deletes.is_empty());
-    }
-    #[test]
-    fn deletion_commits_once_at_deadline_and_stays_hidden_until_source_updates() {
-        let mut l = model();
-        l.apply(10, Input::Delete("b".into()));
-        assert!(l.apply(3009, Input::Tick).committed_deletes.is_empty());
-        let done = l.apply(3010, Input::UndoDelete);
-        assert_eq!(done.committed_deletes, ["b"]);
-        assert!(done.deletion.is_none());
-        assert_eq!(order(&l), ["a", "c"]);
-        assert!(l.apply(3011, Input::Tick).committed_deletes.is_empty());
-        l.apply(3012, Input::Friends(friends(&["a", "b", "c"])));
-        assert_eq!(order(&l), ["a", "c"]);
-        l.apply(3013, Input::Friends(friends(&["a", "c"])));
-        l.apply(3014, Input::Friends(friends(&["a", "b", "c"])));
-        assert!(order(&l).contains(&"b".into()));
-    }
-    #[test]
-    fn replacement_and_background_commit_including_groups() {
-        let mut l = model();
-        l.apply(0, Input::RequestArrived(Friend { id: "g".into(), name: "Group".into(), request: false, group: true }));
-        l.apply(0, Input::Delete("b".into()));
-        let replaced = l.apply(1, Input::Delete("g".into()));
-        assert_eq!(replaced.committed_deletes, ["b"]);
-        assert_eq!(replaced.deletion.unwrap().id, "g");
-        let background = l.apply(2, Input::Foreground(false));
-        assert_eq!(background.committed_deletes, ["g"]);
-        assert!(background.deletion.is_none());
-        assert_eq!(order(&l), ["a", "c"]);
-        assert!(l.apply(4000, Input::Tick).committed_deletes.is_empty());
+        let online = l.apply(1, Input::Connectivity { offline: false, failure: Some("Retry send".into()) });
+        assert_eq!(online.banner.as_deref(), Some("Retry send"));
+        assert!(l.apply(2, Input::Connectivity { offline: false, failure: None }).banner.is_none());
     }
     #[test]
     fn a_contact_added_sends_a_yo_says_sent_yo_then_rises() {

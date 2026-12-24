@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 use yo_ui::line::{self as flow, Flow, FlowWidths};
-use yo_ui::list::{self, Deletion, Friend, Input, Kind, Line, Row, Sender, Snapshot};
+use yo_ui::list::{self, Friend, Input, Kind, Line, Row, Sender, Snapshot};
 use yo_ui::Language;
 
 #[uniffi::remote(Enum)]
@@ -115,19 +115,9 @@ pub fn list_flow_two_lines(flow: Flow, widths: FlowWidths, room: f32) -> Vec<Str
 }
 
 #[uniffi::remote(Record)]
-#[uniffi(name = "ListDeletion")]
-pub struct Deletion {
-    pub id: String,
-    pub name: String,
-    pub deadline: u64,
-}
-
-#[uniffi::remote(Record)]
 #[uniffi(name = "ListSnapshot")]
 pub struct Snapshot {
     pub banner: Option<String>,
-    pub deletion: Option<Deletion>,
-    pub committed_deletes: Vec<String>,
     pub rows: Vec<Row>,
     pub locked_row: Option<String>,
     pub next_tick: Option<u64>,
@@ -232,12 +222,6 @@ impl YoList {
     }
     pub fn keep_alive(&self, now: u64, id: String) -> Snapshot {
         self.apply(now, Input::KeepAlive(id))
-    }
-    pub fn delete(&self, now: u64, id: String) -> Snapshot {
-        self.apply(now, Input::Delete(id))
-    }
-    pub fn undo_delete(&self, now: u64) -> Snapshot {
-        self.apply(now, Input::UndoDelete)
     }
     pub fn connectivity(&self, now: u64, offline: bool, failure: Option<String>) -> Snapshot {
         self.apply(now, Input::Connectivity { offline, failure })
