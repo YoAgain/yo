@@ -353,6 +353,21 @@ class HubLinesTest {
         assertTrue(r.ends.get(2, TimeUnit.SECONDS).exceptionOrNull() is java.io.IOException)
     }
 
+    /** A Yo beside a video's way up shares no connection with it; found dead, that one is made anew like the others. */
+    @Test fun anUploadHasAConnectionOfItsOwn() {
+        val upload = ask("PUT", "/v1/blobs/t/x", lines.up); val yo = ask("POST", "/v1/inbox/a", lines.anonymous)
+        val (one, other) = requests.takeLast(2).map { it.second }
+        assertTrue(one !== other); assertTrue(lines.current(lines.up))
+        val before = lines.up
+        lines.lost()
+        assertTrue(upload.ends(2_000)); assertTrue(yo.ends(2_000)); assertFalse(lines.current(before))
+    }
+
+    /** It lasts as long as it needs at 0.5 Mbit/s and as much again; no longer than the hub takes one. */
+    @Test fun howLongAnUploadMayTake() {
+        assertEquals(listOf(70_000L, 165_600L, 300_000L), listOf(75_000, 3_300_000, 9_000_000).map(HubLines::uploadMs))
+    }
+
     @Test fun onlyATicketsBlobIsAnUpload() {
         assertTrue(HubLines.upload("PUT", "/v1/blobs/t/x"))
         assertFalse(HubLines.upload("GET", "/v1/blobs/t/x")); assertFalse(HubLines.upload("PUT", "/v1/storage")); assertFalse(HubLines.upload("POST", "/v1/ohttp"))

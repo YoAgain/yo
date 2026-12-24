@@ -55,11 +55,11 @@ internal object Quic {
         }
     }
 
-    /** Shut down once nothing is under way on it (it refuses before; a request lasts 70 s at most), and not at once: a
+    /** Shut down once nothing is under way on it (it refuses before; an upload lasts five minutes at most), and not at once: a
      *  request may just have taken it. */
     private fun end(old: List<CronetEngine>) {
         var left = old
-        for (i in 1..90) {
+        for (i in 1..330) {
             if (left.isEmpty()) return
             Thread.sleep(1_000)
             left = left.filterNot { engine -> runCatching { engine.shutdown() }.isSuccess }

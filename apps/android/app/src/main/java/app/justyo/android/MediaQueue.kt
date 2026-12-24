@@ -78,6 +78,9 @@ data class UndoStack(
     fun fraction(now: Long) = (remaining(now).toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
 }
 
+/** From here on an upload goes up alone (bytes): a video, or a photo of many details. */
+private const val LARGE = 1_000_000L
+
 internal data class OutgoingPreview(val id: String, val video: Boolean)
 
 /** All manifests and media are encrypted in the Keystore-backed vault, excluded from Android backup. */
@@ -422,7 +425,11 @@ class MediaQueue(
         if (!flushRequested.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
             flushGate.lock()
-            try {
+            // Those on their way up. Each tells the loop as it ends: its message waits for no other's.
+            val uploading = java.util.concurrent.ConcurrentHashMap<String, UploadRace>()
+            // One large one at a time: halves of three help nobody on a slow line. Small ones go beside it.
+            val large = Semaphore(1); val small = Semaphore(2)
+            try { coroutineScope { try {
                 flushRequested.set(false)
                 load()
                 val version = generation
@@ -436,29 +443,34 @@ class MediaQueue(
                     val now = SystemClock.elapsedRealtime()
                     if (!busy(items, c.userId(), now) && pending.isEmpty() && !acks.pending()) break
                     var progress = false
+                    uploading.forEach { (id, race) -> if (items.none { it.id == id }) race.stop() }
                     // Upload independently, but emit messages below in manifest/target order.
-                    val slots = Semaphore(3)
-                    coroutineScope {
-                        items.filter { !it.uploaded && it.stands.due(now) && it.owner == c.userId() }.map { item ->
-                            async(Dispatchers.IO) { slots.withPermit {
-                                if(c !== client() || version != generation) return@withPermit
+                    items.filter { !it.uploaded && it.stands.due(now) && it.owner == c.userId() && !uploading.containsKey(it.id) }.forEach { item ->
+                        val race = UploadRace(again = {
+                            val received = c.uploadMediaTo(sendTarget(item.target), item.media, checkNotNull(vault.read("out-${item.id}")))
+                            if (received.isNotEmpty()) scope.launch { absorb(c, received) }
+                        })
+                        uploading[item.id] = race
+                        launch(Dispatchers.IO) {
+                            try { (if (item.media.size.toLong() >= LARGE) large else small).withPermit {
+                                if(c !== client() || version != generation || race.stopped) return@withPermit
                                 val network = networks; val renewal = renewals
                                 try {
                                     val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@withPermit
                                     var events = emptyList<YoEvent>()
-                                    UploadRace(again = {
-                                        val received = c.uploadMediaTo(sendTarget(item.target), item.media, data)
-                                        if (received.isNotEmpty()) scope.launch { absorb(c, received) }
-                                    }).run { events = c.uploadMediaTo(sendTarget(item.target), item.media, data) }
+                                    race.run { events = c.uploadMediaTo(sendTarget(item.target), item.media, data) }
                                     absorb(c, events)
                                     gate.withLock {
                                         if(c === client() && version == generation) {
                                             outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, stands=if(it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }; saveOut(); publishPreviews()
                                         }
                                     }
-                                } catch(e: CancellationException) { throw e } catch(e: Exception) { missed(item, e, version, began, network, renewal) }
-                            } }
-                        }.awaitAll()
+                                } catch(e: CancellationException) { throw e } catch(e: Exception) {
+                                    // Given up here, nothing failed.
+                                    if (!race.stopped) missed(item, e, version, began, network, renewal)
+                                }
+                            } } finally { uploading.remove(item.id); nudge.trySend(Unit) }
+                        }
                     }
                     val blockedTargets = mutableSetOf<String>()
                     for (item in items) {
@@ -533,7 +545,7 @@ class MediaQueue(
                     if (progress) pause=1000 else pause=(pause*2).coerceAtMost(30000)
                     if (withTimeoutOrNull(pause) { nudge.receive() } != null) pause=1000
                 }
-            } finally { flushGate.unlock() }
+            } finally { uploading.values.forEach { it.stop() } } } } finally { flushGate.unlock() }
         }
     }
     suspend fun expect(id: String, target: String, sender: String, kind: MessageKind, at: Long) {

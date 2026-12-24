@@ -64,6 +64,9 @@ internal class UploadRace(private val again: () -> Unit) {
             lines.close()
         }
     }
+    val stopped get() = first.over
+    /** Not wanted any more: both end. */
+    @Synchronized fun stop() { done = true; first.end(); beside?.end() }
     /** The first sends again: the one beside it ends. */
     fun leave() { beside?.end() }
 

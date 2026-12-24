@@ -8,7 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** The hub's two lines, each with connections of its own: anonymous deliveries must carry no connection history from
- *  identified requests (spec 1). [make] builds one line's client (0 signed, 1 anonymous). The one place that gives up
+ *  identified requests (spec 1). [make] builds one line's client (0 signed, 1 anonymous, [UP] a photo's or video's way up, anonymous too). The one place that gives up
  *  connections in use: a tap on "Offline" ([renew]), another network ([changed]), no network ([lost]), dead without a
  *  word ([dead], found by [Unanswered]); [others] gives up those not OkHttp's (Cronet's). [off] runs what may write to a socket off the main thread. */
 internal class HubLines(
@@ -17,11 +17,14 @@ internal class HubLines(
     private val off: (() -> Unit) -> Unit = { it() },
     make: (Int) -> OkHttpClient,
 ) {
-    private class Pair(val signed: OkHttpClient, val anonymous: OkHttpClient) { val all get() = listOf(signed, anonymous) }
-    @Volatile private var now = Pair(make(0), make(1))
+    private class Pair(val signed: OkHttpClient, val anonymous: OkHttpClient, val up: OkHttpClient) { val all get() = listOf(signed, anonymous, up) }
+    @Volatile private var now = Pair(make(0), make(1), make(UP))
     @Volatile private var renewed: Long? = null
     val signed get() = now.signed
     val anonymous get() = now.anonymous
+    /** A photo or video goes up on a connection of its own: a Yo beside it does not wait in the phone's buffer behind it,
+     *  and nothing pings there, whose answer would wait the same way and end an upload that lives. */
+    val up get() = now.up
     /** The same client without its connections: its TLS setup is kept, so this is quick enough for the main thread. */
     private fun fresh(line: OkHttpClient) = line.newBuilder().connectionPool(ConnectionPool()).dispatcher(Dispatcher()).build()
 
@@ -29,7 +32,7 @@ internal class HubLines(
      *  under way ends, and the old connections nobody uses are closed. */
     @Synchronized private fun replace(ready: () -> Unit, ends: (Call) -> Boolean) {
         val old = before + now.all
-        now = Pair(fresh(now.signed), fresh(now.anonymous))
+        now = Pair(fresh(now.signed), fresh(now.anonymous), fresh(now.up))
         before = old.filter { it.dispatcher.runningCallsCount() > 0 }
         others()
         ready()
@@ -76,7 +79,7 @@ internal class HubLines(
     }
     @Volatile private var gone: Long? = null
     /** Whether requests that start now go on [line]. */
-    fun current(line: OkHttpClient) = now.let { it.signed === line || it.anonymous === line }
+    fun current(line: OkHttpClient) = now.all.any { it === line }
     /** How long until connections may be given up as [dead] again, in ms: a hub that is only slow is not asked all twice. */
     fun rest() = gone?.let { (REST_MS - TimeUnit.NANOSECONDS.toMillis(clock() - it)).coerceAtLeast(0) } ?: 0L
     /** In front again: the look from before, which may wait on a dead connection for its whole time, ends and is asked
@@ -90,7 +93,7 @@ internal class HubLines(
     fun apart(ms: Long): OkHttpClient = fresh(now.anonymous).newBuilder().apply { interceptors().clear() }
         .callTimeout(ms, TimeUnit.MILLISECONDS).build()
     /** Connections of its own for an upload beside one that hangs ([UploadRace]), OkHttp's. */
-    fun beside(): UploadRace.Lines = now.let { UploadRace.Lines(own(it.signed), own(it.anonymous)) }
+    fun beside(): UploadRace.Lines = now.let { UploadRace.Lines(own(it.signed), own(it.up)) }
     private fun own(line: OkHttpClient) = fresh(line).newBuilder().apply { interceptors().clear() }.build()
     /** The connections nobody uses are closed. */
     fun forget() = now.all.forEach { it.connectionPool.evictAll() }
@@ -112,6 +115,10 @@ internal class HubLines(
         fun due(method: String, path: String, size: Int) =
             size <= 65_536 && if (looks(method, path)) !waits.containsMatchIn(path) else again(method, path)
         private val waits = Regex("[?&]wait=[1-9]")
+        const val UP = 2
+        /** The most an upload may take: twice its time at 0.5 Mbit/s and a minute, never longer than the hub takes one
+         *  (five minutes). What ends one before is silence ([Unanswered.Upload]). */
+        fun uploadMs(size: Int) = (60_000L + size * 1_000L / 31_250).coerceIn(70_000L, 300_000L)
         const val REST_MS = 30_000L
         const val AGAIN_MS = 3_000L
         /** What the core is told of a wrapped look that was [Look.cut]: a failure and asked anew, but not the nearest

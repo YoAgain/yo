@@ -56,9 +56,11 @@ class HubTransport(
     private fun plain(line: Int) = OkHttpClient.Builder().callTimeout(70, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS)
         .addInterceptor { chain -> quic(line)?.intercept(chain) ?: chain.proceed(chain.request()) }
-        .followRedirects(false).followSslRedirects(false).build()
+        .followRedirects(false).followSslRedirects(false)
+        // No pings and no time for the answer of its own: `HubLines.up`, `HubLines.uploadMs`. Idle, it is soon closed.
+        .apply { if (line == HubLines.UP) pingInterval(0, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS) }.build()
     /** Not for a minute after a tap on "Offline": should Cronet be what does not get through, OkHttp may. */
-    private fun quic(line: Int) = if (lines.renewedWithin(60_000)) null else Quic.interceptor(line)
+    private fun quic(line: Int) = if (lines.renewedWithin(60_000)) null else Quic.interceptor(minOf(line, 1))
     override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult {
         // A request wrapped in Oblivious HTTP (the core's `use_hub`): its connection and the request inside, for this
         // app only, never sent; the status inside comes by `opened`.
@@ -89,14 +91,12 @@ class HubTransport(
             look = request.tag(HubLines.Look::class.java)
             val (signed, anonymous) = if (own != null) own.signed to own.anonymous else lines.signed to lines.anonymous
             val identified = headers.any { it.name.equals("yo-device", true) }
-            val client = when (line) {
-                null -> if (!identified && anonymousRequest(method, path)) anonymous else signed
-                "anonymous" -> anonymous
-                else -> signed
-            }
-            val kind = listOfNotNull(if (client === anonymous) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
+            val hidden = if (line == null) !identified && anonymousRequest(method, path) else line == "anonymous"
+            val client = if (!hidden) signed else if (upload && own == null) lines.up else anonymous
+            val kind = listOfNotNull(if (hidden) "anon" else "signed", inner?.let { "ohttp" }).joinToString(",")
             traced = asked.let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
             val call = client.newCall(request)
+            if (upload) call.timeout().timeout(HubLines.uploadMs(body.size), TimeUnit.MILLISECONDS)
             val node = request.url.host != Hub.url.toHttpUrl().host
             way?.call = call
             if (own == null && HubLines.due(asked[0], asked[1], body.size)) watch = unanswered.Watch(call, client, node)

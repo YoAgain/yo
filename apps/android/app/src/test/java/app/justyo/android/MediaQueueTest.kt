@@ -64,9 +64,9 @@ class MediaQueueTest {
     }
 
     /** Photos uploaded, about to be sent: the manifest as a launch finds it. */
-    private fun line(owner: String, vararg photos: Int, target: String = "friend", uploaded: Boolean = true) = kept.write("outbox", JSONArray(photos.map { photo ->
-        val media = YoMedia(byteArrayOf(photo.toByte()), ByteArray(1), ByteArray(1), 1u, 8u, 8u)
-        JSONObject().put("id", "$photo").put("owner", owner).put("target", target).put("media", MediaQueue.mediaJson(media))
+    private fun line(owner: String, vararg photos: Int, target: String = "friend", uploaded: Boolean = true, targets: List<String>? = null, sizes: List<Int>? = null) = kept.write("outbox", JSONArray(photos.mapIndexed { at, photo ->
+        val media = YoMedia(byteArrayOf(photo.toByte()), ByteArray(1), ByteArray(1), (sizes?.get(at) ?: 1).toUInt(), 8u, 8u)
+        JSONObject().put("id", "$photo").put("owner", owner).put("target", targets?.get(at) ?: target).put("media", MediaQueue.mediaJson(media))
             .put("video", false).put("duration", 0).put("held", false).put("uploaded", uploaded).also { kept.write("out-$photo", ByteArray(1)) }
     }).toString().toByteArray())
 
@@ -104,6 +104,37 @@ class MediaQueueTest {
         assertEquals(true, queue.went("2"))
         assertEquals("the first is the outbox's, never sent again", listOf(1, 2, 2), core.asked)
         assertEquals(listOf("CONFIRM_NEW_KEY", "CONFIRM_NEW_KEY", "sent"), said)
+    }
+
+    /** A photo to one friend goes while a video to another is still on its way up; and of two videos one waits for the other. */
+    @Test fun aSmallOneWaitsForNoLargeOne() = runBlocking {
+        val over = CountDownLatch(1); val up = java.util.concurrent.atomic.AtomicInteger(); val most = java.util.concurrent.atomic.AtomicInteger()
+        val core = Core("A", upload = { photo ->
+            if (photo < 3) { most.accumulateAndGet(up.incrementAndGet(), ::maxOf); over.await(); up.decrementAndGet() }
+        }) { }
+        sessions.begin(core)
+        line("A", 1, 2, 3, uploaded = false, targets = listOf("a", "b", "c"), sizes = listOf(9_000_000, 3_000_000, 75_000))
+        queue.wake()
+        until("the small one went") { queue.went("3") == true }
+        assertEquals(listOf(3), core.asked); assertNull(queue.went("1"))
+        over.countDown()
+        until("all went") { queue.went("1") == true && queue.went("2") == true }
+        assertEquals("one large one at a time", 1, most.get())
+        assertEquals("each once", listOf(1, 2, 3), core.asked.sorted())
+    }
+
+    /** What is ready to go to the friend first still goes first, though the later one is up long before. */
+    @Test fun theirOrderStays() = runBlocking {
+        val over = CountDownLatch(1); val second = CountDownLatch(1)
+        val core = Core("A", upload = { photo -> if (photo == 1) over.await() else second.countDown() }) { }
+        sessions.begin(core)
+        line("A", 1, 2, uploaded = false, sizes = listOf(9_000_000, 75_000))
+        queue.wake()
+        second.await(); delay(300)
+        assertEquals("the first is still on its way", emptyList<Int>(), core.asked)
+        over.countDown()
+        until("both went") { queue.went("2") == true }
+        assertEquals(listOf(1, 2), core.asked)
     }
 
     /** Past the hub's limit (`429`): the photo waits for the hub, never "Not Sent", and goes by itself. */
