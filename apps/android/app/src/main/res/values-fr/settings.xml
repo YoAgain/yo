@@ -288,4 +288,6 @@
     <string name="backup_waits_phone">Ouvre Yo sur un autre de tes appareils. D’ici là, les amis que tu ajoutes ici restent sur ce téléphone.</string>
     <string name="backup_waits_tablet">Ouvre Yo sur un autre de tes appareils. D’ici là, les amis que tu ajoutes ici restent sur cette tablette.</string>
     <string name="sign_out_not_saved">Les amis ajoutés sur cet appareil ne sont pas encore enregistrés dans ton compte. Ouvre d’abord Yo sur un autre appareil, sinon ils seront perdus.</string>
+    <string name="unsent_note_title">Yo pas encore envoyé</string>
+    <string name="unsent_note_text">Ouvre Yo pour l’envoyer.</string>
 </resources>

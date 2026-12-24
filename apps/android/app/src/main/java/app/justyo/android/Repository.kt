@@ -428,7 +428,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** Nothing is before Yo. Lost as the recent apps open: on Android 16 Yo is told by the activity, on Android 13 only by the
      *  window's focus. The pause waits until Yo is swiped out of them, and Yo ends some 100 ms after it. */
     @Volatile private var onTop = false
-    fun onTop(on: Boolean) { onTop = on; if (!on) left() }
+    fun onTop(on: Boolean) { onTop = on; if (on) notePlanned = false else left() }
     fun resumed(on: Boolean) {
         inFront = on
         present { tick(it) }
@@ -615,6 +615,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
             absorb(restored.savedEvents(), restored)
             refresh(); showUndelivered()
+            settleUnsent()
             refreshMedia()
             media.wake()
             repeater.ask()
@@ -1488,10 +1489,57 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "yo:foreground")
             .apply { setReferenceCounted(false) }
     }.getOrNull()
+    private val unsentNote = UnsentNote(vault)
+    /** The Yos, photos and videos from here the hub has not taken, whether they go by themselves or ask for a tap; not what waits
+     *  for its receiver. Null: signed out. */
+    private suspend fun unsent(): UnsentNote.Waiting? {
+        val c = client ?: return null
+        val ids = media.unsentIds() + unsentYos.numbers().filterKeys { friendOf(it) != null }.values.flatten()
+        val goes = c.outboxGoes(); val core = c.waitingUnheld() > 0u
+        return UnsentNote.Waiting(ids, core, unsure = goes && !core)
+    }
+    /** 15 minutes after Yo was left, only a look here, with or without a network: one notification for all that is unsent. */
+    suspend fun noteUnsent() {
+        val began = sessions.now ?: return
+        // Yo may just have started for it: what can go now goes first, and an upload on its way is no Yo to be opened for.
+        for (second in 0 until 360) {
+            if (foreground || unsent()?.none != false && !sends.goesOn()) return
+            if (second >= 20 && !media.uploads && unsent()?.unsure == false) break
+            kotlinx.coroutines.delay(1_000)
+        }
+        val waiting = unsent() ?: return
+        if (waiting.none || media.uploads) return
+        sessions.during(began.id) {
+            if (!foreground && notifications.mayNoteUnsent() && unsentNote.tell(waiting)) notifications.unsent(true)
+        }
+        if (foreground) notifications.unsent(false)
+        settleUnsent()
+    }
+    private var settling: Job? = null
+    /** The notification goes with the last one that was sent or taken back, also where the app that showed it is gone; and
+     *  what went is forgotten, or the next one would count as told of already. Looks until that is known and nothing is shown. */
+    @Synchronized private fun settleUnsent(): Job = settling?.takeIf { it.isActive } ?: scope.launch(Dispatchers.IO) {
+        while (true) {
+            val now = unsent() ?: return@launch
+            unsentNote.look(now)
+            if (now.none) return@launch notifications.unsent(false)
+            if (!now.unsure && !notifications.notesUnsent()) return@launch
+            kotlinx.coroutines.delay(if (now.unsure) 500 else 5_000)
+        }
+    }.also { settling = it }
     /** Android soon takes the network from an app nobody sees, and halts it: a photo on its way, or a Yo that waited for a
      *  network, stayed until Yo was opened again. A worker keeps both for up to ten minutes at a time. As something
      *  else comes before Yo: swiped out of the recent apps it has no time for it later; and as it stopped, for what came between. */
-    private fun left() { if (client != null) command { if (goesOn() && !onTop) YoWork.enqueue(context, "left") } }
+    private fun left() {
+        if (client != null) command {
+            val goes = goesOn()
+            if (goes && !onTop) YoWork.enqueue(context, "left")
+            // Also for one still on its way: it is looked at then. Once for each time Yo is left: planned anew as it stops, a Yo
+            // that ends right then had none.
+            if (!notePlanned && (goes || unsent()?.none == false) && !onTop) { notePlanned = true; YoWork.enqueueUnsent(context) }
+        }
+    }
+    @Volatile private var notePlanned = false
     private suspend fun goesOn() = media.goesOn() || sends.goesOn()
     /** The worker's, after Yo was left (it runs with a network): what is on its way or waits goes. False: something is still
      *  to be tried again. */
@@ -1499,6 +1547,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         repeater.now()
         media.settled()
         kotlinx.coroutines.withTimeoutOrNull(60_000) { while (sends.goesOn()) kotlinx.coroutines.delay(500) }
+        // Before Android halts Yo again: a look of the one that runs comes every 5 s.
+        kotlinx.coroutines.withTimeoutOrNull(6_000) { settleUnsent().join() }
         return !goesOn()
     }
     fun active(on: Boolean) {
@@ -1507,6 +1557,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         runCatching { if (on) lowLatency?.acquire() else lowLatency?.release() }
         if (on) {
             connection.hub.foreground(); connection.show()
+            notifications.unsent(false); YoWork.cancelUnsent(context)
             // The hub's connections may be gone (the phone slept, the network moved on).
             transport.foreground(true) { online.trySend(Unit) }
             online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
@@ -1517,6 +1568,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (on) { preloadSound(); refreshSupport() }
         else if (state.value.refusedLater) mutable.update { it.copy(refusedLater = false) }
         if (on && client != null) command { media.connected() }
+        if (on) settleUnsent()
         present { foreground(it, on) }
         if (on && state.value.updating && !state.value.loading) keepResuming()
         else if (on) command {

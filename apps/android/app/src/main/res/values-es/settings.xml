@@ -288,4 +288,6 @@
     <string name="backup_waits_phone">Abre Yo en otro de tus dispositivos. Hasta entonces, los amigos que añadas aquí se quedan en este teléfono.</string>
     <string name="backup_waits_tablet">Abre Yo en otro de tus dispositivos. Hasta entonces, los amigos que añadas aquí se quedan en esta tableta.</string>
     <string name="sign_out_not_saved">Los amigos añadidos en este dispositivo aún no se han guardado en tu cuenta. Abre Yo antes en otro dispositivo o se perderán.</string>
+    <string name="unsent_note_title">Yo aún no enviado</string>
+    <string name="unsent_note_text">Abre Yo para enviarlo.</string>
 </resources>

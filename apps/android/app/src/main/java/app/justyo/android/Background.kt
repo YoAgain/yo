@@ -109,6 +109,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 "check" -> { repo.syncPush(); Push.check(applicationContext) }
                 "deferred" -> repo.syncPush()
                 "look" -> Push.look(applicationContext)
+                "unsent" -> repo.noteUnsent()
                 "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
                 "shade" -> repo.notificationsSettled()
                 else -> return@withContext Result.failure()
@@ -202,6 +203,14 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
         }
 
         fun cancelCheck(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("yo-check") }
+
+        /** Yo was left with something unsent: a look in 15 minutes from now, needing no network. */
+        fun enqueueUnsent(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("yo-unsent", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<YoWork>().setInitialDelay(UnsentNote.AFTER_MS, TimeUnit.MILLISECONDS)
+                    .setInputData(workDataOf("action" to "unsent")).build())
+        }
+        fun cancelUnsent(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("yo-unsent") }
 
         /** `Push.look` in [delayMs]; [again]: from the look running now, which a replacement would cut off. */
         fun enqueueLook(context: Context, delayMs: Long, again: Boolean) {

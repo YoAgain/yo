@@ -288,4 +288,6 @@
     <string name="backup_waits_phone">다른 기기에서 Yo를 열어 주세요. 그때까지 여기서 추가한 친구는 이 휴대전화에만 남아 있어요.</string>
     <string name="backup_waits_tablet">다른 기기에서 Yo를 열어 주세요. 그때까지 여기서 추가한 친구는 이 태블릿에만 남아 있어요.</string>
     <string name="sign_out_not_saved">이 기기에서 추가한 친구가 아직 계정에 저장되지 않았어요. 먼저 다른 기기에서 Yo를 열지 않으면 사라져요.</string>
+    <string name="unsent_note_title">Yo가 아직 전송되지 않았어요</string>
+    <string name="unsent_note_text">Yo를 열어 보내세요.</string>
 </resources>

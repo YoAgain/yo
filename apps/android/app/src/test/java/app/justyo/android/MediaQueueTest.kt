@@ -257,6 +257,15 @@ class MediaQueueTest {
         }
     }
 
+    /** "Yo Not Sent Yet" is for what this phone has to do: not for one that waits for its receiver, nor another account's. */
+    @Test fun whatWaitsForSomeoneIsNotUnsent() = runBlocking {
+        sessions.begin(Core("A", upload = { if (it == 1) throw YoException.Network("gone") }) { throw YoException.Unconfirmed() })
+        line("A", 1, 2, uploaded = false, targets = listOf("friend", "other")); queue.wake()
+        until("the second waits for its friend") { queue.unsentIds() == setOf("1") }
+        sessions.end(); sessions.begin(Core("B") { })
+        assertEquals(emptySet<String>(), queue.unsentIds())
+    }
+
     /** Past the hub's limit (`429`): the photo waits for the hub, never "Not Sent", and goes by itself. */
     @Test fun aPhotoPastTheHubsLimitWaitsAndGoes() = pastTheLimit { android.os.SystemClock.now += Backoff.waitMs(1) + 1 }
 

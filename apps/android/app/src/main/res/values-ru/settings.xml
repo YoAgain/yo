@@ -288,4 +288,6 @@
     <string name="backup_waits_phone">Откройте Yo на другом своём устройстве. До этого друзья, добавленные здесь, останутся только на этом телефоне.</string>
     <string name="backup_waits_tablet">Откройте Yo на другом своём устройстве. До этого друзья, добавленные здесь, останутся только на этом планшете.</string>
     <string name="sign_out_not_saved">Друзья, добавленные на этом устройстве, ещё не сохранены в аккаунте. Сначала откройте Yo на другом устройстве, иначе они пропадут.</string>
+    <string name="unsent_note_title">Yo ещё не отправлен</string>
+    <string name="unsent_note_text">Откройте Yo, чтобы отправить.</string>
 </resources>

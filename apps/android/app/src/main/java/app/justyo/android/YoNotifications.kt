@@ -213,6 +213,21 @@ internal class YoNotifications(private val context: Context, private val scope: 
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(StuckOffline.OPENED_BY_NOTIFICATION, true), PendingIntent.FLAG_IMMUTABLE)
 
+    fun mayNoteUnsent() = manager.areNotificationsEnabled() && manager.getNotificationChannel(silent)?.importance != NotificationManager.IMPORTANCE_NONE
+    fun notesUnsent() = manager.activeNotifications.any { it.tag == UNSENT }
+    /** "Yo Not Sent Yet", for all of them; silent, no names. */
+    @SuppressLint("MissingPermission")
+    fun unsent(on: Boolean) {
+        if (!on) return manager.cancel(UNSENT, 1)
+        val open = PendingIntent.getActivity(context, 1, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val note = NotificationCompat.Builder(context, silent)
+            .setSmallIcon(R.drawable.ic_yo_monochrome)
+            .setContentTitle(context.getString(R.string.unsent_note_title)).setContentText(context.getString(R.string.unsent_note_text))
+            .setContentIntent(open).setAutoCancel(true).setSilent(true).setOnlyAlertOnce(true)
+            .build()
+        try { manager.notify(UNSENT, 1, note) } catch (_: SecurityException) { }
+    }
+
     override fun cancel(thread: String) = manager.cancel("$CONVERSATION$thread", 1)
 
     private fun addActions(builder: NotificationCompat.Builder, thread: String, friend: String, account: String) {
@@ -263,6 +278,7 @@ internal class YoNotifications(private val context: Context, private val scope: 
     private companion object {
         const val CONVERSATION = "yo:"
         const val SUMMARY = "yo-summary"
+        const val UNSENT = "yo-unsent"
         const val GROUP = "yo"
         /** More than any phone shows of it. */
         const val LINES = 50

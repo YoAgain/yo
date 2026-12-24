@@ -284,6 +284,18 @@ class MediaQueue(
     suspend fun goesOn(): Boolean { load(); return gate.withLock { yoStacks.isNotEmpty() || client()?.userId()?.let { user -> outgoing.any { it.owner == user && rings(it) } || busy(outgoing, user, SystemClock.elapsedRealtime()) } ?: false } }
     /** Under its undo ring, which runs out by itself. */
     private fun rings(item: Outgoing) = item.held && item.target !in paused
+    /** Photos and videos not with the core yet, but those that wait for someone else's key or update, and what is behind them. */
+    suspend fun unsentIds(): Set<String> {
+        load()
+        return gate.withLock {
+            val own = client()?.userId()?.let { user -> outgoing.filter { it.owner == user } }.orEmpty()
+            val others = own.filter { it.stands is Stands.Waits }.map { it.target }.toSet()
+            own.filter { it.target !in others }.map { it.id }.toSet()
+        }
+    }
+    /** An upload is on its way now. */
+    @Volatile var uploads = false
+        private set
     /** For the worker of a Yo that was left: until all that can go now went or met something. */
     suspend fun settled() {
         // It runs with a network: what met none goes now.
@@ -482,7 +494,7 @@ class MediaQueue(
                             val received = c.uploadMediaTo(sendTarget(item.target), item.media, checkNotNull(vault.read("out-${item.id}")))
                             if (received.isNotEmpty()) scope.launch { absorb(c, received) }
                         })
-                        uploading[item.id] = race
+                        uploading[item.id] = race; uploads = true
                         launch(Dispatchers.IO) {
                             try { (if (item.media.size.toLong() >= LARGE) large else small).withPermit {
                                 if(c !== client() || version != generation || race.stopped) return@withPermit
@@ -505,7 +517,7 @@ class MediaQueue(
                                     // Given up here, nothing failed.
                                     if (!race.stopped) missed(item, e, version, began, network, renewal)
                                 }
-                            } } finally { uploading.remove(item.id); nudge.trySend(Unit) }
+                            } } finally { uploading.remove(item.id); uploads = uploading.isNotEmpty(); nudge.trySend(Unit) }
                         }
                     }
                     val blockedTargets = mutableSetOf<String>()

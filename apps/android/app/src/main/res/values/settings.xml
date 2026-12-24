@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Settings' texts (#39), the only part of Yo in more languages: each res/values-<code>/settings.xml has them
+<!-- Settings' texts (#39) and the notification of an own Yo not sent, the only parts of Yo in more languages: each res/values-<code>/settings.xml has them
      all (dev/check-settings-l10n.py). The core (strings.xml) stays English; "Yo" is never translated. -->
 <resources>
     <string name="about_and_licenses">About &amp; Legal</string>
@@ -289,4 +289,6 @@
     <string name="backup_waits_phone">Open Yo on one of your other devices. Until then, friends you add here stay on this phone.</string>
     <string name="backup_waits_tablet">Open Yo on one of your other devices. Until then, friends you add here stay on this tablet.</string>
     <string name="sign_out_not_saved">Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost.</string>
+    <string name="unsent_note_title">Yo Not Sent Yet</string>
+    <string name="unsent_note_text">Open Yo to send it.</string>
 </resources>

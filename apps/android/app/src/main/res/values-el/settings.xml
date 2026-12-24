@@ -288,4 +288,6 @@
     <string name="backup_waits_phone">Άνοιξε το Yo σε μία από τις άλλες συσκευές σου. Μέχρι τότε, οι φίλοι που προσθέτεις εδώ μένουν μόνο σε αυτό το τηλέφωνο.</string>
     <string name="backup_waits_tablet">Άνοιξε το Yo σε μία από τις άλλες συσκευές σου. Μέχρι τότε, οι φίλοι που προσθέτεις εδώ μένουν μόνο σε αυτό το tablet.</string>
     <string name="sign_out_not_saved">Οι φίλοι που πρόσθεσες σε αυτή τη συσκευή δεν έχουν αποθηκευτεί ακόμα στον λογαριασμό σου. Άνοιξε πρώτα το Yo σε άλλη συσκευή, αλλιώς θα χαθούν.</string>
+    <string name="unsent_note_title">Το Yo δεν στάλθηκε ακόμα</string>
+    <string name="unsent_note_text">Άνοιξε το Yo για να σταλεί.</string>
 </resources>
