@@ -199,7 +199,7 @@ class HubLinesTest {
 
     /** An upload whose bytes leave as [sent] says; its times a fiftieth of the phone's (200 ms, then 60). */
     private fun rising(by: Unanswered, node: Boolean = true, sent: () -> Long) =
-        ask("PUT", "/v1/blobs/t/x").also { by.Upload(last, lines.signed, node, 200, 60, sent) }
+        ask("PUT", "/v1/blobs/t/x").also { by.Upload(last, lines.signed, node, 200, 60, sent = sent) }
     /** As [unanswered], the time that passes its own (the test's `now` stands). */
     private fun running(there: Boolean = true, front: Boolean = true) =
         Unanswered(lines, 300, System::nanoTime, { front }, { questions.incrementAndGet(); there }, {})
@@ -241,6 +241,116 @@ class HubLinesTest {
     @Test fun theSharedNameHasTwiceTheTime() {
         val upload = rising(running(), node = false) { 0 }
         assertFalse(upload.ends(350)); assertTrue(upload.ends(2_000))
+    }
+
+    /** The phone's times by 25. [sent]: what left it, the second's own not in it. */
+    private class Raced(val race: UploadRace, val upload: Thread, val ends: java.util.concurrent.CompletableFuture<Result<Unit>>)
+    private fun raced(quick: Boolean = true, sent: () -> Long, front: () -> Boolean = { true }, second: (UploadRace.Way) -> Unit): Raced {
+        val by = Unanswered(lines, 300, System::nanoTime, front, { true }, {},
+            beside = { questions.incrementAndGet(); if (quick) lines.beside() else null })
+        val race = UploadRace { second(UploadRace.current.get()!!) }
+        val ends = java.util.concurrent.CompletableFuture<Result<Unit>>()
+        val upload = thread(isDaemon = true) {
+            ends.complete(runCatching { race.run {
+                val call = lines.signed.newCall(Request.Builder().url(url("/v1/blobs/t/first")).put(ByteArray(9).toRequestBody()).build())
+                UploadRace.current.get()!!.call = call
+                val watch = by.Upload(call, lines.signed, false, 100_000, 60, race, 200, sent)
+                try { call.execute().use { check(it.code == 200) } } finally { watch.end() }
+            } })
+        }
+        return Raced(race, upload, ends)
+    }
+    private fun url(path: String) = "http://127.0.0.1:${server.localPort}$path"
+    private fun beside(way: UploadRace.Way, body: okhttp3.RequestBody = ByteArray(9).toRequestBody()) {
+        val call = way.lines!!.signed.newCall(Request.Builder().url(url("/v1/blobs/t/second")).put(body).build())
+        way.call = call
+        call.execute().use { check(it.code == 200) { "refused" } }
+    }
+    private fun until(what: String, ms: Long = 2_000, ok: () -> Boolean) {
+        val end = System.nanoTime() + ms * 1_000_000
+        while (!ok()) { assertTrue(what, System.nanoTime() < end); Thread.sleep(5) }
+    }
+
+    @Test fun aSilentUploadGoesAgainBesideItOnceAndTheFirstThereCounts() {
+        val r = raced(sent = { 0 }) { beside(it) }
+        until("the second") { requests.any { "second" in it.first } }
+        assertFalse("the first goes on", r.ends.isDone)
+        answerLast()
+        assertTrue(r.ends.get(2, TimeUnit.SECONDS).isSuccess)
+        assertEquals("one question", 1, questions.get()); assertEquals(1, requests.count { "second" in it.first })
+        assertTrue("on a connection of its own", requests.first { "first" in it.first }.second !== requests.first { "second" in it.first }.second)
+    }
+
+    @Test fun theFirstStillGetsThereWithTheSecondRefusedOrUnderWay() {
+        for (refused in listOf(true, false)) {
+            requests.clear()
+            var ended: Throwable? = null
+            val r = raced(sent = { 0 }) { way -> if (refused) error("503") else runCatching { beside(way) }.onFailure { ended = it }.getOrThrow() }
+            until("asked") { r.race.tried }
+            if (!refused) until("under way") { requests.any { "second" in it.first } }
+            Thread.sleep(400)
+            assertFalse(r.ends.isDone); assertTrue("never a third", requests.count { "second" in it.first } <= 1)
+            answer("first")
+            assertTrue(r.ends.get(2, TimeUnit.SECONDS).isSuccess)
+            if (!refused) { until("the second ends") { !r.race.under }; assertNotNull(ended) }
+        }
+    }
+
+    @Test fun noSecondWithoutSilenceOrAQuickAnswer() {
+        val began = System.nanoTime()
+        val slow = raced(sent = { (System.nanoTime() - began) / 1_000_000 * (2 * SILENT / 200) }) { fail("a second") }
+        Thread.sleep(900); assertEquals(0, questions.get()); answer("first"); assertTrue(slow.ends.get(2, TimeUnit.SECONDS).isSuccess)
+        requests.clear()
+        val far = raced(quick = false, sent = { 0 }) { fail("a second") }
+        Thread.sleep(900); assertTrue("asked now and then: ${questions.get()}", questions.get() in 2..5)
+        answer("first"); assertTrue(far.ends.get(2, TimeUnit.SECONDS).isSuccess)
+    }
+
+    /** All of it left at once: up to 16 s (here 640 ms) on the slowest line. Dead is only what is silent beyond that. */
+    @Test fun whatLeftMayStillBeOnItsWay() {
+        val asks = AtomicInteger()
+        val r = raced(sent = { if (asks.getAndIncrement() == 0) 0 else 500_000 }) { error("refused") }
+        Thread.sleep(900); assertEquals("asked too soon", 0, questions.get())
+        until("asked") { r.race.tried }
+        answer("first"); assertTrue(r.ends.get(2, TimeUnit.SECONDS).isSuccess)
+    }
+
+    /** Back in front the connection is most likely dead: half the time, whatever left before. Not once it sends again. */
+    @Test fun backInFrontTheSecondGoesSooner() {
+        for (goesOn in listOf(false, true)) {
+            requests.clear(); questions.set(0)
+            val began = System.nanoTime(); fun ms() = (System.nanoTime() - began) / 1_000_000
+            val asks = AtomicInteger()
+            val r = raced(sent = { if (asks.getAndIncrement() == 0) 0 else 500_000 + if (goesOn) (ms() - 400).coerceAtLeast(0) * 1_000 else 0 },
+                front = { ms() > 420 }) { error("refused") }
+            Thread.sleep(620)
+            assertEquals(!goesOn, r.race.tried)
+            answer("first"); assertTrue(r.ends.get(2, TimeUnit.SECONDS).isSuccess)
+        }
+    }
+
+    /** Only paused: it sends on within the second's trial. */
+    @Test fun theSecondEndsWhenTheFirstSendsAgain() {
+        val sent = java.util.concurrent.atomic.AtomicLong()
+        var race: UploadRace? = null
+        var given = 0L
+        val r = raced(sent = { sent.get() + (race?.handed?.get() ?: 0) }) { way ->
+            race = way.race
+            beside(way, way.race.Trial(ByteArray(900_000), null, 1_000).also { sent.addAndGet(2 * UploadRace.AGAIN) })
+        }
+        until("begun") { r.race.tried }
+        until("left alone") { !r.race.under }
+        given = r.race.handed.get()
+        assertEquals("its first piece only", UploadRace.TRIAL.toLong(), given)
+        assertFalse(r.ends.isDone)
+        answer("first"); assertTrue(r.ends.get(2, TimeUnit.SECONDS).isSuccess)
+    }
+
+    @Test fun bothFailedIsTheFirstsFailure() {
+        val r = raced(sent = { 0 }) { error("second") }
+        until("asked") { r.race.tried && !r.race.under }
+        requests.first { "first" in it.first }.second.close()
+        assertTrue(r.ends.get(2, TimeUnit.SECONDS).exceptionOrNull() is java.io.IOException)
     }
 
     @Test fun onlyATicketsBlobIsAnUpload() {

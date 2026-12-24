@@ -445,7 +445,12 @@ class MediaQueue(
                                 val network = networks; val renewal = renewals
                                 try {
                                     val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@withPermit
-                                    absorb(c, c.uploadMediaTo(sendTarget(item.target), item.media, data))
+                                    var events = emptyList<YoEvent>()
+                                    UploadRace(again = {
+                                        val received = c.uploadMediaTo(sendTarget(item.target), item.media, data)
+                                        if (received.isNotEmpty()) scope.launch { absorb(c, received) }
+                                    }).run { events = c.uploadMediaTo(sendTarget(item.target), item.media, data) }
+                                    absorb(c, events)
                                     gate.withLock {
                                         if(c === client() && version == generation) {
                                             outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, stands=if(it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }; saveOut(); publishPreviews()

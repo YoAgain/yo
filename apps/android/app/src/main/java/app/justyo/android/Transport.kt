@@ -26,7 +26,16 @@ class HubTransport(
     private val stopped = AtomicBoolean(false)
     private val lines: HubLines = HubLines(others = Quic::renew, off = { offMain(it) }) { plain(it) }
     @Volatile private var front = false
-    private val unanswered = Unanswered(lines, front = { front }, there = ::there, ready = anew)
+    private val unanswered = Unanswered(lines, front = { front }, there = ::there, ready = anew, beside = ::beside)
+    /** New connections for an upload beside one that hangs, if the hub answers there within 1.5 s, TLS and all. */
+    private fun beside(): UploadRace.Lines? {
+        val own = lines.beside()
+        val quick = own.signed.newBuilder().callTimeout(1_500, TimeUnit.MILLISECONDS).build()
+        val ok = runCatching { quick.newCall(Request.Builder().url(Hub.url.trimEnd('/') + "/.well-known/yo-hub").header("Yo-App", YO_APP_WIRE).build())
+            .execute().use { it.code == 200 } }.getOrDefault(false)
+        HubTrail.note?.invoke("an upload is silent, the hub ${if (ok) "answers: again beside it" else "is not quick"}")
+        return own.takeIf { ok } ?: null.also { own.close() }
+    }
     private fun there(): Boolean {
         val started = System.nanoTime()
         val client = lines.apart(5_000)
@@ -67,12 +76,18 @@ class HubTransport(
         var look: HubLines.Look? = null
         var watch: Unanswered.Watch? = null
         var rising: Unanswered.Upload? = null
+        val way = UploadRace.current.get()
+        val own = way?.lines
         return try {
             require(path.startsWith("/") && !path.startsWith("//"))
             val asked = inner?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: listOf(method, path)
-            val request = HubLines.mark(hubRequest(Hub.url, method, path, headers, body, YO_APP_WIRE), asked[0], asked[1]).build()
+            val upload = HubLines.upload(method, path)
+            // Beside another: at the hub's shared name, where it just answered.
+            val to = if (own == null) headers else headers.filterNot { it.name.equals("oy-relay-host", true) }
+            val request = HubLines.mark(hubRequest(Hub.url, method, path, to, body, YO_APP_WIRE), asked[0], asked[1])
+                .apply { if (own != null) { if (upload) method(method, way.race.Trial(body, null)) else way.race.handed.addAndGet(body.size.toLong()) } }.build()
             look = request.tag(HubLines.Look::class.java)
-            val (signed, anonymous) = lines.signed to lines.anonymous
+            val (signed, anonymous) = if (own != null) own.signed to own.anonymous else lines.signed to lines.anonymous
             val identified = headers.any { it.name.equals("yo-device", true) }
             val client = when (line) {
                 null -> if (!identified && anonymousRequest(method, path)) anonymous else signed
@@ -83,15 +98,17 @@ class HubTransport(
             traced = asked.let { (m, p) -> HubTrail.started?.invoke(m, p, kind) }
             val call = client.newCall(request)
             val node = request.url.host != Hub.url.toHttpUrl().host
-            if (HubLines.due(asked[0], asked[1], body.size)) watch = unanswered.Watch(call, client, node)
-            if (HubLines.upload(method, path))
-                rising = unanswered.Upload(call, client, node) { android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()) }
+            way?.call = call
+            if (own == null && HubLines.due(asked[0], asked[1], body.size)) watch = unanswered.Watch(call, client, node)
+            if (upload && own == null)
+                rising = unanswered.Upload(call, client, node, race = way?.race) { android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()) }
             call.execute().use { response ->
                 watch?.end(); rising?.end()
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")
                 if (!attestation) {
                     if (response.code == 426) { stopped.set(true); unsupported() }
-                    reached(true, started); if (inner == null) Problems.answered(response.code)
+                    // Refused beside the first ("later", from a hub that takes one at a time): that one goes on.
+                    reached(true, started); if (inner == null && own == null) Problems.answered(response.code)
                 }
                 val input = response.body
                 require(input.contentLength() <= MAX_ANSWER) { "Answer too large" }
@@ -115,17 +132,20 @@ class HubTransport(
             traced?.let { HubTrail.ended?.invoke(it, e.javaClass.simpleName) } ?: HubTrail.note?.invoke("request failed: ${e.javaClass.simpleName}")
             // Ended by this app for new connections: that says nothing about the hub or the nearest node.
             if (look?.cut == true && inner != null) return HttpResult(HubLines.CUT, byteArrayOf(), null, emptyList())
+            // The other upload of the same photo is there, or this one was beside it: no word on the connection either.
+            if (way?.over == true) return HttpResult(HubLines.CUT, byteArrayOf(), null, emptyList())
+            if (own != null) return HttpResult(0u, byteArrayOf(), unreachable, emptyList())
             // TLS refused the hub's certificate for its dates: the phone's clock is off (the core's `clock:`), not the
             // connection: it must not say "Offline".
             val dates = refusedForDates(e)
             if (!attestation) { if (dates) clockOff(started) else reached(false, started) }
             HttpResult(0u, byteArrayOf(), if (dates) "clock: $unreachable" else unreachable, emptyList())
-        } finally { watch?.end(); rising?.end() }
+        } finally { watch?.end(); rising?.end(); way?.call = null }
     }
     override fun opened(method: String, path: String, status: UShort) {
         if (path == "/v1/attest" || path == "/v1/attest/challenge") return
         if (status.toInt() == 426) { stopped.set(true); unsupported() }
-        Problems.answered(status.toInt())
+        if (UploadRace.current.get()?.second != true) Problems.answered(status.toInt())
     }
     /** Connections from before a suspension or on another network: dropped, so the next request opens a fresh one at
      *  once instead of waiting on a dead socket. Off the main thread (it calls from `onStart`): closing a TLS socket

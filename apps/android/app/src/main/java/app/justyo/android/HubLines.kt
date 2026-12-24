@@ -89,6 +89,9 @@ internal class HubLines(
     /** A client with a connection of its own, OkHttp's: to ask whether the hub is there. */
     fun apart(ms: Long): OkHttpClient = fresh(now.anonymous).newBuilder().apply { interceptors().clear() }
         .callTimeout(ms, TimeUnit.MILLISECONDS).build()
+    /** Connections of its own for an upload beside one that hangs ([UploadRace]), OkHttp's. */
+    fun beside(): UploadRace.Lines = now.let { UploadRace.Lines(own(it.signed), own(it.anonymous)) }
+    private fun own(line: OkHttpClient) = fresh(line).newBuilder().apply { interceptors().clear() }.build()
     /** The connections nobody uses are closed. */
     fun forget() = now.all.forEach { it.connectionPool.evictAll() }
     fun close() = now.all.forEach { it.dispatcher.cancelAll(); it.connectionPool.evictAll() }
@@ -127,6 +130,8 @@ internal class HubLines(
 internal class Unanswered(
     private val lines: HubLines, private val ms: Long = 5_000, private val clock: () -> Long = System::nanoTime,
     private val front: () -> Boolean, private val there: () -> Boolean, private val ready: () -> Unit,
+    /** New connections on which the hub just answered quickly; null when it did not. */
+    private val beside: () -> UploadRace.Lines? = { null },
 ) {
     // One thread: one question at a time.
     private val timer = java.util.concurrent.ScheduledThreadPoolExecutor(1) { Thread(it, "yo-unanswered").apply { isDaemon = true } }
@@ -160,33 +165,69 @@ internal class Unanswered(
      *  buffer, for minutes too. Less than [QUIET] in all for [quietMs] (at the nearest node; twice that at the hub's
      *  shared name, which may only take its time), and the hub answers when asked apart, and still nothing for
      *  [againMs] (a network just back sends on by itself): lost, as [HubLines.dead]. It goes again as after any lost
-     *  connection. Anything else on its way only puts that off. */
+     *  connection. Anything else on its way only puts that off.
+     *
+     *  What left may still be on its way, in a buffer a slow line empties: as silent as a dead one until the hub has it
+     *  all. So silence only counts beyond the time the slowest line meant to work needs for that ([onItsWay]).
+     *
+     *  The same goes up beside it, once ([race]), when next to nothing left and the hub answers quickly on new
+     *  connections: back in front, where the connection from before is most likely dead, after [raceMs]; else after twice
+     *  that and what may be on its way. While that one runs nothing is given up here. */
     inner class Upload(
         private val call: Call, private val line: OkHttpClient, private val node: Boolean,
-        private val quietMs: Long = 10_000, private val againMs: Long = 3_000, private val sent: () -> Long,
+        private val quietMs: Long = 10_000, private val againMs: Long = 3_000,
+        private val race: UploadRace? = null, private val raceMs: Long = 5_000, private val sent: () -> Long,
     ) {
         @Volatile private var over = false
         /** When looked, and what had left by then. */
         private val looks = ArrayDeque(listOf(clock() to sent()))
-        @Volatile private var next = later(quietMs / 5)
+        @Volatile private var next = later(raceMs / 5)
+        /** When the hub may be asked for [race] again, and what had left as the second began. */
+        private var ask = 0L
+        private var before = 0L
+        private val start = looks.first().second
+        /** What had left when Yo was last seen behind; null once it sent again in front. */
+        private var away: Long? = null
+        /** The time in ns for what left and may not be there yet: no more than a line's buffers hold. */
+        private fun onItsWay(now: Long) = (now - start).coerceIn(0, BUFFERS) * 1_000_000_000 / SLOWEST * raceMs / 5_000
         private fun later(ms: Long) = timer.schedule({ runCatching { look() } }, ms, TimeUnit.MILLISECONDS)
         private fun done() = over || call.isCanceled()
+        /** The second runs, or began now. */
+        private fun raced(at: Long, now: Long): Boolean {
+            val race = race ?: return false
+            if (race.under) {
+                if (race.trial && now - before - race.handed.get() >= UploadRace.AGAIN) race.leave()
+                looks.clear(); looks.addLast(at to now)
+                return true
+            }
+            val quiet = TimeUnit.MILLISECONDS.toNanos(raceMs).let { if (away != null) it else 2 * it + onItsWay(now) }
+            val since = looks.lastOrNull { at - it.first >= quiet }
+            if (race.tried || since == null || now - since.second >= SILENT || !front() || ask != 0L && at < ask) return false
+            ask = at + TimeUnit.MILLISECONDS.toNanos(raceMs)
+            val lines = beside() ?: return false
+            before = sent()
+            if (done() || before - now >= UploadRace.AGAIN) { lines.close(); return false }
+            race.begin(lines)
+            return true
+        }
         private fun look() {
             if (done()) return
             val (at, now) = clock() to sent()
             // Not told by this Android: nothing is known, nothing is done.
             if (now < 0) return
             looks.addLast(at to now)
-            val window = TimeUnit.MILLISECONDS.toNanos(if (node) quietMs else 2 * quietMs)
+            if (!front()) away = now else if (away?.let { now - it >= SILENT } == true) away = null
+            if (raced(at, now)) { next = later(raceMs / 25); return }
+            val window = TimeUnit.MILLISECONDS.toNanos(if (node) quietMs else 2 * quietMs) + onItsWay(now)
             // The newest look that is a window ago stays as its beginning.
             while (looks.size > 1 && at - looks[1].first >= window) looks.removeFirst()
             val (since, had) = looks.first()
-            if (!front() || at - since < window || now - had >= QUIET || !answers()) { next = later(quietMs / 5); return }
+            if (!front() || at - since < window || now - had >= QUIET || !answers()) { next = later(raceMs / 5); return }
             val asked = sent()
             next = timer.schedule({ runCatching {
                 if (done()) return@runCatching
                 if (front() && sent() - asked < QUIET / 4) lines.dead(call, line, node, ready)
-                else { looks.clear(); looks.addLast(clock() to sent()); next = later(quietMs / 5) }
+                else { looks.clear(); looks.addLast(clock() to sent()); next = later(raceMs / 5) }
             } }, againMs, TimeUnit.MILLISECONDS)
         }
         fun end() { over = true; next.cancel(false) }
@@ -196,3 +237,9 @@ internal class Unanswered(
 /** Bytes in [Unanswered.Upload]'s window that are none of an upload's: pings, acknowledgements, a question or two. An
  *  upload that slow (1.6 kB/s) never ends within a request's time. */
 internal const val QUIET = 16_384L
+/** The same in the silence before an upload goes beside it. */
+internal const val SILENT = 10_000L
+/** The slowest line on which silence is told from death, in bytes a second (64 kbit/s). */
+internal const val SLOWEST = 8_000L
+/** What such a line may hold of an upload that left the phone and is not there yet. */
+internal const val BUFFERS = 128_000L
