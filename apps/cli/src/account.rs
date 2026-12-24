@@ -6,8 +6,9 @@ use rustls_platform_verifier::Verifier;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use yo_core::relay::{Relay, Relayed, HEADER_HOST};
 use yo_core::statedb::{DbStore, Loaded, StateDb};
 use yo_core::{Client, Error, Push, Response, Transport};
 
@@ -214,6 +215,48 @@ struct Line {
     base: String,
     client: OnceLock<Result<reqwest::blocking::Client, String>>,
     quic: OnceLock<Option<crate::quic::Quic>>,
+    /// The nearest node's host (Oy spec 4.1 Relay), if this line may use one, and HTTP/3 to the one used last.
+    relay: Option<Arc<Relay>>,
+    relayed: Mutex<Option<(String, Arc<Option<crate::quic::Quic>>)>>,
+}
+
+/// A line whose wrapped requests go to the nearest node once the hub named it, as the apps' (`relay::Relayed`): the
+/// shared host hands each request to any node of the mesh, an ocean away from the last one's. A blob's download
+/// stays with the shared host, streamed.
+struct Near {
+    line: Arc<Line>,
+    relayed: Relayed,
+}
+
+impl Near {
+    fn new(line: Line, relay: Arc<Relay>) -> Near {
+        let line = Arc::new(Line { relay: Some(relay.clone()), ..line });
+        Near { relayed: Relayed::new(line.clone(), relay), line }
+    }
+}
+
+impl Transport for Near {
+    fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
+        self.relayed.request(method, path, headers, body)
+    }
+
+    fn request_headers(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<(Response, Vec<(String, String)>), String> {
+        self.relayed.request_headers(method, path, headers, body)
+    }
+
+    fn warm(&self) {
+        self.line.warm();
+    }
+
+    fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
+        self.line.get_into(path, sink)
+    }
 }
 
 /// Load the system roots once. Each line builds its own config for a separate TLS session cache (spec 1.1).
@@ -235,33 +278,63 @@ fn line_tls() -> Result<rustls::ClientConfig, String> {
 
 impl Transport for Line {
     fn request(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
-        self.send(method, path, headers, body)
+        self.request_headers(method, path, headers, body).map(|(response, _)| response)
+    }
+
+    fn request_headers(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<(Response, Vec<(String, String)>), String> {
+        let mut answer = Vec::new();
+        let (status, headers) = self.send_into(method, path, headers, body, &mut answer, false)?;
+        Ok((Response { status, body: answer }, headers))
     }
 
     /// The connection, and one request naming nobody (the hub's features, as the apps' checks): the front answers the
-    /// first request on a connection slower, so the first Yo pays neither that nor the handshake.
+    /// first request on a connection slower, so the first Yo pays neither that nor the handshake. The nearest node's
+    /// connection, which the first Yo takes; its name is asked for first when it is not known yet.
     fn warm(&self) {
-        let _ = self.send("GET", oyip::net::api::FEATURES_PATH, &[], &[]);
+        let path = oyip::net::api::FEATURES_PATH;
+        let near = || self.relay.as_ref().and_then(|relay| relay.current(Instant::now()));
+        if near().is_none() {
+            let Ok((_, headers)) = self.request_headers("GET", path, &[], &[]) else { return };
+            if let Some(relay) = &self.relay {
+                relay.learn(&headers);
+            }
+        }
+        if let Some(host) = near() {
+            let _ = self.request_headers("GET", path, &[(HEADER_HOST.to_owned(), host)], &[]);
+        }
     }
 
     fn get_into(&self, path: &str, sink: &mut dyn Write) -> Result<u16, String> {
-        self.send_into("GET", path, &[], &[], sink, true)
+        self.send_into("GET", path, &[], &[], sink, true).map(|(status, _)| status)
     }
 }
 
 impl Line {
     fn new(base: String) -> Self {
-        Self { base, client: OnceLock::new(), quic: OnceLock::new() }
+        Self { base, client: OnceLock::new(), quic: OnceLock::new(), relay: None, relayed: Mutex::default() }
     }
 
-    fn send(&self, method: &str, path: &str, headers: &[(String, String)], body: &[u8]) -> Result<Response, String> {
-        let mut answer = Vec::new();
-        let status = self.send_into(method, path, headers, body, &mut answer, false)?;
-        Ok(Response { status, body: answer })
+    /// HTTP/3 to the nearest node `host`, whose URL is `base`: kept while the hub names that one.
+    fn quic_to(&self, host: &str, base: &str) -> Arc<Option<crate::quic::Quic>> {
+        let mut relayed = self.relayed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match relayed.as_ref() {
+            Some((of, quic)) if of == host => quic.clone(),
+            _ => {
+                let quic = Arc::new(line_tls().ok().and_then(|tls| crate::quic::Quic::new(base, tls)));
+                *relayed = Some((host.to_owned(), quic.clone()));
+                quic
+            }
+        }
     }
 
-    /// `send` with the answer's body into `sink` as it comes (a blob's: never held whole); with `ok_only` only a
-    /// `200`'s. At most `MAX_RESPONSE`.
+    /// A request, its answer's body into `sink` as it comes (a blob's: never held whole); with `ok_only` only a
+    /// `200`'s. At most `MAX_RESPONSE`. To the host `HEADER_HOST` names, which is never sent.
     #[allow(clippy::too_many_arguments)]
     fn send_into(
         &self,
@@ -271,8 +344,14 @@ impl Line {
         body: &[u8],
         sink: &mut dyn Write,
         ok_only: bool,
-    ) -> Result<u16, String> {
-        let quic = self.quic.get_or_init(|| line_tls().ok().and_then(|tls| crate::quic::Quic::new(&self.base, tls)));
+    ) -> Result<(u16, Vec<(String, String)>), String> {
+        let (named, headers): (Vec<_>, Vec<_>) = headers.iter().cloned().partition(|(name, _)| name == HEADER_HOST);
+        let headers = headers.as_slice();
+        let near = named.first().map(|(_, host)| (host, at_host(&self.base, host)));
+        let base = near.as_ref().map_or(&self.base, |(_, base)| base);
+        let to_near = near.as_ref().map(|(host, base)| self.quic_to(host, base));
+        let shared = || line_tls().ok().and_then(|tls| crate::quic::Quic::new(&self.base, tls));
+        let quic = to_near.as_deref().unwrap_or_else(|| self.quic.get_or_init(shared));
         if let Some(quic) = quic {
             let started = std::time::Instant::now();
             let mut written = Counted { sink: &mut *sink, written: 0 };
@@ -287,13 +366,13 @@ impl Line {
                 ok_only,
             );
             match answer {
-                Ok(status) => {
+                Ok(answer) => {
                     yo_core::timing::note(&format!(
                         "http {method} {} HTTP/3.0 {:?}",
                         yo_core::timing::route(path),
                         started.elapsed()
                     ));
-                    return Ok(status);
+                    return Ok(answer);
                 }
                 // Part of the answer went into the sink already: not again over HTTP/2.
                 Err(crate::quic::Failed::Unreachable(error)) if written.written > 0 => return Err(error),
@@ -319,7 +398,7 @@ impl Line {
             })
             .as_ref()
             .map_err(Clone::clone)?;
-        let url = format!("{}{}", self.base, path);
+        let url = format!("{base}{path}");
         let mut request = client.request(method.parse().map_err(|_| "method")?, url).body(body.to_vec());
         for (name, value) in headers {
             request = request.header(name, value);
@@ -336,6 +415,7 @@ impl Line {
             }
         })?;
         let status = response.status().as_u16();
+        let told = crate::quic::readable(response.headers());
         yo_core::timing::note(&format!(
             "http {method} {} {:?} {:?}",
             yo_core::timing::route(path),
@@ -343,14 +423,21 @@ impl Line {
             started.elapsed()
         ));
         if ok_only && status != 200 {
-            return Ok(status);
+            return Ok((status, told));
         }
         let taken = std::io::copy(&mut response.take(MAX_RESPONSE + 1), sink).map_err(|_| "the answer broke off")?;
         if taken > MAX_RESPONSE {
             return Err("answer too large".into());
         }
-        Ok(status)
+        Ok((status, told))
     }
+}
+
+/// The hub's URL `base` with its host swapped for `host`; the scheme and the port stay.
+fn at_host(base: &str, host: &str) -> String {
+    let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
+    let port = rest.split('/').next().and_then(|at| at.rsplit_once(':')).map(|(_, port)| format!(":{port}"));
+    format!("{scheme}://{host}{}", port.unwrap_or_default())
 }
 
 /// A sink that counts what went into it.
@@ -386,11 +473,14 @@ pub(crate) fn group_size(config: &Config) -> Option<usize> {
 pub(crate) fn transport(config: &Config) -> Result<Arc<dyn Transport>, Failure> {
     let base = config.hub.clone().ok_or_else(|| Failure::usage("no hub: use --hub URL or YO_HUB"))?;
     yo_core::timing::note("transport: building");
-    let signed = Line::new(base.clone());
-    let anonymous = Line::new(base);
+    // The nearest node is kept beside the account, for the next `yo` to go there at once.
+    let store = (!config.state.as_os_str().is_empty()).then(|| config.state.join("relay"));
+    let relay = Arc::new(Relay::new(&base, store));
+    let near = |base| Near::new(Line::new(base), relay.clone());
+    let (signed, anonymous) = (near(base.clone()), near(base));
     // Oblivious HTTP (spec 4.1), never direct requests: the hub refuses them.
     let keys = match config.ohttp_keys.is_empty() {
-        true => yo_core::ohttp::pinned(&signed.base),
+        true => yo_core::ohttp::pinned(&signed.line.base),
         false => config.ohttp_keys.clone(),
     };
     // None pinned for this hub: every request fails (never direct), until `--ohttp-key` is given.
@@ -997,6 +1087,61 @@ mod tests {
             assert!(seen.contains(outer), "{outer}");
         }
         assert!(!seen.contains("yo-app"), "named outside");
+    }
+
+    /// A hub of one node that names a nearest one: `transport` sends the wrapped requests there from the second on,
+    /// again after a restart, and the host is never sent as a header. `localhost` names itself nowhere, so the hosts are
+    /// told apart by the `Host` of what a proxy in between sees.
+    #[test]
+    fn the_nearest_node_gets_the_wrapped_requests() {
+        assert_eq!(at_host("https://hub.example.org", "hub-2.example.org"), "https://hub-2.example.org");
+        assert_eq!(at_host("https://hub.example.org:8443/", "hub-2.example.org"), "https://hub-2.example.org:8443");
+        assert_eq!(at_host("http://hub.example.org:80", "hub-2.example.org"), "http://hub-2.example.org:80");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::<Mutex<Vec<String>>>::default();
+        let kept = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (mut stream, kept) = (stream.unwrap(), kept.clone());
+                std::thread::spawn(move || {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    loop {
+                        let mut head = String::new();
+                        while !head.ends_with("\r\n\r\n") {
+                            if std::io::BufRead::read_line(&mut reader, &mut head).unwrap_or(0) == 0 {
+                                return;
+                            }
+                        }
+                        let head = head.to_ascii_lowercase();
+                        let length = head.lines().find_map(|l| l.strip_prefix("content-length: ")?.parse().ok());
+                        std::io::Read::read_exact(&mut reader, &mut vec![0; length.unwrap_or(0)]).unwrap();
+                        kept.lock().unwrap().push(head);
+                        let answer =
+                            "HTTP/1.1 200 OK\r\noy-relay: hub-2.localhost.localhost\r\ncontent-length: 0\r\n\r\n";
+                        stream.write_all(answer.as_bytes()).unwrap();
+                    }
+                });
+            }
+        });
+        let state = std::env::temp_dir().join(format!("yo-near-{}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let hosts = || -> Vec<String> {
+            let seen = std::mem::take(&mut *seen.lock().unwrap());
+            assert!(seen.iter().all(|head| !head.contains(HEADER_HOST)), "{seen:?}");
+            seen.iter().map(|h| h.lines().find_map(|l| l.strip_prefix("host: ")).unwrap().to_owned()).collect()
+        };
+        let config = Config { state: state.clone(), ..at(format!("http://hub.localhost.localhost:{port}")) };
+        let (shared, near) = (format!("hub.localhost.localhost:{port}"), format!("hub-2.localhost.localhost:{port}"));
+        // The answers do not open (no hub): each request is sent all the same.
+        let ask = |line: &dyn Transport| drop(line.request("GET", "/v1/username/x", &[], &[]));
+        let line = transport(&config).unwrap();
+        ask(line.as_ref());
+        ask(line.as_ref());
+        assert_eq!(hosts(), [shared, near.clone()]);
+        ask(transport(&config).unwrap().as_ref());
+        assert_eq!(hosts(), [near], "forgotten with the process");
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]

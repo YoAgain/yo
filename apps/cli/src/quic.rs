@@ -20,6 +20,14 @@ const IDLE: Duration = Duration::from_secs(40);
 /// Off for the process: UDP did not get through once, or `YO_HTTP3=0`.
 static OFF: AtomicBool = AtomicBool::new(false);
 
+/// An answer's headers as the core reads them: lowercase names, what is no text left out.
+pub fn readable(headers: &http::HeaderMap) -> Vec<(String, String)> {
+    let text = |(name, value): (&http::HeaderName, &http::HeaderValue)| {
+        Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+    };
+    headers.iter().filter_map(text).collect()
+}
+
 type Sender = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
 
 /// Why HTTP/3 gave no answer.
@@ -67,10 +75,9 @@ impl Quic {
         })
     }
 
-    /// The status, the body (at most `limit` bytes), or why not. A connection that cannot come about turns HTTP/3 off
-    /// for the process.
     /// A request, its answer's body into `sink` as it comes (a blob's: never held whole); with `ok_only` only a
-    /// `200`'s. At most `limit` bytes.
+    /// `200`'s. At most `limit` bytes. Its status and headers, or why not. A connection that cannot come about turns
+    /// HTTP/3 off for the process.
     #[allow(clippy::too_many_arguments)]
     pub fn request_into(
         &self,
@@ -82,7 +89,7 @@ impl Quic {
         limit: u64,
         sink: &mut dyn std::io::Write,
         ok_only: bool,
-    ) -> Result<u16, Failed> {
+    ) -> Result<(u16, Vec<(String, String)>), Failed> {
         if OFF.load(Ordering::Relaxed) {
             return Err(Failed::Unreachable("off".into()));
         }
@@ -123,8 +130,9 @@ impl Quic {
                     yo_core::timing::note(&format!("quic: colo {} rtt {:?}", colo.unwrap_or("-"), connection.rtt()));
                 }
                 let status = response.status().as_u16();
+                let headers = readable(response.headers());
                 if ok_only && status != 200 {
-                    return Ok(status);
+                    return Ok((status, headers));
                 }
                 let mut taken = 0u64;
                 while let Some(mut chunk) = stream.recv_data().await.map_err(|e| e.to_string())? {
@@ -139,7 +147,7 @@ impl Quic {
                         chunk.advance(n);
                     }
                 }
-                Ok(status)
+                Ok((status, headers))
             };
             match tokio::time::timeout(timeout, exchange).await {
                 Ok(Ok(answer)) => Ok(answer),
