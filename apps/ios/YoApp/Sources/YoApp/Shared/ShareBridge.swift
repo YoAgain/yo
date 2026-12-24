@@ -241,12 +241,14 @@ enum ShareBridge {
   /// notifications `content` replaces.
   /// `unread`: the core's count of Yos received since the app last showed them, the badge (else the Yo notifications
   /// on the screen are counted).
+  /// `unsure`: something came that could not be shown, so nobody says that there is nothing new.
   static func write(
-    _ content: UNMutableNotificationContent, _ new: [Yos], over delivered: [UNNotification], unread: UInt32? = nil
+    _ content: UNMutableNotificationContent, _ new: [Yos], over delivered: [UNNotification], unread: UInt32? = nil,
+    unsure: Bool = false
   ) -> [String] {
     // Nothing new (a push whose Yos an earlier push or the app took): never one more bare "Yo" (an empty one is not
     // hidden either, without the filtering entitlement), but the newest Yo notification again, quietly, in its place.
-    guard let newest = new.first else { return again(content, over: delivered, unread: unread) }
+    guard let newest = new.first else { return again(content, over: delivered, unread: unread, unsure: unsure) }
     let shown = delivered.filter { $0.request.content.categoryIdentifier == yoCategory }
     // The unread Yos; opening the app clears both (Inbox.collectDelivered, YoClient.markRead).
     let badge = NSNumber(value: unread.map(Int.init) ?? shown.count + new.count)
@@ -262,7 +264,13 @@ enum ShareBridge {
     }
     yo(content, newest, sounds: sounds.last ?? true)
     badged(content, badge, set: unread != nil)
-    return []
+    return nothings(delivered)
+  }
+
+  /// "No new Yos" still on screen: gone with whatever comes next, so there is never more than one.
+  private static func nothings(_ delivered: [UNNotification]) -> [String] {
+    delivered.filter { $0.request.content.body == NotifyFallback.noNewYos && $0.request.content.userInfo["id"] == nil }
+      .map(\.request.identifier)
   }
 
   /// The core's count is set at once: iOS may post the notifications of several pushes out of order (a burst), and
@@ -276,25 +284,28 @@ enum ShareBridge {
   }
 
   /// The newest Yo notification on screen repeated quietly into `content`; returns its identifier to remove. None on
-  /// screen: a bare silent "Yo" (an empty one would show "You may have received a Yo").
+  /// screen: "No new Yos", silent too (an empty one would show "You may have received a Yo"), or that very text if
+  /// `unsure`. Never a bare "Yo": it looks like one.
   private static func again(
-    _ content: UNMutableNotificationContent, over delivered: [UNNotification], unread: UInt32?
+    _ content: UNMutableNotificationContent, over delivered: [UNNotification], unread: UInt32?, unsure: Bool
   ) -> [String] {
     (content.sound, content.interruptionLevel) = (nil, .passive)
     let yos = delivered.filter {
       $0.request.content.categoryIdentifier == yoCategory && $0.request.content.userInfo["id"] != nil
     }
     guard let newest = yos.max(by: { $0.date < $1.date }) else {
-      (content.title, content.subtitle, content.body) = ("", "", productText(text: .yo, lang: .english))
+      (content.title, content.subtitle, content.body) = ("", "", unsure ? NotifyFallback.text : NotifyFallback.noNewYos)
+      // Nobody's: no Yo Back on it.
+      content.categoryIdentifier = ""
       if let unread { badged(content, NSNumber(value: Int(unread)), set: true) }
-      return []
+      return nothings(delivered)
     }
     let shown = newest.request.content
     (content.title, content.subtitle, content.body) = (shown.title, shown.subtitle, shown.body)
     (content.categoryIdentifier, content.threadIdentifier, content.userInfo) =
       (shown.categoryIdentifier, shown.threadIdentifier, shown.userInfo)
     badged(content, NSNumber(value: unread.map(Int.init) ?? yos.count), set: unread != nil)
-    return [newest.request.identifier]
+    return [newest.request.identifier] + nothings(delivered)
   }
 
   /// Yos the app or share extension took themselves (the service then finds them read); skips ones already shown.

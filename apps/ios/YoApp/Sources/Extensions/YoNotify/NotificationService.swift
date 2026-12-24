@@ -1,7 +1,8 @@
 // Turns the hub's bare "Yo" push into one notification per new Yo, with its sender and avatar,
 // as a guest on the app's state (SharedState). Media is prefetched before delivery: afterwards iOS may end the
 // process mid-fetch, wasting the hub's fetch. A push with nothing new re-delivers the newest quietly in place of the
-// shown ones; one that cannot be read says "You may have received a Yo" (NotifyFallback) and records why.
+// shown ones, or says "No new Yos" quietly; one that cannot be read says "You may have received a Yo" (NotifyFallback)
+// and records why.
 import Foundation
 import Security
 import UserNotifications
@@ -71,7 +72,9 @@ final class NotificationService: UNNotificationServiceExtension {
           }
           // iOS shows the push whatever its content, so it carries the newest Yo; the others are added beside it.
           let replaced = pending.update {
-            ShareBridge.write($0, fresh, over: delivered ?? [], unread: client.unread())
+            ShareBridge.write($0, fresh, over: delivered ?? [], unread: client.unread(),
+              // Out of time: a group of a Yo's may not have been asked for.
+              unsure: client.unsure() || Date.now >= start + Self.readingTime)
           } ?? []
           pending.deliver(replacing: replaced)
         }

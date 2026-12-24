@@ -75,6 +75,7 @@ copy! {
     NotificationsHint => ("Yos can't reach you. Opens Settings to turn on notifications for Yo.", "Yos können dich nicht erreichen. Öffnet die Einstellungen für Mitteilungen von Yo."),
     NewYos => ("You have new Yos", "Du hast neue Yos"),
     YosMissing => ("This device was off for a long time, so some Yos are missing here.", "Dieses Gerät war lange aus, daher fehlen hier einige Yos."),
+    NoNewYos => ("No new Yos", "Keine neuen Yos"),
     NotificationFallback => ("You may have received a Yo", "Du hast möglicherweise ein Yo erhalten"),
     Group => ("Group", "Gruppe"),
     FailedToSend => ("Failed to Send", "Senden fehlgeschlagen"),

@@ -43,6 +43,7 @@ pub enum Text {
     NotificationsHint,
     NewYos,
     YosMissing,
+    NoNewYos,
     NotificationFallback,
     Group,
     FailedToSend,

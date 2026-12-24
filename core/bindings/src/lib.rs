@@ -2574,6 +2574,13 @@ impl YoClient {
         self.look(|c| c.unread()).unwrap_or(0)
     }
 
+    /// Whether something came to this client since it was opened that it could not show or say of what it was: dropped,
+    /// put aside for later, a group not to be had. Then nobody can say that there is no new Yo. From a sender the
+    /// account does not accept nothing counts. Also when the state cannot be read.
+    pub fn unsure(&self) -> bool {
+        self.look(|c| c.deferred() > 0 || !c.drop_reasons().is_empty()).unwrap_or(true)
+    }
+
     /// The app showed every Yo received: the badge is empty.
     pub fn mark_read(&self) {
         _ = self.with(|c| c.mark_read());

@@ -247,6 +247,32 @@ fn unread_counts_the_yos_received_until_the_app_shows_them() {
     assert_eq!(a.unread(), 1, "the Yo B sent while making friends");
 }
 
+/// "No new Yos" (iPhone) is said only when that is known: not with something dropped or put aside, but with nothing
+/// there, a Yo taken already or one of a sender the account does not accept.
+#[test]
+fn unsure_when_something_came_that_was_not_shown() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    assert!(b.drain().is_empty() && !b.unsure(), "nothing there");
+    a.send_yo(b.user()).unwrap();
+    assert_eq!(yos(&b.drain(), &a.user()), 1);
+    assert!(b.drain().is_empty() && !b.unsure(), "taken before");
+    a.send_yo(b.user()).unwrap();
+    b.set_blocked(a.user(), true).unwrap();
+    assert_eq!((yos(&b.drain(), &a.user()), b.unsure()), (0, false), "a sender not accepted: nothing new");
+    // One from a friend's new phone, which cannot be looked up now: put aside.
+    let name = format!("Uns{}", random_u64() % 100_000);
+    let mut c =
+        yo_core::Client::register_username(Http::new(hub.url()), &name, None, None, oyip::net::api::Push::none())
+            .unwrap();
+    c.send(&b.user(), yo_core::Content::Yo).unwrap();
+    assert_eq!(yos(&b.drain(), c.user_id()), 1);
+    b.core_for_tests(|core| core.set_recovery_lookups_per_day(0));
+    let mut c = yo_tests::new_phone(Http::new(hub.url()), &name, &c);
+    c.send(&b.user(), yo_core::Content::Yo).unwrap();
+    assert_eq!((yos(&b.sync(0).unwrap(), c.user_id()), b.unsure()), (0, true), "one came that was not shown");
+}
+
 #[test]
 fn a_photo_and_a_video_go_as_blobs_and_are_opened_once() {
     let hub = TestHub::start();
