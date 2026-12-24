@@ -315,7 +315,10 @@ struct Onboarding: View {
     }
     problem = nil
     do {
-      try await accounts.restore(synced: item)
+      // False: the hub does not know its keychain door, unless an account came in meanwhile.
+      if try await !accounts.restore(synced: item), accounts.account == nil {
+        problem = Problems.words(for: AccountError.noBackup)
+      }
     } catch is CancellationError {
     } catch {
       problem = Problems.words(for: error)
