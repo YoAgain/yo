@@ -457,7 +457,7 @@ pub(crate) fn receive(
             Ok(events) => {
                 failures = 0;
                 crate::account::mark_own_device_fetched(listener.config, &listener.client());
-                let probes = listener.client().take_probe_requests();
+                let probes = listener.client().take_probes();
                 let connects = listener.client().take_connect_requests();
                 let progress = !(events.is_empty() && probes.is_empty() && connects.is_empty());
                 listener.brake.answered(began, progress);
@@ -466,8 +466,8 @@ pub(crate) fn receive(
                 let mut printed = listener.print_events(&events);
                 yo_core::timing::note(&format!("listen: {} events printed", events.len()));
                 let probed = !probes.is_empty();
-                for (user, token) in probes {
-                    printed &= listener.line(&commands::probe(&user, &token));
+                for request in &probes {
+                    printed &= listener.line(&commands::probe(request, listener.claims.as_ref()));
                 }
                 for request in connects {
                     printed &= listener.line(&commands::connect(&request));

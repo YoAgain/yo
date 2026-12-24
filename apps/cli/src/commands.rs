@@ -671,7 +671,7 @@ fn sync(context: &Context, args: &[&str]) -> Outcome {
     let events = client.sync(wait)?;
     crate::account::mark_own_device_fetched(context.config, &client);
     let mut out: Vec<Value> = events.iter().map(|e| event(e, !drain_media)).collect();
-    out.extend(client.take_probe_requests().into_iter().map(|(user, token)| probe(&user, &token)));
+    out.extend(client.take_probes().iter().map(|request| probe(request, None)));
     out.extend(client.take_connect_requests().into_iter().map(|request| connect(&request)));
     let _ = client.after_sync();
     client.acknowledge_only(|e| events.contains(e));
@@ -699,9 +699,17 @@ pub fn connect((user, kind, code): &ConnectRequest) -> Value {
     json!({ "type": kind, "from": user, "code": oyip::b64(code) })
 }
 
-/// A probe request for an echo service: answered with `echo-probe`.
-pub fn probe(user: &str, token: &[u8; 32]) -> Value {
-    json!({ "type": "probe", "from": user, "token": oyip::b64(token) })
+/// A probe request for an echo service: answered with `echo-probe`. For an instance on a mesh (`claims`, the account's
+/// secret) with its claim and where it came in, as a message has them: the instance there answers it, no other.
+pub fn probe(request: &yo_core::ProbeRequest, claims: Option<&[u8; 32]>) -> Value {
+    let mut value = json!({ "type": "probe", "from": request.user, "token": oyip::b64(&request.token) });
+    if let Some(secret) = claims {
+        // The prober's token is its own, as a message's time is.
+        let own = u64::from_be_bytes(std::array::from_fn(|i| request.token[i]));
+        value["claim"] = json!(crate::svc::claim_id(secret, &request.user, own));
+        value["inbox"] = json!(request.inbox);
+    }
+    value
 }
 
 /// An event as JSON. A photo's or video's `media.ref` (with `refs`) is what `send --media` takes: its blob's id and
