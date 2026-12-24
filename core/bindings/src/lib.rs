@@ -2615,13 +2615,16 @@ impl YoClient {
         events(Ok(self.sync_with(wait_s, true, true)?))
     }
 
-    /// True once after this device was off so long that its inbox was full: some Yos are missing here, and the app says
-    /// so (`ProductText::YosMissing`). Asks the hub only then; an error: asked again later.
+    /// True once after this device was off so long that some Yos are missing here: the app says so
+    /// (`ProductText::YosMissing`). Asks the hub only then, no lock held meanwhile; an error: asked again later, also after a
+    /// restart.
     pub fn take_missed(&self) -> Result<bool, YoError> {
         if !self.look(|c| c.missed())? {
             return Ok(false);
         }
-        Ok(self.current(|c| c.take_missed())??)
+        let Some(word) = self.with(|c| c.take_missed_begin())?? else { return Ok(false) };
+        let answer = word.send();
+        Ok(self.with(|c| c.take_missed_end(answer))??)
     }
 
     /// `sync`, its events handed out before they are saved, so the app shows them first; `save_received` saves them
