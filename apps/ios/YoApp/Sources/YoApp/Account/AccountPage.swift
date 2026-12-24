@@ -86,7 +86,9 @@ struct AccountPage: View {
           Button(tr("Sign Out"), role: .destructive) { reset() }
           Button(tr("Cancel"), role: .cancel) {}
         } message: { account in
-          let safe = account.secured || (accounts.hasVault && !accounts.vaultPasskeys.isEmpty)
+          // In a vault its doors say it: a recovery key made there, or on another device, is not in `secured`.
+          let safe = account.secured
+            || (accounts.hasVault && (!accounts.vaultPasskeys.isEmpty || accounts.vaultHasRecoveryKey))
           if notSaved {
             Text(tr("Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost."))
           } else if RecoveryWords.unsaved {
