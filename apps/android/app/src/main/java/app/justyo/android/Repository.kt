@@ -1012,7 +1012,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         passkeyBackup = same && item.byPasskey
         if (code != null) vault.write("recovery", code.toByteArray()) else vault.delete("recovery")
         mutable.update { it.copy(username = c.username() ?: item.username, secured = code != null,
-            recovery = code, recoverySaved = true, broken = false, friends = emptyList()) }
+            // It came along, nobody saw it here: not saved until it is shown (an update keeps what was known).
+            recovery = code, recoverySaved = code == null || it.updating && it.recoverySaved, broken = false, friends = emptyList()) }
         persist(); refresh(); consumeInvite(); listen(); Push.register(context)
         syncItemOnceHeard()
     }

@@ -1871,6 +1871,8 @@ final class AccountStore {
     }
     SyncedAccount.left = nil
     use(opened)
+    // Its recovery key came along, nobody saw it here: not saved until it is shown (an update keeps what was known).
+    if previous == nil { wordsSaved = false }
     let same = id == item.userId
     if same, let key = item.recoveryKey { Diagnostics.attempt({ try RecoveryWords.save(key) }) }
     let restored = Account(
