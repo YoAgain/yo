@@ -432,17 +432,19 @@ fn parked_messages_do_not_hold_up_the_inbox() {
     keys_both_ways(&mut a, &mut b);
     b.set_recovery_lookups_per_day(0);
     let mut a2 = yo_tests::new_phone(Http::new(hub.url()), &name, &a);
-    let expected: Vec<String> = (0..280).map(|i| format!("new {i}")).collect();
+    let expected: Vec<String> = (0..536).map(|i| format!("new {i}")).collect();
     for content in &expected {
         a2.send(b.user_id(), text(content)).unwrap();
     }
     c.send(b.user_id(), text("behind")).unwrap();
     assert_eq!(texts(&b.sync(0).unwrap()), ["behind"], "the new phone's parked, the one behind them received");
-    assert_eq!(b.deferred(), 256, "parked up to the bound");
-    assert!(b.dropped() >= 24, "the oldest parked dropped past it: {}", b.dropped());
+    // 512 of them, or 1 MiB, which comes first by a few at this length.
+    let kept = b.deferred();
+    assert!((500..=512).contains(&kept), "parked up to the bound: {kept}");
+    assert!(b.dropped() >= 536 - kept as u64, "the oldest parked dropped past it: {}", b.dropped());
     b.set_recovery_lookups_per_day(10);
     let later = texts(&b.sync(0).unwrap());
-    assert!(later.len() >= 255 && expected.ends_with(&later), "the newest, in order: {later:?}");
+    assert!(later.len() + 1 >= kept && expected.ends_with(&later), "the newest, in order: {later:?}");
     assert_eq!(b.deferred(), 0);
 }
 
