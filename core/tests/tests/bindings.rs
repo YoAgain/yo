@@ -2096,6 +2096,41 @@ fn a_registration_without_its_answer_is_finished_or_goes() {
     assert_eq!(devices(), 2);
 }
 
+/// A registration waits for its answer and is tried again as the storage refuses the read for a moment (another process,
+/// no room): said so. It was taken for "none waits", and another device of the account registered over it.
+#[test]
+fn a_registration_that_cannot_be_read_now_is_not_made_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Once(AtomicBool);
+    impl yo::StateAccess for Once {
+        fn begin(&self) -> bool {
+            self.0.swap(true, Ordering::Relaxed)
+        }
+        fn end(&self) {}
+    }
+    let mut c = oy_hub::config::Config::for_tests();
+    c.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(c, "127.0.0.1:0");
+    let name = username(random_u64() % 1_000_000_000);
+    let old = client(&hub, &name, "OLD", Disk::new());
+    let disk = Disk::new();
+    let register = |line: Arc<dyn HttpTransport>, db: Arc<yo::StateDb>| {
+        let (key, secret) = (vec![7; 32], Some(old.account_secret()));
+        YoClient::register_username_db(line, db, key, None, name.clone(), secret, None, None, None, 0, "".into(), None)
+    };
+    let line = Arc::new(Cut { app: App(Http::new(hub.url())), arrives: true, cut: Default::default() });
+    assert!(matches!(register(line, disk.db()), Err(yo::YoError::Network { .. })));
+    assert_eq!(old.own_devices().unwrap().len(), 2, "the hub took it, its answer is lost");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let db = disk.db();
+    db.set_access(Arc::new(Once(AtomicBool::new(false))));
+    let refused = register(app(), db.clone()).map(|_| ());
+    assert_eq!(old.own_devices().unwrap().len(), 2, "no other device in its place: {refused:?}");
+    assert!(matches!(refused, Err(ref error) if yo::storage_in_the_way(error)), "{refused:?}");
+    register(app(), db).unwrap();
+    assert_eq!(old.own_devices().unwrap().len(), 2, "gone on with");
+}
+
 /// The same bundle again after a lost answer, into the vault: the registration goes on. The hub took its admit token
 /// already, so another one with it would be refused for good, and leave a device nobody has.
 #[test]

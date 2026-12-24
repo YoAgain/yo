@@ -8,6 +8,7 @@ mod bindings;
 mod blobs;
 mod flows;
 mod found;
+mod full_disk;
 mod fuzz_corpus;
 mod groups;
 mod handover;

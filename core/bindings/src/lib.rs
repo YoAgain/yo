@@ -469,7 +469,14 @@ impl YoClient {
         turn: &mut Option<Turn<'_>>,
         secret: [u8; 32],
     ) -> Result<Option<Arc<Self>>, YoError> {
-        let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(key) else { return Ok(None) };
+        let (word, state, records, backing) = match db.0.load_backed(key) {
+            Ok((Loaded::Newer { word, state, records }, backing)) => (word, state, records, backing),
+            // Not readable now is not none: a new device would replace the one that may be waiting there.
+            Err(error @ yo_core::Error::Save(_)) if storage_in_the_way(&error.clone().into()) => {
+                return Err(error.into())
+            }
+            _ => return Ok(None),
+        };
         let admitted = state.admit_hash.is_some();
         let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
         vault::set_up(&mut client);
@@ -850,6 +857,20 @@ pub fn retry_later(error: &YoError) -> bool {
     match error {
         YoError::Network { .. } | YoError::Save { .. } | YoError::Clock => true,
         YoError::Refused { status } => yo_core::retryable(&yo_core::Error::Refused(*status)),
+        _ => false,
+    }
+}
+
+/// Whether only this phone's storage keeps the state from being read or written now: full, the file held or locked, an
+/// I/O error. The state itself is as it was, so however long it lasts the app waits and opens it again: it is never
+/// deleted, put aside or registered anew for this. False for what the state itself says: it is damaged or of a newer
+/// build ("InvalidDatabase", "Constraint", "UnsupportedVersion"), or not this key's (`State`).
+#[uniffi::export]
+pub fn storage_in_the_way(error: &YoError) -> bool {
+    match error {
+        YoError::Save { message } => {
+            !matches!(message.as_str(), "InvalidDatabase" | "Constraint" | "UnsupportedVersion")
+        }
         _ => false,
     }
 }
@@ -2228,7 +2249,8 @@ impl YoClient {
         if let Some(mut refused) = aside.filter(|_| matches!(db.0.word(), Ok(None))) {
             refused.persist_to(Shared::new(&db, None, lock.clone()).store, key)?;
         }
-        let Ok((Loaded::Newer { word, state, records }, backing)) = db.0.load_backed(&key) else {
+        // Not readable now is not none (`Save`): the choice is asked for again, nothing goes.
+        let (Loaded::Newer { word, state, records }, backing) = db.0.load_backed(&key)? else {
             return Err(YoError::State);
         };
         let admitted = state.admit_hash.is_some();
