@@ -397,6 +397,14 @@ final class Friends {
     all[index].undoSeconds = seconds
   }
 
+  /// Open requests the list lost (its file gone, the core's state still there) come back. `had`: who was on the list
+  /// before `contacts` were read: one of them missing now was declined or removed meanwhile.
+  func restoreRequests(_ open: [String], from contacts: [YoContact], had: Set<String>) {
+    let asking = Set(contacts.filter { !$0.accepted && !$0.blocked && !$0.gone }.map(\.user))
+    let lost = open.filter { asking.contains($0) && !had.contains($0) }
+    if !lost.isEmpty { _ = reconcile(contacts, users: lost, changedKeys: []) }
+  }
+
   /// Contacts not yet said yes to are requests (spec 3.3).
   func markRequests(_ users: Set<String>) {
     Perf.timed("friends.requests") {

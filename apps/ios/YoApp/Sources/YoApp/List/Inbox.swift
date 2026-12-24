@@ -432,7 +432,10 @@ final class Inbox {
   private func respell(client: YoClient, accounts: AccountStore, friends: Friends) async {
     let clientID = ObjectIdentifier(client)
     updatedDuringRespell = (clientID, [])
-    let contacts = try? await Hub.run({ try ContactPages.contacts(client) })
+    let had = Set(friends.all.compactMap(\.user))
+    let (contacts, open) = (try? await Hub.run({
+      (try ContactPages.contacts(client), (try? client.openRequestUsers()) ?? [])
+    })) ?? (nil, [])
     let newer: Set<String>
     if updatedDuringRespell?.client == clientID {
       newer = updatedDuringRespell?.users ?? []
@@ -446,6 +449,7 @@ final class Inbox {
       friends.spell(paged)
       friends.markGone(paged)
       _ = friends.reconcile(paged, users: [], changedKeys: [])
+      friends.restoreRequests(open, from: paged, had: had)
     }
     await readGroups(client: client, accounts: accounts, friends: friends)
     if let (events, fetchedContacts) = try? await Hub.run(reportErrors: false, { () throws -> ([YoEvent], [YoContact]) in

@@ -112,6 +112,16 @@ struct YoGroup {
     stores(["leo"])
     check(!friends.all.contains { $0.user == "noah" }, "removed on another device, still here")
 
+    // The list was lost, the core still has the requests: they come back, once, and are no friends anywhere.
+    let writes = storage.writes
+    let asking = ["ada", "ben", "cleo"].map { YoContact(user: $0, handles: [$0.uppercased()], accepted: $0 == "cleo") }
+    friends.restoreRequests(["ada", "ben", "cleo", "dan"], from: asking, had: ["ben"])
+    friends.restoreRequests(["ada"], from: asking, had: [])
+    check(friends.all.filter { $0.user == "ada" }.map(\.request) == [true], "an open request stayed lost, or came twice")
+    check(!friends.all.contains { $0.user == "ben" }, "declined while the contacts were read, back again")
+    check(!friends.all.contains { ["cleo", "dan"].contains($0.user) }, "said yes to, or no contact: no request")
+    check(storage.writes == writes, "a request was kept as a friend: \(storage.writes)")
+
     // A name typed here is this person's, also where the core knows whose it is first.
     friends.add("MIA")
     friends.spell([YoContact(user: "mia", handles: ["Mia"])])

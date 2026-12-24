@@ -3019,6 +3019,12 @@ impl YoClient {
         self.read_whole(|c| c.request_users())
     }
 
+    /// The users with an open request, answered neither with yes nor no: what a list that lost them shows again.
+    /// `request_users` also has those declined or removed. `State` as `contacts_page`.
+    pub fn open_request_users(&self) -> Result<Vec<String>, YoError> {
+        self.read_whole(|c| c.open_request_users())
+    }
+
     /// One contact (by user id), read on demand; none if not a contact. `State` as `contacts_page`.
     pub fn contact(&self, user: String) -> Result<Option<ContactInfo>, YoError> {
         self.read_whole(|c| c.contact_info(&user).map(|contact| ContactInfo { bot: c.knows_bot(&user), ..contact }))
