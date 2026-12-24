@@ -79,6 +79,7 @@ class HubTransport(
         var look: HubLines.Look? = null
         var watch: Unanswered.Watch? = null
         var rising: Unanswered.Upload? = null
+        var rises: UploadBody? = null
         val way = UploadRace.current.get()
         val own = way?.lines
         return try {
@@ -88,7 +89,8 @@ class HubTransport(
             // Beside another: at the hub's shared name, where it just answered.
             val to = if (own == null) headers else headers.filterNot { it.name.equals("oy-relay-host", true) }
             val request = HubLines.mark(hubRequest(Hub.url, method, path, to, body, YO_APP_WIRE), asked[0], asked[1], lines.began())
-                .apply { if (own != null) { if (upload) method(method, way.race.Trial(body, null)) else way.race.handed.addAndGet(body.size.toLong()) } }.build()
+                .apply { if (own != null) { if (upload) method(method, way.race.Trial(body, null)) else way.race.handed.addAndGet(body.size.toLong()) }
+                    else if (upload) method(method, UploadBody(body).also { rises = it }) }.build()
             look = request.tag(HubLines.Look::class.java)
             val (signed, anonymous) = if (own != null) own.signed to own.anonymous else lines.signed to lines.anonymous
             val identified = headers.any { it.name.equals("yo-device", true) }
@@ -142,7 +144,7 @@ class HubTransport(
             val dates = refusedForDates(e)
             if (!attestation) { if (dates) clockOff(started) else reached(false, started) }
             HttpResult(0u, byteArrayOf(), if (dates) "clock: $unreachable" else unreachable, emptyList())
-        } finally { watch?.end(); rising?.end(); way?.call = null }
+        } finally { watch?.end(); rising?.end(); rises?.end(); way?.call = null }
     }
     override fun opened(method: String, path: String, status: UShort) {
         if (path == "/v1/attest" || path == "/v1/attest/challenge") return
