@@ -1510,7 +1510,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             media.wake(); repeater.now()
             // Back from Android Settings with a screen lock or Google's backup turned on: the cloud copy follows at once.
             if (state.value.backupMissing) syncItemAgain()
-        } else listen()
+        } else {
+            listen()
+            // A Yo that waits here was the listener's to show; nothing else wakes Yo for it now.
+            scope.launch(Dispatchers.IO) { wakeForDeferred() }
+        }
+    }
+
+    /** A Yo taken from the hub waits for its sender's new device to be looked up: the inbox pass again when it is due. */
+    private fun wakeForDeferred() {
+        client?.deferredDueMs()?.let { YoWork.enqueueDeferred(context, it.toLong()) }
     }
 
     internal fun keepConnection(on: Boolean) {
@@ -1673,7 +1682,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         // As Signal's "you may have new messages": gone once the inbox came through.
         notifications.clear(listOf(FALLBACK))
-        client?.deferredDueMs()?.let { YoWork.enqueueDeferred(context, it.toLong()) }
+        wakeForDeferred()
         // What the pass leaves (the hub's ack, receipts) goes now, after the notification: left for the next push, the
         // next Yo's fetch waited for it (an ack and a receipt, ~350 ms on the A34).
         try {
