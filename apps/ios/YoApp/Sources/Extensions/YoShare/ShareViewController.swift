@@ -90,6 +90,14 @@ final class ShareModel {
   /// Over the limit and the trimmer could not cut it: nothing of this share goes.
   /// A video left out (too long and not cut, or one that cannot be opened): nothing of this share goes.
   private(set) var refused: VideoRefusal?
+  /// What the other app has not handed over yet, how far it is; from iCloud Photos that can take long.
+  private var coming: PickProgress?
+  private var long = false
+  /// Ends the wait for the one that is coming, to ask for it again.
+  private var asking: Task<URL?, Never>?
+  private var askAgain = false
+  /// What did not come at all: nothing says "Sent" then.
+  private var missing: [MediaFile.Kind] = []
   private var files: Task<[Shared], Never>?
   private var originals: [URL] = []
   private var cancelled = false
@@ -133,32 +141,39 @@ final class ShareModel {
         // Cut off: with a name tapped the app gets the rest as shared.
         if Task.isCancelled, !sending { break }
         if Task.isCancelled, kind == .photo {
-          if let url = await Self.copyFile(provider, type: .image) {
+          if let url = await Self.lastCopy(provider, type: .image) {
             made.append(.original(url, kind))
           } else if let data = await Self.imageData(provider) {
             let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).jpg")
             if (try? data.write(to: url)) != nil { made.append(.original(url, kind)) }
+          } else {
+            missing.append(.photo)
           }
           continue
         }
         switch kind {
         case .photo:
-          if let url = await Self.copyFile(provider, type: .image) {
-            guard Self.room(for: .photo) else { made.append(.original(url, .photo)); continue }
+          if let url = await copyFile(provider, type: .image) {
+            guard !Task.isCancelled, Self.room(for: .photo) else { made.append(.original(url, .photo)); continue }
             let file = await Task.detached(priority: .userInitiated) {
               // Mapped, not read in: a large original costs no memory of its own.
               (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap(MediaFile.photo)
             }.value
             try? FileManager.default.removeItem(at: url)
             Self.measure("photo made")
-            if let file { made.append(.ready(file)) }
-          } else if let data = await Self.imageData(provider),
+            if let file { made.append(.ready(file)) } else { missing.append(.photo) }
+          } else if !Task.isCancelled, let data = await Self.imageData(provider),
             let file = await Task.detached(priority: .userInitiated, operation: { MediaFile.photo(data) }).value
           {
             made.append(.ready(file))
+          } else {
+            missing.append(.photo)
           }
         case .video:
-          guard var url = await Self.copyFile(provider, type: .movie) else { continue }
+          guard var url = await copyFile(provider, type: .movie) else {
+            missing.append(.video)
+            continue
+          }
           var chosen = false
           // In a task of its own: cut off halfway, a good video would look unreadable.
           let (seconds, pictures) = await Task.detached { [url] in
@@ -217,6 +232,10 @@ final class ShareModel {
       }
       originals = Self.originals(of: made)
       if cancelled, !sending { removeOriginals() }
+      // Tapped, and the sheet is gone: the app says it when it is open.
+      if cancelled, sending, let container = ShareBridge.container {
+        for kind in missing { PickNotes.lost(in: container).add(UUID(), video: kind == .video) }
+      }
       return made
     }
   }
@@ -237,8 +256,22 @@ final class ShareModel {
       "\(step, privacy: .public): \(os_proc_available_memory() >> 20, privacy: .public) MB left")
   }
 
+  /// What the wait is for, or what did not come; a tap asks again for what does not move.
+  private var waits: PickWords.Said? {
+    if !missing.isEmpty { return .init(text: PickWords.notLoaded(videos: missing.map { $0 == .video })) }
+    return coming.flatMap { PickWords.of([(one: .coming($0, long: long), video: counts.photos == 0)]) }
+  }
+
+  var canAskAgain: Bool { waits?.again == true }
+
+  func again() {
+    guard canAskAgain else { return }
+    askAgain = true
+    asking?.cancel()
+  }
+
   var subtitle: String {
-    productShareSubtitle(photos: UInt32(counts.photos), videos: UInt32(counts.videos), lang: .english)
+    waits?.text ?? productShareSubtitle(photos: UInt32(counts.photos), videos: UInt32(counts.videos), lang: .english)
   }
 
   func title(_ friend: ShareBridge.Friend) -> String {
@@ -279,7 +312,7 @@ final class ShareModel {
       let began = Date.now
       let outcome = await CoreThreads.run { lifetime.run { Self.send(items, to: friend, owner: owner, stop: stop) } }
       if outcome.sent > 0 { IntentSent.note(to: friend.to, back: false, began: began) }
-      if outcome.failed > 0 || items.isEmpty {
+      if outcome.failed > 0 || items.isEmpty || !missing.isEmpty {
         feedback[friend.to] = .failed
       } else {
         feedback[friend.to] = outcome.waits.map { .waits($0) } ?? (outcome.queued > 0 ? .queued : .sent)
@@ -365,7 +398,7 @@ final class ShareModel {
         Task {
           let items = await keeping?.value ?? []
           guard feedback[to] == .sending else { return }
-          feedback[to] = !items.isEmpty && items.allSatisfy(\.note.kept) ? .queued : .failed
+          feedback[to] = !items.isEmpty && missing.isEmpty && items.allSatisfy(\.note.kept) ? .queued : .failed
         }
       }
       try? await Task.sleep(for: .seconds(1))
@@ -424,14 +457,43 @@ final class ShareModel {
   }
 
   /// The file is ours only while the handler runs.
-  private static func copyFile(_ provider: NSItemProvider, type: UTType) async -> URL? {
-    await withCheckedContinuation { done in
-      _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, _ in
-        guard let url else { return done.resume(returning: nil) }
+  private static func source(_ provider: NSItemProvider, _ type: UTType) -> PickFetch.Start {
+    nonisolated(unsafe) let provider = provider
+    return { done in
+      provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, _ in
+        guard let url else { return done(nil) }
         let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(url.pathExtension)")
-        done.resume(returning: (try? FileManager.default.copyItem(at: url, to: copy)) != nil ? copy : nil)
+        done((try? FileManager.default.copyItem(at: url, to: copy)) != nil ? copy : nil)
       }
     }
+  }
+
+  /// However long it takes, with a word on how far it is; cut off, at once nil.
+  private func copyFile(_ provider: NSItemProvider, type: UTType) async -> URL? {
+    let source = Self.source(provider, type)
+    defer { (coming, long, asking) = (nil, false, nil) }
+    let slow = Task {
+      try? await Task.sleep(for: .seconds(2))
+      if !Task.isCancelled { long = true }
+    }
+    defer { slow.cancel() }
+    repeat {
+      askAgain = false
+      let ask = Task { [weak self] in
+        try? await PickFetch.file(report: { progress in Task { @MainActor in if self?.asking != nil { self?.coming = progress } } }, source)
+      }
+      asking = ask
+      let url = await withTaskCancellationHandler { await ask.value } onCancel: { ask.cancel() }
+      if let url { return url }
+    } while askAgain && !Task.isCancelled
+    // Cut off while it was coming: it may be here in a moment, for the app.
+    return Task.isCancelled && sending ? await Self.lastCopy(provider, type: type) : nil
+  }
+
+  /// The sheet is going: only what comes within a moment. The task is cut off already, so in one of its own.
+  private static func lastCopy(_ provider: NSItemProvider, type: UTType) async -> URL? {
+    let source = source(provider, type)
+    return await Task { try? await PickFetch.file(limit: 3, source) }.value
   }
 }
 
@@ -497,14 +559,16 @@ struct ShareView: View {
             Text("Yo").font(.yo(Metrics.titleFont, relativeTo: .largeTitle))
             if model.ready, model.friends?.isEmpty == false, model.refused == nil {
               Text(model.subtitle)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .opacity(0.85)
                 .fixedSize()
                 .contentTransition(.opacity)
             }
           }
           .foregroundStyle(.white)
-          .accessibilityAddTraits(.isHeader)
+          .contentShape(.rect)
+          .onTapGesture { model.again() }
+          .accessibilityAddTraits(model.canAskAgain ? [.isHeader, .isButton] : .isHeader)
         }
         ToolbarItem(placement: .confirmationAction) {
           // White with a black label on the purple, as the app's buttons there (not purple glass on purple).
