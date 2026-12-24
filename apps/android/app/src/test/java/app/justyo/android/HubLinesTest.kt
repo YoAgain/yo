@@ -38,9 +38,9 @@ class HubLinesTest {
     private lateinit var asked: Request
     private lateinit var last: okhttp3.Call
     private class Asked { @Volatile var code = 0; lateinit var on: Thread; fun ends(ms: Long): Boolean { on.join(ms); return !on.isAlive } }
-    private fun ask(method: String, path: String, line: OkHttpClient = lines.signed) = Asked().also { asked ->
+    private fun ask(method: String, path: String, line: OkHttpClient = lines.signed, began: Int? = null) = Asked().also { asked ->
         val url = Request.Builder().url("http://127.0.0.1:${server.localPort}$path").method(method, if (method == "GET") null else "".toRequestBody())
-        this.asked = HubLines.mark(url, method, path).build()
+        this.asked = HubLines.mark(url, method, path, began).build()
         val call = line.newCall(this.asked)
         last = call
         val before = requests.size
@@ -116,6 +116,23 @@ class HubLinesTest {
         lines.changed { }; assertTrue(cut.ends(2_000)); assertTrue(first.cut)
         val lost = ask("GET", "/v1/inbox?wait=0"); val second = asked.tag(HubLines.Look::class.java)!!
         lines.lost(); assertTrue(lost.ends(2_000)); assertFalse("no network is", second.cut)
+    }
+
+    /** Android closes the app's connections soon after it left the front. */
+    @Test fun aLookLostAsYoLeftTheFrontIsNotItsNodesFault() {
+        fun lost(kept: Boolean = false, before: () -> Unit = {}, after: () -> Unit = {}): Boolean {
+            before(); val began = lines.began()
+            val look = ask("GET", "/v1/inbox?wait=25", began = began); val tag = asked(last)
+            after(); requests.last().second.close(); assertTrue(look.ends(2_000)); assertEquals(0, look.code)
+            return lines.excused(tag, kept)
+        }
+        val front = { lines.inFront(true) }; val away = { lines.inFront(false) }
+        assertTrue("begun in front, lost behind", lost(before = front, after = away))
+        assertTrue("told only once in front again", lost(before = front, after = { away(); front() }))
+        assertFalse("lost in front: the node may be dead", lost(before = front))
+        assertFalse("begun behind, after a push", lost(before = away))
+        assertFalse("begun behind, lost in front", lost(before = away, after = front))
+        assertFalse("a kept connection is lost for real", lost(kept = true, before = front, after = away))
     }
 
     private fun asked(call: okhttp3.Call) = call.request().tag(HubLines.Look::class.java)!!

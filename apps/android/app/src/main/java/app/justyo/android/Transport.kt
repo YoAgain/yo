@@ -21,12 +21,13 @@ class HubTransport(
     private val clockOff: (Long) -> Unit = {},
     /** The hub answers, but not on the connections there were: what waits is asked again. */
     private val anew: () -> Unit = {},
+    /** The connection is kept in the background too. */
+    private val kept: () -> Boolean = { false },
     private val unsupported: () -> Unit,
 ) : HttpTransport {
     private val stopped = AtomicBoolean(false)
     private val lines: HubLines = HubLines(others = Quic::renew, off = { offMain(it) }) { plain(it) }
-    @Volatile private var front = false
-    private val unanswered = Unanswered(lines, front = { front }, there = ::there, ready = anew, beside = ::beside)
+    private val unanswered = Unanswered(lines, front = { lines.front }, there = ::there, ready = anew, beside = ::beside)
     /** New connections for an upload beside one that hangs, if the hub answers there within 1.5 s, TLS and all. */
     private fun beside(): UploadRace.Lines? {
         val own = lines.beside()
@@ -86,7 +87,7 @@ class HubTransport(
             val upload = HubLines.upload(method, path)
             // Beside another: at the hub's shared name, where it just answered.
             val to = if (own == null) headers else headers.filterNot { it.name.equals("oy-relay-host", true) }
-            val request = HubLines.mark(hubRequest(Hub.url, method, path, to, body, YO_APP_WIRE), asked[0], asked[1])
+            val request = HubLines.mark(hubRequest(Hub.url, method, path, to, body, YO_APP_WIRE), asked[0], asked[1], lines.began())
                 .apply { if (own != null) { if (upload) method(method, way.race.Trial(body, null)) else way.race.handed.addAndGet(body.size.toLong()) } }.build()
             look = request.tag(HubLines.Look::class.java)
             val (signed, anonymous) = if (own != null) own.signed to own.anonymous else lines.signed to lines.anonymous
@@ -130,8 +131,9 @@ class HubTransport(
             }
         } catch (e: Exception) {
             traced?.let { HubTrail.ended?.invoke(it, e.javaClass.simpleName) } ?: HubTrail.note?.invoke("request failed: ${e.javaClass.simpleName}")
-            // Ended by this app for new connections: that says nothing about the hub or the nearest node.
-            if (look?.cut == true && inner != null) return HttpResult(HubLines.CUT, byteArrayOf(), null, emptyList())
+            // Ended by this app for new connections, or by Android as Yo left the front: that says nothing about the hub
+            // or the nearest node.
+            if (look != null && inner != null && lines.excused(look, kept())) return HttpResult(HubLines.CUT, byteArrayOf(), null, emptyList())
             // The other upload of the same photo is there, or this one was beside it: no word on the connection either.
             if (way?.over == true) return HttpResult(HubLines.CUT, byteArrayOf(), null, emptyList())
             if (own != null) return HttpResult(0u, byteArrayOf(), unreachable, emptyList())
@@ -157,8 +159,8 @@ class HubTransport(
     }
     /** Yo in front or not. Coming there: the look from before ends (`HubLines.opened`); asked anew at once by [ready]. */
     fun foreground(on: Boolean, ready: () -> Unit = {}) {
-        val back = on && !front
-        front = on
+        val back = on && !lines.front
+        lines.inFront(on)
         if (back) lines.opened(ready)
     }
     /** Another network (`HubLines.changed`). */

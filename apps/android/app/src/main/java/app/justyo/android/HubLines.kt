@@ -99,8 +99,22 @@ internal class HubLines(
     fun forget() = now.all.forEach { it.connectionPool.evictAll() }
     fun close() = now.all.forEach { it.dispatcher.cancelAll(); it.connectionPool.evictAll() }
 
-    /** On a request that only looks into the inbox. [cut]: ended here for new connections, not by the network. */
-    class Look { @Volatile var cut = false }
+    /** Yo in front ([inFront]). */
+    @Volatile var front = false
+        private set
+    /** How often it left the front. */
+    @Volatile private var leaves = 0
+    @Synchronized fun inFront(on: Boolean) { if (front && !on) leaves++; front = on }
+    /** What a look beginning now remembers: [leaves], or null when Yo is not in front. */
+    @Synchronized fun began(): Int? = if (front) leaves else null
+    /** Whether a failed look says nothing about its node: ended here ([Look.cut]), or begun in front and lost once Yo had
+     *  left it, where Android closes the app's connections within seconds: that made the healthy nearest node rest. One
+     *  begun in the background (after a push) says what it says, and so does each while the connection is kept ([kept]). */
+    fun excused(look: Look, kept: Boolean) = look.cut || (!kept && look.began != null && look.began != leaves)
+
+    /** On a request that only looks into the inbox. [cut]: ended here for new connections, not by the network. [began]:
+     *  [HubLines.began] as it started. */
+    class Look(val began: Int? = null) { @Volatile var cut = false }
     companion object {
         private val READS = listOf("/v1/devices", "/v1/storage", "/v1/vault", "/v1/username/")
         /** What may be asked twice: a delivery (it keeps its number), a lookup, a plain read. */
@@ -121,13 +135,13 @@ internal class HubLines(
         fun uploadMs(size: Int) = (60_000L + size * 1_000L / 31_250).coerceIn(70_000L, 300_000L)
         const val REST_MS = 30_000L
         const val AGAIN_MS = 3_000L
-        /** What the core is told of a wrapped look that was [Look.cut]: a failure and asked anew, but not the nearest
+        /** What the core is told of a wrapped look that was [excused]: a failure and asked anew, but not the nearest
          *  node's, which it leaves for five minutes after a lost connection (Oy's `relay::judged`). */
         const val CUT: UShort = 408u
         /** Whether a request (method, path; the one inside an OHTTP post) only looks into the inbox. */
         fun looks(method: String, path: String) = method == "GET" && path.substringBefore('?') == "/v1/inbox"
-        fun mark(request: Request.Builder, method: String, path: String) =
-            if (looks(method, path)) request.tag(Look::class.java, Look()) else request
+        fun mark(request: Request.Builder, method: String, path: String, began: Int? = null) =
+            if (looks(method, path)) request.tag(Look::class.java, Look(began)) else request
     }
 }
 
