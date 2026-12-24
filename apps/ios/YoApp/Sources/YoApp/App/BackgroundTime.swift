@@ -16,8 +16,12 @@ enum BackgroundTime {
 
   static func begin(_ name: String, over: @escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier {
     let application = app.withLock { $0 }
-    let id = application?.beginBackgroundTask(withName: name, expirationHandler: over) ?? .invalid
     let front = watch.withLock { $0.front }()
+    guard watch.withLock({ $0.0.mayAsk(front: front, at: ProcessInfo.processInfo.systemUptime) }) else { return .invalid }
+    let id = application?.beginBackgroundTask(withName: name) {
+      watch.withLock { $0.0.ended(at: ProcessInfo.processInfo.systemUptime) }
+      over()
+    } ?? .invalid
     let never = watch.withLock {
       $0.0.answered(given: id != .invalid, front: front, at: ProcessInfo.processInfo.systemUptime)
     }

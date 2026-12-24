@@ -16,6 +16,15 @@ check(run(500, every: 0.1) == [50], "not within the first seconds")
 check(run(500, every: 1, front: false).isEmpty, "in the background iOS may refuse")
 check(run(500, every: 1) { $0 == 3 }.isEmpty, "one was given: iOS's own refusals later")
 check(run(500, every: 1) { _ in true }.isEmpty, "given")
+do {  // iOS said the time is over: no new one in what is left of it
+  var watch = BackgroundWatch()
+  check(watch.mayAsk(front: false, at: 100), "before")
+  watch.ended(at: 126)
+  check(!watch.mayAsk(front: false, at: 126.1) && !watch.mayAsk(front: false, at: 130), "not in the last seconds")
+  check(watch.mayAsk(front: false, at: 140) && watch.mayAsk(front: false, at: 141), "woken again later")
+  watch.ended(at: 200)
+  check(watch.mayAsk(front: true, at: 201) && watch.mayAsk(front: false, at: 202), "in front again, and left again")
+}
 
 /// iOS: numbers given out, those open, and each one's end of time.
 final class System: @unchecked Sendable {
