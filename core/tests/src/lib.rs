@@ -112,8 +112,13 @@ impl TestHub {
             node.insert("data_dir".into(), dir.join("data").to_str().unwrap().into());
             let path = dir.join("murmur.toml");
             std::fs::write(&path, toml::to_string(&cfg).unwrap()).unwrap();
-            config.murmur =
-                Some(oy_hub::config::MurmurConfig { config: path, join: None, new_mesh: true, number: None });
+            config.murmur = Some(oy_hub::config::MurmurConfig {
+                config: path,
+                join: None,
+                new_mesh: true,
+                number: None,
+                collect_deletes: std::time::Duration::from_secs(10),
+            });
         }
         // Inside the runtime: a hub on Murmur starts its node there.
         let hub = runtime.block_on(async { tokio::task::block_in_place(|| Hub::new(config, push.clone())) }).unwrap();

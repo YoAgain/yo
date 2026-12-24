@@ -453,9 +453,9 @@ fn the_access_key_comes_from_the_profile_key_and_a_block_replaces_it() {
     assert_eq!(yo_tests::deliver_raw_with(&hub.url(), b.user_id(), Some(&new), envelope), 202);
 }
 
-/// A contact that missed a new key gets it again (spec 3.3): A blocks C, its new key never reaches B, B sends A 15 Yos.
-/// All wait, none goes signed. A was not heard answered, so its key goes again by itself, and all 15 arrive, each once,
-/// sealed.
+/// A contact that missed a new key gets it again (spec 3.3): A's new key never reaches B, B sends A 15 Yos. All wait, none
+/// goes signed. Refused, B's phone sends its own key, A's answers with the new one, and all 15 arrive, each once, sealed:
+/// as fast as both look at their inboxes, no hour later.
 #[test]
 fn a_contact_that_missed_the_new_key_gets_it_again_and_all_that_waited_goes() {
     let limits = |c: &mut Config| c.limits.requests_per_pair = 3;
@@ -474,22 +474,14 @@ fn a_contact_that_missed_the_new_key_gets_it_again_and_all_that_waited_goes() {
     for _ in 0..15 {
         b.send_yo(&pa).unwrap();
     }
-    for _ in 0..2 {
-        b.sync(0).unwrap();
-        b.after_sync().unwrap();
-        assert_eq!(yos(&a.sync(0).unwrap(), &b), 0);
-        a.after_sync().unwrap();
-    }
     assert_eq!((b.waiting(), b.dropped()), (15, 0), "{:?}", b.drop_reasons());
     assert!(kinds(&hb, &a).1 - sealed <= 2, "the refused key is not tried for each");
-    // A while later A's phone tells its key again, and B is back in the same day.
-    later(&mut a, 2 * HOUR);
     let mut shown = 0;
     for _ in 0..3 {
-        a.maintenance().unwrap();
         b.sync(0).unwrap();
         b.after_sync().unwrap();
         shown += yos(&a.sync(0).unwrap(), &b);
+        a.after_sync().unwrap();
     }
     assert_eq!((b.waiting(), b.dropped()), (0, 0), "{:?}", b.drop_reasons());
     assert_eq!(shown, 15, "each once");
@@ -535,7 +527,7 @@ fn an_unblocked_contact_gets_the_current_key() {
 }
 
 /// A `403` to a delivery that showed a key never drops it, also a second time (two new keys one after the other):
-/// only a request's `403` does. Both Yos wait for the key and arrive once, sealed.
+/// only a request's `403` does. Both Yos arrive once, sealed.
 #[test]
 fn a_second_stale_key_drops_nothing() {
     let hub = TestHub::start();
@@ -545,21 +537,19 @@ fn a_second_stale_key_drops_nothing() {
     let (d, _, _) = account(&hub, "DAVE");
     friends(&mut a, &mut b, &pb);
     let (signed, _) = kinds(&hb, &a);
-    // Two new keys; neither reaches B.
+    // Two new keys; neither reaches B by itself.
+    let mut shown = 0;
     for other in [&c, &d] {
         ha.fault(&api::deliver_path(&user_id(b.user_id())), Fault::Answer(400));
         a.set_blocked(other.user_id(), true).unwrap();
-        a.maintenance().unwrap();
+        shown += yos(&a.maintenance().unwrap(), &b);
         b.send_yo(&pa).unwrap();
+        assert_eq!((b.waiting() > 0, b.dropped()), (true, 0), "refused: {:?}", b.drop_reasons());
         b.sync(0).unwrap();
         b.after_sync().unwrap();
     }
-    assert_eq!((b.waiting(), b.dropped()), (2, 0), "{:?}", b.drop_reasons());
-    assert_eq!(yos(&a.sync(0).unwrap(), &b), 0);
-    later(&mut a, 2 * HOUR);
-    let mut shown = 0;
     for _ in 0..3 {
-        a.maintenance().unwrap();
+        shown += yos(&a.maintenance().unwrap(), &b);
         b.sync(0).unwrap();
         b.after_sync().unwrap();
         shown += yos(&a.sync(0).unwrap(), &b);
