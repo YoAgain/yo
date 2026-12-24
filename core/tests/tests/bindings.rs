@@ -1803,11 +1803,49 @@ fn a_device_off_for_long_says_once_that_yos_are_missing() {
     assert_eq!(came, 8, "each Yo reaches the device in use");
     assert!(!used.take_missed().unwrap());
     assert!(!off.take_missed().unwrap(), "not asked yet");
-    let events = off.maintenance().unwrap();
+    let events = off.maintenance_part().unwrap();
     assert!((1..8).contains(&yos(&events, &friend.user_id())), "what had room");
     assert!(off.take_missed().unwrap());
-    off.sync(0).unwrap();
+    off.sync_part(0).unwrap();
     assert!(!off.take_missed().unwrap(), "once");
+}
+
+/// An app in front shows a long inbox in parts, a push's pass whole: every Yo once either way.
+#[test]
+fn a_long_inbox_comes_in_parts_only_to_an_app_that_asks_for_them() {
+    const MANY: usize = 130;
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let pb = username(n + 1);
+    let a = client(&hub, &username(n), "ALICE", Disk::new());
+    let b = client(&hub, &pb, "BOB", Disk::new());
+    a.send_yo(pb.clone()).unwrap();
+    assert_eq!(yos(&drain(&b), &a.user_id()), 1);
+    for way in ["whole", "front", "android"] {
+        for _ in 0..MANY {
+            a.send_yo(pb.clone()).unwrap();
+        }
+        while a.waiting() > 0 {
+            a.deliver().unwrap();
+        }
+        let mut parts = Vec::new();
+        loop {
+            let events = match (way, parts.len()) {
+                ("whole", _) => b.sync(0),
+                (_, 0) => b.maintenance_part(),
+                ("front", _) => b.sync_part(5),
+                _ => b.sync_part_unsaved(5),
+            };
+            parts.push(yos(&events.unwrap(), &a.user_id()));
+            b.save_received().unwrap();
+            if !b.inbox_more() {
+                break;
+            }
+        }
+        assert_eq!(parts.iter().sum::<usize>(), MANY, "{way}: {parts:?}");
+        assert_eq!(parts.len(), if way == "whole" { 1 } else { 2 }, "{way}: {parts:?}");
+        assert_eq!(yos(&drain(&b), &a.user_id()), 0, "{way}: each once");
+    }
 }
 
 /// Linking a device (spec 2.5): the new device opens a link and shows its text, the old one approves it, the new one

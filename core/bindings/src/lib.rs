@@ -1941,8 +1941,40 @@ impl YoClient {
         }
     }
 
+    fn maintenance_with(&self, parts: bool) -> Result<Vec<YoEvent>, YoError> {
+        self.brake.pass();
+        let mut told = self.acknowledge_inbox()?;
+        let mut received = self.deliver_waiting();
+        // A delivery may have read the inbox (a friend's new device): told here too, or the core would under the turn.
+        if told {
+            told = match self.acknowledge_inbox() {
+                Ok(told) => told,
+                Err(error) => return self.failed_after(received, error),
+            };
+        }
+        let rest = match told {
+            true => self
+                .with(|c| c.keep_bots().and_then(|()| in_parts(c, parts, |c| c.maintenance_shared())))
+                .and_then(|events| Ok(events?)),
+            // The core's maintenance would tell the hub again, under the turn. A look at the inbox does not, and what is
+            // due after it comes with the next one: the Yos show all the same.
+            false => self
+                .with(|c| c.keep_bots())
+                .and_then(|kept| kept.map_err(Into::into))
+                .and_then(|()| self.receive_round(0, false, parts)),
+        };
+        match rest {
+            Ok(events) => received.extend(events),
+            Err(error) => return self.failed_after(received, error),
+        }
+        // What the maintenance queued (receipts, a profile key for contacts).
+        received.extend(self.deliver_waiting());
+        events(Ok(self.with_kept(received)))
+    }
+
     /// One look at the inbox, with the work due before it.
-    fn receive_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<Event>, YoError> {
+    /// `parts`: a full answer is handed out before the next is asked for (`sync_part`).
+    fn receive_round(&self, wait_s: u64, unsaved: bool, parts: bool) -> Result<Vec<Event>, YoError> {
         let (wait, deliveries) = self.with(|c| c.sync_begin_shared_no_ack(wait_s))??;
         // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
         // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
@@ -1964,8 +1996,12 @@ impl YoClient {
             };
             (delivered, wait.send())
         };
-        let end =
-            |c: &mut Client| if unsaved { c.sync_end_unsaved(&wait, response) } else { c.sync_end(&wait, response) };
+        let end = |c: &mut Client| {
+            in_parts(c, parts, |c| match unsaved {
+                true => c.sync_end_unsaved(&wait, response),
+                false => c.sync_end(&wait, response),
+            })
+        };
         match self.with(end).and_then(|received| Ok(received?)) {
             Ok(received) => {
                 delivered.extend(received);
@@ -1975,13 +2011,13 @@ impl YoClient {
         }
     }
 
-    fn sync_with(&self, wait_s: u64, unsaved: bool) -> Result<Vec<Event>, YoError> {
+    fn sync_with(&self, wait_s: u64, unsaved: bool, parts: bool) -> Result<Vec<Event>, YoError> {
         if wait_s == 0 {
-            return self.sync_round(wait_s, unsaved);
+            return self.sync_round(wait_s, unsaved, parts);
         }
         self.brake.wait();
         let began = Instant::now();
-        let received = self.sync_round(wait_s, unsaved);
+        let received = self.sync_round(wait_s, unsaved, parts);
         // A failure waits as its caller says.
         if let Ok(events) = &received {
             self.brake.answered(began, !events.is_empty());
@@ -1989,10 +2025,10 @@ impl YoClient {
         received
     }
 
-    fn sync_round(&self, wait_s: u64, unsaved: bool) -> Result<Vec<Event>, YoError> {
+    fn sync_round(&self, wait_s: u64, unsaved: bool, parts: bool) -> Result<Vec<Event>, YoError> {
         // Before the inbox is asked, or it would hand out the same again.
         self.acknowledge_inbox()?;
-        let came = self.receive_round(wait_s, unsaved)?;
+        let came = self.receive_round(wait_s, unsaved, parts)?;
         Ok(self.with_kept(came))
     }
 
@@ -2103,6 +2139,14 @@ impl yo_core::shared::Locked for YoClient {
     fn forget(&self, deliveries: &yo_core::Deliveries) {
         _ = self.configure(|c| c.forget_deliveries(deliveries));
     }
+}
+
+/// One step of a client that hands out a long inbox in parts, or not: said for each, since its callers differ.
+fn in_parts<T>(client: &mut Client, parts: bool, step: impl FnOnce(&mut Client) -> T) -> T {
+    client.receive_in_parts(parts);
+    let done = step(client);
+    client.receive_in_parts(false);
+    done
 }
 
 #[uniffi::export]
@@ -2421,7 +2465,8 @@ impl YoClient {
     }
 
     /// Whether an extension's last `sync` left Yos at the hub (it takes in up to a hundred a call): `sync` again for
-    /// the rest, as long as there is time.
+    /// the rest, as long as there is time. The same after a part (`sync_part`): the next are more of the same, and make
+    /// no sound of their own.
     pub fn inbox_more(&self) -> bool {
         self.read(|c| c.inbox_more())
     }
@@ -2540,7 +2585,18 @@ impl YoClient {
     /// Waits up to `wait_s` seconds for mail without holding the client and processes it; the hub's ack and the work
     /// after it go first in the next `sync`.
     pub fn sync(&self, wait_s: u64) -> Result<Vec<YoEvent>, YoError> {
-        events(Ok(self.sync_with(wait_s, false)?))
+        events(Ok(self.sync_with(wait_s, false, false)?))
+    }
+
+    /// `sync` for the listener of an app in front: of an inbox with very many Yos one full answer (100) at a time, to
+    /// be shown before the next (`inbox_more`). Everyone else, a push's pass above all, has one call and takes `sync`.
+    pub fn sync_part(&self, wait_s: u64) -> Result<Vec<YoEvent>, YoError> {
+        events(Ok(self.sync_with(wait_s, false, true)?))
+    }
+
+    /// `sync_unsaved`, as `sync_part`.
+    pub fn sync_part_unsaved(&self, wait_s: u64) -> Result<Vec<YoEvent>, YoError> {
+        events(Ok(self.sync_with(wait_s, true, true)?))
     }
 
     /// True once after this device was off so long that its inbox was full: some Yos are missing here, and the app says
@@ -2556,7 +2612,7 @@ impl YoClient {
     /// right after. Nothing is acknowledged at the hub before that save: an app that dies first fetches them again.
     /// Only for an app whose database no other process writes (Android; never with iOS's notification service).
     pub fn sync_unsaved(&self, wait_s: u64) -> Result<Vec<YoEvent>, YoError> {
-        events(Ok(self.sync_with(wait_s, true)?))
+        events(Ok(self.sync_with(wait_s, true, false)?))
     }
 
     /// Saves what `sync_unsaved` handed out.
@@ -2578,32 +2634,12 @@ impl YoClient {
     /// it, a slow network kept the notification service waiting past its 10 s (SharedAccess 35, the push shown
     /// unread) and the app's own steps with it.
     pub fn maintenance(&self) -> Result<Vec<YoEvent>, YoError> {
-        self.brake.pass();
-        let mut told = self.acknowledge_inbox()?;
-        let mut received = self.deliver_waiting();
-        // A delivery may have read the inbox (a friend's new device): told here too, or the core would under the turn.
-        if told {
-            told = match self.acknowledge_inbox() {
-                Ok(told) => told,
-                Err(error) => return self.failed_after(received, error),
-            };
-        }
-        let rest = match told {
-            true => self.with(|c| c.keep_bots().and_then(|()| c.maintenance_shared())).and_then(|events| Ok(events?)),
-            // The core's maintenance would tell the hub again, under the turn. A look at the inbox does not, and what is
-            // due after it comes with the next one: the Yos show all the same.
-            false => self
-                .with(|c| c.keep_bots())
-                .and_then(|kept| kept.map_err(Into::into))
-                .and_then(|()| self.receive_round(0, false)),
-        };
-        match rest {
-            Ok(events) => received.extend(events),
-            Err(error) => return self.failed_after(received, error),
-        }
-        // What the maintenance queued (receipts, a profile key for contacts).
-        received.extend(self.deliver_waiting());
-        events(Ok(self.with_kept(received)))
+        self.maintenance_with(false)
+    }
+
+    /// `maintenance` beside a listener (`sync_part`), which goes on with what one full answer leaves.
+    pub fn maintenance_part(&self) -> Result<Vec<YoEvent>, YoError> {
+        self.maintenance_with(true)
     }
 
     pub fn attest_due(&self, now_ms: u64) -> bool {
@@ -2973,7 +3009,7 @@ impl YoClient {
         };
         match how()? {
             GroupLeaving::Alone => {
-                let came = self.sync_with(0, false)?;
+                let came = self.sync_with(0, false, false)?;
                 match how() {
                     Ok(how) => Ok(LeavingGroup { how, events: events(Ok(came))? }),
                     Err(error) => self.failed_after(came, error),

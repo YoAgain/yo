@@ -58,6 +58,8 @@ final class Inbox {
   var deviceLinked = false
   /// This device was off so long that its inbox was full (`takeMissed`): said once.
   var yosMissing = false
+  /// Yos of a long inbox that came after its first part (`syncPart`): shown, but no sound or haptic for each part.
+  @ObservationIgnored private(set) var catchingUp = false
   @ObservationIgnored private var joining: Task<Void, Never>?
 
   /// Only in front, where it is seen; else with a later round.
@@ -251,6 +253,7 @@ final class Inbox {
     joining = nil
     deviceLinked = false
     yosMissing = false
+    catchingUp = false
     unsent.clear()  // the account's Yos kept to send again: not the next account's
     phoneOver()
     undelivered.clear()
@@ -919,9 +922,12 @@ final class Inbox {
           fetchMedia(client: client)
         }
         let wait: UInt64 = failed || Availability.shared.remote ? 0 : 25
+        let more = (try? await Hub.run(reportErrors: false) { client.inboxMore() }) ?? false
+        // In front a long inbox shows part by part; behind, one round of notifications for all of it.
+        let front = UIApplication.shared.applicationState == .active
         let (events, contacts) = try await Hub.run(reportErrors: false) {
           try Perf.timed("inbox.listen.sync.core") {
-            let events = try client.sync(waitS: wait)
+            let events = try front ? client.syncPart(waitS: wait) : client.sync(waitS: wait)
             return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
           }
         }
@@ -934,6 +940,7 @@ final class Inbox {
         Perf.mark("listen.events \(events.count)")
         if !events.isEmpty { MediaStorage.hasRoom() }
         guard client === accounts.client else { continue }  // signed out meanwhile: not for this account
+        catchingUp = more
         await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
         await tellOfMissing(client, accounts: accounts)
         await clearSeen(client: client)
@@ -1097,9 +1104,11 @@ final class Inbox {
   @discardableResult
   func maintain(accounts: AccountStore, friends: Friends) async -> Bool {
     guard let client = accounts.client, !HubTransport.unsupported else { return false }
+    // In front the listener goes on with a long inbox; in the background this may be the only call.
+    let front = UIApplication.shared.applicationState == .active
     do {
       let (events, contacts) = try await Hub.run {
-        let events = try client.maintenance()
+        let events = try front ? client.maintenancePart() : client.maintenance()
         return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
       }
       guard client === accounts.client else { return false }  // signed out meanwhile: not for this account
@@ -1403,7 +1412,7 @@ final class Inbox {
   private func show(_ arrival: Arrival) {
     Perf.timed("inbox.show") {
       noteArrival()
-      chime()
+      if !catchingUp { chime() }
       ready.append(Arrival(id: arrival.id, from: arrival.from))
       if arrival.photo != nil { unseenMedia[Self.mediaKey(arrival), default: []].append(arrival) }
       came += 1

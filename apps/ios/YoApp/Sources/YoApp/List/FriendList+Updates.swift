@@ -197,7 +197,7 @@ extension FriendList {
       let batch = inbox.takeArrivals()
       guard !batch.isEmpty else { return }
       syncListFriends()
-      cheers += 1
+      if !inbox.catchingUp { cheers += 1 }
       var changes: [ListChange] = []
       for arrival in batch {
         guard let friend = friends.shownBar(for: arrival) else { continue }

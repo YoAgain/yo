@@ -1452,7 +1452,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             client?.let { source ->
                 Push.register(context)
                 unasked {
-                    absorb(source.maintenance(), source)
+                    // In parts: `listen` above goes on with a long inbox.
+                    absorb(source.maintenancePart(), source)
                     if (source === client) clearSeen(source)
                 }
             }
@@ -1504,9 +1505,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     syncing.withLock {
                         absorb(c.savedEvents(), c)
                         Lat.mark("sync.wait")
+                        val more = c.inboxMore()
                         // Shown first, saved right after (`saveReceived`); unsaved, nothing is acknowledged at the hub.
-                        val events = try { c.syncUnsaved(connection.hub.inboxWait(failed)) } catch (e: Exception) { failed = true; throw e }
-                        failed = false
+                        // In front a long inbox shows part by part; behind, one notification for all of it.
+                        val wait = connection.hub.inboxWait(failed)
+                        val events = try { if (inFront) c.syncPartUnsaved(wait) else c.syncUnsaved(wait) } catch (e: Exception) { failed = true; throw e }
+                        failed = false; catchingUp = more
                         if (c === client) hubTook()
                         ownDevice.markFetched(c.userId(), c.deviceKey())
                         Lat.mark("sync.got ${events.size}")
@@ -1541,6 +1545,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
         }
     }
+    /** Yos of a long inbox that came after its first part (`syncPartUnsaved`): shown, no sound or tick for each. */
+    @Volatile private var catchingUp = false
     private var registeredPush: Pair<Long, String>? = null
     /** The session whose push token the hub has: Status says Ready for it, No Token otherwise (as iOS). */
     val pushSession = MutableStateFlow<Long?>(null)
@@ -1934,7 +1940,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         Lat.mark("arrival ${token.substringAfterLast('/')}"); Lat.frame("arrival")
         bars += ListChange.Received(friend.key, listKind(kind), token, if(friend.group != null) user else null)
         recordStat(friend, false, at)
-        if (inFront) { chime(); arrivals.tryEmit(Unit) }
+        if (inFront && !catchingUp) { chime(); arrivals.tryEmit(Unit) }
     }
     private fun mergeContacts(friends: List<Friend>, contacts: Collection<YoContact>): List<Friend> =
         FriendRows(friends).also { rows -> contacts.forEach { if (it.user !in removedUsers) rows.merge(it, yoUser) } }.rows
