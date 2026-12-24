@@ -1793,8 +1793,15 @@ fn a_device_off_for_long_says_once_that_yos_are_missing() {
     let linked = yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
     let secret = Some(linked.account_secret);
     let off = register_on(app(), Disk::new(), vec![7; 32], linked.username, secret, None, None, 0, "".into()).unwrap();
+    // Friends first: a stranger's request is no Yo that is missing.
+    friend.send_yo(name.clone()).unwrap();
     drain(&used);
-    drain(&off);
+    used.accept(friend.user_id()).unwrap();
+    for _ in 0..2 {
+        drain(&friend);
+        drain(&used);
+        drain(&off);
+    }
     let mut came = 0;
     for _ in 0..8 {
         friend.send_yo(name.clone()).unwrap();
