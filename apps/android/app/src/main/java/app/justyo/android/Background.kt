@@ -104,6 +104,7 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                     unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
                 // floss: fetches as a wake would. A Yo that waited here shows that the push app wakes Yo no more.
                 "check" -> { repo.syncPush(); Push.check(applicationContext) }
+                "deferred" -> repo.syncPush()
                 "look" -> Push.look(applicationContext)
                 "seen" -> inputData.getString("friend")?.let { repo.markSeenFromNotification(it, inputData.getString("account")) }
                 "shade" -> repo.notificationsSettled()
@@ -195,6 +196,17 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
             WorkManager.getInstance(context).enqueueUniqueWork("yo-look", if (again) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<YoWork>().setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                     .setInputData(workDataOf("action" to "look")).build())
+        }
+
+        /** A Yo taken from the hub waits for its sender's new device to be looked up: the inbox pass again in [delayMs], as no
+         *  other push comes for it. */
+        fun enqueueDeferred(context: Context, delayMs: Long) {
+            val manager = WorkManager.getInstance(context)
+            manager.enqueueUniqueWork("yo-deferred", inboxPolicy(runCatching {
+                manager.getWorkInfosForUniqueWork("yo-deferred").get(2, TimeUnit.SECONDS).map { it.state }
+            }.getOrNull()), OneTimeWorkRequestBuilder<YoWork>().setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+                .setInputData(workDataOf("action" to "deferred")).build())
         }
 
         /** How a push's inbox pass joins the ones there ([states], null if unknown): after one running, else instead. */

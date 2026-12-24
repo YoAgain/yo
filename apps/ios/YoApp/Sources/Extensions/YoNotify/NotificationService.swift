@@ -178,7 +178,9 @@ final class NotificationService: UNNotificationServiceExtension {
       OwnDeviceCleanup(
         folder: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ShareBridge.group)
       ).markFetched(userID: client.userId(), deviceKey: client.deviceKey())
-      return .success((client, events, whole))
+      // Its Yo is taken from the hub, but waits for its sender's new device to be looked up: not the last one said again.
+      let waits = events.isEmpty && client.deferredDueMs() != nil
+      return .success((client, events, whole && !waits))
     } catch YoError.Network(let message) {
       // A step's turn refused (SharedAccess.unavailable): the app held the state, not the network.
       return .failure(message == SharedAccess.unavailableMessage ? .busy : .network)

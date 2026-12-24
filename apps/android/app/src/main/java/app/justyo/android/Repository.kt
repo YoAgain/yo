@@ -1673,6 +1673,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
         // As Signal's "you may have new messages": gone once the inbox came through.
         notifications.clear(listOf(FALLBACK))
+        client?.deferredDueMs()?.let { YoWork.enqueueDeferred(context, it.toLong()) }
         // What the pass leaves (the hub's ack, receipts) goes now, after the notification: left for the next push, the
         // next Yo's fetch waited for it (an ack and a receipt, ~350 ms on the A34).
         try {

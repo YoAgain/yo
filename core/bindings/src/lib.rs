@@ -2471,6 +2471,12 @@ impl YoClient {
         self.read(|c| c.inbox_more())
     }
 
+    /// In how many ms a Yo taken from the hub but not shown yet (its sender's new device is still to be looked up) is
+    /// worth another `sync`. None: there is none.
+    pub fn deferred_due_ms(&self) -> Option<u64> {
+        self.look(|c| c.deferred_due()).ok().flatten()
+    }
+
     /// An extension's `sync` begins no more requests after `ms` from now: what is left then waits (`inbox_more`).
     pub fn read_inbox_for(&self, ms: u64) {
         _ = self.configure(|c| c.read_inbox_for(std::time::Duration::from_millis(ms)));

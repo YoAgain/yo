@@ -359,9 +359,9 @@ fn forgeries_cannot_use_up_the_lookups() {
     assert!(lookups() - before <= 10, "{} lookups for 30 forgeries", lookups() - before);
 }
 
-/// A forgery makes this device ask the hub for a contact's devices; within the minute the contact's new phone writes:
-/// its message names another device at the old number, the roster cannot be asked again yet; it is kept and received
-/// once it can, not lost.
+/// Forgeries make this device ask the hub for a contact's devices as often as it may at once; within the minute the
+/// contact's new phone writes: its message names another device at the old number, the roster cannot be asked again yet;
+/// it is kept and received once it can, not lost.
 #[test]
 fn a_new_phones_message_right_after_a_forgery_is_kept_not_lost() {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -379,8 +379,8 @@ fn a_new_phones_message_right_after_a_forgery_is_kept_not_lost() {
     ));
     let read = clock.clone();
     b.set_clock(Arc::new(move || read.load(Ordering::Relaxed)));
-    // A forgery first, while A's old phone is still the device at A's number: a made-up key at that number makes B ask
-    // the hub's roster (which names the old phone: the forgery is dropped).
+    // Forgeries first, while A's old phone is still the device at A's number: a made-up key at that number makes B ask
+    // the hub's roster (which names the old phone: the forgery is dropped), three times at once.
     let real = {
         let ha = Http::new(hub.url());
         let mut a3 = Client::restore(ha.clone(), &a.saved()).unwrap();
@@ -390,10 +390,10 @@ fn a_new_phones_message_right_after_a_forgery_is_kept_not_lost() {
         posted(&ha, b.user_id()).pop()
     };
     let real = real.expect("the forgery's model was sent");
-    {
+    for key in [8, 9, 10] {
         let (opened, certificate) = yo_core::sealed::testing::open(&b.account_secret(), &real).unwrap();
         let mut payload: oyip::seal::envelope::Payload = oyip::decode(&opened).unwrap();
-        payload.device_key = [8; 32];
+        payload.device_key = [key; 32];
         let account = yo_tests::account_key(&b.account_secret());
         let forged =
             yo_core::sealed::testing::seal(&a.account_secret(), &certificate, &account, &oyip::encode(&payload))
@@ -484,9 +484,13 @@ fn messages_parked_for_a_roster_come_in_order_none_dropped() {
     let read = clock.clone();
     receiver.set_clock(Arc::new(move || read.load(Ordering::Relaxed)));
 
-    let mut middle = yo_tests::new_phone(Http::new(hub.url()), &name, &original);
-    middle.send(receiver.user_id(), text("first replacement")).unwrap();
-    assert_eq!(texts(&receiver.sync(0).unwrap()), ["first replacement"]);
+    // As many replacements as are looked up at once (`may_ask_roster`): the next waits.
+    let mut middle = original;
+    for n in ["first", "second", "third"] {
+        middle = yo_tests::new_phone(Http::new(hub.url()), &name, &middle);
+        middle.send(receiver.user_id(), text(&format!("{n} replacement"))).unwrap();
+        assert_eq!(texts(&receiver.sync(0).unwrap()), [format!("{n} replacement")]);
+    }
 
     let mut current = yo_tests::new_phone(Http::new(hub.url()), &name, &middle);
     let expected: Vec<_> = (0..80).map(|i| format!("new phone {i}")).collect();
