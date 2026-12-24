@@ -351,7 +351,7 @@ struct YoApp: App {
   }
 }
 
-/// Background time of its own around each access to the state database: the app is never suspended inside SQLite with
+/// Background time (`CountedTime`) around each access to the state database: the app is never suspended inside SQLite with
 /// a lock on the group's database (0xdead10cc). Without time left the access is refused (tried again later); when time
 /// runs out, the access under way (milliseconds, at most SQLite's busy wait) finishes before the time is given back.
 private final class StateAccessTime: StateAccess, @unchecked Sendable {
@@ -363,26 +363,21 @@ private final class StateAccessTime: StateAccess, @unchecked Sendable {
     self.front = front
   }
 
-  /// An access's background task, and its end for the expiry handler to wait on.
-  private final class Under: @unchecked Sendable {
-    let task: Ended
-    let done = DispatchSemaphore(value: 0)
-    init(_ task: Ended) { self.task = task }
-  }
+  private let time = CountedTime(
+    ask: { over in
+      let id = BackgroundTime.begin("yo.state") { over() }
+      return id == .invalid ? nil : id.rawValue
+    },
+    give: { BackgroundTime.end(UIBackgroundTaskIdentifier(rawValue: $0)) })
 
-  /// Accesses begin and end on one thread (the core calls are synchronous).
-  private var stack: [Under] {
-    get { Thread.current.threadDictionary[Self.key] as? [Under] ?? [] }
+  /// What ends each access of this thread (the core calls are synchronous); nil: one without background time.
+  private var stack: [(@Sendable () -> Void)?] {
+    get { Thread.current.threadDictionary[Self.key] as? [(@Sendable () -> Void)?] ?? [] }
     set { Thread.current.threadDictionary[Self.key] = newValue.isEmpty ? nil : newValue }
   }
 
   func begin() -> Bool {
-    let under = Under(Ended())
-    let id = BackgroundTime.begin("yo.state") {
-      _ = under.done.wait(timeout: .now() + 2)
-      under.task.end()
-    }
-    guard under.task.start(id) else {
+    guard let end = time.begin() else {
       // None before iOS has made the app (`BackgroundTime`), and iOS may refuse it. In front, inactive too, the app is not
       // suspended, so the access goes on without it; only the background suspends it.
       // Within an App Intent's request (YoSend from the Action button, Shortcuts, Siri) the request keeps the app up,
@@ -391,17 +386,16 @@ private final class StateAccessTime: StateAccess, @unchecked Sendable {
         Logger(subsystem: "app.justyo", category: "state-access").error("background time refused")
         return false
       }
-      stack.append(under)
+      stack.append(nil)
       return true
     }
-    stack.append(under)
+    stack.append(end)
     return true
   }
 
   func end() {
-    guard let under = stack.popLast() else { return }
-    under.done.signal()
-    under.task.end()
+    guard let end = stack.popLast() else { return }
+    end?()
   }
 }
 
