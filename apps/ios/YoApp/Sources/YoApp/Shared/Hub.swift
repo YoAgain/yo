@@ -219,6 +219,7 @@ final class HubTransport: HttpTransport {
 
   /// The status inside a wrapped request's answer (outside it is 200): this build too old, the hub's errors.
   func opened(method: String, path: String, status: UInt16) {
+    let sends = OuterSends.take("\(method) \(path)")
     let route = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
     guard route != "/v1/attest", route != "/v1/attest/challenge" else { return }
     if status == 426 {
@@ -233,6 +234,11 @@ final class HubTransport: HttpTransport {
     let counted = Self.laters.withLock { $0.counted(method: method, path: path, later: later) }
     if Noise.reported(status, method: method, path: path, anonymous: anonymousRequest(method: method, path: path),
       later: later) {
+      // With what became of each of its sends (a replay or not).
+      if status == 400 {
+        CountedErrors.record(domain: "HTTP", place: place, code: "400", details: sends)
+        return
+      }
       Diagnostics.record(NSError(domain: "HTTP", code: Int(status)), place: place)
     } else if let counted {
       // One that stays is a problem, one report a day (`Laters`).
@@ -489,7 +495,12 @@ final class HubTransport: HttpTransport {
       HubTrail.ended?(traced, (cut ? "cut off, " : "") + (status > 0 ? "\(status)" : answer.failure ?? "no answer"))
     }
     let took = started.duration(to: .now).components
-    turn?.note(codePlace, seconds: Double(took.seconds) + Double(took.attoseconds) / 1e18)
+    let seconds = Double(took.seconds) + Double(took.attoseconds) / 1e18
+    turn?.note(codePlace, seconds: seconds)
+    if inner != nil {
+      OuterSends.note("\(method) \(path)", node: relayHost != nil, status: answer.result.status,
+        failure: answer.failure, seconds: seconds)
+    }
     if longPoll { Self.polls.withLock { $0.removeAll { $0 === task } } }
     if look { Self.looks.withLock { $0.removeAll { $0 === task } } }
     if access?.expired == true {
