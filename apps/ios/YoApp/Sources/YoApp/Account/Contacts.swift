@@ -301,7 +301,10 @@ private struct ContactDetail: View {
           Section { attention(state) }
         }
         if let user = friend.user, state.safetyNumber != nil {
-          Section { verification(state, user: user) }
+          Section {
+            // Their texts are centered: the lines between the rows would each begin at one, not at the edge.
+            verification(state, user: user).alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+          }
         }
         Section {
           NavigationLink {
