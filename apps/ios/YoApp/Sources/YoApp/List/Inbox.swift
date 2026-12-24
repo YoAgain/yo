@@ -56,7 +56,17 @@ final class Inbox {
   }
   /// A device was linked to this account (`YoEvent.deviceAdded`): the list's "New device linked" banner.
   var deviceLinked = false
+  /// This device was off so long that its inbox was full (`takeMissed`): said once.
+  var yosMissing = false
   @ObservationIgnored private var joining: Task<Void, Never>?
+
+  /// Only in front, where it is seen; else with a later round.
+  private func tellOfMissing(_ client: YoClient, accounts: AccountStore) async {
+    guard UIApplication.shared.applicationState == .active,
+      (try? await Hub.run(reportErrors: false, { try client.takeMissed() })) == true, client === accounts.client
+    else { return }
+    yosMissing = true
+  }
 
   /// The banner, if a device joined that it did not tell of yet, as the hub lists them now; of the account signed in
   /// only. `anyway`: the hub not reachable just now, said all the same (a device more is never kept quiet).
@@ -240,6 +250,7 @@ final class Inbox {
     joining?.cancel()
     joining = nil
     deviceLinked = false
+    yosMissing = false
     unsent.clear()  // the account's Yos kept to send again: not the next account's
     phoneOver()
     undelivered.clear()
@@ -924,6 +935,7 @@ final class Inbox {
         if !events.isEmpty { MediaStorage.hasRoom() }
         guard client === accounts.client else { continue }  // signed out meanwhile: not for this account
         await take(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
+        await tellOfMissing(client, accounts: accounts)
         await clearSeen(client: client)
         if !storageTaken {  // read by the core before its first receive, if registering could not
           storageTaken = true

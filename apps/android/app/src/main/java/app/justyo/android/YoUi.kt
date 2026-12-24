@@ -196,6 +196,10 @@ import uniffi.yo.usernameValid
             },
             dismissButton=if (change.confirm) {{ TextButton(onClick=repo::keyChangeSeen){Text(stringResource(android.R.string.ok))} }} else null) } }
         undelivered != null -> { YoSystemTheme { UndeliveredQuestion(repo, undelivered) } }
+        state.yosMissing && state.username != null -> { YoSystemTheme { AlertDialog(onDismissRequest = repo::yosMissingSeen,
+            text = { Text(copy(ProductText.YOS_MISSING)) },
+            confirmButton = { TextButton(onClick = repo::yosMissingSeen) { Text(stringResource(android.R.string.ok)) } },
+        ) } }
     }
     val replacement by repo.replacement.collectAsStateWithLifecycle()
     replacement?.let { YoSystemTheme { ReplaceDevice(it) } }

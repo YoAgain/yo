@@ -2543,6 +2543,15 @@ impl YoClient {
         events(Ok(self.sync_with(wait_s, false)?))
     }
 
+    /// True once after this device was off so long that its inbox was full: some Yos are missing here, and the app says
+    /// so (`ProductText::YosMissing`). Asks the hub only then; an error: asked again later.
+    pub fn take_missed(&self) -> Result<bool, YoError> {
+        if !self.look(|c| c.missed())? {
+            return Ok(false);
+        }
+        Ok(self.current(|c| c.take_missed())??)
+    }
+
     /// `sync`, its events handed out before they are saved, so the app shows them first; `save_received` saves them
     /// right after. Nothing is acknowledged at the hub before that save: an app that dies first fetches them again.
     /// Only for an app whose database no other process writes (Android; never with iOS's notification service).

@@ -169,6 +169,8 @@ data class AppState(
      *  Send Feedback until the chat is opened. */
     val supportUnread: Boolean = false,
     val deviceAdded: Boolean = false,
+    /** This device was off so long that its inbox was full (`takeMissed`): said once. */
+    val yosMissing: Boolean = false,
     /** Counts the account's devices that came or went, as this one hears of it. */
     val devicesChanged: Int = 0,
     /** The hub no longer takes this device ([HubRefusals]); [refusedLater]: "Not Now", until Yo comes to the front again. */

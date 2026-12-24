@@ -14,7 +14,7 @@ impl HttpTransport for App {
     fn opened(&self, _: String, _: String, _: u16) {}
 
     fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
-        if let Some(body) = self.2.lock().unwrap().clone().filter(|_| path == "/v1/inbox?wait=1") {
+        if let Some(body) = self.2.lock().unwrap().clone().filter(|_| path.starts_with("/v1/inbox?wait=1")) {
             self.1.lock().unwrap().push(format!("{method} {path} at once"));
             return HttpResult { status: 200, body, error: None, headers: Vec::new() };
         }

@@ -1776,6 +1776,40 @@ fn the_app_layer_registers_past_the_device_limit_in_place_of_a_chosen_device() {
     assert_eq!(last.own_devices().unwrap().len(), 16);
 }
 
+/// A device off for so long that its inbox was full: some Yos are missing there, and its app says so once. The device in
+/// use has them all and says nothing; nor does one that only had many.
+#[test]
+fn a_device_off_for_long_says_once_that_yos_are_missing() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.limits.max_pending_per_device = 4;
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let n = random_u64() % 1_000_000_000;
+    let (name, friend) = (username(n), client(&hub, &username(n + 1), "FRIEND", Disk::new()));
+    let used = client(&hub, &name, "USED", Disk::new());
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let request = yo::link_start(app()).unwrap();
+    used.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+    let linked = yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
+    let secret = Some(linked.account_secret);
+    let off = register_on(app(), Disk::new(), vec![7; 32], linked.username, secret, None, None, 0, "".into()).unwrap();
+    drain(&used);
+    drain(&off);
+    let mut came = 0;
+    for _ in 0..8 {
+        friend.send_yo(name.clone()).unwrap();
+        came += yos(&drain(&used), &friend.user_id());
+    }
+    assert_eq!(came, 8, "each Yo reaches the device in use");
+    assert!(!used.take_missed().unwrap());
+    assert!(!off.take_missed().unwrap(), "not asked yet");
+    let events = off.maintenance().unwrap();
+    assert!((1..8).contains(&yos(&events, &friend.user_id())), "what had room");
+    assert!(off.take_missed().unwrap());
+    off.sync(0).unwrap();
+    assert!(!off.take_missed().unwrap(), "once");
+}
+
 /// Linking a device (spec 2.5): the new device opens a link and shows its text, the old one approves it, the new one
 /// takes the bundle once and registers as an added device of the same account.
 #[test]

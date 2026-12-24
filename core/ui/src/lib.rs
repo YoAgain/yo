@@ -74,6 +74,7 @@ copy! {
     NotificationsOff => ("Notifications Are Off", "Mitteilungen sind aus"),
     NotificationsHint => ("Yos can't reach you. Opens Settings to turn on notifications for Yo.", "Yos können dich nicht erreichen. Öffnet die Einstellungen für Mitteilungen von Yo."),
     NewYos => ("You have new Yos", "Du hast neue Yos"),
+    YosMissing => ("This device was off for a long time, so some Yos are missing here.", "Dieses Gerät war lange aus, daher fehlen hier einige Yos."),
     NotificationFallback => ("You may have received a Yo", "Du hast möglicherweise ein Yo erhalten"),
     Group => ("Group", "Gruppe"),
     FailedToSend => ("Failed to Send", "Senden fehlgeschlagen"),
@@ -737,6 +738,8 @@ mod tests {
     #[test]
     fn onboarding_copy() {
         assert_eq!(Text::NameTaken.get(English), "Name taken. Yours?");
+        let missing = "This device was off for a long time, so some Yos are missing here.";
+        assert_eq!(Text::YosMissing.get(English), missing);
         assert_eq!(Text::NameTaken.get(German), "Name vergeben. Deiner?");
         assert_eq!(Text::LongerName.get(English), "Choose a longer name.");
         assert_eq!(Text::SignIn.get(German), "Anmelden");

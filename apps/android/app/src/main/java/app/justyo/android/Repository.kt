@@ -244,6 +244,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.withDevice() }
         return true
     }
+    /** Some Yos are missing here: said once, only in front, where it is seen; else with a later round. */
+    private fun tellOfMissing(c: YoClient) {
+        if (!inFront || c !== client) return
+        if (try { c.takeMissed() } catch (_: YoException) { false }) sessions.ifNow(c) { mutable.update { it.copy(yosMissing = true) } }
+    }
+    fun yosMissingSeen() = mutable.update { it.copy(yosMissing = false) }
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
     /** The account's services (Settings › Devices › Services): connected, connecting or disconnecting. */
     internal fun connectedServices(): List<ConnectedService> = client?.let { c ->
@@ -1515,6 +1521,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                             if (events.isNotEmpty()) StorageFull.written()
                         } finally { if (wake?.isHeld == true) wake.release() }
                         Lat.mark("sync.absorbed")
+                        tellOfMissing(c)
                         // absorb refreshed the list for events; an empty answer may still have changed the core's lists
                         if (events.isEmpty()) refresh()
                     }

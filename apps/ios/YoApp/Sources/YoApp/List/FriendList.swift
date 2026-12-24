@@ -283,6 +283,12 @@ struct FriendList: View {
     } message: { asked in
       Text(asked.words.text)
     }
+    .alert(
+      productText(text: .yosMissing, lang: .english),
+      isPresented: Binding(get: { inbox.yosMissing }, set: { if !$0 { inbox.yosMissing = false } })
+    ) {
+      Button("OK", role: .cancel) {}.accessibilityIdentifier("yos.missing.ok")
+    }
   }
 
   func allow(_ request: Connect.Request) {
