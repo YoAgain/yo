@@ -111,7 +111,7 @@ impl From<yo_core::Error> for YoError {
             E::Clock => YoError::Clock,
             E::Refused(status) => YoError::Refused { status },
             // The address's limit, by the hub or in front of it: "too many tries", never "no connection".
-            E::Limited(_) => YoError::Refused { status: 429 },
+            E::Limited(_) | E::InboxBusy => YoError::Refused { status: 429 },
             E::NoSuchAccount => YoError::NotOnYo,
             E::Blocked => YoError::Blocked,
             E::GroupEmpty => YoError::GroupEmpty,

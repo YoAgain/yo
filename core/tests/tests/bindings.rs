@@ -2734,6 +2734,10 @@ impl HttpTransport for UntilTaken {
     }
 }
 impl yo::StateLock for UntilTaken {
+    fn front(&self) -> bool {
+        !self.taken.load(Ordering::SeqCst)
+    }
+
     fn doing(&self, _: String) {}
 
     fn lock(&self) -> Result<(), yo::YoError> {
