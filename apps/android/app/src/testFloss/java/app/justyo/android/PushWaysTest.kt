@@ -17,6 +17,7 @@ class PushWaysTest {
         lateinit var ways: PushWays
         override var now = t
         override var inFront = true
+        override var pushAppStopped = false
         /** Battery restricted: Android grants the start and refuses the connection as it comes up. */
         var restricted = false
         private inner class Service { var created = false }
@@ -112,6 +113,35 @@ class PushWaysTest {
         ways.begin(); ways.endpoint("a"); ways.woken()
         assertWay(Way.CONNECTION, phone, ways)
         ways.accepted("a"); ways.woken(); ways.endpoint("b"); ways.accepted("b")
+        assertWay(Way.CONNECTION, phone, ways)
+    }
+
+    /** ntfy force-stopped, then Yo opened and closed again with no Yo waiting: Status said "ntfy", nothing woke Yo. */
+    @Test fun aStoppedPushAppCarriesNothing() {
+        val (phone, ways) = carrying()
+        phone.pushAppStopped = true
+        phone.opened(); ways.begin(); ways.endpoint("a"); ways.accepted("a")
+        assertWay(Way.CONNECTION, phone, ways)
+        phone.closed().after(hour); ways.check()
+        assertWay(Way.CONNECTION, phone, ways)
+        phone.pushAppStopped = false; ways.woken()
+        assertWay(Way.PUSH, phone, ways)
+    }
+
+    /** Stopped while Yo is closed: the next look asks to open Yo, without waiting for a Yo to be late. */
+    @Test fun aPushAppStoppedWhileYoIsClosedAsksToOpenYo() {
+        val (phone, ways) = carrying()
+        phone.pushAppStopped = true; ways.check()
+        assertWay(Way.NONE, phone, ways)
+        phone.opened(); ways.begin()
+        assertWay(Way.CONNECTION, phone, ways)
+    }
+
+    /** Stopped with Yo open, just after a wake: the next Yo shows it, not only one a minute later. */
+    @Test fun aPushAppStoppedWithYoOpenIsSeenAtTheNextYo() {
+        val (phone, ways) = carrying()
+        phone.opened(); ways.begin(); ways.woken()
+        phone.pushAppStopped = true; phone.after(20_000); ways.arrived(phone.now)
         assertWay(Way.CONNECTION, phone, ways)
     }
 

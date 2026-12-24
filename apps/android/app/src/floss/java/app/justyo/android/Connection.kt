@@ -203,6 +203,7 @@ internal object Push {
             }
         override val now get() = System.currentTimeMillis()
         override val inFront get() = opened
+        override val pushAppStopped get() = unopened(context) != null
         override fun startConnection(): Boolean =
             try { context.startForegroundService(Intent(context, YoConnectionService::class.java)); true }
             catch (_: ForegroundServiceStartNotAllowedException) { false }

@@ -11,6 +11,8 @@ internal interface PushPhone {
     val now: Long
     /** Yo is open: Android lets the connection start. */
     val inFront: Boolean
+    /** The push app was force-stopped (or never opened): Android delivers it nothing until it is opened. */
+    val pushAppStopped: Boolean
     /** False when Android refuses it (from the background). Granted, it starts later: `connectionStarted`, or
      *  `connectionRefused` after all. */
     fun startConnection(): Boolean
@@ -87,7 +89,7 @@ internal class PushWays(private val phone: PushPhone) {
         val now = phone.now
         val inFront = phone.inFront
         var proof = before.at(now).event()
-        if (proof.late(now, inFront)) proof = proof.doubted()
+        if (proof.late(now, inFront) || proof.carries && phone.pushAppStopped) proof = proof.doubted()
         // Opened, sooner than closed: the minute runs from when the Yo was sent.
         if (proof.owedAt != 0L && (looking || before.owedAt == 0L || opening && inFront))
             phone.lookIn((WakeProof.GRACE - (now - proof.since(inFront))).coerceAtLeast(1_000), again = looking)
@@ -127,7 +129,8 @@ internal class PushWays(private val phone: PushPhone) {
  * background answers with an address, but Android lets its service start only once it is opened, and every wake is
  * lost (ntfy.sh `507`; the hub tells no app). The hub pushes for each Yo, also while Yo's own connection runs, so a
  * wake that came is the proof, and a Yo that came without one speaks against it. A wrong doubt costs little: the
- * connection runs until the next wake. Times are the phone's clock, which may be set back (`at`).
+ * connection runs until the next wake. A push app that is stopped wakes nothing, whatever it proved before.
+ * Times are the phone's clock, which may be set back (`at`).
  */
 internal data class WakeProof(
     /** The address the push app gave, and the one the hub took. */
