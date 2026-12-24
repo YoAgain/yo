@@ -84,7 +84,8 @@ internal object Push {
     /** A Yo was taken in. */
     fun arrived(context: Context, sentAt: Long) = ways(context).arrived(sentAt)
     fun look(context: Context) = ways(context).look()
-    fun check(context: Context) = ways(context).check()
+    /** Asked for the saved distributor, the library also tells `YoUnifiedPushService` if it is gone. */
+    fun check(context: Context) { distributorLabel(context); ways(context).check() }
     internal fun woken(context: Context) = ways(context).woken()
     internal fun unavailable(context: Context) = ways(context).unavailable()
     internal fun connectionStarted(context: Context) = ways(context).connectionStarted()

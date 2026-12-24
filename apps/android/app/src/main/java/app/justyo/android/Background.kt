@@ -2,6 +2,7 @@ package app.justyo.android
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.SystemClock
 import android.hardware.camera2.CameraCharacteristics
@@ -105,8 +106,9 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 "left-again" -> repo.finishSends()
                 "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
                     unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
-                // floss: fetches as a wake would. A Yo that waited here shows that the push app wakes Yo no more.
-                "check" -> { repo.syncPush(); Push.check(applicationContext) }
+                "check" -> check(look = { Push.check(applicationContext) }, online = online(applicationContext),
+                    fetch = repo::syncPush, later = { enqueueFetch(applicationContext) })
+                "fetch" -> { repo.syncPush(); Push.check(applicationContext) }
                 "deferred" -> repo.syncPush()
                 "look" -> Push.look(applicationContext)
                 "unsent" -> repo.noteUnsent()
@@ -193,16 +195,43 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
          *  keeps one for an hour at least): without one there, nobody knows whether its Yo went. */
         internal fun mayHaveGone(attempt: Int, at: Long, now: Long) = attempt > 0 && now - at !in 0..55 * 60_000L
 
-        /** floss, with a push app: the inbox is looked at once an hour, for a push app that went quiet. */
+        /** floss, with a push app: once an hour, for a push app that went quiet or was stopped. UPDATE: its hour goes on,
+         *  and one from a build before loses its network condition. */
         fun enqueueCheck(context: Context) {
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork("yo-check", ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<YoWork>(1, TimeUnit.HOURS)
-                    .setInitialDelay(1, TimeUnit.HOURS)
-                    .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
-                    .setInputData(workDataOf("action" to "check")).build())
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("yo-check", ExistingPeriodicWorkPolicy.UPDATE, checkRequest())
         }
 
-        fun cancelCheck(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("yo-check") }
+        /** Never with a network condition: a Samsung freezes Yo in the background and takes its network away, so Android
+         *  held the work back, though the phone was online (#21). */
+        internal fun checkRequest() = PeriodicWorkRequestBuilder<YoWork>(1, TimeUnit.HOURS)
+            .setInitialDelay(1, TimeUnit.HOURS)
+            .setInputData(workDataOf("action" to "check")).build()
+
+        /** The check's fetch, once there is a network: waiting costs nothing, and the next hour's check tries by itself. */
+        private fun enqueueFetch(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("yo-fetch", ExistingWorkPolicy.KEEP, fetchRequest())
+        }
+
+        internal fun fetchRequest() = OneTimeWorkRequestBuilder<YoWork>()
+            .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+            .setInputData(workDataOf("action" to "fetch")).build()
+
+        /** First [look], at what the phone itself knows (the push app stopped or gone): no network needed. Then [fetch] as a
+         *  wake would, and [look] again: a Yo that waited shows that the push app wakes Yo no more. */
+        internal suspend fun check(look: () -> Unit, online: Boolean, fetch: suspend () -> Unit, later: () -> Unit) {
+            look()
+            if (!online) return later()
+            try { fetch() } catch (_: YoException.Network) { return later() }
+            look()
+        }
+
+        /** A network Yo itself may use now: none while Android or the phone's maker blocks it. */
+        private fun online(context: Context) = context.getSystemService(ConnectivityManager::class.java).activeNetwork != null
+
+        fun cancelCheck(context: Context) {
+            val manager = WorkManager.getInstance(context)
+            manager.cancelUniqueWork("yo-check"); manager.cancelUniqueWork("yo-fetch")
+        }
 
         /** Yo was left with something unsent: a look in 15 minutes from now, needing no network. */
         fun enqueueUnsent(context: Context) {
