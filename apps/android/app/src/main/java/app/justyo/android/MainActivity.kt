@@ -93,11 +93,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
                 val items = if (video == null) sources.take(uniffi.yo.productShareLimits().photos.toInt()) else listOf(video)
                 repository.pendingShares.clear()
                 val staged=mutableListOf<Uri>()
-                for(source in items) {
-                    val imported=repository.pendingShares.import(source, video != null)
-                    staged+=imported
-                    if(repository.pendingShares.open(imported).video) break
-                }
+                eachOne(items) { staged+=repository.pendingShares.import(it, video != null) }
                 if(version!=shareImportVersion) return@launch
                 shares.value=staged
                 importingShares.value=false
@@ -131,14 +127,14 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
                 val left = if (shared) uris.filter { given(friend, it) !in sharedTo } else uris
                 if (left.isEmpty()) return@command
                 click()
-                for (uri in left) {
+                eachOne(left) { uri ->
                     try {
-                        if (sessionId != session) continue
+                        if (sessionId != session) return@eachOne
                         val staged = if (shared) pendingShares.open(uri) else null
                         val isVideo = staged?.video ?: (context.contentResolver.getType(uri)?.startsWith("video/") == true ||
                             uri.path?.endsWith(".mp4") == true)
-                        val prepared = staged ?: if (isVideo) MediaFiles.video(context, uri, fromCamera = fromCamera) else MediaFiles.photo(context, uri)
-                        val c = clientOf(session) ?: continue
+                        val prepared = staged ?: if (isVideo) MediaFiles.video(context, uri, fromCamera = fromCamera) else openPhoto(context, uri)
+                        val c = clientOf(session) ?: return@eachOne
                         queued += media.stage(c, friend.target, prepared.bytes, prepared.width, prepared.height, prepared.video,
                             prepared.duration, held = !shared, share = if (shared) "$uri" else pick?.let { "$it $uri" })
                         if (shared) {
@@ -216,6 +212,21 @@ class MainActivity : ComponentActivity() {
 
 /** A shared item the app may not read (no grant from the sharing app, or gone): the platform's text names the URI. */
 internal fun unreadableShare(e: Exception) = e is SecurityException || e is java.io.FileNotFoundException
+
+/** [work] for each of [items]: one that fails holds none of the others back, and the first failure is told at the end. */
+internal suspend fun <T> eachOne(items: List<T>, work: suspend (T) -> Unit) {
+    var failure: Exception? = null
+    for (item in items) try { work(item) } catch (e: CancellationException) { throw e } catch (e: Exception) { failure = failure ?: e }
+    failure?.let { throw it }
+}
+
+/** A photo that its app or the cloud does not deliver is no connection problem of Yo: said as what it is. */
+private suspend fun openPhoto(context: Application, uri: Uri) = try { MediaFiles.photo(context, uri) }
+    catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
+        if (e is SecurityException || e is java.io.IOException) throw IllegalStateException(context.getString(R.string.ui_couldn_t_open_this_photo_or_video), e)
+        throw e
+    }
 
 private fun shareImportError(context: Application, e: Exception) =
     if (unreadableShare(e)) context.getString(R.string.ui_couldn_t_open_this_photo_or_video) else friendlyError(context, e)
