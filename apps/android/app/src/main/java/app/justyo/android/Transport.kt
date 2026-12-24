@@ -27,7 +27,8 @@ class HubTransport(
 ) : HttpTransport {
     private val stopped = AtomicBoolean(false)
     private val lines: HubLines = HubLines(others = Quic::renew, off = { offMain(it) }) { plain(it) }
-    private val unanswered = Unanswered(lines, front = { lines.front }, there = ::there, ready = anew, beside = ::beside)
+    private val unanswered = Unanswered(lines, front = { lines.front }, there = ::there, ready = anew, beside = ::beside, sent = ::left)
+    private fun left() = android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid())
     /** New connections for an upload beside one that hangs, if the hub answers there within 1.5 s, TLS and all. */
     private fun beside(): UploadRace.Lines? {
         val own = lines.beside()
@@ -104,7 +105,7 @@ class HubTransport(
             way?.call = call
             if (own == null && HubLines.due(asked[0], asked[1], body.size)) watch = unanswered.Watch(call, client, node)
             if (upload && own == null)
-                rising = unanswered.Upload(call, client, node, race = way?.race) { android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()) }
+                rising = unanswered.Upload(call, client, node, race = way?.race, shares = anonymous.takeIf { quic(HubLines.UP) != null }, sent = ::left)
             call.execute().use { response ->
                 watch?.end(); rising?.end()
                 if (Lat.on) Lat.mark("http ${inner ?: "$method $path"}".substringBefore('?').take(29) + " ${response.protocol} ${response.code} ${(System.nanoTime() - started) / 1_000_000}ms")

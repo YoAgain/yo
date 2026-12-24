@@ -147,13 +147,16 @@ internal class HubLines(
 
 /** Each request in front whose answer is due ([HubLines.due]) and that has none after [ms]: the hub is asked at its shared
  *  name, on a connection of its own ([there]). It answers there: this request's connection or its node is dead without a
- *  word ([HubLines.dead]). It does not: the network, and nothing is done. */
+ *  word ([HubLines.dead]). It does not: the network, nothing is done, and it is asked again later. */
 internal class Unanswered(
     private val lines: HubLines, private val ms: Long = 5_000, private val clock: () -> Long = System::nanoTime,
     private val front: () -> Boolean, private val there: () -> Boolean, private val ready: () -> Unit,
     /** New connections on which the hub just answered quickly; null when it did not. */
     private val beside: () -> UploadRace.Lines? = { null },
+    /** The bytes that really left the phone ([Upload]); asked for a Yo while one is on its way up. */
+    private val sent: () -> Long = { -1 },
 ) {
+    private val rising = java.util.concurrent.ConcurrentHashMap.newKeySet<Upload>()
     // One thread: one question at a time.
     private val timer = java.util.concurrent.ScheduledThreadPoolExecutor(1) { Thread(it, "yo-unanswered").apply { isDaemon = true } }
         .apply { removeOnCancelPolicy = true }
@@ -166,6 +169,7 @@ internal class Unanswered(
     /** [node]: it goes to the nearest node, which the core leaves once it is lost. */
     inner class Watch(private val call: Call, private val line: OkHttpClient, private val node: Boolean) {
         @Volatile private var over = false
+        private var had = sent()
         @Volatile private var next = later(ms)
         private fun later(ms: Long) = timer.schedule({ runCatching { look() } }, ms, TimeUnit.MILLISECONDS)
         private fun look() {
@@ -173,7 +177,11 @@ internal class Unanswered(
             // On connections made for this just now, the hub itself may be slow.
             val rest = if (node || !lines.current(line)) 0 else lines.rest()
             if (rest > 0) { next = later(rest); return }
-            if (answers() && !over) lines.dead(call, line, node, ready)
+            // Behind a photo on the same connection whose bytes still leave, on a slow line: it only waits its turn.
+            val now = sent(); val moves = had >= 0 && now - had >= QUIET && rising.any { it.fills(line, node) }
+            had = now
+            if (moves || !answers()) { if (!over) next = later(ms) }
+            else if (!over) lines.dead(call, line, node, ready)
         }
         /** Something came, or it failed. */
         fun end() { over = true; next.cancel(false) }
@@ -197,9 +205,14 @@ internal class Unanswered(
     inner class Upload(
         private val call: Call, private val line: OkHttpClient, private val node: Boolean,
         private val quietMs: Long = 10_000, private val againMs: Long = 3_000,
-        private val race: UploadRace? = null, private val raceMs: Long = 5_000, private val sent: () -> Long,
+        private val race: UploadRace? = null, private val raceMs: Long = 5_000,
+        /** The line whose connections it goes on too (Cronet's); null on its own. */
+        private val shares: OkHttpClient? = null, private val sent: () -> Long,
     ) {
         @Volatile private var over = false
+        init { rising.add(this) }
+        /** What leaves is its own and on the connection of a request on [line]: not beside it, where the second has its own. */
+        fun fills(line: OkHttpClient, node: Boolean) = shares === line && node == this.node && race?.under != true
         /** When looked, and what had left by then. */
         private val looks = ArrayDeque(listOf(clock() to sent()))
         @Volatile private var next = later(raceMs / 5)
@@ -251,7 +264,7 @@ internal class Unanswered(
                 else { looks.clear(); looks.addLast(clock() to sent()); next = later(raceMs / 5) }
             } }, againMs, TimeUnit.MILLISECONDS)
         }
-        fun end() { over = true; next.cancel(false) }
+        fun end() { over = true; rising.remove(this); next.cancel(false) }
     }
 }
 

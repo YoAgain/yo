@@ -208,6 +208,33 @@ class HubLinesTest {
         answerAll(); assertTrue(send.ends(2_000)); assertEquals(200, send.code)
     }
 
+    /** No network at the first look, and it comes back without a word: found at a later one. */
+    @Test fun aNetworkBackLaterIsFoundToo() {
+        val up = java.util.concurrent.atomic.AtomicBoolean()
+        val by = Unanswered(lines, 200, System::nanoTime, { true }, { up.get() }, {})
+        val yo = watched(by, "POST", "/v1/inbox/a")
+        assertFalse(yo.ends(500)); up.set(true)
+        assertTrue("asked once only", yo.ends(4_000))
+    }
+
+    /** On one connection, a slow line that is alive: the Yo waits behind a photo whose bytes still leave. */
+    @Test fun aYoBehindASlowPhotoWaitsItsTurn() {
+        val left = java.util.concurrent.atomic.AtomicLong(); val leaves = java.util.concurrent.atomic.AtomicBoolean(true)
+        val by = Unanswered(lines, 200, System::nanoTime, { true }, { true }, {}, sent = { if (leaves.get()) left.addAndGet(QUIET) else left.get() })
+        ask("PUT", "/v1/blobs/t/x"); by.Upload(last, lines.signed, true, 60_000, 60, shares = lines.signed) { left.get() }
+        val yo = watched(by, "POST", "/v1/inbox/a", node = true)
+        assertFalse(yo.ends(1_000)); leaves.set(false)
+        assertTrue("nothing leaves any more: dead", yo.ends(2_000))
+    }
+
+    /** The photo has a connection of its own: what leaves there says nothing about the Yo's. */
+    @Test fun aYoOnADeadConnectionIsFoundBesideAPhoto() {
+        val left = java.util.concurrent.atomic.AtomicLong()
+        val by = Unanswered(lines, 200, System::nanoTime, { true }, { true }, {}, sent = { left.addAndGet(QUIET) })
+        ask("PUT", "/v1/blobs/t/x"); by.Upload(last, lines.up, true, 60_000, 60) { left.get() }
+        assertTrue("it waited for the photo", watched(by, "POST", "/v1/inbox/a", node = true).ends(1_500))
+    }
+
     @Test fun whatMayOnlyBeSlowGoesOn() {
         val upload = ask("PUT", "/v1/blobs/x"); val signUp = ask("POST", "/v1/register"); val write = ask("PUT", "/v1/storage")
         assertTrue(watched(unanswered(true), "POST", "/v1/inbox/a").ends(2_000))
