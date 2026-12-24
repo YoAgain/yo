@@ -157,7 +157,16 @@ extension FriendList {
       .onChange(of: cameraShouldRun, initial: true) { _, _ in
         syncCamera()
       }
-      .onChange(of: libraryItems) { _, items in load(items) }
+      // What an ended Yo still waited for from Photos: told, never dropped without a word.
+      .task(id: scenePhase == .active) {
+        guard scenePhase == .active else { return }
+        let left = (Self.toldLeft ? [] : PickWaits.left) + (ShareBridge.container.map { PickNotes.lost(in: $0).take() } ?? [])
+        Self.toldLeft = true
+        guard !left.isEmpty else { return }
+        // Until it is tapped: nobody may be looking in the first seconds.
+        let words = PickWords.unsent(videos: left)
+        Problems.shared.say(words, stays: true) { Problems.shared.unsay(words) }
+      }
       .onDisappear {
         listVisible = false
         edgePrimed = false

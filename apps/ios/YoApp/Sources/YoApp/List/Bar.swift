@@ -51,13 +51,20 @@ struct LiveBar: View, @MainActor Equatable {
   let action: (CGPoint?) -> Void
 
   var body: some View {
+    let coming = bar.coming.map(\.pick)
+    // Tapped before Photos delivered it: it says "Sending" as an upload does, unless there is something else to say.
+    let sends = !coming.isEmpty && bar.outgoing.isEmpty && bar.sendingBatch == nil && !bar.hasNotice
+    let title = sends
+      ? productSendWords(mark: productMediaSign(kind: coming.contains { $0.isVideo } ? .video : .photo), sending: true, lang: .english)
+      : title
+    let isName = isName && !sends
     RowButton(
       // A request shows only "Yo Request from X": no count, no photo, not even its 📷 (what spam aims at).
       title, count: friend.request ? 0 : count, color: color, cameraOn: cameraOn, recording: recording,
       outgoing: bar.outgoing.isEmpty ? (bar.sendingBatch?.items ?? bar.sentStack).last?.started
         : (bar.countdownStarted ?? .distantFuture),
       outgoingItems: bar.outgoing.isEmpty ? (bar.sendingBatch?.items ?? bar.sentStack) : bar.outgoing,
-      undoAvailable: !bar.outgoing.isEmpty, sending: bar.sendingBatch != nil, sendSeconds: bar.seconds, stop: stop,
+      undoAvailable: !bar.outgoing.isEmpty, sending: bar.sendingBatch != nil, sendSeconds: bar.seconds, coming: coming, stop: stop,
       media: friend.request ? [] : media, mediaMarkCount: bar.modelMarkCount, mediaSign: bar.modelMediaSign, yo: friend.request ? nil : yo, hint: hint, hold: hold, cancelHold: cancelHold, holdDrag: holdDrag, press: press, touched: touched, flyBegan: flyBegan, view: view, faded: friend.gone && !bar.hasNotice,
       // A request's line brings its own "#" ("Yo Request: #FAMILIE") and is shown whole, smaller where it must be.
       icon: friend.group != nil && isName ? "person.3.fill" : nil,
@@ -164,6 +171,8 @@ struct RowButton: View {
   /// What is on its way out is not at the hub yet, its undo time over or not.
   var sending = false
   var sendSeconds = FriendList.sendDelay
+  /// Tapped, and still on its way out of Photos; the same tap undoes it.
+  var coming: [Pick] = []
   var stop: () -> Void = {}
   var mediaMarkCount = 0
   var mediaSign = ""
@@ -205,7 +214,7 @@ struct RowButton: View {
   init(
     _ title: String, count: Int = 1, color: Color, cameraOn: Bool = false, recording: Bool = false, outgoing: Date? = nil,
     outgoingItems: [FriendList.Outgoing] = [], undoAvailable: Bool = true, sending: Bool = false,
-    sendSeconds: Double = FriendList.sendDelay, stop: @escaping () -> Void = {},
+    sendSeconds: Double = FriendList.sendDelay, coming: [Pick] = [], stop: @escaping () -> Void = {},
     media: [Arrival] = [], mediaMarkCount: Int = 0, mediaSign: String = "", yo: FriendList.Landing? = nil, hint: String? = nil, hold: ((Bool, CGPoint?) -> Void)? = nil, cancelHold: @escaping () -> Void = {}, holdDrag: @escaping (CGFloat, CGRect, CGFloat) -> Void = { _, _, _ in }, press: @escaping (Bool) -> Void = { _ in }, touched: @escaping (CGFloat) -> Void = { _ in }, flyBegan: @escaping (UUID) -> Void = { _ in },
     view: @escaping (ThumbnailTouch) -> Void = { _ in }, faded: Bool = false, icon: String? = nil,
     bot: Bool = false, line: ListLine = .title, action: @escaping (CGPoint?) -> Void
@@ -223,6 +232,7 @@ struct RowButton: View {
     self.undoAvailable = undoAvailable
     self.sending = sending
     self.sendSeconds = sendSeconds
+    self.coming = coming
     self.stop = stop
     self.media = media
     self.mediaMarkCount = mediaMarkCount
@@ -304,7 +314,11 @@ struct RowButton: View {
       }
       // The undo ring, away from where the bar is tapped (a tap more is another photo, never an undo). A sibling of
       // the button, so its gestures and style cannot replace the stack's flight or countdown.
-      if let outgoing {
+      if !coming.isEmpty, outgoing == nil || !undoAvailable {
+        comingRing
+          .padding(leftHanded ? .trailing : .leading, BarRow.margin)
+          .frame(height: rowMetrics.height)
+      } else if let outgoing {
         undoRing(since: outgoing)
           .padding(leftHanded ? .trailing : .leading, BarRow.margin)
           .frame(height: rowMetrics.height)
@@ -356,7 +370,7 @@ struct RowButton: View {
 
   /// Room kept at the bar's sides: the outgoing thumbnail on its side (every line), the photo sign on its.
   private func room(sign: Bool) -> (lead: CGFloat, trail: CGFloat) {
-    let thumb = outgoing == nil ? BarRow.margin : BarRow.margin + Self.ring + 12
+    let thumb = outgoing == nil && coming.isEmpty ? BarRow.margin : BarRow.margin + Self.ring + 12
     let end = sign ? BarRow.margin + signSide + 8 : BarRow.margin
     return leftHanded ? (end, thumb) : (thumb, end)
   }
@@ -451,6 +465,28 @@ struct RowButton: View {
         .accessibilityAction { view(.down); view(.tapped) }  // opens them, running to the end
         .transition(.scale.combined(with: .opacity))
     }
+  }
+
+  /// What still comes out of Photos: its picture where there is one, over it how far it is. A tap calls it off.
+  private var comingRing: some View {
+    Button(action: stop) {
+      ZStack {
+        if let image = coming.last(where: { $0.thumbnail != nil })?.thumbnail {
+          Image(uiImage: image).resizable().scaledToFill().frame(width: Self.ring, height: Self.ring).clipped()
+          Color.black.opacity(0.35)
+        }
+        if case .coming(let progress)? = coming.first(where: \.isComing)?.step {
+          PickRing(progress: progress).padding(6)
+        }
+      }
+      .foregroundStyle(.white)
+      .frame(width: Self.ring, height: Self.ring)
+    }
+    .buttonStyle(.plain)
+    .contentShape(.rect.inset(by: -12))
+    .accessibilityLabel("Undo Send")
+    .accessibilityValue("Loading from Photos")
+    .transition(.scale.combined(with: .opacity))
   }
 
   /// A ring closing like an upload (a photo stack with a line under it instead); a tap undoes the send.

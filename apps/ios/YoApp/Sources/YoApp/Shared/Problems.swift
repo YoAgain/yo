@@ -45,15 +45,18 @@ import YoCore
     }
   }
 
-  /// Words of the app's own that are no core problem (photos that could not be made, #16), for a few seconds.
-  func say(_ message: String) {
-    retry = nil
+  /// Words of the app's own that are no core problem (photos that could not be made, #16), for a few seconds; `stays`:
+  /// until `unsay`.
+  func say(_ message: String, stays: Bool = false, retry: (@MainActor () -> Void)? = nil) {
+    self.retry = retry
     if text != message {
       text = message
       UIAccessibility.post(notification: .announcement, argument: message)
     }
     shown = .failed
     expiry?.cancel()
+    expiry = nil
+    if stays { return }
     expiry = Task {
       try? await Task.sleep(for: .seconds(Self.seconds))
       guard !Task.isCancelled else { return }
@@ -85,6 +88,11 @@ import YoCore
   func resolve(_ problems: ProductProblem...) {
     guard let shown, problems.contains(shown) else { return }
     clear()
+  }
+
+  /// What `say` told is over; another banner stays.
+  func unsay(_ message: String) {
+    if text == message { clear() }
   }
 
   /// The hub answered: no connection or server problem any more.

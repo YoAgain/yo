@@ -1,74 +1,9 @@
-import AVFoundation
-import ImageIO
 import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 import YoCore
-import _PhotosUI_SwiftUI
 
 extension FriendList {
-  /// Media from the library, shown as soon as its picture is decoded (once, at the size it is sent); the bytes it
-  /// goes as are made meanwhile, off the main actor, and a tap awaits them only if they are not ready yet.
-  struct Picked: Equatable {
-    /// Names this pick: sent to several friends, it is uploaded once.
-    let id = UUID()
-    let image: UIImage
-    let thumbnail: UIImage?
-    let isVideo: Bool
-    let file: Task<MediaFile?, Never>
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-      lhs.file == rhs.file && lhs.image === rhs.image && lhs.thumbnail === rhs.thumbnail
-    }
-
-    /// A photo: one decode serves the screen, the bar's thumbnail and the HEIC that goes.
-    static func photo(_ data: Data) async -> Picked? {
-      await Task.detached(priority: .userInitiated) { () -> Picked? in
-        guard let sized = MediaFile.sized(data) else { return nil }
-        // The screen's own decoded copy: drawing never waits on the encoder reading `sized` (it held the main
-        // thread for the encode's length).
-        let shown = UIImage(cgImage: sized).preparingForDisplay() ?? UIImage(cgImage: sized)
-        // A few at a time, a failed one tried once more (PhotoEncoding, #16).
-        let file = Task.detached(priority: .userInitiated) { await PhotoEncoding.encode { MediaFile.photo(sized) } }
-        return Picked(image: shown, thumbnail: FriendList.scaled(sized, to: 360), isVideo: false, file: file)
-      }.value
-    }
-  }
-
-  /// A picked video as a file of its own (not its bytes in memory), copied out before the picker removes it.
-  struct PickedMovie: Transferable {
-    let url: URL
-    static var transferRepresentation: some TransferRepresentation {
-      FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { received in
-        let ending = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
-        let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(ending)")
-        try FileManager.default.copyItem(at: received.file, to: copy)
-        return Self(url: copy)
-      }
-    }
-  }
-
-  /// What a library item gave before its turn in the selection's order.
-  enum Fetched: Sendable {
-    case photo(Picked)
-    case movie(URL)
-    /// A video that could not be loaded from the library.
-    case unreadableMovie
-  }
-
-  /// `image` at most `side` pixels long, for the bar's thumbnail.
-  nonisolated static func scaled(_ image: CGImage, to side: Int) -> UIImage? {
-    let scale = min(1, CGFloat(side) / CGFloat(max(image.width, image.height)))
-    let size = CGSize(width: max(1, (CGFloat(image.width) * scale).rounded()),
-                      height: max(1, (CGFloat(image.height) * scale).rounded()))
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-      UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
-    }
-  }
-
   var cameraLook: Double {
     let progress = Double(edgeOffset)
     return cameraOn ? 1 - progress : progress
@@ -133,7 +68,9 @@ extension FriendList {
 
   /// In camera mode what to do, in a glass capsule over the controls.
   var title: some View {
-    Text(libraryLoading ? "Loading selected media…" : picked.isEmpty ? "Tap or hold a name" : "Tap a name to send selected media")
+    let said = pickSays
+    return Text(said?.text ?? (picked.isEmpty ? "Tap or hold a name" : "Tap a name to send selected media"))
+      .monospacedDigit()
       .font(.system(size: 15, weight: .semibold))
       .foregroundStyle(.white)
       .lineLimit(1)
@@ -141,7 +78,10 @@ extension FriendList {
       .padding(.horizontal, 18)
       .frame(height: Metrics.titleHeight)
       .glassEffect(.regular, in: .capsule)
-      .allowsHitTesting(false)  // the bars under it still take photos
+      .contentShape(.capsule)
+      .onTapGesture { for one in picked where one.step == .failed || one.isQuiet { one.again() } }
+      .allowsHitTesting(said?.again == true)  // else the bars under it still take photos
+      .accessibilityAddTraits(said?.again == true ? .isButton : [])
       .transition(.opacity.combined(with: .scale(scale: 0.9)))
   }
 
@@ -158,8 +98,7 @@ extension FriendList {
               ForEach(0..<columns, id: \.self) { column in
                 let index = row * columns + column
                 if index < picked.count {
-                  Image(uiImage: picked[index].image)
-                    .resizable().scaledToFill()
+                  tile(picked[index])
                     .frame(width: side, height: side)
                     .clipped()
                 } else {
@@ -173,10 +112,27 @@ extension FriendList {
       }
       .background(.black)
     } else if cameraOn, let item = picked.first {
-      Image(uiImage: item.image).resizable().scaledToFill()
+      tile(item)
     } else {
       CameraPreview(camera: camera)
     }
+  }
+
+  /// Its picture as soon as there is one; how far it is while it comes.
+  private func tile(_ pick: Pick) -> some View {
+    Color.black
+      .overlay { if let image = pick.image { Image(uiImage: image).resizable().scaledToFill() } }
+      .overlay {
+        switch pick.step {
+        case .coming(let progress):
+          PickRing(progress: progress, width: 4).frame(width: 44, height: 44)
+            .shadow(color: .black.opacity(0.5), radius: 3)
+        case .failed:
+          Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.5), radius: 3)
+        case .ready, .dropped: EmptyView()
+        }
+      }
   }
 
   @ViewBuilder var leadingControl: some View {
@@ -193,8 +149,8 @@ extension FriendList {
     }
   }
 
-  /// Media from the library chosen (or still loading): the taps send it, the camera's own controls are gone.
-  var selecting: Bool { !libraryItems.isEmpty || !picked.isEmpty }
+  /// Media from the library chosen (loading or here): the taps send it, the camera's own controls are gone.
+  var selecting: Bool { !picked.isEmpty }
 
   /// A sheet over the list (Settings and what opens from it, New Group, members): the camera does not open under it.
   var sheetUp: Bool { settings || newGroup || invite || membersOf != nil }
@@ -203,7 +159,6 @@ extension FriendList {
   var cameraCovered: Bool {
     libraryOpen
       || selecting
-      || libraryLoading
       || videoTrim != nil
       || viewing != nil
       || sheetUp
@@ -260,9 +215,9 @@ extension FriendList {
       withTransaction(transaction) {
         // Closed in one press, with media picked or not; the selection goes with it.
         if cameraOn && selecting {
+          let before = picked
           picked = []
-          libraryItems = []
-          libraryLoading = false
+          for one in before { one.shown = false }
           cameraSwitched(false)
         } else if cameraOn || (!sheetUp && viewing == nil && videoTrim == nil) { cameraSwitched(!cameraOn) }
       }
@@ -310,101 +265,56 @@ extension FriendList {
     zoom = 1
   }
 
-  /// Fetches and decodes the items side by side (at most three at once), shows them in selection order as each is
-  /// ready; a video's export runs on after its first frame shows. A selection superseded by another pick or closed
-  /// cannot land.
-  func load(_ items: [PhotosPickerItem]) {
-    picked = []
-    libraryLoading = !items.isEmpty
-    guard !items.isEmpty else { return }
-    Perf.mark("pick.start \(items.count)")
+  /// The picker closed with `results`, in the order they were chosen. Each is there at once and loads by itself; one
+  /// chosen before and still checked stays as it is.
+  func chosen(_ results: [PHPickerResult]) {
+    libraryOpen = false
+    // Closed without a change: Photos names what was checked, without its files.
+    if results.isEmpty && picked.isEmpty { return }
+    Perf.mark("pick.start \(results.count)")
+    let before = picked
+    let now = results.map { result in
+      before.first { $0.asset != nil && $0.asset == result.assetIdentifier }
+        ?? pick(PickSource(result.itemProvider), result.assetIdentifier)
+    }
+    picked = now
+    for one in before where !now.contains(where: { $0 === one }) { one.shown = false }
+  }
+
+  private func pick(_ source: PickSource, _ asset: String?) -> Pick {
+    let one = Pick(source, asset: asset, free: { trimmerFits }, trim: { url in
+      await VideoTrim.run(url) { videoTrim = $0 }
+    }, refuse: { problem = ($0.text, "") })
+    one.changed = { pickChanged($0) }
     Task {
-      await withTaskGroup(of: (Int, Fetched?).self) { group in
-        var next = 0
-        func add() {
-          guard next < items.count else { return }
-          let (index, item) = (next, items[next])
-          next += 1
-          group.addTask {
-            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-              let movie = try? await item.loadTransferable(type: PickedMovie.self)
-              return (index, movie.map { .movie($0.url) } ?? (Task.isCancelled ? nil : .unreadableMovie))
-            }
-            guard let data = try? await item.loadTransferable(type: Data.self) else { return (index, nil) }
-            Perf.mark("pick.fetched \(index) \(data.count)")
-            return (index, await Picked.photo(data).map { .photo($0) })
-          }
-        }
-        for _ in 0..<3 { add() }
-        var ready: [Int: Fetched?] = [:]
-        var shown = 0
-        var made: [Picked] = []
-        while let (index, fetched) = await group.next() {
-          add()
-          guard libraryItems == items else {
-            group.cancelAll()
-            if case .movie(let url) = fetched { Self.removeLater(url) }
-            continue
-          }
-          ready[index] = fetched
-          // In order: a later item waits for the earlier ones (and a long video's trimmer, one at a time).
-          while let one = ready.removeValue(forKey: shown) {
-            shown += 1
-            guard libraryItems == items else {
-              if case .movie(let url) = one { Self.removeLater(url) }
-              continue
-            }
-            switch one {
-            case .photo(let photo): made.append(photo)
-            case .movie(let url): if let video = await pickedVideo(url) { made.append(video) }
-            case .unreadableMovie: problem = (VideoRefusal.unreadable.text, "")
-            case nil: break
-            }
-            if libraryItems == items {
-              if picked.isEmpty && !made.isEmpty { Perf.mark("pick.shown \(made.count)") }
-              picked = made
-            }
-          }
-        }
+      // Left out: gone from the screen; the last one, and the live camera resumes.
+      if await one.ended() == .dropped { picked.removeAll { $0 === one } }
+      if !picked.isEmpty, picked.allSatisfy({ $0.step == .ready }) { Perf.mark("pick.ready \(picked.count)") }
+    }
+    return one
+  }
+
+  /// The picker is closed for good, and nothing else is open.
+  private var trimmerFits: Bool {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .filter { $0.activationState == .foregroundActive }
+    return !scenes.isEmpty
+      && scenes.flatMap(\.windows).allSatisfy { $0.rootViewController?.presentedViewController == nil }
+  }
+
+  /// What the hint cannot say with the camera closed: one that a bar waits for stopped moving.
+  private func pickChanged(_ pick: Pick) {
+    if pick.isQuiet, pick.wanted > 0, !cameraOn || !pick.shown {
+      Problems.shared.say(PickWords.stillLoading, stays: true) {
+        Problems.shared.unsay(PickWords.stillLoading)
+        pick.again()
       }
-      if libraryItems == items {
-        libraryLoading = false
-        // If trimming was cancelled or every item failed, drop the empty selection so the live camera resumes.
-        if picked.isEmpty { libraryItems = [] }
-        Perf.mark("pick.ready \(picked.count)")
-      }
+    } else if !pick.isQuiet {
+      Problems.shared.unsay(PickWords.stillLoading)
     }
   }
 
-  nonisolated static func removeLater(_ url: URL) {
-    Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: url) }
-  }
-
-  /// A picked video: trimmed first where it is longer than a Yo's (closed, left out; where it cannot cut, refused),
-  /// shown with its first frame, and exported to a Yo's limits in the background (which removes the source). One that
-  /// cannot be opened (no first frame, or the trimmer could not open it) says so, never "too long".
-  func pickedVideo(_ url: URL) async -> Picked? {
-    var source = url
-    if let seconds = await MediaFile.length(of: url), !MediaFile.fits(seconds) {
-      let result = await VideoTrim.run(url) { videoTrim = $0 }
-      Self.removeLater(url)
-      switch result {
-      case .cut(let cut): source = cut
-      case .cancelled: return nil
-      case .failed(let why):
-        problem = (why.text, "")
-        return nil
-      }
-    }
-    guard let image = await Self.outgoingVideoThumbnail(source) else {
-      Self.removeLater(source)
-      problem = (VideoRefusal.unreadable.text, "")
-      return nil
-    }
-    let export = source
-    return Picked(image: image, thumbnail: image, isVideo: true,
-                  file: Task(priority: .userInitiated) { await MediaFile.video(export) })
-  }
+  var pickSays: PickWords.Said? { PickWords.of(picked.map { (one: $0.word, video: $0.isVideo) }) }
 
   func cameraSwitched(_ on: Bool) {
     cameraSwitchGeneration += 1

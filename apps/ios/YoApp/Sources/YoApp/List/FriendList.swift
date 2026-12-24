@@ -154,10 +154,10 @@ struct FriendList: View {
   @State var libraryOpen = false
   /// Photos of the last send that could not be made (#16), counted for the banner.
   @State var unsentPhotos = UnsentPhotos()
-  @State var libraryItems: [_PhotosUI_SwiftUI.PhotosPickerItem] = []
-  /// Picked in the library and still loading (a video takes seconds): a tap then neither takes a photo nor records.
-  @State var libraryLoading = false
-  @State var picked: [Picked] = []
+  /// Chosen in the library, in order, from the moment the picker closed: a tap sends these, never a photo of the
+  /// camera, whether they are here yet or not.
+  @State var picked: [Pick] = []
+  @MainActor static var toldLeft = false
   /// The trimmer, open for a picked video longer than a Yo's.
   @State var videoTrim: VideoTrim?
 
@@ -388,14 +388,9 @@ struct FriendList: View {
           }
         }
         .videoTrimming($videoTrim)
-        // `.current`: the item as it is stored, never transcoded first (`.automatic` took seconds for a large photo).
-        .photosPicker(
-          isPresented: $libraryOpen,
-          selection: $libraryItems,
-          maxSelectionCount: 10,
-          selectionBehavior: .ordered,
-          matching: .any(of: [.images, .videos]),
-          preferredItemEncoding: .current)
+        .sheet(isPresented: $libraryOpen) {
+          LibraryPicker(chosen: picked.compactMap(\.asset)) { chosen($0) }.ignoresSafeArea()
+        }
         .confirmDestructive(
           $blocking,
           title: { $0.reported ? "Thanks for Reporting" : "Block \($0.friend.name)?" },
@@ -696,7 +691,7 @@ struct FriendList: View {
       .overlay(alignment: .bottom) {
         VStack(spacing: 10) {
           NoticeBar()
-          if cameraOn && hintShown { title }
+          if cameraOn && (hintShown || pickSays != nil) { title }
         }
         // Only after 3 s idle in camera mode, and not again once a photo or video went out.
         .task(id: cameraOn ? hintEpoch : -1) {
@@ -770,7 +765,7 @@ struct FriendList: View {
       media: waiting,
       landing: landings.slot(friend.name),
       hint: cameraOn ? "Takes and sends a photo. Use Record Video to record a video." : nil,
-      hold: cameraOn && picked.isEmpty && !libraryLoading && !friend.request ? { hold(friend, $0, origin: $1) } : nil,
+      hold: cameraOn && picked.isEmpty && !friend.request ? { hold(friend, $0, origin: $1) } : nil,
       cancelHold: {
         guard recordingFor == friend else { return }
         recordingChanged(nil)

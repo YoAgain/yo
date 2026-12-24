@@ -24,6 +24,8 @@ extension FriendList {
       var modelLine: ListLine = .title
       /// Photos and videos on their way out; the ring at the bar's left undoes them.
       var outgoing: [Outgoing] = []
+      /// Picked in the library and tapped, but not here yet; they join `outgoing` as they arrive.
+      var coming: [Coming] = []
       /// Nil while captures join; the full undo interval starts after their flights settle.
       var countdownStarted: Date?
       /// The already-counted batch, visible after undo ends until its sends finish.
@@ -39,6 +41,11 @@ extension FriendList {
       @ObservationIgnored var place: Place?
       /// Where on the screen the finger came down on this bar, until its tap was looked at (`tapLocked`).
       @ObservationIgnored var finger: CGFloat?
+    }
+
+    struct Coming: Identifiable {
+      let id: UUID
+      let pick: Pick
     }
 
     struct Place: Equatable {
@@ -69,6 +76,7 @@ extension FriendList {
     func undo(_ friend: Friend) {
       let bar = of(friend)
       for one in bar.outgoing { cancel(one) }
+      callOff(bar)
       stackRounds[friend.key] = nil
       bar.sendingBatch = nil
       bar.outgoing = []
@@ -80,6 +88,16 @@ extension FriendList {
       left.insert(friend.key)
       for one in of(friend).sendingBatch?.items ?? [] { cancel(one) }
       undo(friend)
+    }
+
+    /// One that nobody else waits for and the camera no longer shows is let go with it.
+    private func callOff(_ bar: Bar) {
+      let gone = bar.coming
+      bar.coming = []
+      for one in gone {
+        PickWaits.end(one.id)
+        one.pick.wanted -= 1
+      }
     }
 
     private func cancel(_ one: Outgoing) {
@@ -124,8 +142,6 @@ extension FriendList {
     defer { PerfProbe.frame("tap") }
     // A tap while a bar is swiped open only closes it, as in Mail.
     guard swiped == nil else { return withAnimation(.snappy) { swiped = nil } }
-    // The library's pick still loading: it goes with the next tap, never a photo from the camera instead.
-    if cameraOn && libraryLoading { return }
     // Here, as the finger lifts, not after the list has drawn the change.
     if cameraOn && picked.isEmpty { Haptic.shutter() } else { Haptic.tap() }
     if !cameraOn { Haptic.sendClick() }
@@ -151,19 +167,10 @@ extension FriendList {
     let client = accounts.client  // a photo waiting its undo time never goes from the next account
     let at = Date.now
     if !library.isEmpty {
+      // What is here goes now, in order; what still comes goes as it arrives, and holds nothing up.
       for item in library {
-        run(friend, item.isVideo ? BarSendText.sentVideo : BarSendText.sentPhoto, origin: origin) { thumbnail in
-          if let image = item.thumbnail { thumbnail(image) }
-          // Made while it was shown: ready by now, or awaited here, under the undo ring.
-          let file = await item.file.value
-          guard !Task.isCancelled else { return nil }
-          guard let file else {
-            // Could not be made, twice (recorded): told, never dropped without a word (#16).
-            if !item.isVideo { Problems.shared.say(PhotoEncoding.unsentText(unsentPhotos.add(at: Date.now.timeIntervalSince1970))) }
-            return nil
-          }
-          return await stage(file, to: friend, from: client, at: at, share: item.id.uuidString)
-        }
+        if item.step == .ready { sendPicked(item, to: friend, from: client, at: at, origin: origin) }
+        else { sendOnceHere(item, to: friend, from: client, at: at) }
       }
     } else {
       run(friend, BarSendText.sentPhoto, origin: origin, placeholder: camera.previewThumbnail()) { thumbnail in
@@ -178,6 +185,54 @@ extension FriendList {
         guard !Task.isCancelled, let file = await Task.detached(operation: { MediaFile.photo(taken) }).value,
           !Task.isCancelled else { return nil }
         return await stage(file, to: friend, from: client, at: at)
+      }
+    }
+  }
+
+  private func sendPicked(_ item: Pick, to friend: Friend, from client: YoClient?, at: Date, origin: CGPoint?) {
+    guard let made = item.file else { return }
+    run(friend, item.isVideo ? BarSendText.sentVideo : BarSendText.sentPhoto, origin: origin) { thumbnail in
+      if let image = item.thumbnail { thumbnail(image) }
+      // Made while it was shown: ready by now, or awaited here, under the undo ring.
+      let file = await made.value
+      guard !Task.isCancelled else { return nil }
+      guard let file else {
+        // Could not be made, twice (recorded): told, never dropped without a word (#16).
+        if !item.isVideo { Problems.shared.say(PhotoEncoding.unsentText(unsentPhotos.add(at: Date.now.timeIntervalSince1970))) }
+        return nil
+      }
+      return await stage(file, to: friend, from: client, at: at, share: item.id.uuidString)
+    }
+  }
+
+  /// Tapped before Photos delivered it: the bar shows it coming, a tap on that calls it off, and here it goes as any
+  /// other, with its undo time. The camera may close and Yo be left meanwhile.
+  private func sendOnceHere(_ item: Pick, to friend: Friend, from client: YoClient?, at: Date) {
+    let bar = bars.of(friend)
+    if item.step == .failed { item.again() }
+    // Waits there already: a second tap is not a second one.
+    guard !bar.coming.contains(where: { $0.pick === item }) else { return }
+    let id = UUID()
+    item.wanted += 1
+    PickWaits.begin(id, video: item.isVideo)
+    bar.coming.append(.init(id: id, pick: item))
+    Task {
+      let end = await item.ended()
+      // Called off, or its group left.
+      guard let place = bar.coming.firstIndex(where: { $0.id == id }) else { return }
+      bar.coming.remove(at: place)
+      PickWaits.end(id)
+      defer { item.wanted -= 1 }
+      switch end {
+      case .ready: sendPicked(item, to: friend, from: client, at: at, origin: nil)
+      case .failed:
+        let words = "\(PickWords.notLoaded(videos: [item.isVideo])) · Try Again"
+        Problems.shared.say(words, stays: true) {
+          Problems.shared.unsay(words)
+          sendOnceHere(item, to: friend, from: client, at: at)
+        }
+        showSent(to: friend, BarSendText.notSent)
+      case .dropped, .coming: break
       }
     }
   }
