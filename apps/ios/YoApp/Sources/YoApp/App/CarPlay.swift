@@ -100,20 +100,31 @@ final class CarPlayList {
       }
       events.append((note.at, .sent(note)))
     }
+    // Told together and drawn once: each drawing is the whole list, in the car and in the core (#54).
+    var yos: [ListChange] = []
+    var drawn: ListSnapshot?
+    func tell() {
+      if !yos.isEmpty { drawn = model.all(now: now, changes: yos) }
+      yos = []
+    }
     for (_, event) in events.sorted(by: { $0.0 < $1.0 }) {
       switch event {
       case .yo(let yo):
         told.insert(yo.id)
         let group = yo.bar.hasPrefix("group:")
-        if group { take(model.senderNamed(now: now, user: yo.senderUser, name: yo.senderName)) }
+        if group { yos.append(.senderNamed(user: yo.senderUser, name: yo.senderName)) }
         // A photo or video as a Yo: it is seen on the iPhone, never here, so no sign stays on the bar.
-        take(model.received(now: now, id: yo.bar, kind: .yo, token: yo.id, sender: group ? yo.senderUser : nil))
+        yos.append(.received(id: yo.bar, kind: .yo, token: yo.id, sender: group ? yo.senderUser : nil))
       case .sent(let note) where note.waits == true:
-        take(model.notice(now: now, id: note.to, text: Inbox.requestWaiting, rise: true))
+        tell()
+        drawn = model.notice(now: now, id: note.to, text: Inbox.requestWaiting, rise: true)
       case .sent(let note):
-        take(model.sendFinished(now: now, id: note.to, kind: .yo))
+        tell()
+        drawn = model.sendFinished(now: now, id: note.to, kind: .yo)
       }
     }
+    tell()
+    if let drawn { take(drawn) }
   }
 
   private func take(_ snapshot: ListSnapshot) {
