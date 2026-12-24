@@ -697,6 +697,8 @@ mod tests {
         bot.after_sync().unwrap();
         bot.send_yo(alice.user_id()).unwrap();
         let _ = alice.sync(0).unwrap();
+        // As an app does after each fetch: her key goes to the bot, whose receipts then go to her (sealed, never signed).
+        alice.after_sync().unwrap();
         bot.send_yo(bob.user_id()).unwrap();
         let bob_init = bob.sync(0).unwrap();
         assert_eq!(bob_init.iter().filter(|e| matches!(e, Event::Message { .. })).count(), 1);
