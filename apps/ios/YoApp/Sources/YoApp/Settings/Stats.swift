@@ -63,6 +63,17 @@ enum Stats {
     }
   }
 
+  /// A new bar whose name another one had: it begins without that one's counts and last Yos.
+  static func forget(_ name: String) {
+    writes.async {
+      let defaults = UserDefaults.standard
+      for key in ["stats.friends", "stats.lastSent", "stats.lastReceived"] {
+        guard var kept = defaults.dictionary(forKey: key), kept.removeValue(forKey: name) != nil else { continue }
+        defaults.set(kept, forKey: key)
+      }
+    }
+  }
+
   static func reset() {
     writes.async {
       for key in ["stats.sent", "stats.received", "stats.friends", "stats.lastSent", "stats.lastReceived", "stats.counted"] {

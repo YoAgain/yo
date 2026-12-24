@@ -189,6 +189,8 @@ final class Friends {
             list[index].name = name
           }
         } else if !group.left {
+          // Counts and last Yos are kept by name: those of a group of that name before it are not its own.
+          if !list.contains(where: { $0.name == name }) { Stats.forget(name) }
           var bar = Friend(name: name, color: nextColor)
           bar.group = group.id
           bar.request = !group.accepted

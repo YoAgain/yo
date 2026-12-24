@@ -23,7 +23,11 @@ func productText(text: Word, lang: Language) -> String { "\(text)" }
 func productUndoSeconds(seconds: Double) -> Double { seconds }
 func productIsRealFriend(skeleton: String, group: Bool, request: Bool, blocked: Bool, gone: Bool) -> Bool { true }
 func listTimings() -> (undoMs: UInt64, holdMs: UInt64) { (0, 0) }
-enum Stats { static func renamed(from: String, to: String) {} }
+@MainActor enum Stats {
+  static var forgotten: [String] = []
+  static func renamed(from: String, to: String) {}
+  static func forget(_ name: String) { forgotten.append(name) }
+}
 struct YoContact {
   var user: String
   var handles: [String]
@@ -123,6 +127,16 @@ struct YoGroup {
     check(storage.kept.isEmpty, "removed here, still kept")
     friends.add("LEO", user: "leo")
     check(storage.kept == ["leo"], "added here, not kept")
+
+    // A new group begins without the last Yo of one of its name before it; a name still on the list keeps its own.
+    friends.takeGroups([YoGroup(id: "g1", name: "TEAM")])
+    friends.takeGroups([YoGroup(id: "g1", name: "TEAM")])
+    check(Stats.forgotten == ["TEAM"], "forgotten once: \(Stats.forgotten)")
+    friends.takeGroups([YoGroup(id: "g1", name: "TEAM", left: true)])
+    friends.takeGroups([YoGroup(id: "g2", name: "TEAM")])
+    check(Stats.forgotten == ["TEAM", "TEAM"], "the old group's last Yo stayed")
+    friends.takeGroups([YoGroup(id: "g2", name: "TEAM"), YoGroup(id: "g3", name: "LEO")])
+    check(!Stats.forgotten.contains("LEO"), "a friend of that name lost theirs")
     print("arrived friends: ok")
   }
 }
