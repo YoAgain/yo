@@ -2545,6 +2545,15 @@ impl YoClient {
         self.look(|c| c.waiting_unheld()).map_or(0, |n| n.try_into().unwrap_or(u32::MAX))
     }
 
+    /// Whether something of the outbox goes by itself: what `waiting_unheld` counts, and what is on its way to the hub
+    /// right now, which that leaves out until the hub answered. In one look: between two, one could be in neither.
+    /// Not what a `send` that has not returned still asks the hub about: the caller counts its own. Also when the outbox
+    /// cannot be read: nobody knows then.
+    pub fn outbox_goes(&self) -> bool {
+        let sending = |c: &Client| c.outbox_view().iter().any(|e| e.reason == yo_core::OutboxReason::Sending);
+        self.look(|c| c.waiting_unheld() > 0 || sending(c)).unwrap_or(true)
+    }
+
     /// What waits for `user` (id) waits for them alone: a request past its bucket (spec 3.3: at the hub's time, or at
     /// once with their yes), a full inbox, no session to be had. The bar says "Waiting to Send", no banner. A group
     /// (`group:ID`): whether a Yo to it waits so for any member, its bar says the same.

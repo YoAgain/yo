@@ -28,6 +28,8 @@ internal interface YoWays<C : Any> {
     fun closed(client: C): Boolean
     /** Whether something waits in the core's outbox. [mine]: here something does. */
     fun coreWaits(client: C, mine: Boolean): Boolean
+    /** Whether something there goes by itself, waiting for nobody. */
+    fun coreGoes(client: C): Boolean
     suspend fun deliver(client: C)
     /** The client closed: true, one is open again. */
     suspend fun reopen(): Boolean
@@ -66,11 +68,23 @@ internal class YoSends<C : Any>(
     fun turn(friend: Friend) = synchronized(sending) { sending.getOrPut(friend.key) { Mutex() } }
     /** One of those kept, sent again: by itself with a network, or for a tap. */
     enum class Kept { OFFLINE, TAPPED }
+    /** Yos between their tap and their end. */
+    private val underway = java.util.concurrent.atomic.AtomicInteger()
+    /** Whether one is on its way or goes by itself later. */
+    fun goesOn(): Boolean {
+        if (underway.get() > 0) return true
+        val c = sessions.now?.client ?: return false
+        return !ways.stopped && (unsent.offline().any { ways.friend(it) != null } || ways.coreGoes(c))
+    }
     private fun clientOf(began: Session<C>) = sessions.now?.takeIf { it.id == began.id }?.client
 
     /** What its bar said of it ("Sent Yo", "Waiting to Send", why it did not go), for the widget; null: nothing.
      *  [tap]: the widget's, its number too. [kept]: no new one, the next of those kept for [target]. */
     suspend fun send(friend: Friend, began: Session<C>, tap: String? = null, kept: Kept? = null, target: String = friend.target): String? {
+        underway.incrementAndGet()
+        try { return sendCounted(friend, began, tap, kept, target) } finally { underway.decrementAndGet() }
+    }
+    private suspend fun sendCounted(friend: Friend, began: Session<C>, tap: String?, kept: Kept?, target: String): String? {
         if (kept != null) return turn(friend).withLock {
             val c = clientOf(began) ?: return null
             settle(c)

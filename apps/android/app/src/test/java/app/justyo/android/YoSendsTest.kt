@@ -177,6 +177,7 @@ class YoSendsTest {
         override val stopped get() = false
         override fun closed(client: Core) = client.closed
         // As the core: closed, it counts nothing.
+        override fun coreGoes(client: Core) = client.saved.outbox.isNotEmpty()
         override fun coreWaits(client: Core, mine: Boolean) = !client.closed && client.saved.outbox.isNotEmpty()
         override suspend fun deliver(client: Core) {
             core(client, "deliver")
@@ -451,6 +452,23 @@ class YoSendsTest {
             run.world.fails = null
             run.settle()
             assertEquals("$error", 1, run.world.arrived.size)
+        }
+    }
+
+    /** Yo is left: a worker goes for a Yo on its way and for one without a network, not for one that asks for a tap. */
+    @Test fun whatGoesByItselfNeedsAWorker() {
+        for ((error, more) in listOf(null to false, YoException.Network("no way") to true, YoException.Refused(400u) to false)) {
+            val run = Run(1)
+            assertEquals("nothing sent", false, run.app.sends.goesOn())
+            run.world.fails = error
+            run.app.tap("anna"); run.tapped++
+            run.pass(1)
+            if (error == null) assertEquals("on its way", true, run.app.sends.goesOn())
+            run.pass(if (error == null) 20_000 else 1_500)
+            assertEquals("$error", more, run.app.sends.goesOn())
+            run.world.fails = null
+            run.settle()
+            assertEquals("$error, all well again", false, run.app.sends.goesOn())
         }
     }
 

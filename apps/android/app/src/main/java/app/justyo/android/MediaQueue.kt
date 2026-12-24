@@ -280,6 +280,20 @@ class MediaQueue(
         val own = items.filter { it.owner == owner }
         return own.any { !it.uploaded && goes(it) } || own.distinctBy { it.target }.any(::goes)
     }
+    /** Whether something is under its undo ring, on its way or to be tried again. */
+    suspend fun goesOn(): Boolean { load(); return gate.withLock { yoStacks.isNotEmpty() || client()?.userId()?.let { user -> outgoing.any { it.owner == user && rings(it) } || busy(outgoing, user, SystemClock.elapsedRealtime()) } ?: false } }
+    /** Under its undo ring, which runs out by itself. */
+    private fun rings(item: Outgoing) = item.held && item.target !in paused
+    /** For the worker of a Yo that was left: until all that can go now went or met something. */
+    suspend fun settled() {
+        // It runs with a network: what met none goes now.
+        connected(); wake()
+        while (gate.withLock {
+            val now = SystemClock.elapsedRealtime(); val own = client()?.userId()?.let { user -> outgoing.filter { it.owner == user } }.orEmpty()
+            fun goes(item: Outgoing) = rings(item) || !item.held && item.stands !is Stands.Waits && item.stands != Stands.Failed && item.stands.due(now)
+            yoStacks.isNotEmpty() || own.any { !it.uploaded && goes(it) } || own.distinctBy { it.target }.any(::goes)
+        }) delay(500)
+    }
     suspend fun holdYo(friend: Friend) = gate.withLock {
         val target = friend.target
         val count = (yoStacks[target]?.count ?: 0) + 1

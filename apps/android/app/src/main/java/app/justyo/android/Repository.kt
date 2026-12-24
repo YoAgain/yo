@@ -280,6 +280,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (client.waitingUnheld() == 0u && !mine && !client.isClosed()) Problems.resolve(ProductProblem.WAITING)
             return client.waiting() > 0u
         }
+        override fun coreGoes(client: YoClient) = client.outboxGoes()
         override suspend fun deliver(client: YoClient) = absorb(client.deliver(), client)
         override suspend fun reopen(): Boolean = reopenClosed()
         override suspend fun replaced(began: Session<YoClient>) { signOut(replaced = true, only = began.id) }
@@ -427,6 +428,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun resumed(on: Boolean) {
         inFront = on
         present { tick(it) }
+        if (!on) left()
         // A notification goes with its bar's Yos (`done`); here only those with none waiting: seen as the process ended.
         if (on) scope.launch(Dispatchers.IO) {
             state.first { !it.loading }
@@ -1483,6 +1485,19 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "yo:foreground")
             .apply { setReferenceCounted(false) }
     }.getOrNull()
+    /** Android soon takes the network from an app nobody sees, and halts it: a photo on its way, or a Yo that waited for a
+     *  network, stayed until Yo was opened again. A worker keeps both for up to ten minutes at a time. As Yo is paused:
+     *  swiped out of the recent apps it ends before it is told that it stopped; and as it stopped, for what came between. */
+    private fun left() { if (client != null) command { if (goesOn() && !inFront) YoWork.enqueue(context, "left") } }
+    private suspend fun goesOn() = media.goesOn() || sends.goesOn()
+    /** The worker's, after Yo was left (it runs with a network): what is on its way or waits goes. False: something is still
+     *  to be tried again. */
+    suspend fun finishSends(): Boolean {
+        repeater.now()
+        media.settled()
+        kotlinx.coroutines.withTimeoutOrNull(60_000) { while (sends.goesOn()) kotlinx.coroutines.delay(500) }
+        return !goesOn()
+    }
     fun active(on: Boolean) {
         stuck.active(on)
         foreground = on; Push.opened = on
@@ -1492,7 +1507,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             // The hub's connections may be gone (the phone slept, the network moved on).
             transport.foreground(true) { online.trySend(Unit) }
             online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
-        } else transport.foreground(false)
+        } else {
+            transport.foreground(false)
+            left()
+        }
         if (on) { preloadSound(); refreshSupport() }
         else if (state.value.refusedLater) mutable.update { it.copy(refusedLater = false) }
         if (on && client != null) command { media.connected() }

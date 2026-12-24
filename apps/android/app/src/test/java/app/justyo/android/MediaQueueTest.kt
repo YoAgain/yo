@@ -4,6 +4,7 @@ import android.content.ContextWrapper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -233,6 +234,27 @@ class MediaQueueTest {
         over.countDown()
         until("both went") { queue.went("2") == true }
         assertEquals(listOf(1, 2), core.asked)
+    }
+
+    /** Yo is left during an upload: its worker stays until it went, comes again for one without a network, and not for one
+     *  that waits for a tap or for someone. */
+    @Test fun aWorkerStaysUntilAllWent() = runBlocking {
+        val over = CountDownLatch(1); var answer: Exception? = null
+        sessions.begin(Core("A", upload = { over.await(); answer?.let { throw it } }) { })
+        assertEquals("nothing there", false, queue.goesOn())
+        val fresh = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { })
+        line("A", 1, uploaded = false)
+        assertTrue(fresh.goesOn())
+        val worker = async(Dispatchers.Default) { fresh.settled(); fresh.goesOn() }
+        delay(1_500); assertTrue("still on its way", worker.isActive)
+        over.countDown()
+        assertEquals("all went", false, withTimeout(10_000) { worker.await() })
+        for ((e, more) in listOf(YoException.Network("gone") to true, YoException.Unconfirmed() to false, YoException.Refused(400u) to false)) {
+            answer = e; kept.all.clear(); line("A", 1, uploaded = false)
+            val next = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { })
+            withTimeout(10_000) { next.settled() }
+            assertEquals("$e", more, next.goesOn())
+        }
     }
 
     /** Past the hub's limit (`429`): the photo waits for the hub, never "Not Sent", and goes by itself. */

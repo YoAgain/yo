@@ -100,6 +100,8 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                     else if (repo.pushRefused.value) Push.refused(applicationContext)
                 }
                 "inbox" -> syncWithRetries(repo)
+                // Later and later, up to every five hours; what fails for good ends by itself (`Backoff`).
+                "left" -> if (!repo.finishSends()) return@withContext Result.retry()
                 "send" -> repo.sendWidgetYo(id, inputData.getString("friend"), inputData.getString("account"), inputData.getBoolean("latest", false),
                     unknown = mayHaveGone(runAttemptCount, inputData.getLong("at", 0), System.currentTimeMillis()))
                 // floss: fetches as a wake would. A Yo that waited here shows that the push app wakes Yo no more.
@@ -156,7 +158,11 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
             val builder = OneTimeWorkRequestBuilder<YoWork>()
                 .setInputData(workDataOf("action" to action, "friend" to friend, "account" to account, "urgent" to urgent, "latest" to latest,
                     "at" to System.currentTimeMillis()))
-            if (expedited) builder.setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            if (action == "left") builder.setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+            // With the battery saver on Android gives a plain worker no network until Yo is opened. An expedited one gets it, but
+            // from a daily share the pushes need too: only then.
+            if (expedited || action == "left" && context.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode)
+                builder.setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             val manager = WorkManager.getInstance(context)
             val work = builder.build()
             when (action) {
@@ -168,8 +174,9 @@ class YoWork(context: Context, parameters: WorkerParameters) : CoroutineWorker(c
                 // The same for a push's inbox pass: one waiting (a retry WorkManager times by the wall clock, and
                 // after the clock was set back and a restart, for hours: no Yo was notified meanwhile) is replaced
                 // and the new one runs now; one running is followed, not cut (what it took in would go unnotified).
-                "inbox" -> manager.enqueueUniqueWork("yo-inbox", inboxPolicy(runCatching {
-                    manager.getWorkInfosForUniqueWork("yo-inbox").get(2, TimeUnit.SECONDS).map { it.state }
+                // So for what is still on its way as Yo is left.
+                "inbox", "left" -> manager.enqueueUniqueWork("yo-$action", inboxPolicy(runCatching {
+                    manager.getWorkInfosForUniqueWork("yo-$action").get(2, TimeUnit.SECONDS).map { it.state }
                 }.getOrNull()), work)
                 else -> manager.enqueueUniqueWork("yo-$action", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
             }

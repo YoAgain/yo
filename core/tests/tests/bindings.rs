@@ -397,6 +397,7 @@ fn the_app_layer_sends_to_one_friend_while_a_delivery_to_another_waits() {
         move || a.send_yo(pb)
     });
     holding.recv_timeout(Duration::from_secs(30)).expect("the delivery to B starts");
+    assert_eq!((a.waiting_unheld(), a.outbox_goes()), (0, true), "no banner for one on its way, yet it is not there");
     let (done, finished) = channel();
     std::thread::spawn({
         let (a, pb, pc) = (a.clone(), pb.clone(), pc.clone());
@@ -413,6 +414,7 @@ fn the_app_layer_sends_to_one_friend_while_a_delivery_to_another_waits() {
     holding.recv_timeout(Duration::from_secs(30)).expect("the queued Yo follows");
     release.send(()).unwrap();
     waiting.join().unwrap().unwrap();
+    assert!(!a.outbox_goes(), "the hub has them all");
     assert_eq!(yos(&drain(&b), &a.user_id()), 3);
 }
 
@@ -3597,4 +3599,171 @@ fn a_turn_says_which_step_it_is_at() {
     assert!(line.parse::<u32>().is_ok(), "{at}");
     let reads = format!("{at} reads the state");
     assert_eq!(*told, [reads.clone(), at.clone(), format!("{at} waits for {at}"), reads, at.clone()]);
+}
+
+/// The app's line to the hub; what it does to deliveries is set by the test.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Open,
+    /// No network.
+    Lost,
+    /// Held until the test lets go, then no network.
+    HeldThenLost,
+    /// The hub asks for a pause.
+    Pause,
+    /// The app's own code fails.
+    Panics,
+    /// What a send asks before it is queued is held until the test lets go.
+    Asks,
+}
+struct Line {
+    app: App,
+    /// Where deliveries to the friend go.
+    to: Mutex<String>,
+    way: Mutex<Way>,
+    held: Mutex<std::sync::mpsc::Sender<()>>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+impl HttpTransport for Line {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let way = *self.way.lock().unwrap();
+        let lost = || HttpResult { status: 0, body: Vec::new(), error: Some("offline".into()), headers: Vec::new() };
+        let delivers = method == "POST" && path == *self.to.lock().unwrap();
+        match way {
+            Way::Lost => lost(),
+            Way::HeldThenLost if delivers => {
+                self.held.lock().unwrap().send(()).unwrap();
+                self.release.lock().unwrap().recv().unwrap();
+                lost()
+            }
+            Way::Pause if delivers => HttpResult { status: 429, body: Vec::new(), error: None, headers: Vec::new() },
+            Way::Asks if !delivers => {
+                *self.way.lock().unwrap() = Way::Pause;
+                self.held.lock().unwrap().send(()).unwrap();
+                self.release.lock().unwrap().recv().unwrap();
+                self.app.request(method, path, headers, body)
+            }
+            Way::Panics if delivers => panic!("the app's transport"),
+            _ => self.app.request(method, path, headers, body),
+        }
+    }
+}
+type Line3 = (Arc<Line>, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>);
+fn line(hub: &TestHub, friend: &YoClient) -> Line3 {
+    let user: [u8; 16] = hex(&friend.user_id()).try_into().unwrap();
+    let to = Mutex::new(oyip::net::api::deliver_path(&user));
+    let ((held, holding), (release, released)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    let app = App(Http::new(hub.url()));
+    let line = Line { app, to, way: Mutex::new(Way::Open), held: Mutex::new(held), release: Mutex::new(released) };
+    (Arc::new(line), holding, release)
+}
+/// Syncs until nothing goes any more: a pause of the hub's is waited for.
+fn all_gone(client: &YoClient) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while client.outbox_goes() && std::time::Instant::now() < until {
+        _ = client.sync(0);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    !client.outbox_goes()
+}
+
+/// An app may end only once nothing goes: `outbox_goes` from the tap until the hub has it, over a try cut off, the end
+/// of the app during one, and a pause the hub asks for.
+#[test]
+fn the_outbox_goes_until_the_hub_has_it() {
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb) = (username(n), username(n + 1));
+    let b = client(&hub, &pb, "BOB", Disk::new());
+    let (way, holding, release) = line(&hub, &b);
+    let disk = Disk::new();
+    let a = register_on(way.clone(), disk.clone(), vec![7; 32], pa, None, None, Some("ALICE".into()), 0, "".into());
+    let a = a.unwrap();
+    let limit = std::time::Duration::from_secs(30);
+    let set = |to| *way.way.lock().unwrap() = to;
+    a.send_yo(pb.clone()).unwrap();
+    assert!(all_gone(&a), "the hub has it");
+
+    let send = |a: &Arc<YoClient>| {
+        let (a, pb) = (a.clone(), pb.clone());
+        std::thread::spawn(move || a.send_yo(pb))
+    };
+    set(Way::HeldThenLost);
+    let sending = send(&a);
+    holding.recv_timeout(limit).expect("a try starts");
+    assert_eq!((a.waiting_unheld(), a.outbox_goes()), (0, true), "on its way: no banner, yet not there");
+    release.send(()).unwrap();
+    sending.join().unwrap().unwrap();
+    assert_eq!((a.waiting_unheld(), a.outbox_goes()), (1, true), "the try was cut off");
+    set(Way::Open);
+    assert!(all_gone(&a));
+
+    set(Way::Pause);
+    a.send_yo(pb.clone()).unwrap();
+    assert_eq!((a.waiting_unheld(), a.outbox_goes()), (1, true), "the hub asks for a pause");
+    a.sync(0).unwrap();
+    assert!(a.outbox_goes(), "during it too");
+    set(Way::Open);
+    assert!(all_gone(&a), "after it, it goes");
+
+    set(Way::HeldThenLost);
+    let sending = send(&a);
+    holding.recv_timeout(limit).expect("a try starts");
+    disk.freeze();
+    release.send(()).unwrap();
+    _ = sending.join().unwrap();
+    drop(a);
+    let (next, _, _) = line(&hub, &b);
+    let a = reopen(next, disk, vec![7; 32]).unwrap();
+    assert!(a.outbox_goes(), "the app ended during a try: the next one knows");
+    assert!(all_gone(&a));
+    assert_eq!(yos(&drain(&b), &a.user_id()), 4, "each once");
+}
+
+/// A send that still asks the hub who the friend is has queued nothing: until it returns, its caller counts it. Once it
+/// returned, the outbox says so.
+#[test]
+fn a_send_that_returned_is_there_or_goes() {
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb) = (username(n), username(n + 1));
+    let b = client(&hub, &pb, "BOB", Disk::new());
+    let (way, holding, release) = line(&hub, &b);
+    let a = register_on(way.clone(), Disk::new(), vec![7; 32], pa, None, None, Some("ALICE".into()), 0, "".into());
+    let a = a.unwrap();
+    *way.way.lock().unwrap() = Way::Asks;
+    let sending = std::thread::spawn({
+        let a = a.clone();
+        move || a.send_yo(pb)
+    });
+    holding.recv_timeout(std::time::Duration::from_secs(30)).expect("it asks first");
+    assert!(!sending.is_finished(), "the caller still has it");
+    release.send(()).unwrap();
+    sending.join().unwrap().unwrap();
+    assert!(a.outbox_goes(), "queued, the hub asks for a pause");
+    *way.way.lock().unwrap() = Way::Open;
+    assert!(all_gone(&a));
+    assert_eq!(yos(&drain(&b), &a.user_id()), 1, "once");
+}
+
+/// The app's transport fails in the middle of a try: what was on its way waits again and goes.
+#[test]
+fn a_try_that_broke_leaves_nothing_on_its_way() {
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let (pa, pb) = (username(n), username(n + 1));
+    let b = client(&hub, &pb, "BOB", Disk::new());
+    let (way, _holding, _release) = line(&hub, &b);
+    let a = register_on(way.clone(), Disk::new(), vec![7; 32], pa, None, None, Some("ALICE".into()), 0, "".into());
+    let a = a.unwrap();
+    a.send_yo(pb.clone()).unwrap();
+    assert!(all_gone(&a));
+    *way.way.lock().unwrap() = Way::Panics;
+    _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.send_yo(pb)));
+    assert!(a.outbox_goes(), "the hub does not have it");
+    *way.way.lock().unwrap() = Way::Open;
+    assert!(all_gone(&a), "it goes");
+    assert_eq!(yos(&drain(&b), &a.user_id()), 2, "each once");
 }
