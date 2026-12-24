@@ -855,6 +855,7 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
     }
     if as_request {
         request_waiting(context, to, &target)?;
+        while_under_way(context, to, &target, || true);
     }
     sent(context, to, &target)
 }
@@ -897,17 +898,10 @@ pub fn done_before(context: &Context, command: &[String], became: Became) -> Out
             request_waiting(context, to, &target)?;
         }
         deliver_waiting(context)?;
-        // On its way with the listener's own round.
-        let under_way = |e: &OutboxEntry| matches!(e.reason, OutboxReason::Sending | OutboxReason::Next);
-        let started = std::time::Instant::now();
-        loop {
+        while_under_way(context, to, &target, || {
             became = context.id.and_then(|id| context.client().command(id));
-            let going = became == Some(Became::Waits) && waits(&context.client(), to, &target).iter().any(under_way);
-            if !going || started.elapsed().as_secs() >= 10 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+            became == Some(Became::Waits)
+        });
     }
     match became {
         Some(Became::Group(id)) => Ok(json!({ "group": id })),
@@ -915,6 +909,15 @@ pub fn done_before(context: &Context, command: &[String], became: Became) -> Out
         Some(Became::Waits) if command[0] == "send" => sent(context, to, &target),
         _ if command[0] == "send" => Ok(json!({ "sent": true })),
         _ => Ok(json!({ "done": true })),
+    }
+}
+
+/// While what waits for the target is on its way with the listener's own round, and `more`: 10 s at most.
+fn while_under_way(context: &Context, to: &str, target: &Target, mut more: impl FnMut() -> bool) {
+    let under_way = |e: &OutboxEntry| matches!(e.reason, OutboxReason::Sending | OutboxReason::Next);
+    let started = std::time::Instant::now();
+    while more() && waits(&context.client(), to, target).iter().any(under_way) && started.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
