@@ -68,6 +68,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -896,11 +897,20 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     val listState=androidx.compose.foundation.lazy.rememberLazyListState()
     SideEffect {
         val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        if (tapLock.update(heights) && atTop) listState.requestScrollToItem(0)
+        // Not laid out again yet: where the bars still stand on the screen.
+        val places = listState.layoutInfo.visibleItemsInfo.mapNotNull { bar ->
+            (bar.key as? String)?.let { BarTapLock.Place(it, bar.offset, bar.offset + bar.size) }
+        }
+        if (tapLock.update(heights, places) && atTop) listState.requestScrollToItem(0)
     }
-    fun touch(friend: Friend): Boolean = !tapLock.locked(friend.key) && recording == null
-    fun press(friend: Friend, down: Boolean) {
-        if (down && !tapLock.locked(friend.key)) {
+    // The list's upper edge in the window, and the bar the last finger came down on with its place in the list.
+    var listTop by remember { mutableFloatStateOf(0f) }
+    val finger = remember { arrayOfNulls<Pair<String, Float>>(1) }
+    fun locked(friend: Friend) = tapLock.locked(friend.key, finger[0]?.takeIf { it.first == friend.key }?.second)
+    fun touch(friend: Friend): Boolean = !locked(friend) && recording == null
+    fun press(friend: Friend, down: Boolean, windowY: Float) {
+        if (down) finger[0] = friend.key to windowY - listTop
+        if (down && !locked(friend)) {
             fingersDown = fingersDown + friend.key
             repo.press(friend.key, true)
         } else if (!down && friend.key in fingersDown) {
@@ -960,7 +970,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     val currentTap by rememberUpdatedState<(Friend)->Unit>(::tap)
     // The bars' callbacks reach press/touch through these, so they stay the same lambdas from one composition to the
     // next (press and touch read this composition's heights) and an unchanged bar skips its recomposition.
-    val currentPress by rememberUpdatedState<(Friend, Boolean)->Unit>(::press)
+    val currentPress by rememberUpdatedState<(Friend, Boolean, Float)->Unit>(::press)
     val currentTouch by rememberUpdatedState<(Friend)->Boolean>(::touch)
     val listObscured = profile || group || menu != null || viewing != null
     LaunchedEffect(listState, listObscured) {
@@ -1078,9 +1088,9 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     // change skips its recomposition when the list recomposes (each Yo, each viewport change), as do its swipe box.
     val rowActions = remember { RowActions() }
     rowActions.tap = { currentTap(it) }
-    rowActions.press = { friend, down -> currentPress(friend, down) }
+    rowActions.press = { friend, down, y -> currentPress(friend, down, y) }
     // No menu in camera mode (iOS): a long press there is a hold.
-    rowActions.menu = { friend -> if(!cameraOn && !tapLock.locked(friend.key)) menu=friend }
+    rowActions.menu = { friend -> if(!cameraOn && !locked(friend)) menu=friend }
     rowActions.undo = { friend -> if(currentTouch(friend)) repo.command { cancelMedia(friend) } }
     rowActions.media = { friend -> heldFinger.point=null;if(currentTouch(friend)) viewing=MediaQueue.openable(repo.state.value.media,friend.target).takeIf { it.isNotEmpty() } }
     rowActions.mediaTouch = { when(it) {
@@ -1141,7 +1151,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
         }
         Box(Modifier.fillMaxSize().safeDrawingPadding().then(edgeGesture)) {
         Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxWidth().weight(1f),state=listState,userScrollEnabled=recording==null,contentPadding=PaddingValues(bottom=if (keyboardVisible) 0.dp else 84.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { listTop = it.positionInWindow().y },state=listState,userScrollEnabled=recording==null,contentPadding=PaddingValues(bottom=if (keyboardVisible) 0.dp else 84.dp)) {
             if (showNotificationBar && !cameraOn) item(key = "notification-settings") {
                 NotificationSettingsRow { openNotificationSettings(context) }
             }
@@ -1512,7 +1522,8 @@ private fun NameEntry(value: TextFieldValue, onChange: (TextFieldValue) -> Unit,
 /** A bar's callbacks, kept in one stable object (its fields set by the list on each composition). */
 internal class RowActions {
     var tap: (Friend) -> Unit = {}
-    var press: (Friend, Boolean) -> Unit = { _, _ -> }
+    /** A finger down (at this window y) or up. */
+    var press: (Friend, Boolean, Float) -> Unit = { _, _, _ -> }
     var menu: (Friend) -> Unit = {}
     var undo: (Friend) -> Unit = {}
     var media: (Friend) -> Unit = {}
@@ -1563,7 +1574,7 @@ internal class RowActions {
         },
     ) {
         FriendBar(repo, bar, shade, cameraOn, leftHanded,
-            onPress={actions.press(friend,it)},onTap={actions.tap(friend)},onMenu={actions.menu(friend)},
+            onPress={ down, y -> actions.press(friend,down,y) },onTap={actions.tap(friend)},onMenu={actions.menu(friend)},
             onUndo={actions.undo(friend)},onMedia={actions.media(friend)},onMediaTouch={actions.mediaTouch(it)},
             onDecline={actions.decline(friend)},
             onHold=if(holdable) { held -> actions.hold(friend, held) } else null,

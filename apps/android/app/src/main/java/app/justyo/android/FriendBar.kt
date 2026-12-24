@@ -70,31 +70,45 @@ private val BarSmallFont = 24.sp
 private val SmallestBarFont = 7.dp
 private val DeclineRed = Color(0xFFE74C3C)
 
+/** Who stood where just before the bars changed place: for half a second a tap counts only where the same person stood
+ *  under the finger. Each other one goes nowhere: a Yo to the wrong person is worse than none. As iOS's `TapPlaces`. */
 internal class BarTapLock {
+    /** A bar on the screen: from its upper edge to its lower one, in the list. */
+    class Place(val key: String, val top: Int, val bottom: Int)
+    private class Before(val until: Long, val moved: Set<String>, val places: List<Place>)
     private var order = emptyList<String>()
     private var positions = emptyMap<String, Int>()
-    private val until = mutableMapOf<String, Long>()
+    private val before = mutableListOf<Before>()
 
-    fun update(heights: Map<String, Int>): Boolean {
+    /** The bars as they come now ([heights] in lines); [places]: as they stood on the screen until now. */
+    fun update(heights: Map<String, Int>, places: List<Place>): Boolean {
         val now = SystemClock.elapsedRealtime()
-        until.values.removeAll { it <= now }
+        before.removeAll { it.until <= now }
         val nextOrder = heights.keys.toList()
         var top = 0
         val nextPositions = heights.mapValues { (_, lines) -> top.also { top += lines } }
         val reordered = order != nextOrder
-        nextOrder.forEachIndexed { index, key ->
-            val previousTop = positions[key] ?: return@forEachIndexed
+        val moved = nextOrder.filterIndexed { index, key ->
+            val previousTop = positions[key] ?: return@filterIndexed false
             val nextTop = nextPositions.getValue(key)
-            if ((reordered && (order.getOrNull(index) != key || nextTop != previousTop)) || nextTop < previousTop) {
-                until[key] = now + 500
-            }
+            (reordered && (order.getOrNull(index) != key || nextTop != previousTop)) || nextTop < previousTop
         }
+        if (moved.isNotEmpty()) before += Before(now + 500, moved.toSet(), places)
         order = nextOrder
         positions = nextPositions
         return reordered
     }
 
-    fun locked(key: String) = (until[key] ?: 0) > SystemClock.elapsedRealtime()
+    /** Whether a tap on [key] goes nowhere. [y]: where in the list the finger came down; null: none did (TalkBack), then
+     *  each bar that moved waits. */
+    fun locked(key: String, y: Float?): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return before.any { one ->
+            if (one.until <= now) false
+            else if (y == null) key in one.moved
+            else one.places.filter { y >= it.top && y < it.bottom }.map { it.key } != listOf(key)
+        }
+    }
 }
 
 /** What a tap on a bar does (the list's `tap`). A request's tap is its yes, a plain Yo, whatever media wait to go
@@ -149,7 +163,7 @@ internal data class BarContent(
 
 @Composable internal fun FriendBar(
     repo: Repository, bar: BarContent, color: Color, camera: Boolean, left: Boolean,
-    onPress: (Boolean) -> Unit, onTap: () -> Unit, onMenu: () -> Unit, onUndo: () -> Unit,
+    onPress: (down: Boolean, windowY: Float) -> Unit, onTap: () -> Unit, onMenu: () -> Unit, onUndo: () -> Unit,
     onMedia: () -> Unit, onDecline: () -> Unit, onHold: ((Boolean) -> Unit)?,
     onMediaTouch: (MediaTouch) -> Unit = {},
     onHoldDrag: (y: Float, barTop: Float, barBottom: Float, height: Float) -> Unit = { _, _, _, _ -> },
@@ -315,14 +329,14 @@ internal data class BarContent(
                 return@awaitEachGesture
             }
             pressed = true
-            currentPress(true)
+            currentPress(true, rowTop + down.position.y)
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Final)
                 } while (event.changes.any { it.pressed })
             } finally {
                 pressed = false
-                currentPress(false)
+                currentPress(false, 0f)
             }
         }
     }.drawBehind {
