@@ -576,6 +576,98 @@ fn a_friend_the_cli_added_comes_to_a_new_device_through_a_door() {
     assert!(groups.to_string().contains(&group), "the group on a new device: {groups}");
 }
 
+/// A device removed from its account never says "sent" again: its friends' apps drop what it sends. Found out by its own
+/// send where the account has another device, and by any command or listener before; not asked for with every Yo. What
+/// went before stays sent.
+#[test]
+fn a_removed_device_says_so_and_never_sent() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Gone{}", random_u64() % 1_000_000)]);
+    let mut alice = someone(&hub);
+    let name = alice.username().unwrap().to_owned();
+    let quiet = Duration::from_millis(500);
+    yo.ok(&["add", &name]);
+    let key = yo.ok(&["recovery", "rotate"])["recovery_key"].as_str().unwrap().to_owned();
+    yo.ok(&["vault", "migrate"]);
+    let phone = Yo::new(&hub);
+    assert_eq!(phone.run(&["signin", "--recovery-key", &key]).0, 0);
+    phone.ok(&["sync"]);
+    yo.ok(&["sync"]);
+    let number = |yo: &Yo| {
+        let devices = yo.ok(&["devices"]);
+        devices.as_array().unwrap().iter().find(|d| d["this"] == true).unwrap()["number"].to_string()
+    };
+    let removed = number(&yo);
+    // Both devices there: sent, and the other one has its copy.
+    assert_eq!(yo.ok(&["send", &name])["sent"], true);
+    assert_eq!(yos_until_quiet(&mut alice, quiet).len(), 1);
+    // She wrote back: from here on the hub is not told who writes to her.
+    alice.send_yo(yo.ok(&["whoami"])["user"].as_str().unwrap()).unwrap();
+    yo.ok(&["sync"]);
+    assert_eq!(yo.ok(&["send", &name])["sent"], true);
+    assert_eq!(yos_until_quiet(&mut alice, quiet).len(), 1);
+
+    phone.ok(&["devices", "remove", &removed]);
+    // The one that finds out went to her sealed, before she could know: no word that it did not.
+    let (code, said) = yo.run(&["send", &name]);
+    assert_eq!(
+        (code, said["error"].as_str()),
+        (3, Some("this device was replaced: this may not have arrived")),
+        "{said}"
+    );
+    yos_until_quiet(&mut alice, quiet);
+    // From here on none goes.
+    let (code, said) = yo.run(&["send", &name]);
+    assert_eq!((code, said["error"].as_str()), (3, Some("this device was replaced")), "{said}");
+    assert!(yos_until_quiet(&mut alice, quiet).is_empty(), "nothing goes any more");
+    // The other device goes on.
+    assert_eq!(phone.ok(&["send", &name])["sent"], true);
+    assert_eq!(yos_until_quiet(&mut alice, quiet).len(), 1);
+}
+
+/// The same where the account has no other device this one knows of, so its own send cannot tell: from the first command
+/// or listener the hub said it to. A word of it kept by mistake costs one question, never a Yo.
+#[test]
+fn a_replaced_device_that_was_told_never_says_sent() {
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    let name = format!("Moved{}", random_u64() % 1_000_000);
+    yo.ok(&["register", &name]);
+    let mut alice = someone(&hub);
+    let friend = alice.username().unwrap().to_owned();
+    let quiet = Duration::from_millis(500);
+    yo.ok(&["add", &friend]);
+    yo.ok(&["send", &friend]);
+    assert_eq!(yos_until_quiet(&mut alice, quiet).len(), 1);
+    alice.send_yo(yo.ok(&["whoami"])["user"].as_str().unwrap()).unwrap();
+    yo.ok(&["sync"]);
+    std::fs::write(yo.state.join("replaced"), b"1").unwrap();
+    assert_eq!(yo.ok(&["send", &friend])["sent"], true, "the hub knows this device");
+    assert!(!yo.state.join("replaced").exists());
+    assert_eq!(yos_until_quiet(&mut alice, quiet).len(), 1);
+
+    // Another install takes the account over.
+    let other = Yo::new(&hub);
+    std::fs::create_dir_all(&other.state).unwrap();
+    std::fs::copy(yo.state.join("account"), other.state.join("account")).unwrap();
+    other.ok(&["register", &name]);
+    let (code, out) = {
+        let mut listener = Process::spawn({
+            let mut command = yo.command();
+            command.arg("listen").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            command
+        });
+        (listener.exit_within(Duration::from_secs(20)), yo.run(&["send", &friend]))
+    };
+    assert_eq!(code, Some(3), "the listener is told");
+    assert_eq!((out.0, out.1["error"].as_str()), (3, Some("this device was replaced")), "{}", out.1);
+    assert!(yos_until_quiet(&mut alice, quiet).is_empty(), "nothing goes any more");
+}
+
 /// `yo vault migrate` on a hub with the vault: refused without a recovery key saved here (a computer has no synced
 /// keychain, so only this device could open the vault), made with the recovery key's door once there is one.
 #[test]

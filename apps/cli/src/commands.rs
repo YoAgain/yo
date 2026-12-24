@@ -72,7 +72,14 @@ type Outcome = Result<Value, Failure>;
 /// next command or sync): else the account's other and new devices never saw it (found with a watch: "No friends
 /// yet" in an account the CLI made).
 pub fn run(context: &Context, command: &[String]) -> Outcome {
-    let outcome = run_command(context, command);
+    let sends = command.first().is_some_and(|word| word == "send");
+    let outcome = match sends && crate::account::read_file(context.config, REPLACED).is_some() {
+        true => still_here(context).and_then(|()| run_command(context, command)),
+        false => run_command(context, command),
+    };
+    if outcome.as_ref().is_err_and(|failure| failure.code == crate::GONE) {
+        note_replaced(context.config);
+    }
     match &outcome {
         Ok(_) => {
             let mut client = context.client();
@@ -92,6 +99,29 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
         Err(_) => {}
     }
     outcome
+}
+
+/// There once the hub said that this device was replaced, to a command or a listener: a Yo sent sealed is taken all the
+/// same, and dropped by who gets it. Only a reason to ask before the next one (`still_here`).
+const REPLACED: &str = "replaced";
+
+const MAYBE_ARRIVED: &str = "this device was replaced: this may not have arrived";
+
+pub fn note_replaced(config: &crate::Config) {
+    let _ = crate::account::write_file(config, REPLACED, b"1");
+}
+
+/// Asks the hub whether this device is still the account's: an error only if it says no. Never asked with every send.
+fn still_here(context: &Context) -> Result<(), Failure> {
+    let asked = context.client().own_devices();
+    match asked {
+        Err(error) if crate::gone(&error) => Err(error.into()),
+        Ok(_) => {
+            let _ = std::fs::remove_file(context.config.state.join(REPLACED));
+            Ok(())
+        }
+        Err(_) => Ok(()),
+    }
 }
 
 /// Friends past which a normal account is told, once, of `--stateless`.
@@ -939,6 +969,19 @@ fn deliver_waiting(context: &Context) -> Result<(), Failure> {
 /// when they added or answered, spec 3.3), and with it what waits goes at once, as a friend's.
 fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
     let mut waiting = waits(&context.client(), to, target);
+    // Tried, and the hub took it neither for them nor for this account's other devices, for no reason of theirs: a
+    // device removed from its account hears it only there.
+    let untaken = |client: &Client| {
+        let mine = client.outbox_view().into_iter().filter(|e| e.user.eq_ignore_ascii_case(client.user_id()));
+        waiting.iter().cloned().chain(mine).any(|e| e.reason == OutboxReason::Next)
+    };
+    let ask = untaken(&context.client());
+    if ask {
+        // The hub does not know who sent what it took for them: their app may still show this one.
+        let went =
+            |failure| if waiting.is_empty() { Failure { error: MAYBE_ARRIVED.into(), ..failure } } else { failure };
+        still_here(context).map_err(went)?;
+    }
     let held = |e: &OutboxEntry| e.reason == OutboxReason::RateLimited && e.request;
     if !context.listening && waiting.iter().any(held) {
         let events = context.client().maintenance();

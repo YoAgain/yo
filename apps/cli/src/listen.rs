@@ -488,7 +488,10 @@ pub(crate) fn receive(
                 listener.acknowledge(&events);
                 yo_core::timing::note("listen: round done");
             }
-            Err(error) if crate::gone(&error) => return (GONE, maintained),
+            Err(error) if crate::gone(&error) => {
+                crate::commands::note_replaced(listener.config);
+                return (GONE, maintained);
+            }
             // A `401` (a clock off, a hub restarting) is waited out like the network: never final.
             Err(error) => {
                 // 1, 2, 4 … 60 seconds; back to 1 after a success.
