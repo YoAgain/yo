@@ -133,6 +133,7 @@
 "Look" = "Aparência";
 "Mark %@ as Verified?" = "Marcar %@ como verificado?";
 "Mark as Verified" = "Marcar como verificado";
+"Matches the Code" = "Confere com o código";
 "Measuring…" = "Medindo…";
 "Message limit reached. Please try again later." = "Limite de mensagens atingido. Tente mais tarde.";
 "Message the Yo team" = "Escreva para a equipe Yo";
@@ -200,6 +201,7 @@
 "Saved" = "Salva";
 "Scan" = "Escanear";
 "Scan Again" = "Escanear de novo";
+"Scan QR Code" = "Escanear código QR";
 "Sealed Yos" = "Yos selados";
 "Security" = "Segurança";
 "Send" = "Enviar";
@@ -230,6 +232,7 @@
 "Sync" = "Sincronização";
 "Technical Details" = "Detalhes técnicos";
 "Terms" = "Termos";
+"That code doesn’t match. Check you scanned this contact’s code." = "Esse código não confere. Verifique se você escaneou o código deste contato.";
 "That didn’t work. Try again." = "Não deu certo. Tente de novo.";
 "That isn’t a current Yo link code." = "Isso não é um código de vínculo do Yo válido.";
 "That isn’t a friend’s code." = "Isso não é o código de um amigo.";

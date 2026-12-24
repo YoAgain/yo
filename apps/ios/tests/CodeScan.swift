@@ -19,6 +19,19 @@ check(name("https://example.com/Anna") == nil, "other site")
 check(name("WIFI:S:home;T:WPA;P:secret;;") == nil, "other QR")
 check(name("hello") == nil, "plain text")
 
+// The mark of the account key beside the name: read back from the own code, nothing else taken for one.
+let mark = "AbCdEfGhIjKlMnOpQr-_12"
+func code(_ text: String) -> String? { URL(string: text).flatMap(Invite.code(in:)) }
+let own = Invite.link(for: "Chris", mark: mark)
+check(own == "https://justyo.co/Chris#k=\(mark)", "own code's link")
+check(name(own) == "Chris", "a Yo that knows no mark reads the name")
+check(code(own).map { Invite.name(of: $0) } == "Chris" && code(own).flatMap { Invite.mark(of: $0) } == mark, "name and mark")
+check(Invite.link(for: "Chris", mark: nil) == "https://justyo.co/Chris", "no account open: the name alone")
+for other in ["", "#", "#terms", "#k=", "#k=short", "#k=\(mark)x", "#x=\(mark)", "#k=AbCdEfGhIjKlMnOpQr%2F+12"] {
+  check(code("https://justyo.co/Chris" + other) == "Chris", "no mark in \(other)")
+}
+check(Invite.mark(of: "Chris") == nil && Invite.name(of: "Chris") == "Chris", "one kept by a Yo of before")
+
 // One ask per code.
 let t0 = Date(timeIntervalSince1970: 1_000)
 func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }

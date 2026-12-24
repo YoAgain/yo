@@ -19,6 +19,17 @@ enum RecoveryQR {
     return UIImage(cgImage: cg)
   }
 
+  /// A safety number's code: its bytes as they are, for the contact to scan.
+  static func image(bytes: Data) -> UIImage? {
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = bytes
+    filter.correctionLevel = "M"
+    guard let code = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
+      let cg = context.createCGImage(code, from: code.extent)
+    else { return nil }
+    return UIImage(cgImage: cg)
+  }
+
   /// The modules of a Yo code (error correction H, which carries the cleared centre with "Yo"), drawn by `QRCard`.
   static func contactMatrix(text: String) -> QRMatrix? {
     let generator = CIFilter.qrCodeGenerator()
@@ -86,6 +97,8 @@ struct RecoveryQRView: View {
 
 struct QRScanner: UIViewControllerRepresentable {
   let found: (String) -> Void
+  /// Set: the code's own bytes instead of its text (a safety number's is binary).
+  var bytes: ((Data) -> Void)?
 
   static var isAvailable: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
 
@@ -99,17 +112,29 @@ struct QRScanner: UIViewControllerRepresentable {
 
   func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {}
 
-  func makeCoordinator() -> Coordinator { Coordinator(found: found) }
+  func makeCoordinator() -> Coordinator { Coordinator(found: found, bytes: bytes) }
 
   final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     let found: (String) -> Void
+    let bytes: ((Data) -> Void)?
     private var done = false
 
-    init(found: @escaping (String) -> Void) { self.found = found }
+    init(found: @escaping (String) -> Void, bytes: ((Data) -> Void)?) {
+      self.found = found
+      self.bytes = bytes
+    }
 
     func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
       for item in items {
-        if case .barcode(let code) = item, let text = code.payloadStringValue, !done {
+        if let bytes {
+          if case .barcode(let code) = item, !done,
+            let qr = code.observation.barcodeDescriptor as? CIQRCodeDescriptor,
+            let payload = QRBytes.payload(codewords: qr.errorCorrectedPayload, version: qr.symbolVersion)
+          {
+            done = true
+            bytes(payload)
+          }
+        } else if case .barcode(let code) = item, let text = code.payloadStringValue, !done {
           done = true
           found(text)
         }

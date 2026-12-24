@@ -109,6 +109,7 @@
     <string name="recovery_help_passkey">Se vuoi, esegui il backup della chiave dell’account con una passkey. Il blocco schermo o il gestore di password la sblocca su un nuovo telefono.</string>
     <string name="refill_pending">Ricarica in attesa</string>
     <string name="safety_mismatch">Il codice non corrisponde. Verifica di aver scansionato il codice di questo contatto.</string>
+    <string name="matches_code">Corrisponde al codice</string>
     <string name="services_connected">Connesso</string>
     <string name="services_connected_since">Collegato dal %1$s</string>
     <string name="services_connecting">Collegamento…</string>

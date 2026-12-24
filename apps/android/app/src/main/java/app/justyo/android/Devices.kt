@@ -242,7 +242,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
             return
         } else if (!isLinkCode(text)) {
             val url = if (text.startsWith("justyo.co/", ignoreCase = true)) "https://$text" else text
-            friend = inviteName(url.toUri())?.takeIf(::usernameValid)
+            friend = inviteOf(url.toUri())?.takeIf { usernameValid(invitedName(it)) }
         }
         if (offer == null && friend == null) error = invalidCode
     }
@@ -268,14 +268,15 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     offer?.let { pending ->
         LinkConfirmSheet(repo, pending, onLinked = { offer = null; onLinked() }, onCancel = { offer = null })
     }
-    friend?.let { name ->
+    friend?.let { invited ->
+        val name = invitedName(invited)
         AlertDialog(onDismissRequest = { friend = null },
             title = { Text(stringResource(R.string.md_add_title, name.uppercase())) },
             text = { Text(stringResource(R.string.md_add_message, name)) },
             confirmButton = { TextButton(onClick = {
                 friend = null
                 onFriendAdded()
-                repo.command { add(name) }
+                repo.command { add(name, mark = invitedMark(invited)) }
             }) { Text(stringResource(R.string.md_add)) } },
             dismissButton = { TextButton(onClick = { friend = null }) { Text(stringResource(R.string.settings_cancel)) } })
     }

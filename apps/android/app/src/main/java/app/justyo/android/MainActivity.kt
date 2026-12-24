@@ -64,7 +64,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
         }
         intent.data?.takeIf { it.scheme?.lowercase() == "yo" && it.host?.lowercase() == "camera" }?.let { openCamera.value = true }
         intent.data?.let(::connectRequest)?.let { request -> repository.command { openConnect(request) } }
-        intent.data?.let { uri -> inviteName(uri)?.let { name -> repository.command { invite(name) } } }
+        intent.data?.let { uri -> inviteOf(uri)?.let { invited -> repository.command { invite(invited) } } }
         val streams = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()

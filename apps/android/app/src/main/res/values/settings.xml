@@ -110,6 +110,7 @@
     <string name="recovery_help_passkey">Optionally, back up your account key with a passkey. Your screen lock or your password manager unlocks it on a new phone.</string>
     <string name="refill_pending">Key Refill Pending</string>
     <string name="safety_mismatch">That code doesn’t match. Check you scanned this contact’s code.</string>
+    <string name="matches_code">Matches the Code</string>
     <string name="services_connected">Connected</string>
     <string name="services_connected_since">Connected since %1$s</string>
     <string name="services_connecting">Connecting…</string>

@@ -89,6 +89,7 @@ pub enum Text {
     CheckDateTime,
     ThatsYou,
     InviteAddYo,
+    CodeMismatch,
     InviteYo,
     AddAndYo,
     Cancel,

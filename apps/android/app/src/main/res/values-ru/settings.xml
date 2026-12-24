@@ -109,6 +109,7 @@
     <string name="recovery_help_passkey">По желанию сохраните ключ аккаунта с ключом доступа. На новом телефоне его откроет блокировка экрана или менеджер паролей.</string>
     <string name="refill_pending">Ожидает пополнения</string>
     <string name="safety_mismatch">Код не совпадает. Проверьте, что сканировали код этого контакта.</string>
+    <string name="matches_code">Совпадает с кодом</string>
     <string name="services_connected">Подключено</string>
     <string name="services_connected_since">Подключён с %1$s</string>
     <string name="services_connecting">Подключение…</string>

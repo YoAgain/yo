@@ -276,6 +276,7 @@ private struct ContactDetail: View {
   @State private var state: ContactState?
   @State private var problem: String?
   @State private var confirmingVerify = false
+  @State private var scanning = false
   @State private var safetyNumber = ""
   /// Handed to the list so its mark follows at once.
   let updated: (String, ContactState) -> Void
@@ -356,9 +357,35 @@ private struct ContactDetail: View {
         .multilineTextAlignment(.center)
         .textSelection(.enabled)
         .accessibilityLabel(tr("Code %@", safetyNumber))
+      // Or scan each other's code: verified only when it matches (compared by the core).
+      if let image = state.safetyCode.flatMap(RecoveryQR.image(bytes:)) {
+        Image(uiImage: image)
+          .interpolation(.none).resizable().scaledToFit()
+          .frame(width: 134, height: 134)
+          .padding(8)
+          .background(.white)
+          .accessibilityHidden(true)
+      }
+      // Their own code named this key: less than verified, so said quietly.
+      if state.contact?.code == true {
+        Text(tr("Matches the Code")).font(.subheadline).foregroundStyle(.secondary)
+      }
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, 6)
+    if state.safetyCode != nil {
+      Button(tr("Scan QR Code")) { scanning = true }
+        .foregroundStyle(.tint)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
+        .sheet(isPresented: $scanning) {
+          SafetyScan { scanned in
+            scanning = false
+            compare(scanned, user: user)
+          }
+          .systemAppearance().appObjects()
+        }
+    }
     Group {
       if verified {
         Menu {
@@ -404,6 +431,19 @@ private struct ContactDetail: View {
     }
   }
 
+  /// Verified only when the code scanned off the contact's screen matches (spec 2.3).
+  private func compare(_ scanned: Data, user: String) {
+    guard let client = accounts.client else { return }
+    change {
+      guard try await Hub.run({ try client.safetyCodeMatches(who: user, scanned: scanned) }) else {
+        problem = tr("That code doesn’t match. Check you scanned this contact’s code.")
+        return
+      }
+      try await Verification.setVerified(
+        user, true, accounts: accounts, inbox: inbox, friends: friends, outbox: outbox)
+    }
+  }
+
   private func change(_ work: @escaping @MainActor () async throws -> Void) {
     Task {
       do {
@@ -435,6 +475,27 @@ private struct ContactDetail: View {
       safetyNumber = loaded.safetyNumber.map(Self.grouped) ?? ""
       state = loaded
       updated(user, loaded)
+    }
+  }
+}
+
+/// The camera on a contact's safety code.
+private struct SafetyScan: View {
+  let found: (Data) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      Group {
+        if QRScanner.isAvailable {
+          QRScanner(found: { _ in }, bytes: found).ignoresSafeArea(edges: .bottom)
+        } else {
+          ContentUnavailableView(tr("No Camera"), systemImage: "camera")
+        }
+      }
+      .navigationTitle(tr("Scan QR Code"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .topBarLeading) { Button(role: .close) { dismiss() } } }
     }
   }
 }

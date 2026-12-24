@@ -72,6 +72,14 @@ fun sitePageLink(host: String?, path: String?, fragment: String?): String? {
     return "https://justyo.co/p/$page" + (fragment?.takeIf { it.isNotEmpty() }?.let { "#$it" } ?: "")
 }
 
+/** A code's mark of its account key (Oy spec 2.3), as the own code has it after the name: `#k=` and 22 characters. */
+private val CodeMark = Regex("k=([A-Za-z0-9_-]{22})")
+/** An invite as kept and handed on: the name, and the mark of its code if it has one ("Anna#k=…"; no name has a "#"). */
+fun inviteOf(name: String, fragment: String?) = if (fragment != null && CodeMark.matches(fragment)) "$name#$fragment" else name
+fun inviteOf(uri: Uri): String? = inviteName(uri)?.let { inviteOf(it, uri.fragment) }
+fun invitedName(invite: String) = invite.substringBefore('#')
+fun invitedMark(invite: String): String? = CodeMark.matchEntire(invite.substringAfter('#', ""))?.groupValues?.get(1)
+
 fun inviteName(uri: Uri): String? {
     if (isServiceLink(uri)) return null
     val raw = when (uri.scheme?.lowercase()) {
@@ -213,6 +221,8 @@ data class KeyChange(val friend: Friend, val confirm: Boolean)
 /** An invite's friend, as the hub spells it: `known` when already on the list. */
 data class Invitation(val name: String, val user: String?, val known: Boolean,
     /** What is wrong instead ("No Such User", "That’s You"): the dialog says so, with only OK. */
-    val problem: String? = null)
+    val problem: String? = null,
+    /** The account key their code said and the hub names too: noted once they are on the list. */
+    val key: ByteArray? = null)
 
 fun JSONObject.longMap(key: String): Map<String,Long> = optJSONObject(key)?.let { values -> values.keys().asSequence().associateWith { values.getLong(it) } }.orEmpty()

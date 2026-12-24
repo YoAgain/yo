@@ -9,7 +9,7 @@ func check(_ ok: Bool, _ why: String) {
 
 func makeContact(_ user: String, handles: [String] = [], accepted: Bool = true) -> YoContact {
   YoContact(
-    user: user, handles: handles, name: nil, verified: false, unconfirmed: false,
+    user: user, handles: handles, name: nil, verified: false, code: false, unconfirmed: false,
     blocked: false, gone: false, outdated: false, accepted: accepted, bot: false)
 }
 

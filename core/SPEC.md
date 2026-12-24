@@ -96,7 +96,8 @@ it. Short names are meant for people, longer ones for bot and CLI accounts (plan
 
 ### 2.3 Verification
 
-**Adopted** ([OyIP §2.3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#23-verification)).
+**Adopted** ([OyIP §2.3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#23-verification)). The mark of an
+account's own code stands in its QR code's link as `#k=` (§6.2).
 
 ### 2.4 Recovery
 
@@ -470,3 +471,8 @@ list can add it, also through sign-up; a link to one's own name is dropped. just
 an invite: `privacy`, `security`, `terms`, `legal`, `faq`, `support`, `services`, `cli`. Apps MUST NOT take them for a
 name (both hold this list), whatever the site's association files send to the app. A service's connect link
 (`yo://services/…`) is not an invite (§3.5), nor are the apps' own `yo://camera` and `yo://open`.
+
+Your Code, the QR code, is that link with the mark of the account key after it: `https://justyo.co/NAME#k=MARK` (OyIP
+§2.3). A browser does not send it and apps of before skip it; the link as text goes without. An app that reads it and
+finds the hub naming another key adds nobody and says so; the same key is noted as *matches the code* once NAME is a
+contact. Anything else after `#` is no mark.

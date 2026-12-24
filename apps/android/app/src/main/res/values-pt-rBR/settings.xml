@@ -109,6 +109,7 @@
     <string name="recovery_help_passkey">Se quiser, faça backup da chave da conta com uma chave de acesso. Seu bloqueio de tela ou gerenciador de senhas a desbloqueia num celular novo.</string>
     <string name="refill_pending">Reposição pendente</string>
     <string name="safety_mismatch">Esse código não confere. Verifique se você escaneou o código deste contato.</string>
+    <string name="matches_code">Confere com o código</string>
     <string name="services_connected">Conectado</string>
     <string name="services_connected_since">Conectado desde %1$s</string>
     <string name="services_connecting">Conectando…</string>

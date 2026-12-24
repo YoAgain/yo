@@ -133,6 +133,7 @@
 "Look" = "Εμφάνιση";
 "Mark %@ as Verified?" = "Να σημανθεί η επαφή %@ ως επαληθευμένη;";
 "Mark as Verified" = "Σήμανση ως επαληθευμένη";
+"Matches the Code" = "Ταιριάζει με τον κωδικό";
 "Measuring…" = "Μέτρηση…";
 "Message limit reached. Please try again later." = "Έφτασες το όριο μηνυμάτων. Δοκίμασε ξανά αργότερα.";
 "Message the Yo team" = "Γράψε στην ομάδα του Yo";
@@ -200,6 +201,7 @@
 "Saved" = "Αποθηκεύτηκε";
 "Scan" = "Σάρωση";
 "Scan Again" = "Νέα σάρωση";
+"Scan QR Code" = "Σάρωση κωδικού QR";
 "Sealed Yos" = "Σφραγισμένα Yo";
 "Security" = "Ασφάλεια";
 "Send" = "Αποστολή";
@@ -230,6 +232,7 @@
 "Sync" = "Συγχρονισμός";
 "Technical Details" = "Τεχνικές λεπτομέρειες";
 "Terms" = "Όροι χρήσης";
+"That code doesn’t match. Check you scanned this contact’s code." = "Ο κωδικός δεν ταιριάζει. Βεβαιώσου ότι σάρωσες τον κωδικό αυτής της επαφής.";
 "That didn’t work. Try again." = "Δεν πέτυχε. Δοκίμασε ξανά.";
 "That isn’t a current Yo link code." = "Αυτός δεν είναι έγκυρος κωδικός σύνδεσης Yo.";
 "That isn’t a friend’s code." = "Αυτός δεν είναι κωδικός φίλου.";

@@ -1,4 +1,5 @@
 // What the core knows of a contact, for the contacts' list, a contact's page and the status dot.
+import Foundation
 import YoCore
 
 struct ContactState: Sendable {
@@ -6,6 +7,8 @@ struct ContactState: Sendable {
   var accountKey: String?
   /// Only on the contact's own page (`loadWithSafetyNumber`).
   var safetyNumber: String?
+  /// The number's QR code payload, with it.
+  var safetyCode: Data?
   var sessions: [YoSession] = []
 
   /// Read on the phone alone.
@@ -25,7 +28,10 @@ struct ContactState: Sendable {
   static func loadWithSafetyNumber(_ client: YoClient, user: String) throws -> ContactState {
     var state = try load(client, user: user)
     // No contact yet: no safety number (the core would answer `NotOnYo`).
-    if state.contact != nil { state.safetyNumber = Diagnostics.attempt({ try client.safetyNumber(who: user) }) }
+    if state.contact != nil {
+      state.safetyNumber = Diagnostics.attempt({ try client.safetyNumber(who: user) })
+      state.safetyCode = Diagnostics.attempt({ try client.safetyCode(who: user) })
+    }
     return state
   }
 }

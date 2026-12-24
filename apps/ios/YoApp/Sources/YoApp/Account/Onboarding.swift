@@ -77,7 +77,7 @@ struct Onboarding: View {
       .onGeometryChange(for: Double.self) { $0.size.height } action: { introRoom = $0 }
       VStack(spacing: 0) {
         if let invited = Invite.shared.pending {
-          Text(productInvitedYou(name: invited, lang: .english))
+          Text(productInvitedYou(name: Invite.name(of: invited), lang: .english))
             .font(.yo(17))
             .opacity(0.85)
             .lineLimit(1)

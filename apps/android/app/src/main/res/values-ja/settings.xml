@@ -109,6 +109,7 @@
     <string name="recovery_help_passkey">必要に応じて、アカウントキーをパスキーでバックアップできます。新しいデバイスでは画面ロックかパスワードマネージャーで解除します。</string>
     <string name="refill_pending">キー補充待ち</string>
     <string name="safety_mismatch">コードが一致しません。この連絡先のコードをスキャンしたか確認してください。</string>
+    <string name="matches_code">コードと一致</string>
     <string name="services_connected">接続済み</string>
     <string name="services_connected_since">%1$sから接続</string>
     <string name="services_connecting">接続中…</string>

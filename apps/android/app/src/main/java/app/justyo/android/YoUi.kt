@@ -346,7 +346,7 @@ import uniffi.yo.usernameValid
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            s.pendingInvite?.let { Text(productInvitedYou(it, Words), Modifier.padding(bottom = 16.dp), style = TextStyle(fontFamily = YoFont, fontSize = 17.sp, color = Color.White.copy(alpha = 0.85f))) }
+            s.pendingInvite?.let { Text(productInvitedYou(invitedName(it), Words), Modifier.padding(bottom = 16.dp), style = TextStyle(fontFamily = YoFont, fontSize = 17.sp, color = Color.White.copy(alpha = 0.85f))) }
             val (nameValue, onName) = nameField(name, signUp = true) { value ->
                 if (value == name || submitting || state.signupPending) return@nameField
                 name = value
@@ -862,7 +862,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     LaunchedEffect(cameraOn) { sightings.reset() }
     camera.codes = { codes ->
         val me = s.username?.let { uniffi.yo.usernameSkeleton(it) }
-        val visible = codes.filter { parseLinkOffer(it) != null || uniffi.yo.usernameSkeleton(it) != me }
+        val visible = codes.filter { parseLinkOffer(it) != null || uniffi.yo.usernameSkeleton(invitedName(it)) != me }
         fun canAsk() = cameraOn && !profile && !group && picked == null && recording == null && viewing == null && menu == null
             && leaving == null && removing == null && linking == null && repo.state.value.invitation == null && repo.state.value.pendingInvite == null
         sightings.sighted(visible, android.os.SystemClock.elapsedRealtime(), canAsk())?.let { code ->
@@ -1376,7 +1376,7 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     if (profile) ProfileSheet(model, onClose = { profile = false; openDevices = false }, devices = openDevices,
         onAddFriends = { profile = false; openDevices = false; cameraOn = false; add = true })
     if(group) GroupSheet(model,s,onClose={group=false})
-    if(invite) YourCodeSheet(s.username.orEmpty(), shareOnOpen = true) { invite = false }
+    if(invite) YourCodeSheet(s.username.orEmpty(), repo::codeMark, shareOnOpen = true) { invite = false }
     menu?.let { friend -> FriendMenu(model,friend,onRemove={removing=friend.key},onClose={menu=null}) }
     leaving?.let { friend -> FriendMenu(model,friend,leaving=true,onClose={leaving=null}) }
     removing?.let { key ->
@@ -1396,6 +1396,8 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
+/** The own code's link: with the mark of the account key, which the browser never sends and a Yo of before skips. */
+internal fun codeLink(name: String, mark: String?) = inviteLink(name) + (mark?.let { "#k=$it" } ?: "")
 internal fun inviteLink(name: String) = "https://justyo.co/${Uri.encode(name)}"
 
 @Composable fun PhotoUri(uri: Uri,modifier: Modifier=Modifier) {

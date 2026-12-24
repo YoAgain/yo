@@ -1754,7 +1754,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
 
     /** A name typed in: added at the bottom once the hub said who it is, then sent a Yo (the first goes as a request,
      *  as "Add & Yo"): "Sent Yo" where the bar stands, then it rises (`yo_ui::list`). YoGPT at sign-up: no Yo. */
-    suspend fun add(typed: String, yo: Boolean = true) {
+    suspend fun add(typed: String, yo: Boolean = true, mark: String? = null) {
         val c = client ?: return
         val name = usernameCanonical(typed)
         require(name.isNotBlank()) { context.getString(R.string.type_name) }
@@ -1763,12 +1763,23 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // No answer: the banner says why (`Problems`), the name stays in the field for another try.
         val found = c.whois(name) ?: error(copy(ProductText.NO_SUCH_USER))
         if (c !== client) return
+        if (mark != null && !uniffi.yo.codeMatches(found.user, found.accountKey, mark)) error(copy(ProductText.CODE_MISMATCH))
         val known = known(found.username ?: name, found.user)
+        if (known != null && mark != null) matched(c, known.user, found.accountKey)
         if (known != null) { showSent(known, copy(ProductText.ALREADY_ADDED)); return }
         addFriend(c, found.username ?: name, found.user, found.bot)
+        if (mark != null) matched(c, found.user, found.accountKey)
         // Its Yo goes on its own, the field free meanwhile; a failure says so on the bar, as any tap's.
         if (yo) known(found.username ?: name, found.user)?.let { friend -> command { send(friend) } }
     }
+    /** Their code named the key the hub names: noted for a friend on the list, on all of this account's devices. */
+    private suspend fun matched(c: YoClient, user: String?, key: ByteArray) {
+        if (user == null) return
+        try { c.matchCode(user, key) } catch (e: CancellationException) { throw e } catch (e: YoException.Replaced) { throw e }
+        catch (_: Exception) { /* Not noted: they are a friend as without a code. */ }
+    }
+    /** What the own code says of this account's key; none without an account open. */
+    suspend fun codeMark(): String? = withContext(Dispatchers.IO) { runCatching { client?.codeMark() }.getOrNull() }
     private fun known(spelled: String, user: String?) = state.value.friends.firstOrNull { it.group == null && !it.gone &&
         ((user != null && it.user == user) || usernameSkeleton(it.name) == usernameSkeleton(spelled)) }
     private suspend fun addFriend(c: YoClient, spelled: String, user: String?, bot: Boolean = false) {
@@ -1799,7 +1810,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      *  "Can't Open Your Account"). */
     private suspend fun consumeInvite() {
         val c = client ?: return
-        val name = state.value.pendingInvite ?: return
+        val invited = state.value.pendingInvite ?: return
+        val name = invitedName(invited)
+        val mark = invitedMark(invited)
         val taken = suspend { mutable.update { it.copy(pendingInvite = null) }; changes.withLock { persist() } }
         // What is wrong with it is said in the invite's dialog, with only OK (as iOS).
         fun problem(text: ProductText) = mutable.update { it.copy(invitation = Invitation(name.uppercase(), null, false, copy(text))) }
@@ -1811,18 +1824,25 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (e is YoException.Network || e is YoException.Refused) { sessions.ifNow(c) { Problems.report(e) { command { consumeInvite() } } }; return }
             taken(); mutable.update { it.copy(error = friendlyError(context, e)) }; return
         }
-        if (c !== client || state.value.pendingInvite != name) return
+        if (c !== client || state.value.pendingInvite != invited) return
         taken()
         if (found == null) { problem(ProductText.NO_SUCH_USER); return }
+        val key = mark?.let { found.accountKey }
+        if (mark != null && !uniffi.yo.codeMatches(found.user, found.accountKey, mark)) { problem(ProductText.CODE_MISMATCH); return }
         val spelled = found.username ?: name
         val known = known(spelled, found.user)
-        mutable.update { it.copy(invitation = Invitation(known?.name ?: spelled, found.user, known != null)) }
+        // On the list already: the code says it now, whatever the dialog's answer.
+        if (known != null && key != null) matched(c, known.user, key)
+        mutable.update { it.copy(invitation = Invitation(known?.name ?: spelled, found.user, known != null, key = key)) }
     }
     /** "Add & Yo" (or "Yo"): the friend added as `add` puts it, then one Yo as a tap on its bar sends (and lifts it). */
     suspend fun acceptInvite(invitation: Invitation) {
         mutable.update { it.copy(invitation = null) }
         val c = client ?: return
-        if (!invitation.known) addFriend(c, invitation.name, invitation.user)
+        if (!invitation.known) {
+            addFriend(c, invitation.name, invitation.user)
+            invitation.key?.let { matched(c, invitation.user, it) }
+        }
         known(invitation.name, invitation.user)?.let { send(it) }
     }
     fun askToConnect(request: ConnectRequest?) { mutable.update { it.copy(connecting = request) } }

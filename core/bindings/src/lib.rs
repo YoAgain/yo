@@ -1061,6 +1061,7 @@ pub struct ContactInfo {
     pub handles: Vec<String>,
     pub name: Option<String>,
     pub verified: bool,
+    pub code: bool,
     pub unconfirmed: bool,
     pub blocked: bool,
     pub gone: bool,
@@ -1123,6 +1124,13 @@ pub struct FriendInfo {
     pub bot: bool,
 }
 
+/// Whether the account key the hub names for a user is the one their scanned code says (`YoClient::code_mark`).
+#[uniffi::export]
+pub fn code_matches(user: String, account_key: Vec<u8>, mark: String) -> bool {
+    let Ok(account_key) = account_key.try_into() else { return false };
+    yo_core::Found { user, username: None, bot: false, account_key }.code_matches(&mark)
+}
+
 /// Who a name is (`YoClient::whois`).
 #[derive(uniffi::Record)]
 pub struct YoWhois {
@@ -1131,6 +1139,8 @@ pub struct YoWhois {
     pub username: Option<String>,
     /// The account declares itself a bot.
     pub bot: bool,
+    /// The account key the hub names, for a scanned code (`code_matches`, `YoClient::match_code`).
+    pub account_key: Vec<u8>,
 }
 
 /// A device for `device_joined`: its number is given again to another one, which registered at another time.
@@ -2719,10 +2729,10 @@ impl YoClient {
             Err(yo_core::Error::Protocol("format")) => return Ok(None),
             begun => begun?,
         };
-        match whois.send() {
-            Ok((user, username, bot)) => {
+        match whois.ask() {
+            Ok(yo_core::Found { user, username, bot, account_key }) => {
                 self.with(|c| c.note_bot(&user, bot))??;
-                Ok(Some(YoWhois { user, username, bot }))
+                Ok(Some(YoWhois { user, username, bot, account_key: account_key.to_vec() }))
             }
             Err(yo_core::Error::NoSuchAccount) => Ok(None),
             Err(error) => Err(error.into()),
@@ -2776,6 +2786,17 @@ impl YoClient {
     /// Whether a code scanned off the contact's screen (the QR code's own bytes) matches.
     pub fn safety_code_matches(&self, who: String, scanned: Vec<u8>) -> Result<bool, YoError> {
         Ok(self.look(|c| c.safety_code_matches(&who, &scanned))??)
+    }
+
+    /// What this account's own code says of its key (Oy spec 2.3), for its QR code beside the name.
+    pub fn code_mark(&self) -> Result<String, YoError> {
+        self.look(|c| c.code_mark())
+    }
+
+    /// A contact whose own code was scanned and matched the key the hub named (`code_matches`): noted, unless verified.
+    pub fn match_code(&self, user: String, account_key: Vec<u8>) -> Result<(), YoError> {
+        let key = account_key.try_into().map_err(|_| yo_core::Error::Protocol("account key"))?;
+        Ok(self.with(|c| c.match_code(&user, &key))??)
     }
 
     pub fn set_verified(&self, who: String, verified: bool) -> Result<(), YoError> {

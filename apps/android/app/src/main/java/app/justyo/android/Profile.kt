@@ -721,7 +721,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
         } },
         dismissButton = { TextButton(onClick = { googleOff = false }) { Text(stringResource(R.string.settings_cancel)) } },
     )
-    if (code) YourCodeSheet(s.username.orEmpty()) { code = false }
+    if (code) YourCodeSheet(s.username.orEmpty(), model.repository::codeMark) { code = false }
     if (showingRecoveryHelp) RecoveryHelpSheet(s) { showingRecoveryHelp = false }
     if (choosingLanguage) LanguageDialog { choosingLanguage = false }
     if (needsLock) AlertDialog(
@@ -787,7 +787,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
 /** Your code (iOS YourCodePage), as justyo.co/NAME: the name as a coloured row, "wants to Yo", the QR code on a white
  * card (a tap shares it), and Link and Share as wide as the code under it. All on one screen, a small phone's too.
  * From the list's Invite with the chooser on top. */
-@Composable internal fun YourCodeSheet(name: String, shareOnOpen: Boolean = false, onClose: () -> Unit) {
+@Composable internal fun YourCodeSheet(name: String, mark: suspend () -> String?, shareOnOpen: Boolean = false, onClose: () -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val link = inviteLink(name)
@@ -796,12 +796,12 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     val scope = rememberCoroutineScope()
     var sharing by remember { mutableStateOf(false) }
     val typeface = remember { androidx.core.content.res.ResourcesCompat.getFont(context, R.font.montserrat_bold) }
-    val code by produceState<InviteCode?>(null, name) { value = withContext(Dispatchers.Default) { inviteCode(context, name) } }
+    val code by produceState<InviteCode?>(null, name) { value = mark().let { withContext(Dispatchers.Default) { inviteCode(context, name, it) } } }
     fun share() {
         if (sharing) return
         sharing = true
         scope.launch {
-            try { shareInviteCard(context, name) }
+            try { shareInviteCard(context, name, mark()) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { Toast.makeText(context, R.string.generic_failure, Toast.LENGTH_SHORT).show() }
             finally { sharing = false }
@@ -920,8 +920,8 @@ private fun drawInviteQr(canvas: Canvas, code: InviteCode, left: Float, top: Flo
 }
 
 /** The code for NAME's link, read back from the picture: should "Yo" in the centre keep it from reading, it goes without. */
-private fun inviteCode(context: Context, name: String): InviteCode {
-    val link = inviteLink(name)
+private fun inviteCode(context: Context, name: String, mark: String?): InviteCode {
+    val link = codeLink(name, mark)
     val matrix = com.google.zxing.qrcode.encoder.Encoder.encode(link, ErrorCorrectionLevel.H).matrix
     val cleared = InviteCode(matrix, true)
     val picture = inviteCard(context, name, cleared)
@@ -939,14 +939,14 @@ private fun readQr(bitmap: Bitmap): String? {
 }
 
 /** The card as a picture and "Yo me on Yo: LINK" (iOS InviteShare): the same for Share and a tap on the code. */
-private suspend fun shareInviteCard(context: Context, name: String) {
+private suspend fun shareInviteCard(context: Context, name: String, mark: String?) {
     val uri = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, "yo-code.png")
         // A chooser still reading the previous export gets a complete picture.
         val temp = File.createTempFile("yo-code-", ".png", dir)
         try {
-            val bitmap = inviteCard(context, name, inviteCode(context, name))
+            val bitmap = inviteCard(context, name, inviteCode(context, name, mark))
             try { temp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
             finally { bitmap.recycle() }
             check(temp.renameTo(file))
@@ -1520,6 +1520,9 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                 }
                 // Or scan each other's code: verified only when it matches (the QR code's own bytes, compared by the core).
                 details?.safetyCode?.let { Qr(it.toString(Charsets.ISO_8859_1), Modifier.size(150.dp)) }
+                // Their own code named this key: less than verified, so said quietly.
+                if (contact?.code == true) Text(stringResource(R.string.matches_code), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { scanning = true }) { Text(stringResource(R.string.settings_scan_qr)) }
                     // iOS: Verified opens a menu with Clear Verification; marking asks first.

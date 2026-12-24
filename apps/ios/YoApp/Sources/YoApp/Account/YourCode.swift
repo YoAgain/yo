@@ -11,8 +11,8 @@ import YoCore
 enum InviteShare {
   static func text(name: String) -> String { "Yo me on Yo: \(Invite.link(for: name).absoluteString)" }
 
-  static func present(name: String, completion: @escaping @MainActor () -> Void = {}) async {
-    let card = await ContactCodeExport.render(name: name)?.image
+  static func present(name: String, client: YoClient?, completion: @escaping @MainActor () -> Void = {}) async {
+    let card = await ContactCodeExport.render(name: name, client: client)?.image
     let header = InviteHeader(name: name, card: card, icon: AppIconPicture.current)
     // Both items bring the header, so the text's link is never looked up on the web (#42).
     var items: [Any] = [InviteItem(text(name: name), header: header)]
@@ -83,20 +83,26 @@ private struct ContactCodeExport {
   private static var making: (name: String, task: Task<Self?, Never>)?
 
   /// QR codes and the read-back check run off the main thread (a quarter of a second there as the list first showed).
-  static func render(name: String) async -> Self? {
+  /// With the mark of the account key once the account is open; without it the picture is not kept.
+  static func render(name: String, client: YoClient?) async -> Self? {
     if let cached, cached.name == name { return cached.export }
     if let making, making.name == name { return await making.task.value }
-    let task = Task { await make(name: name) }
+    let task = Task { () -> Self? in
+      var mark: String?
+      if let client { mark = await Diagnostics.attempt { try await Hub.run { try client.codeMark() } } }
+      let export = await make(name: name, mark: mark)
+      if mark != nil, let export { cached = (name, export) }
+      return export
+    }
     making = (name, task)
     let result = await task.value
     if making?.name == name { making = nil }
-    if let result { cached = (name, result) }
     return result
   }
 
   /// The picture is read back before it is used; should "Yo" in the centre keep a code from reading, it goes without.
-  private static func make(name: String) async -> Self? {
-    let url = Invite.link(for: name).absoluteString
+  private static func make(name: String, mark: String?) async -> Self? {
+    let url = Invite.link(for: name, mark: mark)
     guard let matrix = await Task.detached(priority: .utility, operation: { RecoveryQR.contactMatrix(text: url) }).value
     else { return nil }
     for cleared in [true, false] {
@@ -250,6 +256,7 @@ struct YourCodePage: View {
   let name: String
   /// The list's Invite: the share sheet once on top of the page, the code left behind it for scanning.
   var shareOnAppear = false
+  @Environment(AccountStore.self) private var accounts
   @State private var autoShared = false
   /// The shared picture itself: what the page shows is what Share sends.
   @State private var picture: UIImage?
@@ -264,14 +271,14 @@ struct YourCodePage: View {
     _picture = State(initialValue: ContactCodeExport.cachedImage(name: name))
   }
 
-  static func prepare(name: String) {
-    Task { _ = await ContactCodeExport.render(name: name) }
+  static func prepare(name: String, client: YoClient?) {
+    Task { _ = await ContactCodeExport.render(name: name, client: client) }
   }
 
   private func share() {
     guard !sharing else { return }
     sharing = true
-    Task { await InviteShare.present(name: name) { sharing = false } }
+    Task { await InviteShare.present(name: name, client: accounts.client) { sharing = false } }
   }
 
   var body: some View {
@@ -348,7 +355,7 @@ struct YourCodePage: View {
     }
     .tint(.white)
     .task(id: name) {
-      picture = await ContactCodeExport.render(name: name)?.image
+      picture = await ContactCodeExport.render(name: name, client: accounts.client)?.image
       loaded = true
     }
     .onAppear {

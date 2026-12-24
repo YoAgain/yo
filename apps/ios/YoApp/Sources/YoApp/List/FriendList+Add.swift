@@ -20,7 +20,7 @@ extension FriendList {
     revealAddBlock()
     if showCode, let account = accounts.account {
       typing = false
-      YourCodePage.prepare(name: account.username)
+      YourCodePage.prepare(name: account.username, client: accounts.client)
       codeFromAdd = true
       invite = true
     } else {
@@ -82,7 +82,7 @@ extension FriendList {
             Button {
               typing = false
               adding = false
-              YourCodePage.prepare(name: account.username)
+              YourCodePage.prepare(name: account.username, client: accounts.client)
               invite = true
             } label: {
               addAction("Invite", icon: "square.and.arrow.up", color: .amethyst, metrics: rowMetrics)
@@ -154,8 +154,10 @@ extension FriendList {
   /// An invite link's or scanned code's name, once the hub said who it is: an alert asks to add it and send a Yo (only a
   /// Yo, for one already on the list). Never added unverified: without an answer it stays pending (false) for the next
   /// try; what is wrong ("No Such User", "That’s You") the alert says.
-  func invited(_ name: String) async -> Bool {
-    switch await lookUpFriend(name) {
+  func invited(_ code: String) async -> Bool {
+    let name = Invite.name(of: code)
+    let mark = Invite.mark(of: code)
+    switch await lookUpFriend(name, mark: mark) {
     case .signedOut: return true
     case .problem(let problem):
       inviting = Invitation(name: name.uppercased(), user: nil, known: false, problem: problem)
@@ -164,8 +166,8 @@ extension FriendList {
     case .unreachable(let why):
       Problems.shared.report(why)  // the hub did not answer: said, and asked again later
       return false
-    case .new(let spelled, let user, _):
-      inviting = Invitation(name: spelled, user: user, known: false)
+    case .new(let spelled, let user, _, let key):
+      inviting = Invitation(name: spelled, user: user, known: false, key: mark == nil ? nil : key)
     }
     return true
   }
@@ -179,7 +181,7 @@ extension FriendList {
   /// link confirm sheet on hubs that add devices; each asks once while in view (CodeSightings).
   func codesSighted(_ codes: [String]) {
     let me = accounts.account.map { Username.skeleton($0.username) }
-    let visible = codes.filter { DeviceLinking.offer(in: $0) != nil || Username.skeleton($0) != me }
+    let visible = codes.filter { DeviceLinking.offer(in: $0) != nil || Username.skeleton(Invite.name(of: $0)) != me }
     guard let code = sightings.sighted(visible, at: .now, canAsk: canAskCode) else { return }
     if let offer = DeviceLinking.offer(in: code) {
       if DeviceLinking.on == true {
@@ -198,6 +200,7 @@ extension FriendList {
       withAnimation(.snappy) {
         friends.add(invitation.name, user: invitation.user)
       }
+      if let user = invitation.user, let key = invitation.key { matched(user, key: key) }
       syncListFriends()  // the list model has the bar before its Yo is told
     }
     let skeleton = Username.skeleton(invitation.name)
@@ -229,7 +232,7 @@ extension FriendList {
         position.scrollTo(id: known.key.uuidString, anchor: .center)
       }
       showSent(to: known, productText(text: .alreadyAdded, lang: .english))
-    case .new(let spelled, let user, let bot):
+    case .new(let spelled, let user, let bot, _):
       withAnimation(.snappy) {
         friends.add(spelled, user: user, bot: bot)
       }
@@ -246,12 +249,29 @@ extension FriendList {
     case problem(String)
     case known(Friend)
     /// Not on the list yet: as its owner spells it, with its user id.
-    case new(String, user: String, bot: Bool)
+    case new(String, user: String, bot: Bool, key: Data)
     /// The hub did not answer (never added unchecked: the name could be nobody's): why.
     case unreachable(ProductProblem)
   }
 
-  func lookUpFriend(_ name: String) async -> Looked {
+  /// Their code named the key the hub names: noted for a friend on the list, on all of this account's devices. The
+  /// friend goes into the storage with it, which otherwise follows the list a moment later.
+  private func matched(_ user: String, key: Data) {
+    guard let client = accounts.client, let friend = friends.all.first(where: { $0.user == user && !$0.gone }) else { return }
+    let name = friend.name.utf8.count <= 64 ? friend.name : nil
+    let color = UInt8(friend.color % Color.rows.count)
+    Task {
+      await Diagnostics.attempt {
+        try await Hub.run {
+          try client.setFriend(user: user, name: name, color: color)
+          try client.matchCode(user: user, accountKey: key)
+        }
+      }
+    }
+  }
+
+  /// `mark`: what a scanned code says of their account key; the hub naming another is a problem, nobody is added.
+  func lookUpFriend(_ name: String, mark: String? = nil) async -> Looked {
     if let me = accounts.account?.username, Username.skeleton(name) == Username.skeleton(me) {
       return .problem(ProductText.thatsYou.english)
     }
@@ -261,10 +281,15 @@ extension FriendList {
     var user: String?
     var spelled = name
     var bot = false
+    var key = Data()
     var unreachable: ProductProblem?
     switch answer {
     case .noSuchUser: return .problem(ProductText.noSuchUser.english)
-    case .found(let found, let owners, let isBot):
+    case .found(let found, let owners, let isBot, let named):
+      if let mark, !codeMatches(user: found, accountKey: named, mark: mark) {
+        return .problem(ProductText.codeMismatch.english)
+      }
+      key = named
       user = found
       bot = isBot
       spelled = owners ?? spelled
@@ -275,10 +300,12 @@ extension FriendList {
     if let known = friends.shown.first(where: {
       !$0.gone && $0.group == nil && (Username.skeleton($0.name) == skeleton || (user != nil && $0.user == user))
     }) {
+      // The code says it now, whatever the alert's answer.
+      if mark != nil, let user, known.user == user { matched(user, key: key) }
       return .known(known)
     }
     guard let user else { return .unreachable(unreachable ?? .failed) }
-    return .new(spelled, user: user, bot: bot)
+    return .new(spelled, user: user, bot: bot, key: key)
   }
 
   /// A hint in the empty field for a moment; then the bar closes unless something is typed.

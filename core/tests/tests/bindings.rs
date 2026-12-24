@@ -565,6 +565,33 @@ fn the_app_layer_asks_who_a_typed_name_is_before_the_first_yo() {
     assert_eq!(yos(&drain(&bot), &me.user_id()), 1);
 }
 
+/// A friend by their scanned code: the mark their app shows fits the key the hub names, another's does not; noted once
+/// they are a friend.
+#[test]
+fn the_app_layer_takes_a_friend_by_their_code() {
+    let hub = TestHub::start();
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let named =
+        |name: &str| register_on(app(), Disk::new(), vec![7; 32], name.into(), None, None, None, 0, "".into()).unwrap();
+    let n = random_u64() % 100_000;
+    let (friend, me) = (named(&format!("Code{n}")), named(&format!("Scan{n}")));
+    let mark = friend.code_mark().unwrap();
+    assert_eq!(mark.len(), 22, "as the apps read it out of the link");
+    let found = me.whois(format!("code{n}")).unwrap().expect("on Yo");
+    let matches = |mark: String| yo::code_matches(found.user.clone(), found.account_key.clone(), mark);
+    assert!(matches(mark) && !matches(me.code_mark().unwrap()) && !matches("".into()));
+    assert!(me.match_code(found.user.clone(), found.account_key.clone()).is_err(), "no friend yet");
+    assert!(me.contacts().is_empty(), "and none made of it");
+    me.set_friend(found.user.clone(), Some(format!("Code{n}")), Some(1)).unwrap();
+    me.match_code(found.user.clone(), found.account_key.clone()).unwrap();
+    assert!(me.match_code(found.user.clone(), vec![1; 3]).is_err(), "no key");
+    let contact = me.contact(found.user.clone()).unwrap().unwrap();
+    assert!(contact.code && !contact.verified && !contact.unconfirmed);
+    me.set_verified(found.user.clone(), true).unwrap();
+    let contact = me.contact(found.user).unwrap().unwrap();
+    assert!(contact.verified && !contact.code, "the one that says more");
+}
+
 /// The hub takes so many deliveries a minute from one sender (spec 4.1); a burst over it waits in the outbox and goes
 /// out, in order, as the app sends it again. Nothing is lost.
 #[test]

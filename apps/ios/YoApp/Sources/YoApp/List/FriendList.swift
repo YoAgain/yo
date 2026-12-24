@@ -1047,5 +1047,7 @@ struct Invitation {
   let known: Bool
   /// What is wrong instead ("No Such User", "That’s You"): the alert says so, with only OK.
   var problem: String? = nil
+  /// The account key their code said and the hub names too: noted once they are on the list.
+  var key: Data? = nil
 }
 

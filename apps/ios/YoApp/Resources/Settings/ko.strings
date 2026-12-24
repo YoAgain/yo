@@ -133,6 +133,7 @@
 "Look" = "모양";
 "Mark %@ as Verified?" = "%@ 님을 인증됨으로 표시할까요?";
 "Mark as Verified" = "인증됨으로 표시";
+"Matches the Code" = "코드와 일치";
 "Measuring…" = "측정 중…";
 "Message limit reached. Please try again later." = "메시지 한도에 도달했어요. 나중에 다시 시도하세요.";
 "Message the Yo team" = "Yo 팀에 메시지 보내기";
@@ -200,6 +201,7 @@
 "Saved" = "저장됨";
 "Scan" = "스캔";
 "Scan Again" = "다시 스캔";
+"Scan QR Code" = "QR 코드 스캔";
 "Sealed Yos" = "봉인된 Yo";
 "Security" = "보안";
 "Send" = "보내기";
@@ -230,6 +232,7 @@
 "Sync" = "동기화";
 "Technical Details" = "기술 정보";
 "Terms" = "약관";
+"That code doesn’t match. Check you scanned this contact’s code." = "코드가 일치하지 않아요. 이 연락처의 코드를 스캔했는지 확인하세요.";
 "That didn’t work. Try again." = "잘 안 됐어요. 다시 시도하세요.";
 "That isn’t a current Yo link code." = "유효한 Yo 연결 코드가 아니에요.";
 "That isn’t a friend’s code." = "친구 코드가 아니에요.";

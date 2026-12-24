@@ -15,6 +15,7 @@ public struct YoContact: Sendable {
   public let handles: [String]
   public let name: String?
   public let verified: Bool
+  public let code: Bool
   public let unconfirmed: Bool
   public let blocked: Bool
   public let gone: Bool
@@ -23,13 +24,14 @@ public struct YoContact: Sendable {
   public let bot: Bool
 
   public init(
-    user: String, handles: [String], name: String?, verified: Bool, unconfirmed: Bool,
+    user: String, handles: [String], name: String?, verified: Bool, code: Bool, unconfirmed: Bool,
     blocked: Bool, gone: Bool, outdated: Bool, accepted: Bool, bot: Bool
   ) {
     self.user = user
     self.handles = handles
     self.name = name
     self.verified = verified
+    self.code = code
     self.unconfirmed = unconfirmed
     self.blocked = blocked
     self.gone = gone

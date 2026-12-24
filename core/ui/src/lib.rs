@@ -121,6 +121,7 @@ copy! {
     CheckDateTime => ("Check Your Phone’s Date & Time", "Datum & Uhrzeit des Telefons prüfen"),
     ThatsYou => ("That’s You", "Das bist du"),
     InviteAddYo => ("Add to your list and send a Yo?", "Zu deiner Liste hinzufügen und ein Yo senden?"),
+    CodeMismatch => ("This code doesn’t match the account.", "Der Code passt nicht zu diesem Konto."),
     InviteYo => ("Send a Yo?", "Ein Yo senden?"),
     AddAndYo => ("Add & Yo", "Hinzufügen & Yo"),
     Cancel => ("Cancel", "Abbrechen"),

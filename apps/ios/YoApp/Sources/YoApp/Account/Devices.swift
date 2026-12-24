@@ -369,7 +369,7 @@ struct ScanPage: View {
       if let close { ToolbarItem(placement: .topBarLeading) { Button(role: .close) { close() } } }
     }
     .task { linking = await DeviceLinking.check() }
-    .alert(tr("Add %@?", friend ?? ""), isPresented: $friend.isPresent) {
+    .alert(tr("Add %@?", Invite.name(of: friend ?? "")), isPresented: $friend.isPresent) {
       Button(tr("Add")) {
         Invite.shared.pending = friend
         friend = nil
@@ -377,7 +377,7 @@ struct ScanPage: View {
       }
       Button(tr("Cancel"), role: .cancel) { friend = nil; scannerKey += 1 }
     } message: {
-      Text(tr("%1$@ can Yo you and you can Yo %1$@.", friend ?? ""))
+      Text(tr("%1$@ can Yo you and you can Yo %1$@.", Invite.name(of: friend ?? "")))
     }
     .sheet(item: Binding(get: { offer.map(OfferBox.init) }, set: { offer = $0?.offer; if $0 == nil { scannerKey += 1 } })) { box in
       LinkConfirmSheet(offer: box.offer) {
@@ -407,8 +407,8 @@ struct ScanPage: View {
     } else if isLinkCode(text: text) {
       problem = tr("That isn’t a current Yo link code.")
       scannerKey += 1
-    } else if let url = URL(string: text), let name = Invite.name(in: url) {
-      friend = name
+    } else if let url = URL(string: text), let code = Invite.code(in: url) {
+      friend = code
     } else {
       problem = linking ? tr("That isn’t a Yo code.") : tr("That isn’t a friend’s code.")
       scannerKey += 1

@@ -123,7 +123,7 @@ struct SettingsView: View {
               let badge = accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey)
               // This account's own code, for a friend to scan (scanning is in Add Friends and Devices › Add Device).
               let code = YourCodeButton {
-                YourCodePage.prepare(name: account.username)
+                YourCodePage.prepare(name: account.username, client: accounts.client)
                 sheet = .code
               }
               // As iOS Settings' Apple Account row: the picture, the name beside it, the code button at the end. A

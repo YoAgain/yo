@@ -489,7 +489,7 @@ extension Camera: AVCaptureMetadataOutputObjectsDelegate {
       .compactMap { raw -> String? in
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if DeviceLinking.offer(in: text) != nil { return text }
-        return URL(string: text).flatMap(Invite.name(in:))
+        return URL(string: text).flatMap(Invite.code(in:))
       }
     if !codes.isEmpty { codesTo?.yield(codes) }
   }

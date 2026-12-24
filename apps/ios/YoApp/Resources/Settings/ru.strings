@@ -133,6 +133,7 @@
 "Look" = "Оформление";
 "Mark %@ as Verified?" = "Отметить %@ проверенным?";
 "Mark as Verified" = "Отметить проверенным";
+"Matches the Code" = "Совпадает с кодом";
 "Measuring…" = "Измерение…";
 "Message limit reached. Please try again later." = "Лимит сообщений исчерпан. Попробуйте позже.";
 "Message the Yo team" = "Написать команде Yo";
@@ -200,6 +201,7 @@
 "Saved" = "Сохранён";
 "Scan" = "Сканировать";
 "Scan Again" = "Сканировать снова";
+"Scan QR Code" = "Сканировать QR-код";
 "Sealed Yos" = "Защищённые Yo";
 "Security" = "Безопасность";
 "Send" = "Отправить";
@@ -230,6 +232,7 @@
 "Sync" = "Синхронизация";
 "Technical Details" = "Технические детали";
 "Terms" = "Условия";
+"That code doesn’t match. Check you scanned this contact’s code." = "Код не совпадает. Проверьте, что сканировали код этого контакта.";
 "That didn’t work. Try again." = "Не получилось. Попробуйте ещё раз.";
 "That isn’t a current Yo link code." = "Это не действующий код привязки Yo.";
 "That isn’t a friend’s code." = "Это не код друга.";

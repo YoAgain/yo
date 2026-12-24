@@ -23,6 +23,7 @@ final class YoClient: @unchecked Sendable {
     guard known.contains(who) else { throw YoError.NotOnYo }
     return "number " + who
   }
+  func safetyCode(who: String) throws -> Data { Data(("code " + who).utf8) }
 }
 
 func check(_ ok: Bool, _ what: String) {
@@ -44,6 +45,7 @@ func check(_ ok: Bool, _ what: String) {
     // The contact's own page shows the number, after a lookup.
     let one = try ContactState.loadWithSafetyNumber(client, user: "u7")
     check(one.safetyNumber == "number u7" && client.lookups == ["u7"], "a contact's page has its number")
+    check(one.safetyCode == Data("code u7".utf8), "and its code to scan")
     check(one.sessions.count == 1, "and its sessions")
     check(try ContactState.loadWithSafetyNumber(client, user: "stranger").safetyNumber == nil, "none for a stranger")
     check(client.lookups == ["u7"], "and nobody looked up for it")

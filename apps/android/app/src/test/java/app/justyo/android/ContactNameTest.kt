@@ -41,7 +41,7 @@ class ContactNameTest {
 
     /** A linked device's core knows removed friends as contacts nobody said yes to: no request without a Yo. */
     @Test fun aRemovedFriendIsNoRequestOnALinkedDevice() {
-        val contact = uniffi.yo.YoContact(user = "u", handles = emptyList(), name = null, verified = false, unconfirmed = false,
+        val contact = uniffi.yo.YoContact(user = "u", handles = emptyList(), name = null, verified = false, code = false, unconfirmed = false,
             blocked = false, gone = false, outdated = false, accepted = false, bot = false)
         assertEquals(false, listed(contact, emptyList(), emptySet()))
         assertEquals("their Yo came", true, listed(contact, emptyList(), setOf("u")))
@@ -53,7 +53,7 @@ class ContactNameTest {
     /** Contacts merged into the rows: by user, else by the name of one kept without a user; new ones at the end. */
     @Test fun contactsFindTheirRows() {
         fun contact(user: String, handle: String, accepted: Boolean = true) = uniffi.yo.YoContact(user = user, handles = listOf(handle),
-            name = null, verified = false, unconfirmed = false, blocked = false, gone = false, outdated = false, accepted = accepted, bot = false)
+            name = null, verified = false, code = false, unconfirmed = false, blocked = false, gone = false, outdated = false, accepted = accepted, bot = false)
         val before = listOf(Friend(name = "Home", color = 1, group = "g"), Friend(name = "Mia B", color = 2, user = "u1"), Friend(name = "LEO", color = 3))
         val rows = FriendRows(before).apply {
             merge(contact("u2", "leo"), "Yo User"); merge(contact("u1", "mia", accepted = false), "Yo User")

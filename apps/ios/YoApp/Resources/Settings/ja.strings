@@ -133,6 +133,7 @@
 "Look" = "外観";
 "Mark %@ as Verified?" = "%@を確認済みにしますか？";
 "Mark as Verified" = "確認済みにする";
+"Matches the Code" = "コードと一致";
 "Measuring…" = "測定中…";
 "Message limit reached. Please try again later." = "メッセージの上限に達しました。しばらくしてからお試しください。";
 "Message the Yo team" = "Yoチームにメッセージ";
@@ -200,6 +201,7 @@
 "Saved" = "保存済み";
 "Scan" = "スキャン";
 "Scan Again" = "再スキャン";
+"Scan QR Code" = "QRコードをスキャン";
 "Sealed Yos" = "封印されたYo";
 "Security" = "セキュリティ";
 "Send" = "送信";
@@ -230,6 +232,7 @@
 "Sync" = "同期";
 "Technical Details" = "技術的な詳細";
 "Terms" = "利用規約";
+"That code doesn’t match. Check you scanned this contact’s code." = "コードが一致しません。この連絡先のコードをスキャンしたか確認してください。";
 "That didn’t work. Try again." = "うまくいきませんでした。もう一度お試しください。";
 "That isn’t a current Yo link code." = "有効なYoのリンクコードではありません。";
 "That isn’t a friend’s code." = "友達のコードではありません。";
