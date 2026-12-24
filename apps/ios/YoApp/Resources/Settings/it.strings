@@ -288,3 +288,7 @@
 "Your saved recovery key will stop working." = "La chiave di recupero salvata smetterà di funzionare.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "La chiave di recupero salvata smetterà di funzionare. Resterà solo il Portachiavi iCloud. Se perdi l’accesso, potresti perdere l’account.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "La chiave di recupero salvata smetterà di funzionare. La nuova viene mostrata una sola volta: salvala subito.";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this iPhone." = "Apri Yo su un altro dei tuoi dispositivi. Fino ad allora, gli amici che aggiungi qui restano su questo iPhone.";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this iPad." = "Apri Yo su un altro dei tuoi dispositivi. Fino ad allora, gli amici che aggiungi qui restano su questo iPad.";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this Mac." = "Apri Yo su un altro dei tuoi dispositivi. Fino ad allora, gli amici che aggiungi qui restano su questo Mac.";
+"Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "Gli amici aggiunti su questo dispositivo non sono ancora salvati nel tuo account. Apri prima Yo su un altro dispositivo o andranno persi.";

@@ -284,4 +284,7 @@
     <string name="sign_out_unsaved_key">Sua chave de backup não foi salva. Se você a compartilhou, ela não vai recuperar sua conta.</string>
     <string name="sign_out_check_key">Verifique se você ainda tem sua chave de backup.</string>
     <string name="status_push_unproven">O %1$s assume assim que um Yo chegar por ele. Até lá, o Yo mantém a própria conexão. Se continuar assim, abra o %1$s uma vez.</string>
+    <string name="backup_waits_phone">Abra o Yo em outro dos seus dispositivos. Até lá, os amigos que você adicionar aqui ficam só neste celular.</string>
+    <string name="backup_waits_tablet">Abra o Yo em outro dos seus dispositivos. Até lá, os amigos que você adicionar aqui ficam só neste tablet.</string>
+    <string name="sign_out_not_saved">Os amigos adicionados neste dispositivo ainda não foram salvos na sua conta. Abra o Yo em outro dispositivo antes, ou eles serão perdidos.</string>
 </resources>

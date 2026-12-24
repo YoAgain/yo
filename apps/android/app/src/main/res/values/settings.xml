@@ -285,4 +285,7 @@
     <string name="sign_out_unsaved_key">Your recovery key was not saved. If you shared it, it won’t bring your account back.</string>
     <string name="sign_out_check_key">Check that you still have your recovery key.</string>
     <string name="status_push_unproven">%1$s takes over once a Yo has come through it. Until then Yo keeps its own connection. If it stays that way, open %1$s once.</string>
+    <string name="backup_waits_phone">Open Yo on one of your other devices. Until then, friends you add here stay on this phone.</string>
+    <string name="backup_waits_tablet">Open Yo on one of your other devices. Until then, friends you add here stay on this tablet.</string>
+    <string name="sign_out_not_saved">Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost.</string>
 </resources>

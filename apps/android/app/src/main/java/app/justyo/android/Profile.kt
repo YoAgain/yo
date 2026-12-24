@@ -761,11 +761,14 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     }
     // iOS: a secured account goes without a word; an unsecured one is told what it loses.
     val unsavedKey by produceState(false, logout, s.secured) { value = withContext(Dispatchers.IO) { repo.unsavedRecovery() } }
+    // Friends only this device has, as it waits for another one: told before anything else.
+    val notSaved by produceState(false, logout) { value = withContext(Dispatchers.IO) { runCatching { repo.waitsForDevice() }.getOrNull() ?: 0 } > 0 }
     if (logout) AlertDialog(
         onDismissRequest = { logout = false },
         icon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
         title = { Text(stringResource(R.string.ui_sign_out_cd2476)) },
         text = when {
+            notSaved -> R.string.sign_out_not_saved
             unsavedKey -> R.string.sign_out_unsaved_key
             s.recoveryPasskey -> null
             !s.secured -> R.string.sign_out_unsecured
@@ -1032,12 +1035,14 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
     val view = androidx.compose.ui.platform.LocalView.current
     var savedAt by remember { mutableStateOf<Long?>(null) }
     var unavailable by remember { mutableStateOf(true) }
+    var waits by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var justSaved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     suspend fun load() = withContext(Dispatchers.IO) {
         runCatching { repo.backupSavedAt() }.onSuccess { savedAt = it; unavailable = false }.onFailure { unavailable = true }
+        waits = runCatching { repo.waitsForDevice() }.getOrNull() != null
     }
     // A backup from elsewhere (the inbox's sync) shows up.
     LaunchedEffect(Unit) { while (true) { load(); delay(5000) } }
@@ -1056,7 +1061,9 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
             }
         } ?: res.getString(R.string.backup_pending)
     }
+    val tablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
     return Setting(stringResource(R.string.account_backup), Icons.Default.Cloud, value,
+        supporting = if (waits) stringResource(if (tablet) R.string.backup_waits_tablet else R.string.backup_waits_phone) else null,
         good = when { failed -> false; unavailable || savedAt == null -> null; else -> true },
         enabled = !saving, onClick = {
             saving = true; failed = false

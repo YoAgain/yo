@@ -12,6 +12,7 @@ struct AccountPage: View {
   var openSheet: (SettingsView.Page) -> Void
   @Environment(AccountStore.self) private var accounts
   @State private var signingOut: Account?
+  @State private var notSaved = false
   @State private var showingRecoveryKey = false
   /// The key kept there with Done: its sheet gone, Account Security opens, where it now shows on.
   @State private var keptKey = false
@@ -67,7 +68,12 @@ struct AccountPage: View {
       Section {
         // App Review 5.1.1(v): deleting is easy to find, no page between.
         Button {
-          signingOut = account
+          let client = accounts.client
+          Task {
+            // Friends only this device has, as it waits for another one: told before anything else.
+            notSaved = await (try? Hub.run { client?.waitsForDevice() ?? 0 }) ?? 0 > 0
+            signingOut = account
+          }
         } label: {
           Label(tr("Sign Out"), systemImage: "rectangle.portrait.and.arrow.right").labelStyle(Tile(.gray))
         }
@@ -81,7 +87,9 @@ struct AccountPage: View {
           Button(tr("Cancel"), role: .cancel) {}
         } message: { account in
           let safe = account.secured || (accounts.hasVault && !accounts.vaultPasskeys.isEmpty)
-          if RecoveryWords.unsaved {
+          if notSaved {
+            Text(tr("Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost."))
+          } else if RecoveryWords.unsaved {
             Text(tr("Your recovery key was not saved. If you shared it, it won’t bring your account back."))
           } else if !safe {
             Text(tr("Your account isn’t secured. Set up recovery methods to access your account."))

@@ -288,3 +288,7 @@
 "Your saved recovery key will stop working." = "保存した復旧キーは使えなくなります。";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "保存した復旧キーは使えなくなります。iCloudキーチェーンだけが残ります。アクセスできなくなるとアカウントを失う可能性があります。";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "保存した復旧キーは使えなくなります。新しいキーは一度だけ表示されます。すぐに保存してください。";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this iPhone." = "ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのiPhoneにだけ保存されます。";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this iPad." = "ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのiPadにだけ保存されます。";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this Mac." = "ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのMacにだけ保存されます。";
+"Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "このデバイスで追加した友だちは、まだアカウントに保存されていません。先に別のデバイスでYoを開かないと失われます。";

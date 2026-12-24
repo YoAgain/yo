@@ -284,4 +284,7 @@
     <string name="sign_out_unsaved_key">Dein Recovery Key wurde nicht gesichert. Falls du ihn geteilt hast, bringt er deinen Account nicht zurück.</string>
     <string name="sign_out_check_key">Prüfe, ob du deinen Recovery Key noch hast.</string>
     <string name="status_push_unproven">%1$s übernimmt, sobald ein Yo darüber angekommen ist. Bis dahin hält Yo die eigene Verbindung. Bleibt es dabei, öffne %1$s einmal.</string>
+    <string name="backup_waits_phone">Öffne Yo auf einem deiner anderen Geräte. Bis dahin bleiben Freunde, die du hier hinzufügst, nur auf diesem Telefon.</string>
+    <string name="backup_waits_tablet">Öffne Yo auf einem deiner anderen Geräte. Bis dahin bleiben Freunde, die du hier hinzufügst, nur auf diesem Tablet.</string>
+    <string name="sign_out_not_saved">Freunde, die du auf diesem Gerät hinzugefügt hast, sind noch nicht in deinem Account gesichert. Öffne Yo zuerst auf einem anderen Gerät, sonst gehen sie verloren.</string>
 </resources>

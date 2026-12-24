@@ -2463,6 +2463,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         changes.withLock { persist() }
         client?.let(::store)
     }
+    /** This device waits for another one of the account to let it into the vault: how many friends only it has; null: it does not. */
+    fun waitsForDevice(): Int? = client?.waitsForDevice()?.toInt()
     /** Account Backup (iOS AccountSyncRow): when Yo's server last held all of it (ms), null while a change waits to go
      *  up; throws while there is no account or it can't be read. */
     fun backupSavedAt(): Long? = (client ?: error("signed out")).storageSavedAt()?.toLong()

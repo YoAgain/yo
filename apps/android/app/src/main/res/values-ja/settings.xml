@@ -284,4 +284,7 @@
     <string name="sign_out_unsaved_key">復旧キーは保存されていません。共有したキーではアカウントを復旧できません。</string>
     <string name="sign_out_check_key">復旧キーがまだ手元にあるか確認してください。</string>
     <string name="status_push_unproven">%1$s経由でYoが届くと、%1$sに切り替わります。それまでYoは独自の接続を維持します。切り替わらない場合は、%1$sを一度開いてください。</string>
+    <string name="backup_waits_phone">ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのスマートフォンにだけ保存されます。</string>
+    <string name="backup_waits_tablet">ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのタブレットにだけ保存されます。</string>
+    <string name="sign_out_not_saved">このデバイスで追加した友だちは、まだアカウントに保存されていません。先に別のデバイスでYoを開かないと失われます。</string>
 </resources>

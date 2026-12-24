@@ -284,4 +284,7 @@
     <string name="sign_out_unsaved_key">복구 키가 저장되지 않았어요. 공유한 키로는 계정을 복구할 수 없어요.</string>
     <string name="sign_out_check_key">복구 키를 아직 가지고 있는지 확인하세요.</string>
     <string name="status_push_unproven">%1$s을(를) 통해 Yo가 도착하면 %1$s(으)로 전환돼요. 그때까지 Yo가 자체 연결을 유지해요. 계속 그대로면 %1$s을(를) 한 번 여세요.</string>
+    <string name="backup_waits_phone">다른 기기에서 Yo를 열어 주세요. 그때까지 여기서 추가한 친구는 이 휴대전화에만 남아 있어요.</string>
+    <string name="backup_waits_tablet">다른 기기에서 Yo를 열어 주세요. 그때까지 여기서 추가한 친구는 이 태블릿에만 남아 있어요.</string>
+    <string name="sign_out_not_saved">이 기기에서 추가한 친구가 아직 계정에 저장되지 않았어요. 먼저 다른 기기에서 Yo를 열지 않으면 사라져요.</string>
 </resources>

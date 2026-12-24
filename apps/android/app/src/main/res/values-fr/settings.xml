@@ -284,4 +284,7 @@
     <string name="sign_out_unsaved_key">Ta clé de secours n’a pas été enregistrée. Si tu l’as partagée, elle ne récupérera pas ton compte.</string>
     <string name="sign_out_check_key">Vérifie que tu as toujours ta clé de secours.</string>
     <string name="status_push_unproven">%1$s prendra le relais dès qu’un Yo sera arrivé par son biais. D’ici là, Yo garde sa propre connexion. Si rien ne change, ouvre %1$s une fois.</string>
+    <string name="backup_waits_phone">Ouvre Yo sur un autre de tes appareils. D’ici là, les amis que tu ajoutes ici restent sur ce téléphone.</string>
+    <string name="backup_waits_tablet">Ouvre Yo sur un autre de tes appareils. D’ici là, les amis que tu ajoutes ici restent sur cette tablette.</string>
+    <string name="sign_out_not_saved">Les amis ajoutés sur cet appareil ne sont pas encore enregistrés dans ton compte. Ouvre d’abord Yo sur un autre appareil, sinon ils seront perdus.</string>
 </resources>

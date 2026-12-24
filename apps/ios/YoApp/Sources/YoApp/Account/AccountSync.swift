@@ -15,6 +15,17 @@ struct AccountSyncRow: View {
   @State private var savedNow = false
   @State private var justSaved = false
   @State private var savedTime = trKey("Not Saved")
+  /// This device waits for another one of the account (`YoClient.waitsForDevice`): said under the row's name.
+  @State private var waits = false
+
+  private var hint: String {
+    if ProcessInfo.processInfo.isiOSAppOnMac {
+      return tr("Open Yo on one of your other devices. Until then, friends you add here stay on this Mac.")
+    }
+    return UIDevice.current.userInterfaceIdiom == .pad
+      ? tr("Open Yo on one of your other devices. Until then, friends you add here stay on this iPad.")
+      : tr("Open Yo on one of your other devices. Until then, friends you add here stay on this iPhone.")
+  }
 
   var body: some View {
     Button { Task { await save() } } label: {
@@ -32,7 +43,10 @@ struct AccountSyncRow: View {
         }
       } label: {
         Label {
-          Text(tr("Account Backup"))
+          VStack(alignment: .leading, spacing: 2) {
+            Text(tr("Account Backup"))
+            if waits { Text(hint).font(.footnote).foregroundStyle(.secondary) }
+          }
         } icon: {
           Image(systemName: "icloud.fill")
         }
@@ -64,7 +78,8 @@ struct AccountSyncRow: View {
       return
     }
     do {
-      let ms = try await Hub.run { try client.storageSavedAt() }
+      let (ms, waiting) = try await Hub.run { (try client.storageSavedAt(), client.waitsForDevice() != nil) }
+      waits = waiting
       savedAt = ms.map { Date(timeIntervalSince1970: Double($0) / 1000) }
       savedTime =
         savedAt.map { date in

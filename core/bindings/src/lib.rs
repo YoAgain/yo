@@ -2857,6 +2857,12 @@ impl YoClient {
         self.look(|c| c.storage_saved_at())
     }
 
+    /// This device waits until the account's other device lets it into the vault (with the old path off): how many friends
+    /// added or changed here are on this device alone meanwhile, lost if it is signed out before. None: it does not wait.
+    pub fn waits_for_device(&self) -> Option<u32> {
+        self.look(|c| c.waits_for_vault()).ok().flatten().map(|friends| friends as u32)
+    }
+
     /// The app's icon as stored ("Negative", "Original"); none for the default.
     pub fn app_icon(&self) -> Option<String> {
         self.look(|c| c.app_icon()).ok().flatten()

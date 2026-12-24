@@ -288,3 +288,7 @@
 "Your saved recovery key will stop working." = "Ta clé de secours enregistrée ne fonctionnera plus.";
 "Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "Ta clé de secours enregistrée ne fonctionnera plus. Seul le Trousseau iCloud restera. Si tu y perds l’accès, tu risques de perdre ton compte.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Ta clé de secours enregistrée ne fonctionnera plus. La nouvelle ne s’affiche qu’une fois : enregistre-la tout de suite.";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this iPhone." = "Ouvre Yo sur un autre de tes appareils. D’ici là, les amis que tu ajoutes ici restent sur cet iPhone.";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this iPad." = "Ouvre Yo sur un autre de tes appareils. D’ici là, les amis que tu ajoutes ici restent sur cet iPad.";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this Mac." = "Ouvre Yo sur un autre de tes appareils. D’ici là, les amis que tu ajoutes ici restent sur ce Mac.";
+"Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "Les amis ajoutés sur cet appareil ne sont pas encore enregistrés dans ton compte. Ouvre d’abord Yo sur un autre appareil, sinon ils seront perdus.";
