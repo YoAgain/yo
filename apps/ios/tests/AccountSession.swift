@@ -67,7 +67,6 @@ struct Item { var byPasskey = false, byCode = false, codeAuth = false, passkeyAu
   static func delete(_ id: Data) { deleted += 1 }
   static func save(_ account: Account, secret: Data, inVault: Bool) {}
   static func setDoorDue(_: Data, _: Bool) {}
-  static func setModeDue(_: Data, _: Bool) {}
 }
 enum KeychainV1 {
   static let hasOldState = false

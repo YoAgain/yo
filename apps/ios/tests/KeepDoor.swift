@@ -161,10 +161,10 @@ func syncedItemWithDoor(item: SyncedItem, secret: Data) -> SyncedItem? {
   static var pendingSignOut: Set<Data> = []
   static var pendingSave: Set<Data> = []
   static var doorsDue: Set<Data> = []
-  static var modesDue: Set<Data> = []
+  static func forgetNotes() { (pendingSave, doorsDue) = ([], []) }
   static func clear() {
     (items, asides, unreadable, full, keysIn) = ([:], [:], false, false, 0)
-    (pendingSignOut, pendingSave, doorsDue, modesDue) = ([], [], [], [])
+    (pendingSignOut, pendingSave, doorsDue) = ([], [], [])
     RecoveryWords.kept = nil
   }
   static func raw(_ id: Data) throws -> Item? {
@@ -192,8 +192,6 @@ func syncedItemWithDoor(item: SyncedItem, secret: Data) -> SyncedItem? {
   static func needsSave(_ id: Data) -> Bool { pendingSave.contains(id) }
   static func doorDue(_ id: Data) -> Bool { doorsDue.contains(id) }
   static func setDoorDue(_ id: Data, _ due: Bool) { if due { doorsDue.insert(id) } else { doorsDue.remove(id) } }
-  static func modeDue(_ id: Data) -> Bool { modesDue.contains(id) }
-  static func setModeDue(_ id: Data, _ due: Bool) { if due { modesDue.insert(id) } else { modesDue.remove(id) } }
 // KEYCHAIN STEPS
 }
 
@@ -236,7 +234,6 @@ let accountKey = Data([42])
     client.fresh = true
     let store = Store()
     (store.client, store.secret, store.inVault) = (client, accountKey, false)
-    store.signedUp(client.userID)
     let account = Account(userID: client.userID)
     store.account = account
     SyncedAccount.save(account, secret: accountKey, inVault: store.inVault)
@@ -279,7 +276,7 @@ check(SyncedAccount.items[id] == nil, "nor while the core still cannot")
 client.busy = false
 _ = await Store.started(client)
 check(client.opens.contains(SyncedAccount.items[id]?.door ?? Data()), "then the door goes in")
-check(!SyncedAccount.modeDue(id) && !SyncedAccount.doorDue(id), "and nothing is due")
+check(!SyncedAccount.needsSave(id) && !SyncedAccount.doorDue(id), "and nothing is due")
 
 // Heard for the first time at a start of a phone in since before, and not noted; then its item taken out by hand.
 SyncedAccount.clear()
@@ -302,7 +299,24 @@ for mode in [YoVaultMode.dryRun, .notShown] {
 SyncedAccount.clear()
 DeviceLinking.heard = false
 try await Store().signIn(YoClient(1))
-check(SyncedAccount.items[id] == nil && SyncedAccount.modeDue(id), "the hub has not said that the old path holds")
+check(SyncedAccount.items[id] == nil && SyncedAccount.needsSave(id), "the hub has not said that the old path holds")
+// Started again with what the app had noted about it gone (the storage was full as it noted it) and the hub still not
+// answering: not said is not the dry run, the account key waits.
+SyncedAccount.forgetNotes()
+_ = await Store.started(YoClient(1), steps: false)
+check(SyncedAccount.items[id] == nil, "the account key went in without the hub's word")
+DeviceLinking.mode = .dryRun
+_ = await Store.started(YoClient(1))
+check(SyncedAccount.items[id] == nil, "nor with what the hub said the last time")
+// Heard: in now, noted or not.
+SyncedAccount.forgetNotes()
+DeviceLinking.heard = true
+_ = await Store.started(YoClient(1))
+check(SyncedAccount.items[id]?.accountKey == accountKey && !SyncedAccount.needsSave(id), "heard, and not backed up")
+// In since before with its item there, started with no answer: the item as it is, and nothing waits for it.
+DeviceLinking.heard = false
+_ = await Store.started(YoClient(1))
+check(SyncedAccount.items[id]?.accountKey == accountKey && !SyncedAccount.needsSave(id), "the item of before touched")
 (DeviceLinking.mode, DeviceLinking.heard) = (.enforced, true)
 
 // Signed out and in again: the item is no signed-out one, with the door it had or a new one.
@@ -349,7 +363,7 @@ _ = await Store.signUp(client, steps: false)
 check(SyncedAccount.items[id] == nil, "a new account's key before the hub was asked")
 _ = await Store.signUp(client)
 check(SyncedAccount.items[id]?.door.map(client.opens.contains) == true, "a new account has its door at once")
-check(SyncedAccount.items[id]?.accountKey == Data() && !SyncedAccount.modeDue(id), "and only that")
+check(SyncedAccount.items[id]?.accountKey == Data() && !SyncedAccount.needsSave(id), "and only that")
 // Where it holds: the key goes in, at once if the hub said so already, else with the first step or the next start.
 for mode in [YoVaultMode.dryRun, .notShown] {
   for heard in [true, false] {
@@ -425,7 +439,7 @@ for way in Way.allCases {
   try await soon { SyncedAccount.items[id]?.door != nil }
   check(SyncedAccount.keysIn == 0, "\(way): the account key went into the keychain again")
   check(SyncedAccount.items[id]?.door.map(client.opens.contains) == true, "\(way): its door is in")
-  check(SyncedAccount.items[id]?.signedOut != true && !SyncedAccount.modeDue(id), "\(way): and nothing is due")
+  check(SyncedAccount.items[id]?.signedOut != true && !SyncedAccount.needsSave(id), "\(way): and nothing is due")
 
   // No vault now, no answer of the hub, or the keychain takes nothing: what was there is there still, for a phone that
   // is lost now, and no key comes in where there was none. The next start goes on.

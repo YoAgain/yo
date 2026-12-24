@@ -19,7 +19,7 @@ trap 'rm -rf "$tmp"' EXIT
 } | sed 's/private func/func/' > "$tmp/store"
 awk '/\/\/\/ `inVault`: not the account key any more/ { on = 1 } /\/\/ The keychain door.s secret in the dry run/ { on = 0 } on' \
   "$account" > "$tmp/keychain"
-for name in saveSynced vaultStep keepDoor signedUp doorToCome link restore adopt; do
+for name in saveSynced vaultStep keepDoor doorToCome link restore adopt; do
   grep -q "func $name" "$tmp/store" || { echo "Account.swift: $name not found between the marks"; exit 1; }
 done
 for name in save saveDoor; do

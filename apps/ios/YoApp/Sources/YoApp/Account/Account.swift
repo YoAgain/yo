@@ -732,9 +732,10 @@ final class AccountStore {
   /// In front again with the account not in the iCloud Keychain yet: locked then, or in a vault whose door is not here.
   func saveSyncedAgain() async {
     guard let account, client != nil else { return }
-    let due = SyncedAccount.doorDue(account.userID) || SyncedAccount.modeDue(account.userID)
+    let due = SyncedAccount.doorDue(account.userID)
     guard due || SyncedAccount.needsSave(account.userID) else { return }
-    if inVault || due { await vaultStep() }
+    // Not heard from the hub yet: asked now, the account key waits for it.
+    if inVault || due || !DeviceLinking.heard { await vaultStep() }
     if self.account == account, let secret { saveSynced(account, secret) }
   }
 
@@ -855,7 +856,7 @@ final class AccountStore {
   private func vaultStep() async {
     guard let account, let client else { return }
     try? await vaultStep(account, client)
-    // The account key that waited for the hub's word (`modeDue`): in now where the old path holds.
+    // The account key that waited for the hub's word: in now where the old path holds.
     if self.account == account, client === self.client, let secret, SyncedAccount.needsSave(account.userID) {
       saveSynced(account, secret)
     }
@@ -876,7 +877,7 @@ final class AccountStore {
     // Nothing at all against a hub without vaults (live today): no request the app before this one did not make.
     let held = try await ask(client) { $0.hasVault() } ?? false
     if held { await refreshVault() }
-    let mode = try await hearMode(account.userID, client)
+    let mode = try await hearMode(client)
     if !held, mode == .notShown { return }
     let enforced = try await ask(client) { $0.vaultEnforced() } ?? false
     if enforced { inVault = true }
@@ -914,21 +915,14 @@ final class AccountStore {
   }
 
   /// The hub's mode for this build (issue #20), told to the core. The dry run until the hub has the old path off: the
-  /// iCloud Keychain item of before stays as it is. The account key waits (`modeDue`) until the hub said that the old
-  /// path still holds, or the core has noted that it is off: not noted now (its state busy), the next step does.
-  private func hearMode(_ id: Data, _ client: YoClient) async throws -> YoVaultMode {
+  /// iCloud Keychain item of before stays as it is. The account key waits until the hub said that the old path still
+  /// holds (`SyncedRestore.takesKey`). Off, and not noted by the core now (its state busy): the next step does.
+  private func hearMode(_ client: YoClient) async throws -> YoVaultMode {
     let mode = await DeviceLinking.vaultMode()
     try still(client)
     let off = mode == .enforced
-    if off, !inVault {
-      SyncedAccount.setModeDue(id, true)
-      inVault = true
-    }
-    if mode != .notShown {
-      let noted: Void? = try await ask(client) { try $0.setVaultMode(mode: off ? .enforced : .dryRun) }
-      if noted == nil { return mode }
-    }
-    if DeviceLinking.heard { SyncedAccount.setModeDue(id, false) }
+    if off { inVault = true }
+    if mode != .notShown { _ = try await ask(client) { try $0.setVaultMode(mode: off ? .enforced : .dryRun) } }
     return mode
   }
 
@@ -966,18 +960,11 @@ final class AccountStore {
     _ = try await ask(client) { try $0.keychainDoorSaved() }
   }
 
-  /// A new account, or one of before signed in by its key: the key waits for the hub's word too (`vaultStep`, begun at
-  /// once), unless that is known already.
-  private func signedUp(_ id: Data) {
-    if !DeviceLinking.oldPathHolds { SyncedAccount.setModeDue(id, true) }
-  }
-
   /// Signed in through the vault: this iPhone's keychain gets a door of its own, noted before anything can break off,
   /// and the account key only once the hub said that the old path still holds.
   private func doorToCome(_ id: Data, _ client: YoClient) async throws {
     SyncedAccount.setDoorDue(id, true)
-    SyncedAccount.setModeDue(id, true)
-    _ = try await hearMode(id, client)
+    _ = try await hearMode(client)
   }
 
   func recover() async {
@@ -1096,7 +1083,6 @@ final class AccountStore {
     use(opened)
     friendsSeeded = true
     SyncedAccount.left = nil
-    signedUp(id)
     account = Account(username: opened.username ?? username, userID: id, byPasskey: false)
     Task { await vaultStep() }
     // Forgotten only now: a kill before this retries the same account rather than orphaning its state.
@@ -1659,7 +1645,6 @@ final class AccountStore {
   /// made first, then its door takes the key's place in the iCloud Keychain. Until then what is there stays, the way
   /// back should this iPhone be lost now. `replaced`: the item of an account deleted since, whose key this one has.
   private func adoptByKey(_ account: Account, restored: Bool, replaced: Data? = nil) {
-    signedUp(account.userID)
     adopt(account, restored: restored)
     Task {
       await vaultStep()
@@ -1979,7 +1964,6 @@ final class AccountStore {
     if let id = account?.userID {
       SyncedAccount.left = id
       SyncedAccount.setDoorDue(id, false)
-      SyncedAccount.setModeDue(id, false)
       Push.shared.forget(id)
     }
     let old = client
@@ -2185,6 +2169,7 @@ enum SyncedAccount {
   }
 
   /// `inVault`: not the account key any more; what is there stays, and there is no backup yet (`needsSave`).
+  @MainActor
   static func save(_ account: Account, secret: Data, onlyIfMissing: Bool = false, inVault: Bool) {
     try? KeychainV1.moveHostItem()
     pendingSignOut.remove(account.userID)
@@ -2201,7 +2186,14 @@ enum SyncedAccount {
       if write(item, previous: stored) { pendingSave.remove(account.userID) } else { pendingSave.insert(account.userID) }
       return
     }
-    guard SyncedRestore.takesKey(storedIsDoor: false, inVault: inVault, modeDue: modeDue(account.userID)) else {
+    let previous = stored.flatMap { syncedItemUpgraded(item: $0) }
+    // An item of before (Ed25519, the 12 words) counts as missing.
+    let there = onlyIfMissing && previous != nil && stored?.version == syncedItemVersion()
+    // The hub not heard yet, or for the old path: nothing to write, so nothing waits either.
+    if there && !inVault { return }
+    guard
+      SyncedRestore.takesKey(storedIsDoor: false, inVault: inVault, oldPathHolds: DeviceLinking.oldPathHolds)
+    else {
       // The item of before is the way back until the door is in its place: signed in here, no signed-out one.
       if !onlyIfMissing, var item = stored, item.signedOut == true {
         item.signedOut = false
@@ -2210,9 +2202,6 @@ enum SyncedAccount {
       pendingSave.insert(account.userID)
       return
     }
-    let previous = stored.flatMap { syncedItemUpgraded(item: $0) }
-    // An item of before (Ed25519, the 12 words) counts as missing.
-    if onlyIfMissing && previous != nil && stored?.version == syncedItemVersion() { return }
     // The recovery key is unreadable while locked: keep the one already in the item then.
     let item = Item(
       username: account.username, userId: account.userID, accountKey: secret,
@@ -2291,11 +2280,6 @@ enum SyncedAccount {
   static func doorDue(_ userID: Data) -> Bool { ids("account.doorDue").contains(userID) }
 
   static func setDoorDue(_ userID: Data, _ due: Bool) { note(userID, due, "account.doorDue") }
-
-  /// Signed in through the vault, and the hub has not said yet whether the old path is off: the account key stays out.
-  static func modeDue(_ userID: Data) -> Bool { ids("account.modeDue").contains(userID) }
-
-  static func setModeDue(_ userID: Data, _ due: Bool) { note(userID, due, "account.modeDue") }
 
   private static func note(_ userID: Data, _ due: Bool, _ key: String) {
     var noted = ids(key)

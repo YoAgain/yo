@@ -48,6 +48,8 @@ enum Diagnostics {
 enum RecoveryCode { static func parse(_ typed: String) -> String? { typed.isEmpty ? nil : typed } }
 enum BackupRecord { static let prfSalt = Data([0]) }
 struct Kept { var mayBeHeld = false; var saved: String?; var staged: String? }
+/// The hub answered this run.
+enum DeviceLinking { static let heard = true }
 enum RecoveryWords { static func read() throws -> Kept { Kept() }; static func delete() {} }
 /// The iCloud Keychain and the note of what is not in it yet: neither is observed, as on an iPhone.
 struct SyncedItem { var accountKey = Data(), door: Data?, signedOut: Bool? = false }
@@ -58,7 +60,6 @@ enum SyncedAccount {
   static func dropRecoveryKey(_: Data, inVault: Bool) {}
   static func needsSave(_ user: Data) -> Bool { pending.contains(user) }
   static func doorDue(_: Data) -> Bool { false }
-  static func modeDue(_: Data) -> Bool { false }
   static func load(_ user: Data) -> SyncedItem? { items[user] }
   static func save(_ account: Account, secret: Data, onlyIfMissing: Bool = false, inVault: Bool) {
     if items[account.userID]?.door != nil { pending.remove(account.userID) } else { pending.insert(account.userID) }

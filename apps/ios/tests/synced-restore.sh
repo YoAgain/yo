@@ -27,11 +27,11 @@ for (name, error) in failures where SyncedRestore.removesItem(after: error) {
   fatalError("\(name) takes the synced item out")
 }
 print("ok: \(failures.count) failures keep the synced item")
-guard SyncedRestore.takesKey(storedIsDoor: false, inVault: false, modeDue: false) else {
+guard SyncedRestore.takesKey(storedIsDoor: false, inVault: false, oldPathHolds: true) else {
   fatalError("no vault: not backed up")
 }
-for n in 1..<8 where SyncedRestore.takesKey(storedIsDoor: n & 1 != 0, inVault: n & 2 != 0, modeDue: n & 4 != 0) {
-  fatalError("the account key over a vault's door: \(n)")
+for n in 1..<8 where SyncedRestore.takesKey(storedIsDoor: n & 1 != 0, inVault: n & 2 != 0, oldPathHolds: n & 4 == 0) {
+  fatalError("the account key over a vault's door, or without the hub's word: \(n)")
 }
 guard SyncedRestore.keepsDoor(doorDue: true, inKeychain: false) else { fatalError("a door never made is not made") }
 guard SyncedRestore.keepsDoor(doorDue: false, inKeychain: true) else { fatalError("a dead door is not made anew") }
