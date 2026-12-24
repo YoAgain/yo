@@ -48,6 +48,17 @@ final class SharedAccess: @unchecked Sendable {
   static func isUnavailable(_ error: YoError) -> Bool {
     if case .Network(let message) = error { message == unavailableMessage } else { false }
   }
+  /// What a request of a turn taken back answers.
+  static let endedMessage = "shared storage time ended"
+  /// The app cut the request off itself, as after a return to the front (`HubTransport.reconnect`, `HubAnswer.failure`).
+  static func isCut(_ error: YoError) -> Bool {
+    if case .Network(let message) = error { message.contains("cut: ") } else { false }
+  }
+  /// A step failed as its turn was not to be had or was taken back, or its request was cut off here: nothing is wrong
+  /// with the hub or the connection.
+  static func interrupted(_ error: YoError) -> Bool {
+    if case .Network(let message) = error { isUnavailable(error) || isCut(error) || message.contains(endedMessage) } else { false }
+  }
 
   /// Each extension request has its own lifetime: the system may reuse the process for another request.
   final class Lifetime: @unchecked Sendable {
@@ -90,8 +101,8 @@ final class SharedAccess: @unchecked Sendable {
   /// 35, the push shown unread, YoSend "open busy"). Cut off, it fails as the network's and goes in a later turn.
   static let requestBudget: TimeInterval = 6
   /// A sign-in's: about ten requests in a row in one turn, then three for its keychain door, which on a slow hub ran out
-  /// of `requestBudget`. The account is not set up yet, so no other process waits for these turns. Leaving the front
-  /// takes them back as any other (`revoke`).
+  /// of `requestBudget`. The account is not set up yet, so no other process waits for these turns. They go on in the
+  /// background for the time iOS gives, and end with it (`revoke`).
   static let signInBudget: TimeInterval = 60
   /// Set by the turn's own thread before its first request.
   var budget = requestBudget

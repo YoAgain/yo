@@ -1067,7 +1067,8 @@ final class AccountStore {
     // Beside an account shown (an old install's update) nothing is set aside.
     let unlocked = replacing == nil && UIApplication.shared.isProtectedDataAvailable
     do {
-      let opened = try await Hub.run {
+      // Its answers are kept with the state: made again after iOS took its time, it is the same device.
+      let opened = try await SignInStep.run { try await Hub.run {
         let make = { (db: StateDb, key: Data, lock: StateLock?) in
           // Linked by v2 into an account with a vault: the device takes its place in the vault (Oy spec 2.5, 2.6).
           if let linked {
@@ -1107,7 +1108,7 @@ final class AccountStore {
         Self.ownDevice.onRegistered(
           userID: client.userId(), deviceKey: client.deviceKey())
         return Opened(client)
-      }
+      } }
       cleanupOwnDevice(opened.client)
       RecoveryWords.unstage()  // of an account before, Yo deleted since: `secureWords` would take it up
       return opened
@@ -1664,8 +1665,8 @@ final class AccountStore {
     let transport = Hub.transport
     do {
       guard
-        let opened = try await Hub.run({
-          try openBackup(transport: transport, userId: userID, door: door)
+        let opened = try await SignInStep.run({
+          try await Hub.run { try openBackup(transport: transport, userId: userID, door: door) }
         })
       else {
         throw Diagnostics.expected(AccountError.noBackup)
@@ -2101,6 +2102,7 @@ enum AccountError: LocalizedError {
     case .busy: "Signing in already. Wait a moment."
     case .keychain: "Yo can’t use the keychain right now. Unlock your device and try again."
     case .removedInactive: replacedDeviceMessage(inactive: true)
+    case .hub(let error) where SharedAccess.interrupted(error): "Yo was interrupted. Try again."
     case .hub(.Network): "Yo can’t reach its server. Check your connection and try again."
     case .hub(.Replaced): replacedDeviceMessage(inactive: false)
     case .hub(.DeviceLimit(let devices)): DeviceLimit.text(devices.count)

@@ -684,7 +684,7 @@ struct LinkThisDevicePage: View {
     let transport = Hub.transport
     let opened: YoLinkRequest
     do {
-      opened = try await Hub.run(reportErrors: false) { try linkStart(transport: transport) }
+      opened = try await SignInStep.run { try await Hub.run(reportErrors: false) { try linkStart(transport: transport) } }
     } catch {
       phase = .failed((error as? YoError).map { AccountError.hub($0).errorDescription ?? "" } ?? "No connection. Try again when connected.")
       return

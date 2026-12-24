@@ -55,6 +55,8 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
     return try work()
   }
 
+  static var isSigningIn: Bool { Thread.current.threadDictionary[signInKey] != nil }
+
   // MARK: The database
 
   private static let opening = NSLock()
@@ -126,7 +128,7 @@ final class SharedStateFile: StateLock, @unchecked Sendable {
       Self.give()
       throw SharedAccess.unavailable
     }
-    if Thread.current.threadDictionary[Self.signInKey] != nil { Self.access?.budget = SharedAccess.signInBudget }
+    if Self.isSigningIn { Self.access?.budget = SharedAccess.signInBudget }
   }
 
   func held() -> Bool { Self.access?.holds == true }

@@ -1,5 +1,6 @@
 //! The layer the apps call (UniFFI): the same flow through `YoClient`, with HTTP and the store as callbacks.
 
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, YoClient, YoEvent};
 use yo_core::SendYo;
@@ -2407,6 +2408,7 @@ fn a_sign_in_that_broke_off_goes_on_with_its_device() {
     assert!(named(&third), "read anew");
     old.vault_sync().unwrap();
     assert!(named(&old), "still there");
+    assert_eq!(devices(), 3, "the one that broke off is taken out");
 
     // Taken out at the hub meanwhile, also after a try that could not even ask for it: what is kept stays a registration
     // the hub answered, which nothing else (a link from another device) takes for one to send again.
@@ -2461,6 +2463,166 @@ fn two_phones_each_keep_their_own_keychain_door() {
             assert_eq!(phone.user_id(), first.user_id(), "enforced {enforce}");
         }
     }
+}
+
+/// The iPhone's turn on the state, and its line, until iOS takes the time back at a request (`left`): that one and all
+/// after it fail, nothing is saved any more and no new turn is to be had.
+struct UntilTaken {
+    app: App,
+    left: AtomicI64,
+    arrives: bool,
+    taken: AtomicBool,
+}
+impl UntilTaken {
+    fn new(hub: &TestHub, left: i64, arrives: bool) -> Arc<Self> {
+        let (app, left) = (App(Http::new(hub.url())), left.into());
+        Arc::new(UntilTaken { app, left, arrives, taken: AtomicBool::new(false) })
+    }
+}
+impl HttpTransport for UntilTaken {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        if !self.taken.load(Ordering::SeqCst) {
+            if self.left.fetch_sub(1, Ordering::SeqCst) > 0 {
+                return self.app.request(method, path, headers, body);
+            }
+            if self.arrives {
+                self.app.request(method, path, headers, body);
+            }
+            self.taken.store(true, Ordering::SeqCst);
+        }
+        HttpResult { status: 0, body: Vec::new(), error: Some("time taken back".into()), headers: Vec::new() }
+    }
+}
+impl yo::StateLock for UntilTaken {
+    fn doing(&self, _: String) {}
+
+    fn lock(&self) -> Result<(), yo::YoError> {
+        match self.taken.load(Ordering::SeqCst) {
+            true => Err(yo::YoError::Network { message: "time taken back".into() }),
+            false => Ok(()),
+        }
+    }
+    fn held(&self) -> bool {
+        !self.taken.load(Ordering::SeqCst)
+    }
+    fn unlock(&self, _: bool) {}
+}
+
+/// iOS takes the time back at any request of a sign-in, by a new name, the account's key, a door of its vault or a link,
+/// the request there or not. Tried again, it goes on: one account, one device, however often.
+#[test]
+fn a_sign_in_cut_off_at_any_request_stays_one_device() {
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let mut wrong = Vec::new();
+    for way in ["name", "key", "door", "link"] {
+        for arrives in [false, true] {
+            let mut c = oy_hub::config::Config::for_tests();
+            c.yo_mut().add_devices = true;
+            let vault = ["door", "link"].contains(&way);
+            (c.yo_mut().vault, c.yo_mut().vault_enforce) = (vault, vault);
+            let hub = TestHub::start_with(c, "127.0.0.1:0");
+            for cut in 0.. {
+                assert!(cut < 80, "{way}: never through");
+                let name = username(random_u64() % 1_000_000_000);
+                let old = (way != "name").then(|| client(&hub, &name, "OLD", Disk::new()));
+                let app = || Arc::new(App(Http::new(hub.url())));
+                let (mut door, mut linked) = (None, None);
+                if let Some(old) = old.as_ref().filter(|_| vault) {
+                    old.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+                    old.migrate_to_vault(None).unwrap();
+                    door = Some(old.new_vault_recovery_key().unwrap());
+                    if way == "link" {
+                        let request = yo::link_start(app()).unwrap();
+                        old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+                        linked = yo::link_wait(app(), request, 5).unwrap();
+                    }
+                }
+                let secret = old.as_ref().map_or_else(|| vec![random_u64() as u8; 32], |old| old.account_secret());
+                let disk = Disk::new();
+                let sign_in = |phone: Arc<UntilTaken>| match way {
+                    "door" => {
+                        let door = yo::YoDoorSecret::RecoveryKey { key: door.clone().unwrap() };
+                        let lock: Option<Arc<dyn yo::StateLock>> = Some(phone.clone());
+                        YoClient::register_through_door_db(phone, disk.db(), vec![7; 32], lock, door, 0, String::new())
+                    }
+                    "link" => {
+                        let (l, v) = (linked.as_ref().unwrap(), linked.as_ref().unwrap().vault.as_ref().unwrap());
+                        let linked = yo::YoLinked {
+                            username: l.username.clone(),
+                            account_secret: l.account_secret.clone(),
+                            legacy_storage_key: l.legacy_storage_key.clone(),
+                            vault: Some(yo::YoLinkedVault {
+                                user_id: v.user_id.clone(),
+                                vault_key: v.vault_key.clone(),
+                                admit: v.admit.clone(),
+                                mailbox_seed: v.mailbox_seed.clone(),
+                            }),
+                        };
+                        let lock: Option<Arc<dyn yo::StateLock>> = Some(phone.clone());
+                        YoClient::register_linked_db(phone, disk.db(), vec![7; 32], lock, linked, 0, String::new())
+                    }
+                    _ => {
+                        let (lock, secret): (Option<Arc<dyn yo::StateLock>>, _) = (Some(phone.clone()), secret.clone());
+                        let (db, name, push) = (disk.db(), name.clone(), String::new());
+                        YoClient::register_username_db(
+                            phone,
+                            db,
+                            vec![7; 32],
+                            lock,
+                            name,
+                            Some(secret),
+                            None,
+                            None,
+                            None,
+                            0,
+                            push,
+                            None,
+                        )
+                    }
+                };
+                // Twice at the same request, then to its end.
+                let first = UntilTaken::new(&hub, cut, arrives);
+                let mut done = sign_in(first.clone());
+                let cut_off = first.taken.load(Ordering::SeqCst);
+                if done.is_err() {
+                    done = sign_in(UntilTaken::new(&hub, cut, arrives));
+                }
+                if done.is_err() {
+                    done = sign_in(UntilTaken::new(&hub, i64::MAX, false));
+                }
+                let at = format!("{way}, cut at {cut}, arrives {arrives}");
+                match done {
+                    Err(error) => wrong.push(format!("{at}: {error}")),
+                    Ok(new) => {
+                        let user = old.as_ref().map_or_else(|| new.user_id(), |old| old.user_id());
+                        // Asked by a client of its own line: the first one's may be cut off by now.
+                        drop(new);
+                        let phone = YoClient::open_db(app(), disk.db(), vec![7; 32], false, None).unwrap();
+                        let devices = phone.own_devices().unwrap().len();
+                        let expected = if old.is_some() { 2 } else { 1 };
+                        if (devices, phone.user_id()) != (expected, user) {
+                            wrong.push(format!("{at}: {devices} devices"));
+                        }
+                        if vault {
+                            for client in [&phone, old.as_ref().unwrap(), &phone] {
+                                client.vault_sync().unwrap();
+                            }
+                            if !phone.has_vault() {
+                                wrong.push(format!("{at}: not in the vault"));
+                            }
+                        }
+                    }
+                }
+                if !cut_off {
+                    eprintln!("{way}, arrives {arrives}: {cut} requests");
+                    break;
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// What a device knows by itself of its account's vault, for the synced keychain item: linked into one, also with the

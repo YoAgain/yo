@@ -2,6 +2,7 @@
 
 /// The transport, the keychain item and the generic helpers are the client core's (namespace `oy`).
 pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
+use oy_client::identity;
 use std::collections::HashSet;
 use std::panic::Location;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +14,7 @@ use yo_core::connect::ConnectionInfo;
 use yo_core::groups::GroupView;
 use yo_core::security::SecurityStatus;
 use yo_core::shared;
+use yo_core::state::Registering;
 use yo_core::statedb::{DbStore, Loaded};
 use yo_core::{Bots, Connections};
 use yo_core::{Client, ContactInfo, Content, Event, SessionInfo};
@@ -464,8 +466,9 @@ impl Shared {
 }
 
 impl YoClient {
-    /// This account's registration saved and not answered yet (a lost answer, a kill): finished as it is. A new device
-    /// would replace the one the hub may have taken already, and what came for it since. None: none waits.
+    /// This account's registration saved here (a lost answer, a kill, iOS took the time back): it goes on as it is, also
+    /// where the hub answered and only what follows was cut off. A new device would stand beside the one the hub has, and
+    /// a link's admit token is good once. None: there is none, or the hub has that device no more.
     fn resumed(
         http: &Arc<dyn yo_core::Transport>,
         db: &Arc<StateDb>,
@@ -474,7 +477,7 @@ impl YoClient {
         turn: &mut Option<Turn<'_>>,
         secret: [u8; 32],
     ) -> Result<Option<Arc<Self>>, YoError> {
-        let (word, state, records, backing) = match db.0.load_backed(key) {
+        let (word, mut state, records, backing) = match db.0.load_backed(key) {
             Ok((Loaded::Newer { word, state, records }, backing)) => (word, state, records, backing),
             // Not readable now is not none: a new device would replace the one that may be waiting there.
             Err(error @ yo_core::Error::Save(_)) if storage_in_the_way(&error.clone().into()) => {
@@ -482,21 +485,40 @@ impl YoClient {
             }
             _ => return Ok(None),
         };
+        // By its public half: the state keeps the secret as the curve has it, the app the bytes it drew.
+        if identity::public_of(&state.account_secret) != identity::public_of(&secret) {
+            return Ok(None);
+        }
+        let answered = asked_again(&mut state.registering);
         let admitted = state.admit_hash.is_some();
         let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
         vault::set_up(&mut client);
-        if !client.is_registering() || client.account_secret() != secret {
-            return Ok(None);
-        }
         let shared = Shared { admitted, ..Shared::new(db, Some(word), lock.clone()) };
         if let Some(turn) = turn {
             turn.store = Some(shared.store.clone());
         }
         client.persist_to(shared.store.clone(), *key)?;
-        client.finish_registration().map_err(|e| db.answered(key, http, e))?;
+        match client.finish_registration() {
+            Err(yo_core::Error::Refused(400) | yo_core::Error::Replaced) if answered => return Ok(None),
+            done => done.map_err(|e| db.answered(key, http, e))?,
+        }
         drop(turn.take());
         Ok(Some(Self::on(client, shared)))
     }
+}
+
+/// Makes a registration the hub answered one whose answer was lost: the hub is asked for the device, then what follows is
+/// done again. Whether it was answered: then there is nothing to send again (the hub refuses the empty one, `400`).
+fn asked_again(registering: &mut Option<Registering>) -> bool {
+    registering
+        .get_or_insert_with(|| Registering {
+            request: Vec::new(),
+            sent: true,
+            attest_challenge: None,
+            vault_headers: Vec::new(),
+        })
+        .request
+        .is_empty()
 }
 
 /// The turn for a step that writes from the start (opening, registering), before its store is known.

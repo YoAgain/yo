@@ -102,16 +102,18 @@ struct YoApp: App {
     Availability.shared.changed = { StuckOffline.offline($0, local: $1, remote: $2) }
     // Only once Yo is in front, never in a background launch (Action button, silent push).
     Launch.whenActive { MediaSignWarmup.start() }
-    // Every turn is revocable, by leaving the foreground or by background time expiring.
+    // Every turn is revocable, by Yo going to the background or by background time expiring. A sign-in's goes on there for
+    // the time iOS gives, and is taken back before that ends (`SignInStep` makes it again).
     SharedAccess.foreground = { foreground.isActive }
     SharedAccess.hold = { expire in
-      if let end = foreground.hold(expire) { return end }
+      let signingIn = SharedStateFile.isSigningIn
+      if !signingIn, let end = foreground.hold(expire) { return end }
       let task = Ended(application)
-      let id = application.beginBackgroundTask(withName: "yo.shared") {
+      let id = application.beginBackgroundTask(withName: signingIn ? "yo.signIn" : "yo.shared") {
         expire()
         task.end()
       }
-      guard task.start(id) else { return nil }
+      guard task.start(id) else { return signingIn ? foreground.hold(expire) : nil }
       return { task.end() }
     }
     // A Yo from the Action button, Shortcuts or Siri: a success tap while Yo is in front.
@@ -619,7 +621,7 @@ private final class ForegroundTurns: @unchecked Sendable {
 
   init() {
     // Active only from the first `didBecomeActive`: at `App.init` UIKit says `.active` in any launch, a background one
-    // (a silent push) too, where no `willResignActive` ever comes to take a turn back. Such a turn (the push token's
+    // (a silent push) too, where nothing ever says that it left, to take a turn back. Such a turn (the push token's
     // request at launch) held its flock into the suspension: 0xdead10cc. Until then each turn has background time.
     active = false
     // Front likewise only once a scene comes to the screen: in a background launch nothing ever says it left, and a
@@ -647,7 +649,7 @@ private final class ForegroundTurns: @unchecked Sendable {
   var isActive: Bool { gate.withLock { active } }
   var isFront: Bool { gate.withLock { front } }
 
-  /// Leaving for the background takes back the turns taken while inactive (below).
+  /// Going to the background takes back every turn, before the app is suspended.
   private func setFront(_ front: Bool) {
     let expired = gate.withLock {
       self.front = front
@@ -661,7 +663,8 @@ private final class ForegroundTurns: @unchecked Sendable {
 
   /// Once Yo has been active, also while inactive in front (Face ID or a passkey over it, Notification Center pulled
   /// down): iOS may refuse background time there, and a hub step right after Face ID (Delete Account) failed with
-  /// "can't reach its server" before the app was active again. Not suspended in front; leaving takes such a turn back.
+  /// "can't reach its server" before the app was active again. Not suspended in front, so inactive alone takes back
+  /// no turn either: a system alert or a call's banner ended a sign-in under way.
   func hold(_ expire: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)? {
     gate.withLock {
       guard active || (seenActive && front) else { return nil }
@@ -672,16 +675,34 @@ private final class ForegroundTurns: @unchecked Sendable {
   }
 
   private func setActive(_ active: Bool) {
-    let expired = gate.withLock {
+    gate.withLock {
       self.active = active
       if active { (front, seenActive) = (true, true) }
-      guard !active else { return [@Sendable () -> Void]() }
-      let expired = Array(turns.values)
-      turns.removeAll()
-      return expired
     }
     if !active { SharedAccess.resetContention() }
-    for expire in expired { expire() }
+  }
+}
+
+extension SignInStep {
+  private static var timesLeft = 0
+  private static var observer: NSObjectProtocol?
+
+  static func run<T>(_ step: @MainActor () async throws -> T) async throws -> T {
+    if observer == nil {
+      observer = NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { _ in MainActor.assumeIsolated { timesLeft += 1 } }
+    }
+    let application = UIApplication.shared
+    let phone = Phone(
+      left: { timesLeft }, inBackground: { application.applicationState == .background },
+      untilInFront: { await Reconnect.untilInFront() },
+      begin: {
+        let task = Ended(application)
+        _ = task.start(application.beginBackgroundTask(withName: "yo.signInStep") { task.end() })
+        return { task.end() }
+      })
+    return try await run(phone, step)
   }
 }
 
