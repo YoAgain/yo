@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Signed out, replaced or opened anew in the middle of something (AccountStore.session), the shipped lines on Linux or a
-# Mac: what began for an account is over once that one left, and goes on where only its client was opened anew. The core,
-# the keychain and UIKit are stubbed (AccountSession.swift).
+# Mac: what began for an account is over once that one left, and goes on where only its client was opened anew. And what
+# opens its state: a full or refused storage costs nothing, however long it lasts; only a damaged state goes, aside. The
+# core, the keychain and UIKit are stubbed (AccountSession.swift).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 app="${APP:-$here/../YoApp/Sources/YoApp}"
@@ -21,6 +22,11 @@ part() { sed -n "/^  $1/,/^  }/p" "$account"; }
   part "private func openOnce() async"
   grep "^  nonisolated private static func notNow" "$account"
   part "private static func surely"
+  part "nonisolated private static func damaged"
+  part "@ObservationIgnored private(set) var noRoom"
+  part "private func lookForRoom"
+  part "func recover() async"
+  part "private func migrate() async"
   part "func confirmVaultPasskey() async"
   part "private func still("
   part "private func hub<"
@@ -42,11 +48,11 @@ part() { sed -n "/^  $1/,/^  }/p" "$account"; }
   echo "import Observation"
   sed -n "/^@MainActor @Observable/,/^}/p" "$app/App/Push.swift" | sed "s/fileprivate func/func/"
 } > "$tmp/Push.swift"
-for name in "func confirmVaultPasskey" "func open()" "func reset" "accounts.wiping" "var session" "func hub"; do
+for name in "func damaged" "var noRoom" "func lookForRoom" "func recover()" "func migrate()" "func confirmVaultPasskey" "func open()" "func reset" "accounts.wiping" "var session" "func hub"; do
   grep -q "$name" "$tmp/Shipped.swift" || { echo "not found: $name"; exit 1; }
 done
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -parse-as-library "$here/AccountSession.swift" "$tmp/Shipped.swift" \
   "$tmp/Push.swift" "$app/App/PushTurn.swift" "$app/App/PushResend.swift" "$app/Account/OpenRetry.swift" -o "$tmp/check"
 run=("$tmp/check")
-if command -v timeout > /dev/null; then run=(timeout 90 "${run[@]}"); fi
+if command -v timeout > /dev/null; then run=(timeout 240 "${run[@]}"); fi
 HOME="$tmp" "${run[@]}"

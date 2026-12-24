@@ -22,8 +22,17 @@ enum Stats {
   static func sent(to friend: String, at: Date) {
     writes.async { stamp("stats.lastSent", friend, at: at) }
   }
-  static func receivedYos(from friend: String, _ n: Int) {
-    writes.async { count("stats.received", friend, n) }
+  /// Each id once, also by the process after: a Yo the core could not note as shown (the phone's storage full) comes
+  /// again after a restart (2UHdwJrcvx).
+  static func receivedYos(from friend: String, _ ids: [String]) {
+    writes.async {
+      let defaults = UserDefaults.standard
+      var counted = CountedYos(defaults.stringArray(forKey: "stats.counted") ?? [])
+      let new = counted.new(ids)
+      guard new > 0 else { return }
+      count("stats.received", friend, new)
+      defaults.set(counted.ids, forKey: "stats.counted")
+    }
   }
   /// A Yo from `friend` taken here: its own time (the sender's `sent_at`), not the taking's, which may be hours later
   /// (pushed while Yo was closed, taken on opening).
@@ -56,7 +65,7 @@ enum Stats {
 
   static func reset() {
     writes.async {
-      for key in ["stats.sent", "stats.received", "stats.friends", "stats.lastSent", "stats.lastReceived"] {
+      for key in ["stats.sent", "stats.received", "stats.friends", "stats.lastSent", "stats.lastReceived", "stats.counted"] {
         UserDefaults.standard.removeObject(forKey: key)
       }
     }
@@ -83,6 +92,19 @@ enum Stats {
     friends[friend, default: 0] += n
     defaults.set(friends, forKey: "stats.friends")
     defaults.set(defaults.integer(forKey: key) + n, forKey: key)
+  }
+}
+
+/// The newest Yos that are in the count.
+struct CountedYos {
+  private(set) var ids: [String]
+  init(_ ids: [String]) { self.ids = ids }
+  /// How many of these are not in it yet.
+  mutating func new(_ more: [String]) -> Int {
+    var known = Set(ids)
+    let new = more.filter { known.insert($0).inserted }
+    ids = (ids + new).suffix(500)
+    return new.count
   }
 }
 

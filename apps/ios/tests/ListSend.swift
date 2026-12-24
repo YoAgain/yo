@@ -327,7 +327,14 @@ struct Friend {
   }
   func removeObject(forKey key: String) { if values[key] != nil { set(nil, forKey: key) } }
 }
-enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWithPath: "/disk/\(name)") } }
+enum MediaStorage {
+  static func directory(_ name: String) -> URL { URL(fileURLWithPath: "/disk/\(name)") }
+  /// The phone has no room, whatever SQLite says of it.
+  @MainActor static var noRoom = false
+  @MainActor static func isFull(for error: any Error) async -> Bool {
+    if case YoError.Save(let what) = error { what == "Full" || noRoom } else { false }
+  }
+}
 
 @main @MainActor struct Check {
   static let ann = Friend(name: "ANN", user: "a1", group: nil), family = Friend(name: "#FAMILY", user: nil, group: "ab")
@@ -402,6 +409,9 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
       await check(to, .Save(message: "the turn on the state ended"), .waitingToSend, problem: .waiting, kept: 1)
       // This phone is in the way: it waits, and what to set right is said.
       await check(to, .Save(message: "Full"), .waitingToSend, problem: .storageFull, kept: 1)
+      MediaStorage.noRoom = true
+      await check(to, .Save(message: "Io/1"), .waitingToSend, problem: .storageFull, kept: 1)
+      MediaStorage.noRoom = false
       await check(to, .Clock, .waitingToSend, problem: .wrongClock, kept: 1)
       await check(to, .Refused(status: 400), .notSent, problem: .failed, kept: 1)
       // The client closed: it goes with the next one.
@@ -425,6 +435,7 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
     await endsAtAWrite()
     await signedOut()
     await notOnTheDisk()
+    await whatOnlyLackedRoomGoesOnceThereIs()
     await noSecondTimeAfterAFullStorage()
     await thePhoneInTheWay()
     if !(await Fuzz.main()) { failed = true }
@@ -651,6 +662,26 @@ enum MediaStorage { static func directory(_ name: String) -> URL { URL(fileURLWi
       await until("both went") { app.core.taken.count == 2 && app.inbox.keptNow.isEmpty }
       await app.over()
     }
+  }
+
+  /// Neither the core nor the file here has room: the bar asks. Room again while Yo is open: it goes by itself, once.
+  static func whatOnlyLackedRoomGoesOnceThereIs() async {
+    Disk.wipe()
+    Disk.error = Disk.noRoom
+    let app = App(YoClient(.Save(message: "Full")))
+    _ = await app.send(ann)
+    await until("its bar asks") { app.inbox.unsentBars.contains(ann.key) }
+    await Time.pass(60)
+    app.inbox.roomAgain(accounts: app.accounts, friends: app.friends)
+    await Time.pass(1)
+    expect(app.inbox.unsentBars.contains(ann.key) && app.core.taken.isEmpty, "still full, still asks")
+    Disk.error = nil
+    app.core.error = nil
+    app.inbox.roomAgain(accounts: app.accounts, friends: app.friends)
+    await until("it went by itself") { app.core.taken.count == 1 && app.inbox.keptNow.isEmpty }
+    await Time.pass(60)
+    expect(app.core.taken.count == 1 && app.inbox.unsentBars.isEmpty, "once")
+    await app.over()
   }
 
   /// Gone while its line could not come off the disk: that is made up for before the core forgets its number for a new one.

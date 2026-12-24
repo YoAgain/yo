@@ -34,12 +34,46 @@ enum MediaStorage {
   static func isQuarantined(_ name: String) -> Bool { name.contains(".unreadable-") }
 
   private static let storageFull = Mutex(StorageFullGate())
-  /// A write found no room (a photo or video here, a received Yo in `Inbox.listen`): said once, until one goes through.
+  /// A write found no room (a photo or video here, a received Yo in `Inbox.listen`): said until there is.
   static func noRoom() {
     if storageFull.withLock({ $0.failed() }) { Task { @MainActor in Problems.shared.report(.storageFull) } }
   }
+  /// Whether the core could not read or save for want of room. SQLite does not always say that it was the room
+  /// (`Io/4618`): its folder is asked, unless the hint shows already.
+  static func isFull(for error: any Error) async -> Bool {
+    guard let error = error as? YoError, storageInTheWay(error: error) else { return false }
+    if productProblemOf(error: error) == .storageFull || storageFull.withLock({ $0.told }) { return true }
+    return await Task.detached { StorageFullGate.noRoom(in: folder) }.value
+  }
+  static func noRoom(for error: any Error) async {
+    if await isFull(for: error) { noRoom() }
+  }
   static func hasRoom() {
-    if storageFull.withLock({ $0.written() }) { Task { @MainActor in Problems.shared.resolve(.storageFull) } }
+    // One small write may still fit on a full phone.
+    guard storageFull.withLock({ $0.told }), !StorageFullGate.noRoom(in: folder) else { return }
+    guard storageFull.withLock({ $0.written() }) else { return }
+    Task { @MainActor in
+      Problems.shared.resolve(.storageFull)
+      again()
+    }
+  }
+  private static var folder: URL { SharedStateFile.container ?? StateFile.folder }
+
+  /// What goes on by itself once there is room again (`Inbox.listen`).
+  @MainActor static var again: () -> Void = {}
+  @MainActor private static var looking: Task<Void, Never>?
+  /// The hint shows: it stays while there is no room, and what waited for that goes by itself then, with no write of its
+  /// own to begin it.
+  @MainActor static func look() {
+    _ = storageFull.withLock { $0.failed() }
+    guard looking == nil else { return }
+    looking = Task {
+      while storageFull.withLock({ $0.told }) {
+        try? await Task.sleep(for: .seconds(5))
+        await Task.detached(priority: .utility) { hasRoom() }.value
+      }
+      looking = nil
+    }
   }
 
   static func write(_ data: Data, to url: URL, _ protection: Data.WritingOptions) async -> Bool {

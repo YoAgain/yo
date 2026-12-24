@@ -516,10 +516,11 @@ final class Inbox {
       if case YoError.Replaced = error, let client { accounts.replaced(client) }
       // Opening takes its time, and Yo may end in it: until then the hold keeps it.
       if case YoError.Closed = error { _ = await accounts.reopenClosed() }
+      let full = await MediaStorage.isFull(for: error)
       over()
       // Signed out: nothing is kept for the next account.
       guard account != nil, accounts.account?.userID == account else { return YoEnd(words: notSent) }
-      var problem = Problems.problem(of: error)
+      var problem = full ? .storageFull : Problems.problem(of: error)
       // This phone's clock or full storage: it waits as without a network, for a while. Of any other failure to save it
       // nothing could be said, and nobody would know what to do: the bar asks.
       let phone = Problems.ofPhone(problem)
@@ -528,7 +529,7 @@ final class Inbox {
       // Its client was another's by then: it goes with the one there is next.
       case is NotNow, YoError.Replaced: passing = true
       // The core says which pass, the same on both phones.
-      default: passing = (error as? YoError).map { yoGoesLater(error: $0) } ?? false
+      default: passing = full || (error as? YoError).map { yoGoesLater(error: $0) } ?? false
       }
       if passing, problem == .failed { problem = .waiting }
       if !passing { Perf.mark("send.refused \(error)") }
@@ -700,6 +701,13 @@ final class Inbox {
     }
   }
 
+  /// There is room again on this phone: what only lacked it goes by itself, as after a network came.
+  func roomAgain(accounts: AccountStore, friends: Friends) {
+    look(accounts)
+    unsent.roomAgain()
+    resendKept(soon: true, accounts: accounts, friends: friends)
+  }
+
   /// What waited in the core's outbox when Yo ended: nobody asked for it since.
   private func deliverKept(accounts: AccountStore, friends: Friends) {
     guard let client = accounts.client else { return }
@@ -868,6 +876,13 @@ final class Inbox {
   /// While the list is on screen: the inbox's long wait at the hub (spec 4.1). Replaced elsewhere: signed out; this
   /// build too old (426): no more waits.
   func listen(accounts: AccountStore, friends: Friends) async {
+    MediaStorage.again = { [weak self, weak accounts, weak friends] in
+      guard let self, let accounts, let friends else { return }
+      self.roomAgain(accounts: accounts, friends: friends)
+      UnsentYos.keepRoom()
+      self.reconnect()
+    }
+    UnsentYos.keepRoom()
     weak var respelledFor: YoClient?
     var storageTaken = false
     // After a failure (also one in the background) or while the hub counts as unreachable: a short look first, so
@@ -970,7 +985,7 @@ final class Inbox {
         if client === accounts.client {
           Diagnostics.recordUnreported(error)
           // A Yo not saved for want of room stays at the hub: said, and fetched again.
-          if Problems.problem(of: error) == .storageFull { MediaStorage.noRoom() }
+          await MediaStorage.noRoom(for: error)
           await accounts.hubRefused(error, client: client)
         }
         // The hub's limit (`429`): a growing wait (`Backoff.limited`). Else the first failure is tried again soon,
@@ -1219,7 +1234,7 @@ final class Inbox {
           // A kind Yo does not show yet (text, link, place) is shown as a Yo (spec 3.2).
           let sender = friend(user)
           received(id: "\(user)/\(sentAtMs)", from: sender.name)
-          count(from: sender.name)
+          count(from: sender.name, id: "\(user)/\(sentAtMs)")
           if let (media, kind) = kind.media {
             let id = Self.mediaID(user, sentAtMs, media)
             // Not noted (the disk full): the core keeps the Yo, which comes again after a restart.
@@ -1241,7 +1256,7 @@ final class Inbox {
               friend: friends.all.contains { $0.user == user }, groupsRead: groupsRead != nil)
           }
           received(id: "\(group)/\(user)/\(sentAtMs)", from: bar.name)
-          count(from: bar.name)
+          count(from: bar.name, id: "\(group)/\(user)/\(sentAtMs)")
           if let (media, kind) = kind.media {
             let id = Self.mediaID(group + user, sentAtMs, media)
             // Kept by the group's id: a rename or a bar of the same name never takes it (Friend.mediaKey).
@@ -1388,17 +1403,17 @@ final class Inbox {
   func playYo() { sounds.play() }
 
   /// Statistics, written a second after the first Yo, once per sender.
-  private func count(from sender: String) {
-    uncounted[sender, default: 0] += 1
-    guard uncounted.count == 1 && uncounted[sender] == 1 else { return }
+  private func count(from sender: String, id: String) {
+    uncounted[sender, default: []].append(id)
+    guard uncounted.count == 1 && uncounted[sender]?.count == 1 else { return }
     Task {
       try? await Task.sleep(for: .seconds(1))
-      for (name, n) in uncounted { Stats.receivedYos(from: name, n) }
+      for (name, ids) in uncounted { Stats.receivedYos(from: name, ids) }
       uncounted = [:]
     }
   }
 
-  @ObservationIgnored private var uncounted: [String: Int] = [:]
+  @ObservationIgnored private var uncounted: [String: [String]] = [:]
 
   func takeArrivals() -> [Arrival] {
     return Perf.timed("inbox.takeArrivals") {

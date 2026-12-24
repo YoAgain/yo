@@ -31,4 +31,10 @@ check(retry.next == 1, "never at once twice")
 retry.wake()
 retry.start()
 check(retry.next == 1, "a new round starts anew")
+
+// Asked to come sooner than it has grown to (the storage full): the growing goes on beneath.
+retry.start()
+let soon = ContinuousClock.now
+await retry.wait(most: 0.1)
+check(soon.duration(to: .now) < .milliseconds(700) && retry.next == 2, "at most what is asked")
 print("open-retry: ok")

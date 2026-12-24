@@ -83,6 +83,26 @@ enum KeychainV1 {
     }.value
   }
 
+  /// The old state no key was found for, or whose account the hub no longer has: aside, whole, never deleted. What does
+  /// not move stays where it is.
+  static func setOldStateAside() async {
+    await Task.detached {
+      for (base, _) in places {
+        let aside = base.appending(path: "yo-state-aside", directoryHint: .isDirectory)
+        let place = aside.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        for name in ["yo-state-db", "yo-state"] {
+          let old = base.appending(path: name)
+          guard FileManager.default.fileExists(atPath: old.path) else { continue }
+          Diagnostics.attempt({
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: old, to: place.appending(path: name))
+          })
+        }
+        if FileManager.default.fileExists(atPath: aside.path) { SharedStateFile.excludeFromBackup(aside) }
+      }
+    }.value
+  }
+
   /// Older builds kept one item per hub (keyed by host): moved to the account's own. Throws when the keychain did not
   /// take it; the old item stays for next time.
   static func moveHostItem() throws {

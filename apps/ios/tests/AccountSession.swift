@@ -63,16 +63,48 @@ enum BackupRecord { static let prfSalt = Data() }
 struct Item { var byPasskey = false, byCode = false, codeAuth = false, passkeyAuth = false; var recoveryKey: String? }
 @MainActor enum SyncedAccount {
   static var left: Data?, deleted = 0
-  static func load(_ id: Data) -> Item? { nil }
+  static var item: Item?
+  static func load(_ id: Data) -> Item? { item }
+  static func write(_ item: Item, previous: Item?) -> Bool { true }
   static func delete(_ id: Data) { deleted += 1 }
   static func save(_ account: Account, secret: Data, inVault: Bool) {}
   static func setDoorDue(_: Data, _: Bool) {}
 }
 enum KeychainV1 {
   static let hasOldState = false
-  static func pending(account: Account?, saved: Data?) -> Bool { false }
-  static func readSignedIn() async -> Bool? { nil }
-  static func discardOldState() async {}
+  @MainActor static var old = false, found = LegacyFound.notNow, deleted = 0, aside = 0
+  @MainActor static func pending(account: Account?, saved: Data?) -> Bool { old }
+  static func readSignedIn() async -> Bool? { false }
+  @MainActor static func signIn(for account: Account, saved: Data?) async -> LegacyFound { found }
+  @MainActor static func discardOldState() async { deleted += 1 }
+  @MainActor static func setOldStateAside() async { aside += 1 }
+}
+enum LegacyFound { case signIn(item: Item, storageKey: Data?), signedOut, missing, notNow }
+/// The group's state put aside: what `reset` clears after is new.
+enum RegistrationDatabase {
+  nonisolated(unsafe) static var fails: Error?, aside = 0
+  static func setAside() throws { if let fails { throw fails }; aside += 1 }
+}
+enum SharedStateFile { static let app = true, container: URL? = nil }
+enum StateFile { static let folder = URL(fileURLWithPath: "/") }
+enum ProductProblem { case storageFull, failed }
+@MainActor final class Problems {
+  static let shared = Problems()
+  var shown: ProductProblem?
+  static func problem(of error: Error) -> ProductProblem {
+    if case YoError.Save("Io/4874") = error { .storageFull } else { .failed }
+  }
+  func report(_ problem: ProductProblem, stays: Bool) { check(stays, "the hint stays while it is so"); shown = problem }
+  func resolve(_ problem: ProductProblem) { if shown == problem { shown = nil } }
+}
+enum StorageFullGate {
+  nonisolated(unsafe) static var full = false
+  static func noRoom(in folder: URL) -> Bool { full }
+  static func isFull(_ error: Error) -> Bool { (error as NSError).code == 640 }
+}
+/// As the core's.
+func storageInTheWay(error: YoError) -> Bool {
+  if case .Save(let kind) = error { !["InvalidDatabase", "Constraint", "UnsupportedVersion"].contains(kind) } else { false }
 }
 enum RecoveryWords { static func save(_ key: String) throws {} }
 struct ASCredentialUpdater {
@@ -121,7 +153,16 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
   nonisolated(unsafe) static var disk: @Sendable () throws -> Opened = { throw YoError.Save(message: "Busy") }
   nonisolated static func openShared(_ transport: Int) throws -> Opened { try disk() }
   nonisolated static func missing() -> String { "" }
-  static let onScreen = false, key = "account"
+  static let key = "account"
+  static var onScreen = false, inFront = true, restored = 0
+  static func hubAnswers() async -> Bool { true }
+  static func describe(_ found: LegacyFound) -> String { "" }
+  func restore(synced: Item, legacyStorageKey: Data? = nil, replacing: Account? = nil) async throws -> Bool {
+    Stubs.restored += 1
+    if StorageFullGate.full { throw YoError.Save(message: "Full") }
+    updating = false
+    return true
+  }
   var client: YoClient?, secret: Data?
   var opening = false, broken = false, brokenNeedsKey = false, updating = false, updateStalled = false, brokenWhy = "", hubDown = false
   func hubTook() {}
@@ -133,8 +174,6 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
   var replacedHere = false, removedInactiveHere = false
   var wiping: @MainActor () -> Void = {}
   let passkeys = Passkeys()
-  func migrate() async {}
-  func recover() async {}
   func leave() async {}
   func addAuthKeys() async {}
   func vaultStep() async {}
@@ -180,6 +219,7 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
     await push()
     await passkey()
     await opening()
+    await storage()
     print("account-session: ok")
   }
 
@@ -326,4 +366,87 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
       check(store.account?.userID == ben && !store.broken && !store.replacedHere, "\(error) of the one before")
     }
   }
+  /// Yo in front, the account in the iCloud Keychain, so that nothing but the rule keeps the state (2UHdwJrcvx).
+  @MainActor static func storage() async {
+    Stubs.onScreen = true
+    SyncedAccount.item = Item()
+    defer { (Stubs.onScreen, SyncedAccount.item) = (false, nil) }
+    // For longer than the 30 s after which the state went, each try another reason. First with room: its -shm file not
+    // made as the phone is locked, an I/O error, the turn refused, the keychain not readable. Then with none left.
+    let refused: [Error] = [YoError.Save(message: "Io/4618"), YoError.Save(message: "Io/10"),
+      YoError.Network(message: "shared storage is not available now"), NSError(domain: "Keychain", code: -25308)]
+    let full: [Error] = [YoError.Save(message: "Io/4618"), YoError.Save(message: "Io/4874"),
+      NSError(domain: NSCocoaErrorDomain, code: 640)]
+    let waits = store(ann, nil)
+    for (errors, room) in [(refused, true), (full, false)] {
+      let tries = Counter()
+      Stubs.disk = { throw errors[tries.next() % errors.count] }
+      StorageFullGate.full = !room
+      waits.openNow(wake: true)
+      try? await Task.sleep(for: .seconds(34))
+      check(tries.count >= errors.count, "each of them: \(tries.count)")
+      check(waits.account?.userID == ann && waits.client == nil && waits.opening, "still this account, it goes on trying")
+      check(!waits.broken, "no \"Can't Open Your Account\"")
+      check(RegistrationDatabase.aside == 0 && Stubs.restored == 0, "nothing put aside, nobody registered anew")
+      check(waits.noRoom != room && Availability.shared.local == room, "\"Offline\", or that the storage is full")
+      check(Problems.shared.shown == (room ? nil : .storageFull), "the hint while there is no room")
+    }
+    // Room again: by itself, within seconds, the client of the same state.
+    let same = YoClient("same")
+    (Stubs.disk, StorageFullGate.full) = ({ Opened(client: same, userID: ann) }, false)
+    await until("it goes on by itself", seconds: 8) { waits.client === same }
+    check(waits.account?.userID == ann && RegistrationDatabase.aside == 0 && Stubs.restored == 0, "the same account and device")
+    check(Problems.shared.shown == nil, "the hint goes")
+
+    // Damaged for 30 s: aside and in again, as before. But never without room, and never where it does not move.
+    let store = store(ann, nil)
+    Stubs.disk = { throw YoError.Save(message: "InvalidDatabase") }
+    store.openNow()
+    await until("given up", seconds: 70) { Stubs.restored == 1 }
+    check(RegistrationDatabase.aside == 1 && store.account == nil, "put aside, not deleted")
+
+    StorageFullGate.full = true
+    var kept = Checks.store(ann, nil)
+    await kept.recover()
+    check(kept.account?.userID == ann && RegistrationDatabase.aside == 1 && !kept.broken, "no room to move it: it stays")
+    StorageFullGate.full = false
+    RegistrationDatabase.fails = NSError(domain: NSCocoaErrorDomain, code: 513)
+    kept = Checks.store(ann, nil)
+    await kept.recover()
+    check(kept.account?.userID == ann && kept.broken && Stubs.restored == 1, "not moved: nothing is cleared, it is said")
+    RegistrationDatabase.fails = nil
+
+    await migrating()
+  }
+
+  /// An old install on a full phone: it says so and goes on once there is room, never "Update Not Finished".
+  @MainActor static func migrating() async {
+    (KeychainV1.old, StorageFullGate.full, Stubs.restored) = (true, true, 0)
+    defer { KeychainV1.old = false }
+    // Not readable for want of room, then read but nothing can be saved: more tries than an update has.
+    KeychainV1.found = .notNow
+    let old = store(ann, nil)
+    old.openNow()
+    try? await Task.sleep(for: .seconds(17))
+    KeychainV1.found = .signIn(item: Item(), storageKey: nil)
+    try? await Task.sleep(for: .seconds(17))
+    check(Stubs.restored > 1 && old.updating && !old.updateStalled && !old.broken && old.noRoom, "it waits for room")
+    check(KeychainV1.deleted == 0 && KeychainV1.aside == 0, "the old state stays")
+    StorageFullGate.full = false
+    await until("it goes on by itself", seconds: 8) { !old.updating && KeychainV1.deleted == 1 }
+    KeychainV1.deleted = 0
+    // Read, and no key in it anywhere: "Sign In Again" puts it aside.
+    KeychainV1.found = .missing
+    let store = store(ann, nil)
+    store.updating = true
+    await store.recover()
+    check(KeychainV1.deleted == 0 && KeychainV1.aside == 1, "aside, never deleted")
+  }
+}
+
+final class Counter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = 0
+  var count: Int { lock.withLock { value } }
+  func next() -> Int { lock.withLock { value += 1; return value - 1 } }
 }

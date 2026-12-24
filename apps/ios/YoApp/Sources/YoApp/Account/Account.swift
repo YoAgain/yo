@@ -401,7 +401,15 @@ final class AccountStore {
           // Closed under the app: opened again now (the step's report goes only if that fails), not after 3 probes.
           if await reopenClosed() { failures = 0 }
         } catch {
-          if client === self.client, !Task.isCancelled, UIApplication.shared.applicationState != .background {
+          // No room: on iOS SQLite does not even read then. Nothing is wrong with this client, and closed it would not open
+          // before there is room; the banner says why, not "Offline".
+          if await MediaStorage.isFull(for: error) {
+            if client === self.client {
+              failures = 0
+              Availability.shared.local = false
+              if Problems.shared.shown == nil { Problems.shared.report(.storageFull) }
+            }
+          } else if client === self.client, !Task.isCancelled, UIApplication.shared.applicationState != .background {
             Availability.shared.local = true
             failures += 1
             if failures >= 3, !opening {
@@ -421,7 +429,7 @@ final class AccountStore {
           }
         }
       } else {
-        Availability.shared.local = account != nil
+        Availability.shared.local = account != nil && !noRoom
         // No client and nobody opening it (a soft restart that gave up): open it again, never wait for a relaunch.
         if account != nil, !broken, !updating { openNow() }
       }
@@ -429,8 +437,9 @@ final class AccountStore {
     }
   }
 
-  /// Retried with backoff while the state is not readable yet (before first unlock, passing errors). A state that is
-  /// gone or does not open: `broken`, sign in again (`recover`). A device replaced since: out.
+  /// Retried with backoff while the state is not readable yet (before first unlock, passing errors, the storage full),
+  /// however long that lasts: the state is there, and nothing of it goes for that (`storageInTheWay`). A state that is
+  /// gone or surely damaged: `broken`, sign in again (`recover`). A device replaced since: out.
   private func open() async {
     guard !opening else { return }
     opening = true
@@ -443,8 +452,8 @@ final class AccountStore {
     }
     openRetry.start()
     var tries = 0
-    var unavailableSince: ContinuousClock.Instant?
-    var unavailableTries = 0
+    var damagedSince: ContinuousClock.Instant?
+    var damagedTries = 0
     let session = self.session
     while client == nil, account != nil, !broken, session == self.session {
       do {
@@ -462,6 +471,7 @@ final class AccountStore {
           await KeychainV1.discardOldState()
         }
         Availability.shared.local = false
+        noRoom = false
         accountLog.notice("opened")
         StuckOffline.trail.note("account opened")
         if let c = client { cleanupOwnDevice(c) }
@@ -487,16 +497,18 @@ final class AccountStore {
         accountLog.error("open: \(self.brokenWhy, privacy: .public) (try \(tries + 1))")
         if await Self.surely(&tries) { broken = true }
       } catch {
-        Availability.shared.local = true
-        // Counted only while Yo is on the screen: in the background (launched by a widget's, the Action button's or a
-        // push's request) iOS may refuse every access its background time, and 30 s of that signed the account out
-        // and registered it again, the Yo just sent from the widget lost with the state.
-        if UIApplication.shared.isProtectedDataAvailable, Self.onScreen {
-          unavailableTries += 1
+        await lookForRoom(after: error)
+        guard session == self.session else { return }
+        Availability.shared.local = !noRoom
+        // Only a database that says itself it is damaged, for 30 s, is given up. A full storage, a locked phone or a
+        // refused access (iOS gives none its background time) say nothing about it: 30 s of those deleted the state and
+        // registered the phone again, with the Yos not sent yet.
+        if Self.damaged(error), UIApplication.shared.isProtectedDataAvailable, Self.onScreen {
+          damagedTries += 1
           let now = ContinuousClock.now
-          if unavailableSince == nil { unavailableSince = now }
-          if unavailableTries >= 3, let since = unavailableSince, since.duration(to: now) >= .seconds(30) {
-            brokenWhy = "shared storage unavailable for 30 seconds"
+          if damagedSince == nil { damagedSince = now }
+          if damagedTries >= 3, let since = damagedSince, since.duration(to: now) >= .seconds(30) {
+            brokenWhy = "the account's database is damaged"
             broken = true
             accountLog.error("open: \(self.brokenWhy, privacy: .public); recovering")
             // Without the account's item nothing here signs in again: the person decides (`AccountAlert`).
@@ -504,14 +516,39 @@ final class AccountStore {
             return await recover()
           }
         } else {
-          unavailableSince = nil
-          unavailableTries = 0
+          damagedSince = nil
+          damagedTries = 0
         }
         accountLog.notice("open: not now: \(String(describing: error), privacy: .public)")
         StuckOffline.trail.note("account open: not now (\(StuckOffline.kind(of: error))), again in \(Int(openRetry.next)) s")
-        await openRetry.wait()
+        await openRetry.wait(most: noRoom ? 5 : 30)
       }
     }
+  }
+
+  /// The state's own error, not its storage's.
+  nonisolated private static func damaged(_ error: any Error) -> Bool {
+    guard let error = error as? YoError, case .Save = error else { return false }
+    return !storageInTheWay(error: error)
+  }
+
+  /// This phone's storage is full, so the account's state does not open: the banner says so in place of "Offline" until
+  /// it opened. It goes on by itself once there is room.
+  @ObservationIgnored private(set) var noRoom = false {
+    didSet {
+      if noRoom { Problems.shared.report(.storageFull, stays: true) }
+      else if oldValue { Problems.shared.resolve(.storageFull) }
+    }
+  }
+  private func lookForRoom(after error: (any Error)? = nil) async {
+    let session = self.session
+    let full: Bool
+    if let error, Problems.problem(of: error) == .storageFull || StorageFullGate.isFull(error) {
+      full = true
+    } else {
+      full = await Task.detached { StorageFullGate.noRoom(in: SharedStateFile.container ?? StateFile.folder) }.value
+    }
+    if session == self.session { noRoom = full }
   }
 
   /// A full disk or an unfinished registration: never a reason to sign in again, which would replace this device.
@@ -968,6 +1005,12 @@ final class AccountStore {
   }
 
   func recover() async {
+    // Nothing moves and no new device is saved without room: `open` goes on trying, and says why.
+    await lookForRoom()
+    guard !noRoom else {
+      broken = false
+      return
+    }
     guard await Self.hubAnswers() else {
       hubDown = true
       return
@@ -986,12 +1029,23 @@ final class AccountStore {
         return openNow()
       }
       updating = false
-      await KeychainV1.discardOldState()
+      await KeychainV1.setOldStateAside()
     }
     let item = account.flatMap { SyncedAccount.load($0.userID) }
     accountLog.error("recover: \(item == nil ? "no iCloud Keychain item" : "registering again", privacy: .public)")
-    // It may open one day after all (a keychain or disk that did not answer): aside, not cleared.
-    if SharedStateFile.app { _ = try? await Hub.run(reportErrors: false) { try RegistrationDatabase.setAside() } }
+    // It may open one day after all: aside, not cleared. Not moved: it stays, and so does the account (`reset` clears
+    // what is there).
+    if SharedStateFile.app {
+      let session = self.session
+      do {
+        try await Hub.run { try RegistrationDatabase.setAside() }
+      } catch {
+        accountLog.error("recover: not put aside: \(String(describing: error), privacy: .public)")
+        if session == self.session { broken = true }
+        return
+      }
+      guard session == self.session else { return }
+    }
     reset()
     if let item { _ = try? await restore(synced: item) }
   }
@@ -1710,7 +1764,7 @@ final class AccountStore {
           }
           accountLog.error("migrate: restore returned false")
         } catch AccountError.noBackup {
-          await KeychainV1.discardOldState()
+          await KeychainV1.setOldStateAside()
           updating = false
           updateStalled = false
           brokenWhy = "account gone"
@@ -1722,6 +1776,10 @@ final class AccountStore {
       case .signIn: accountLog.error("migrate: keychain write refused")
       case .notNow: break
       }
+      // The storage full: said, and it goes on by itself, never "Update Not Finished".
+      await lookForRoom()
+      guard updating, account == previous else { return }
+      if noRoom { (tries, pause) = (0, min(pause, 5)) }
       try? await Task.sleep(for: .seconds(pause))
       pause = min(pause * 2, 30)
     }
@@ -1991,6 +2049,7 @@ final class AccountStore {
     passkeySettled = false
     passkeyNone = false
     Availability.shared.local = false
+    noRoom = false
     // Its tries to open wait up to 30 s, and nothing else opens meanwhile: over now, not in the next account's time.
     openRetry.wake()
     // Else the same account signed in again (recovery, replaced) sends the outbox's items without their files.

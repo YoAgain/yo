@@ -34,6 +34,8 @@ import YoCore
     shown = problem
     expiry?.cancel()
     expiry = nil
+    // The full storage stays until there is room.
+    if problem == .storageFull { return MediaStorage.look() }
     // These stay until the hub answers again.
     guard problem != .noConnection, problem != .serverUnreachable, !stays else { return }
     expiry = Task {

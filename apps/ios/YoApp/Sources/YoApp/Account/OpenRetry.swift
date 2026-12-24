@@ -21,8 +21,9 @@ final class OpenRetry {
   /// How long the next wait is, in seconds; 0 after a wake during the try.
   var next: Double { woken ? 0 : pause }
 
-  func wait() async {
-    let seconds = next
+  /// `most`: sooner than the wait has grown to (the storage full: a try asks the disk alone).
+  func wait(most: Double = 30) async {
+    let seconds = min(next, most)
     if seconds > 0 {
       let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(seconds)) }
       sleeping = wait

@@ -22,7 +22,7 @@ import Foundation
     let bars: [String: Bar]
   }
   /// Whose they are. What another account left (Yo ended in its sign-out) never goes from this one.
-  var account: String? { didSet { if account != oldValue { (now, written, tried, since) = (nil, [:], [], [:]) } } }
+  var account: String? { didSet { if account != oldValue { (now, written, tried, since, noRoom) = (nil, [:], [], [:], []) } } }
   /// Nil: not read yet.
   private var now: [String: Bar]?
   private var written: [String: Bar] = [:]
@@ -30,12 +30,21 @@ import Foundation
   private var since: [String: Date] = [:]
   /// Being sent again for a tap: their bars do not ask for one. Not saved.
   private var tried: Set<UUID> = []
+  /// The bars that ask only as there was no room to keep theirs: they go by themselves once there is (`roomAgain`).
+  private var noRoom: Set<String> = []
   /// The last write did not fit on the phone.
   private(set) var full = false
   /// The bars that ask changed.
   var changed: (Set<UUID>) -> Void = { _ in }
 
   private static var file: URL { .applicationSupportDirectory.appending(path: "Kept/yos.json") }
+  private static var reserve: Reserve { Reserve(folder: file.deletingLastPathComponent().appendingPathComponent("reserve")) }
+  /// Before the phone is full.
+  static func keepRoom() {
+    _ = MediaStorage.directory("Kept")
+    let reserve = reserve
+    DispatchQueue.global(qos: .utility).async { reserve.fill() }
+  }
 
   /// Before the first unlock nothing is read, and nothing written over it.
   private var bars: [String: Bar]? {
@@ -83,7 +92,9 @@ import Foundation
       } else {
         let data = try JSONEncoder().encode(Saved(account: account, bars: bars))
         _ = MediaStorage.directory("Kept")
-        try data.write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try Self.reserve.write {
+          try data.write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
       }
       (written, full) = (bars, false)
       since = since.filter { has in bars.values.contains { $0.numbers.contains(has.key) } }
@@ -147,8 +158,10 @@ import Foundation
 
   private func keep(_ bar: UUID, phone: Bool, at time: Date, _ how: (inout Bar) -> Void) -> Bool {
     let key = bar.uuidString
+    let lackedRoom = noRoom.remove(key) != nil
     change { bars in
       var kept = bars[key] ?? Bar()
+      if lackedRoom { kept.waits = true }
       how(&kept)
       if phone, kept.waits {
         let since = kept.phone.flatMap { $0 <= time ? $0 : nil } ?? time  // set back meanwhile: from now on
@@ -163,8 +176,14 @@ import Foundation
     if Set(kept.numbers).isSubset(of: written[key]?.numbers ?? []) { return true }
     now?[key]?.waits = false
     now?[key]?.phone = nil
+    if full { noRoom.insert(key) }
     tell()
     return false
+  }
+
+  /// There is room again: what only lacked it waits like any other, and goes by itself.
+  func roomAgain() {
+    for bar in noRoom.compactMap(UUID.init) where count(bar) > 0 { _ = keep(bar, phone: false, at: .now) { _ in } }
   }
 
   /// The number of the one that goes now. Nil: none is left, or they wait for a tap and this is none.
