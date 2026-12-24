@@ -424,7 +424,8 @@ pub fn undelivered_question(name: &str) -> Undelivered {
     Undelivered {
         title: Text::NotDelivered.get(Language::English).into(),
         text: format!(
-            "Your Yo to {name} couldn’t be delivered. If you send it as a request, Yo’s server can see it’s from you."
+            "Your Yo to {name} couldn’t be delivered. Sending it as a request may help. Yo’s server will see that this \
+             request is from you."
         ),
         as_request: "Send as Request".into(),
         again: "Try Again".into(),
