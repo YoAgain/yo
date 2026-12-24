@@ -508,8 +508,10 @@ final class MediaOutbox {
     guard !running, load() else { return }
     running = true
     let generation = generation
+    let over = SendTime.shared.keep()
     Task {
       defer {
+        over()
         running = false
         // A stopped flush leaves no caller waiting: what it did not send stays in line.
         for item in items where oneShot[item.id] != nil {
@@ -663,11 +665,16 @@ final class MediaOutbox {
     return true
   }
 
+  private static let kept: TimeInterval = 20
   private func scheduleWake() {
     wake?.cancel()
     guard let next = items.filter({ $0.failed != true }).map(\.next).filter({ $0 > .now }).min() else { return }
+    let wait = max(1, next.timeIntervalSinceNow)
+    // A short one keeps the background time: given back in between, iOS stops Yo and there is no next try.
+    let over = wait <= Self.kept ? SendTime.shared.keep() : nil
     wake = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow)))
+      defer { over?() }
+      try? await Task.sleep(for: .seconds(wait))
       guard !Task.isCancelled, let self, let accounts = self.accounts else { return }
       self.flush(accounts: accounts)
     }

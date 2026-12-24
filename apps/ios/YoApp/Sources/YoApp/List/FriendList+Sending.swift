@@ -426,7 +426,7 @@ extension FriendList {
     let key = friend.key
     let round = UUID()
     bars.stackRounds[key] = round
-    Task {
+    Task { await SendTime.shared.during {  // also while the ring runs: leaving Yo is no undo
       // Capture and fly-in belong to this batch, even if the core's deadline expires meanwhile.
       while bar.outgoing.contains(where: { bars.awaitingThumbnail.contains($0.id) }) {
         try? await Task.sleep(for: .milliseconds(20))
@@ -502,7 +502,7 @@ extension FriendList {
       bars.releasing[key] = releasing
       await releasing.value
       if bars.releasing[key] == releasing { bars.releasing[key] = nil }
-    }
+    } }
   }
 
   /// One persistent worker: its first job exercises the exact JPEG/ImageIO path before capture.

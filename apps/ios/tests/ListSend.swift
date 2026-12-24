@@ -350,6 +350,13 @@ enum MediaStorage {
     func tried(_: String, failed: Bool?) { (sending, ends) = (sending - 1, ends + [failed]) }
   }
 }
+/// Background time: tests/send-time.sh.
+@MainActor enum SendTime {
+  static let shared = Through()
+  @MainActor final class Through {
+    func during<T>(_ work: @MainActor () async throws -> T) async rethrows -> T { try await work() }
+  }
+}
 
 @main @MainActor struct Check {
   static let ann = Friend(name: "ANN", user: "a1", group: nil), family = Friend(name: "#FAMILY", user: nil, group: "ab")

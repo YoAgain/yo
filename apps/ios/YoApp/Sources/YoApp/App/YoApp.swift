@@ -117,6 +117,13 @@ struct YoApp: App {
       return { task.end() }
     }
     NotSentYet.shared.system = NotSentYet.notifications()
+    SendTime.shared.system = .init(
+      begin: { over in
+        let id = BackgroundTime.begin("yo.send") { over() }
+        return id == .invalid ? nil : id.rawValue
+      },
+      end: { BackgroundTime.end(UIBackgroundTaskIdentifier(rawValue: $0)) },
+      left: { UIApplication.shared.backgroundTimeRemaining })
     // A Yo from the Action button, Shortcuts or Siri: a success tap while Yo is in front.
     YoSend.sent = {
       Task { @MainActor in
@@ -764,8 +771,10 @@ enum Reconnect {
     if active, !background {
       HubTransport.front.store(true, ordering: .relaxed)
       NotSentYet.shared.back()
+      SendTime.shared.back()
     }
     if background {
+      SendTime.shared.left()
       NotSentYet.shared.left()
       away = true
       Availability.shared.background()

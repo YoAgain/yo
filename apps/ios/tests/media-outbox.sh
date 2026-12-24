@@ -241,6 +241,24 @@ await until("went as a network came") { outbox.waiting == 0 && bar == ["sent"] }
 
 check(!Problems.shared.told.contains(.waiting), "its banner goes with it")
 
+// Left while it goes: the background time asked for at its beginning lasts through its waits too, until it went.
+var (begun, open) = (0, 0)
+SendTime.shared.system = .init(begin: { _ in (begun, open) = (begun + 1, open + 1); return begun }, end: { _ in open -= 1 }, left: { 30 })
+(tried, client.uploads) = (0, { _ in tried += 1; if tried < 2 { throw YoError.Network } })
+check(await outbox.send(photo("w"), to: "a", from: client, accounts: accounts), "in line")
+SendTime.shared.left()
+await until("tried once") { tried == 1 }
+for _ in 0..<20 {
+  try? await Task.sleep(for: .milliseconds(10))
+  check(begun == 1 && open == 1, "kept while it waits: \(begun) \(open)")
+}
+// It goes by itself after 5 s.
+for _ in 0..<700 where outbox.waiting > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+try? await Task.sleep(for: .milliseconds(50))
+check(outbox.waiting == 0 && tried == 2 && begun == 1 && open == 0, "one for all of it: \(tried) \(begun) \(open)")
+(SendTime.shared.system, Problems.shared.told) = (nil, [])
+SendTime.shared.back()
+
 // Only the hub's word, no new network: tried again, but not over and over.
 (tried, client.uploads) = (0, { _ in tried += 1; throw YoError.Network })
 check(await camera("b", outbox) == .says("waitingToSend"), "no connection")
@@ -388,5 +406,5 @@ check(!planned, "opening Yo does not send that")
 print("media-outbox: ok")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
-  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$app/App/NotSentYet.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
+  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$app/App/NotSentYet.swift" "$app/App/SendTime.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
 LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"

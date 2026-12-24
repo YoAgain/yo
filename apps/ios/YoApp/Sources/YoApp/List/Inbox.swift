@@ -315,7 +315,7 @@ final class Inbox {
     look(accounts)
     let account = accounts.account?.userID
     let number = UUID().uuidString
-    let end = await Task { () async -> YoEnd in
+    let end = await Task { () async -> YoEnd in await SendTime.shared.during { () async -> YoEnd in
       let failed = YoEnd(words: productText(text: .notSent, lang: .english))
       // Slow (no answer, a dead connection, one before it): Yo may end before it does.
       let hold = Task {
@@ -343,7 +343,7 @@ final class Inbox {
       guard accounts.account?.userID == account else { return failed }
       if client !== accounts.client { client = accounts.client }
       return await sendNow(to: friend, client: client, number: number, accounts: accounts, friends: friends) { hold.cancel() }
-    }.value
+    } }.value
     report(end, of: friend, accounts: accounts, friends: friends)
     return end.words
   }
@@ -692,7 +692,7 @@ final class Inbox {
     guard !unsent.waiting.isEmpty else { return }
     if start { wake() }
     guard resending == nil else { return }
-    resending = Task {
+    resending = Task { await SendTime.shared.during {
       var pause = start || soon ? 0.1 : 2.0
       while !unsent.waiting.isEmpty {
         let before = networks
@@ -710,7 +710,7 @@ final class Inbox {
         pause = networks != before ? 1 : min(max(pause, 1) * 2, 30)
       }
       resending = nil
-    }
+    } }
   }
 
   /// There is room again on this phone: what only lacked it goes by itself, as after a network came.
@@ -833,7 +833,7 @@ final class Inbox {
   private func deliverLater(accounts: AccountStore, friends: Friends) {
     deliverAgain = true
     guard delivering == nil else { return }
-    delivering = Task {
+    delivering = Task { await SendTime.shared.during {
       var pause = 1.0
       var before = UInt32.max
       while accounts.account != nil, !Task.isCancelled, !HubTransport.unsupported {  // too old: nothing goes
@@ -869,7 +869,7 @@ final class Inbox {
         before = waiting
       }
       delivering = nil
-    }
+    } }
   }
 
   /// What the core held for a friend goes now: their new key confirmed (spec 2.3), or unblocked.
