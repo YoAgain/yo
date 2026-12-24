@@ -56,6 +56,7 @@ import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
 import android.media.MediaMetadataRetriever
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import kotlin.math.roundToInt
 import androidx.media3.transformer.*
@@ -314,6 +315,15 @@ internal fun onWhite(argb: Int): Int {
     return (0xFF shl 24) or (over(argb shr 16 and 0xFF) shl 16) or (over(argb shr 8 and 0xFF) shl 8) or over(argb and 0xFF)
 }
 
+/** [work] with a handler whose thread ends after it. HeifWriter (1.2.0) starts one of its own otherwise and never ends it:
+ *  one more left behind with every photo. Posted, not at once: its `close` posts the release of its codec there, which a
+ *  thread already ending would refuse. */
+internal inline fun <T> onOwnHandler(name: String, work: (Handler) -> T): T {
+    val thread = HandlerThread(name).apply { start() }
+    val handler = Handler(thread.looper)
+    try { return work(handler) } finally { handler.post { thread.quitSafely() } }
+}
+
 data class PreparedMedia(val bytes: ByteArray,val width: Int,val height: Int,val video: Boolean=false,val duration: Int=0, val heic: Boolean=false)
 object MediaFiles {
     suspend fun photo(context: Context,uri: Uri): PreparedMedia = withContext(Dispatchers.IO) {
@@ -327,12 +337,14 @@ object MediaFiles {
         val file = File(context.cacheDir, "prepared-${UUID.randomUUID()}.heic")
         try {
             val heic = try {
-                HeifWriter.Builder(file.path, bitmap.width, bitmap.height, HeifWriter.INPUT_MODE_BITMAP)
-                    .setQuality((Encoding.photoQuality * 100).roundToInt()).build().use { writer ->
-                        writer.start()
-                        writer.addBitmap(bitmap)
-                        writer.stop(5_000)
-                    }
+                onOwnHandler("yo-heic") { handler ->
+                    HeifWriter.Builder(file.path, bitmap.width, bitmap.height, HeifWriter.INPUT_MODE_BITMAP).setHandler(handler)
+                        .setQuality((Encoding.photoQuality * 100).roundToInt()).build().use { writer ->
+                            writer.start()
+                            writer.addBitmap(bitmap)
+                            writer.stop(5_000)
+                        }
+                }
                 file.takeIf { it.length() > 0 }?.readBytes()
             } catch (e: Exception) {
                 Log.d("YoMedia", "HEIC encoder unavailable", e)
