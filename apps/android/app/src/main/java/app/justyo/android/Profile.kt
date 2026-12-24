@@ -852,7 +852,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                 // On a short screen the code is small: the buttons keep the room their words need.
                 Row(Modifier.width(maxOf(cardWidth, minOf(width - 32f, 300f)).dp).padding(top = (gap * 0.7f).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
-                        // Android (13+, the app's least is 14) shows its own toast for the copy.
+                        // Android shows its own toast for the copy (from 13 on, the app's least).
                         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copyLabel, link))
                     }, modifier = Modifier.weight(1f), colors = colors, contentPadding = PaddingValues(horizontal = 8.dp)) {
                         Icon(Icons.Default.ContentCopy, null)
