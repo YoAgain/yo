@@ -1116,7 +1116,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      *  now: the account key stays out until it is (`vault-mode-due`). */
     private fun vaultHeard(c: YoClient) {
         val mode = runCatching { vaultMode(transport) }.getOrNull() ?: return
-        if (mode == YoVaultMode.ENFORCED && !c.inVault()) sessions.ifNow(c) { vault.write("vault-mode-due", byteArrayOf(1)) }
+        // Noted already before a sign-in: not written again, a full disk would end it with the device registered.
+        if (mode == YoVaultMode.ENFORCED && !c.inVault() && !vault.has("vault-mode-due")) {
+            sessions.ifNow(c) { vault.write("vault-mode-due", byteArrayOf(1)) }
+        }
         if (mode != YoVaultMode.NOT_SHOWN && runCatching { c.setVaultMode(mode) }.isFailure) return
         sessions.ifNow(c) { vault.delete("vault-mode-due") }
     }
