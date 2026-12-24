@@ -120,9 +120,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
     defaults.set(handled, forKey: key)
     guard let owner = ShareBridge.readList()?.owner ?? ShareBridge.readLastYo()?.owner, !owner.isEmpty else { return End() }
     let task = Task {
-      let application = UIApplication.shared
-      let time = Ended(application)
-      _ = time.start(application.beginBackgroundTask(withName: "yo.watch") { time.end() })
+      let time = Ended()
+      _ = time.start(BackgroundTime.begin("yo.watch") { time.end() })
       defer { time.end() }
       var end = End()
       do {

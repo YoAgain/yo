@@ -6,7 +6,7 @@ extension NotSentYet {
   static let notice = "not-sent-yet"
 
   /// Without a sound, a badge or a name.
-  static func notifications(_ application: UIApplication) -> System { System(
+  static func notifications() -> System { System(
     plan: { seconds in
       let content = UNMutableNotificationContent()
       (content.title, content.body) = (tr("Yo Not Sent Yet"), tr("Open Yo to send it."))
@@ -22,8 +22,8 @@ extension NotSentYet {
       center.removeDeliveredNotifications(withIdentifiers: [notice])
     },
     hold: {
-      let time = Ended(application)
-      _ = time.start(application.beginBackgroundTask(withName: "yo.notice") { time.end() })
+      let time = Ended()
+      _ = time.start(BackgroundTime.begin("yo.notice") { time.end() })
       return { time.end() }
     }) }
 }

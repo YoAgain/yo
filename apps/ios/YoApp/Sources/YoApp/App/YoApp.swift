@@ -93,9 +93,8 @@ struct YoApp: App {
     Perf.mark("launch.init state \(UIApplication.shared.applicationState.rawValue)")
     PerfProbe.watchLaunchLag()
     PerfProbe.profileLaunch()
-    let application = UIApplication.shared
     let foreground = ForegroundTurns()
-    StateStorage.access = StateAccessTime(application, front: { foreground.isFront })
+    StateStorage.access = StateAccessTime(front: { foreground.isFront })
     Launch.start()
     // A stuck "Offline" reported with the trail of the way to the hub (and one the last run was ended in).
     StuckOffline.start()
@@ -108,15 +107,15 @@ struct YoApp: App {
     SharedAccess.hold = { expire in
       let signingIn = SharedStateFile.isSigningIn
       if !signingIn, let end = foreground.hold(expire) { return end }
-      let task = Ended(application)
-      let id = application.beginBackgroundTask(withName: signingIn ? "yo.signIn" : "yo.shared") {
+      let task = Ended()
+      let id = BackgroundTime.begin(signingIn ? "yo.signIn" : "yo.shared") {
         expire()
         task.end()
       }
       guard task.start(id) else { return signingIn ? foreground.hold(expire) : nil }
       return { task.end() }
     }
-    NotSentYet.shared.system = NotSentYet.notifications(application)
+    NotSentYet.shared.system = NotSentYet.notifications()
     // A Yo from the Action button, Shortcuts or Siri: a success tap while Yo is in front.
     YoSend.sent = {
       Task { @MainActor in
@@ -355,13 +354,11 @@ struct YoApp: App {
 /// a lock on the group's database (0xdead10cc). Without time left the access is refused (tried again later); when time
 /// runs out, the access under way (milliseconds, at most SQLite's busy wait) finishes before the time is given back.
 private final class StateAccessTime: StateAccess, @unchecked Sendable {
-  private let application: UIApplication
   /// Not in the background: in front, also while inactive under Face ID, a passkey sheet or Control Center.
   private let front: @Sendable () -> Bool
   private static let key = "yo.stateAccess"
 
-  init(_ application: UIApplication, front: @escaping @Sendable () -> Bool) {
-    self.application = application
+  init(front: @escaping @Sendable () -> Bool) {
     self.front = front
   }
 
@@ -379,14 +376,13 @@ private final class StateAccessTime: StateAccess, @unchecked Sendable {
   }
 
   func begin() -> Bool {
-    let under = Under(Ended(application))
-    let id = application.beginBackgroundTask(withName: "yo.state") {
+    let under = Under(Ended())
+    let id = BackgroundTime.begin("yo.state") {
       _ = under.done.wait(timeout: .now() + 2)
       under.task.end()
     }
     guard under.task.start(id) else {
-      // iOS may refuse background time even in front (seen on a first open: every refusal stalled the update, and
-      // under Face ID for a passkey: the backup's save came back "Busy"). In front, inactive too, the app is not
+      // None before iOS has made the app (`BackgroundTime`), and iOS may refuse it. In front, inactive too, the app is not
       // suspended, so the access goes on without it; only the background suspends it.
       // Within an App Intent's request (YoSend from the Action button, Shortcuts, Siri) the request keeps the app up,
       // as an extension's: refused here, every Yo sent from the background said "open busy" and did not go.
@@ -409,9 +405,6 @@ private final class StateAccessTime: StateAccess, @unchecked Sendable {
 }
 
 final class Ended: @unchecked Sendable {
-  private let application: UIApplication
-
-  init(_ application: UIApplication) { self.application = application }
   private let lock = NSLock()
   private var id = UIBackgroundTaskIdentifier.invalid
   private var ended = false
@@ -437,7 +430,7 @@ final class Ended: @unchecked Sendable {
 
   private func finish(_ id: UIBackgroundTaskIdentifier) {
     if id != .invalid {
-      application.endBackgroundTask(id)
+      BackgroundTime.end(id)
     }
   }
 }
@@ -703,8 +696,8 @@ extension SignInStep {
       left: { timesLeft }, inBackground: { application.applicationState == .background },
       untilInFront: { await Reconnect.untilInFront() },
       begin: {
-        let task = Ended(application)
-        _ = task.start(application.beginBackgroundTask(withName: "yo.signInStep") { task.end() })
+        let task = Ended()
+        _ = task.start(BackgroundTime.begin("yo.signInStep") { task.end() })
         return { task.end() }
       })
     return try await run(phone, step)

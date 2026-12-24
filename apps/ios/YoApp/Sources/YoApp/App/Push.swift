@@ -143,6 +143,12 @@ final class Push {
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
   func application(
+    _ application: UIApplication, willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    BackgroundTime.ready(application)
+    return true
+  }
+  func application(
     _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     Perf.mark("launch.didFinish")
