@@ -110,6 +110,7 @@ import Foundation
     changed(Set((now ?? [:]).filter { !$0.value.waits }.keys.compactMap(UUID.init)).subtracting(tried))
   }
 
+  var isRead: Bool { bars != nil }
   private func numbers(_ bar: UUID) -> [String] { bars?[bar.uuidString]?.numbers ?? [] }
   func count(_ bar: UUID) -> Int { numbers(bar).count }
   func has(_ bar: UUID, _ number: String) -> Bool { numbers(bar).contains(number) }

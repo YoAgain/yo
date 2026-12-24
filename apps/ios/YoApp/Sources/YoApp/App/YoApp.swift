@@ -116,6 +116,7 @@ struct YoApp: App {
       guard task.start(id) else { return signingIn ? foreground.hold(expire) : nil }
       return { task.end() }
     }
+    NotSentYet.shared.system = NotSentYet.notifications(application)
     // A Yo from the Action button, Shortcuts or Siri: a success tap while Yo is in front.
     YoSend.sent = {
       Task { @MainActor in
@@ -132,6 +133,8 @@ struct YoApp: App {
     _accounts = State(initialValue: accounts)
     _outbox = State(initialValue: outbox)
     (AppObjects.inbox, AppObjects.friends, AppObjects.accounts, AppObjects.outbox) = (inbox, friends, accounts, outbox)
+    NotSentYet.shared.waiting = [{ inbox.unsentHere }, { outbox.unsentHere }]
+    NotSentYet.shared.began()
     // Another user than the one shown signed in: the list and what waited go.
     accounts.leaving = {
       Self.forget(friends, inbox, outbox)
@@ -180,6 +183,7 @@ struct YoApp: App {
     outbox.clear()
     ShareInbox.clear()
     LateYo.forgetAll()
+    NotSentYet.shared.forget()
   }
 
   private func updateBanner() {
@@ -769,8 +773,12 @@ enum Reconnect {
       StuckOffline.trail.note("phase \(name)" + (active && away ? " (back in front)" : ""))
     }
     // Here too, not only with SwiftUI's phase: a return UIKit alone tells left it off (`HubTransport.nodes`).
-    if active, !background { HubTransport.front.store(true, ordering: .relaxed) }
+    if active, !background {
+      HubTransport.front.store(true, ordering: .relaxed)
+      NotSentYet.shared.back()
+    }
     if background {
+      NotSentYet.shared.left()
       away = true
       Availability.shared.background()
       HubTransport.front.store(false, ordering: .relaxed)

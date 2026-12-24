@@ -189,11 +189,14 @@ final class YoClient: Sendable {
 }
 final class YoUndelivered: Sendable {
   func sendNumbered(target: SendTarget, kind: MessageKind, number: String, client: YoClient) throws -> [YoEvent]? {
-    try client.open { try $0.take(target, number) ? [] : nil }
+    try client.open {
+      Check.expect(NotSentYet.shared.sending > 0, "asked for while \"Yo Not Sent Yet\" may come")
+      return try $0.take(target, number) ? [] : nil
+    }
   }
   func hasTap(number: String, client: YoClient) -> Bool { (try? client.open { $0.taken.contains(number) }) == true }
 }
-enum HubTransport { static let unsupported = false }
+enum HubTransport { static let unsupported = false; nonisolated(unsafe) static var lost = 0 }
 @MainActor enum Hub {
   /// How long the way there and back takes (`Fuzz`).
   static var way: () -> (Double, Double) = { (0.001, 0) }
@@ -335,6 +338,18 @@ enum MediaStorage {
     if case YoError.Save(let what) = error { what == "Full" || noRoom } else { false }
   }
 }
+/// Its notification: tests/not-sent-yet.sh.
+@MainActor enum NotSentYet {
+  static let shared = Nothing()
+  @MainActor final class Nothing {
+    func isSure(_: String, untried: Bool = false) -> Bool { false }
+    func changed() {}
+    /// Tries that began and have not ended, and how the others did.
+    var sending = 0, ends: [Bool?] = []
+    func before(_: String) async { sending += 1 }
+    func tried(_: String, failed: Bool?) { (sending, ends) = (sending - 1, ends + [failed]) }
+  }
+}
 
 @main @MainActor struct Check {
   static let ann = Friend(name: "ANN", user: "a1", group: nil), family = Friend(name: "#FAMILY", user: nil, group: "ab")
@@ -425,6 +440,7 @@ enum MediaStorage {
     await check(ann, .Blocked, .blocked, problem: .blocked)
     await check(family, .GroupEmpty, .groupEmpty)
 
+    await toldOfEachTry()
     await goesOnce()
     await refusedLater()
     await beforeTheFirst()
@@ -763,6 +779,21 @@ enum MediaStorage {
       Time.off = 0
       expect(moved.inbox.unsentBars.isEmpty, "set back")
       await moved.over()
+    }
+  }
+
+  /// "Yo Not Sent Yet" is planned again only after a try that failed for certain.
+  static func toldOfEachTry() async {
+    let waits: (YoError?, Bool, Bool?) = (nil, false, nil)
+    for (error, lost, end) in [waits, (.Network, false, true), (.Network, true, false), (.Held, false, nil), (.Blocked, false, nil)] {
+      Disk.wipe()
+      let app = App(YoClient(error)), way = Hub.way
+      if lost { Hub.way = { HubTransport.lost += 1; return (0.001, 0) } }
+      (NotSentYet.shared.sending, NotSentYet.shared.ends) = (0, [])
+      _ = await app.send(ann)
+      expect(NotSentYet.shared.ends.first == .some(end), "\(String(describing: error)), lost \(lost): \(NotSentYet.shared.ends)")
+      Hub.way = way
+      await app.over()
     }
   }
 

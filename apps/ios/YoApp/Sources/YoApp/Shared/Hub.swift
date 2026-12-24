@@ -263,6 +263,10 @@ final class HubTransport: HttpTransport {
   }
   /// The app is in front (never set in an extension): only there a silent nearest node is looked for.
   static let front = Atomic(false)
+  /// Requests that left the phone, a byte of them at least, and were never answered, or with a 5xx, which a server in
+  /// between may say: whether the hub has what they brought nobody knows. Not an upload's, nor the inbox's long wait.
+  static var lost: Int { unanswered.load(ordering: .acquiring) }
+  private static let unanswered = Atomic(0)
   private static let nodes = SilentNodes(there: there)
   private static let uploads = StuckUploads(there: there)
   /// Whether the hub's shared name answers on a connection nobody had before.
@@ -495,6 +499,9 @@ final class HubTransport: HttpTransport {
     if let error = answer.result.error {
       let told = HubAnswer.told(error, failure: answer.failure, timedOut: cut || atNode?.lost == true || rising?.lost == true)
       answer.result = HttpResult(status: 0, body: Data(), error: told, headers: [])
+    }
+    if answer.result.status == 0 || answer.result.status >= 500, rising == nil, !longPoll, task.countOfBytesSent > 0 {
+      Self.unanswered.add(1, ordering: .acquiringAndReleasing)
     }
     if let traced {
       let status = answer.result.status

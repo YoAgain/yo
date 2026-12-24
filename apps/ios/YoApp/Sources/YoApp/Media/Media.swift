@@ -385,8 +385,21 @@ final class MediaOutbox {
     }
   }
 
+  /// Those whose Yo is not on its way, for sure (`NotSentYet`): not uploaded yet, or failed since. Not what waits for the
+  /// person or the friend to do something.
+  var unsentHere: Set<String>? {
+    guard loaded else { return nil }
+    return Set(items.filter { item in
+      NotSentYet.shared.isSure(item.id.uuidString, untried: item.uploaded != true) && !held.contains(item.id)
+        && waitsFor[item.id].map { $0 == productText(text: .waitingToSend, lang: .english) } ?? true
+    }.map(\.id.uuidString))
+  }
+  /// Their last try said that they wait for something else than a connection.
+  @ObservationIgnored private var held: Set<UUID> = []
+
   /// What waits, and for whom something did not go.
   private func note() {
+    NotSentYet.shared.changed()
     waiting = items.count
     let unsent = Set(items.filter { $0.missed == true }.map(\.to))
     if unsent != unsentTo { unsentTo = unsent }
@@ -521,7 +534,15 @@ final class MediaOutbox {
         var held: Set<String> = []  // a friend whose Yo did not go: their next ones wait behind it
         for item in releasable() where !held.contains(item.to) {
           let network = networks
+          // No "Yo Not Sent Yet" can come from here on.
+          await NotSentYet.shared.before(item.id.uuidString)
+          let lost = HubTransport.lost
           let outcome = await send(item, client: client, generation: generation)
+          let failed: Bool? = switch outcome {
+          case .later, .refused, .held, .stopped: lost == HubTransport.lost
+          default: nil
+          }
+          NotSentYet.shared.tried(item.id.uuidString, failed: failed)
           guard generation == self.generation,
             settle(item, outcome, network: network, client: client, accounts: accounts)
           else {
@@ -561,6 +582,7 @@ final class MediaOutbox {
     // Its connection was of the network before: it is still due, and goes again at once on the new one.
     if case .later(.noConnection, _) = outcome, network != networks { return true }
     let told = waitsFor[item.id]
+    if case .held = outcome { held.insert(item.id) } else { held.remove(item.id) }
     var outcome = outcome
     if case .later(let problem, _) = outcome {
       // No connection and the hub's limit say nothing against it: tried for as long as it takes.

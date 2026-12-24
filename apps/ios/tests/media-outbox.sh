@@ -66,7 +66,7 @@ final class YoClient: @unchecked Sendable {
   func replaced(_ client: YoClient) {}
 }
 enum Hub { static func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T { try await Task.detached(operation: work).value } }
-enum HubTransport { static let unsupported = false }
+enum HubTransport { static let unsupported = false; nonisolated(unsafe) static var lost = 0 }
 struct MediaFile: Sendable {
   enum Kind: String, Codable { case photo, video }
   let kind: Kind, data: Data, width: Int, height: Int, durationMs: UInt32
@@ -356,8 +356,37 @@ try? await Task.sleep(for: .milliseconds(100))
 check(outbox.unsentTo == ["a"] && client.asked.isEmpty, "a refusal waits for the tap")
 outbox = try await fromBefore(tries: 8)
 await until("the old one went") { client.asked == ["f"] && outbox.waiting == 0 && outbox.unsentTo.isEmpty && bar == ["sent"] }
+// "Yo Not Sent Yet": planned as Yo is left while a photo waits, also half way up; gone before its Yo is asked for; planned
+// again after a clear failure, not once an answer was lost, nor for what waits for their new key.
+nonisolated(unsafe) var planned = false, plans = 0
+let notice = NotSentYet.shared
+notice.system = .init(plan: { _ in (planned, plans) = (true, plans + 1) }, planned: { planned }, remove: { planned = false })
+notice.waiting = [{ outbox.unsentHere }]
+notice.back()
+client.uploads = { _ in throw YoError.Network }
+check(await camera("t", outbox) == .says("waitingToSend"), "no connection")
+notice.left()
+await until("planned") { planned }
+nonisolated(unsafe) var during: [Bool] = []
+(client.uploads, client.sends) = ({ _ in during.append(planned) }, { _ in during.append(planned); throw YoError.Network })
+outbox.connected()
+await until("planned again") { plans == 2 && planned }
+check(during == [true, false], "an upload is no Yo, and none as its Yo is asked for: \(during)")
+client.sends = { _ in HubTransport.lost += 1; throw YoError.Network }
+let asked = client.asked.count
+outbox.connected()
+await until("tried") { client.asked.count > asked }
+try? await Task.sleep(for: .milliseconds(200))
+check(!planned && plans == 2, "a lost answer: nobody knows")
+client.sends = { _ in }
+outbox.connected()
+await until("went") { outbox.waiting == 0 }
+client.sends = { _ in throw YoError.Unconfirmed }
+check(await camera("u", outbox) == .says("confirmNewKey"), "their new key")
+try? await Task.sleep(for: .milliseconds(200))
+check(!planned, "opening Yo does not send that")
 print("media-outbox: ok")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
-  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
+  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$app/App/NotSentYet.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
 LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"

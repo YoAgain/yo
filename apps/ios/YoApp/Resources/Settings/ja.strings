@@ -295,3 +295,5 @@
 "Open Yo on one of your other devices. Until then, friends you add here stay on this iPad." = "ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのiPadにだけ保存されます。";
 "Open Yo on one of your other devices. Until then, friends you add here stay on this Mac." = "ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのMacにだけ保存されます。";
 "Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "このデバイスで追加した友だちは、まだアカウントに保存されていません。先に別のデバイスでYoを開かないと失われます。";
+"Yo Not Sent Yet" = "Yoはまだ送信されていません";
+"Open Yo to send it." = "Yoを開いて送信してください。";

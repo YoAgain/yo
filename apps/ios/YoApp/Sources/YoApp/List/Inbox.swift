@@ -483,9 +483,14 @@ final class Inbox {
       unsent.done(friend.key, number)
       phoneOver()
     }
+    // No "Yo Not Sent Yet" can come from here on.
+    var lost: Int?, failed: Bool?
+    defer { if lost != nil { NotSentYet.shared.tried(number, failed: failed) } }
     do {
       guard let client else { throw NotNow() }
       try written()
+      await NotSentYet.shared.before(number)
+      lost = HubTransport.lost
       if let group = friend.group {
         return YoEnd(words: try await sendToGroup(
           group, friend, client: client, accounts: accounts, friends: friends, number: number, went: done))
@@ -513,6 +518,7 @@ final class Inbox {
       if case YoError.Outdated = error { deliverLater(accounts: accounts, friends: friends) }
       return YoEnd(words: ProductWait.of(error)?.words)
     } catch {
+      failed = lost == HubTransport.lost
       if case YoError.Replaced = error, let client { accounts.replaced(client) }
       // Opening takes its time, and Yo may end in it: until then the hold keeps it.
       if case YoError.Closed = error { _ = await accounts.reopenClosed() }
@@ -633,6 +639,8 @@ final class Inbox {
     return waits?.words
   }
 
+  /// The Yos kept here that are not on their way, for sure (`NotSentYet`).
+  var unsentHere: Set<String>? { unsent.isRead ? Set(unsent.all.map(\.number).filter { NotSentYet.shared.isSure($0) }) : nil }
   /// Yos that are not with the core.
   @ObservationIgnored private let unsent = UnsentYos()
   /// The bars with a Yo kept here that failed, not for the network: they say "Not Sent · Tap to Retry".
@@ -646,7 +654,10 @@ final class Inbox {
   /// The bars follow what is kept, from the first look on.
   private func look(_ accounts: AccountStore) {
     if let account = accounts.account?.userID.base64EncodedString(), unsent.account != account { unsent.account = account }
-    unsent.changed = { [weak self] bars in if self?.unsentBars != bars { self?.unsentBars = bars } }
+    unsent.changed = { [weak self] bars in
+      if self?.unsentBars != bars { self?.unsentBars = bars }
+      NotSentYet.shared.changed()
+    }
   }
 
   /// Those kept here that the core has: Yo ended before it was heard. All of them before the first new number, which makes
