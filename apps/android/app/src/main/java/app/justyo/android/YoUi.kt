@@ -160,16 +160,12 @@ import uniffi.yo.usernameValid
             confirmButton = { TextButton(onClick = { repo.command { connect(request) } }) { Text(stringResource(R.string.connect_allow)) } },
             dismissButton = { TextButton(onClick = { repo.askToConnect(null) }) { Text(stringResource(R.string.ui_cancel)) } },
         ) } }
-        state.refused != null && !state.refusedLater && state.username != null -> { YoSystemTheme { AlertDialog(
+        // Only said: signing out here would drop what may be the last copy of the account's key.
+        state.refused && !state.refusedLater && state.username != null -> { YoSystemTheme { AlertDialog(
             onDismissRequest = { repo.refusedNotNow() },
             title = { Text(stringResource(R.string.refused_title)) },
-            text = { Text(stringResource(if (state.refused == Refused.CAN_SIGN_IN) R.string.refused_sign_in else R.string.refused_needs_key)) },
-            confirmButton = {
-                if (state.refused == Refused.CAN_SIGN_IN) TextButton(onClick = { repo.command { signInAgain() } }) { Text(stringResource(R.string.refused_again)) }
-                else TextButton(onClick = { repo.refusedNotNow() }) { Text(stringResource(android.R.string.ok)) }
-            },
-            dismissButton = if (state.refused != Refused.CAN_SIGN_IN) null
-                else {{ TextButton(onClick = { repo.refusedNotNow() }) { Text(stringResource(R.string.not_now)) } }},
+            text = { Text(stringResource(R.string.refused_text)) },
+            confirmButton = { TextButton(onClick = { repo.refusedNotNow() }) { Text(stringResource(android.R.string.ok)) } },
         ) } }
         invitation != null -> { YoSystemTheme { AlertDialog(onDismissRequest=repo::dismissInvite,title={Text(invitation.name)},
             text={Text(invitation.problem ?: copy(if(invitation.known) ProductText.INVITE_YO else ProductText.INVITE_ADD_YO))},

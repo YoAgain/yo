@@ -22,6 +22,3 @@ internal data class HubRefusals(val user: String, val count: Int = 0, val first:
         }
     }
 }
-
-/** What the person can do then: sign in again with the account Block Store holds, or sign out and use a key. */
-enum class Refused { CAN_SIGN_IN, NEEDS_KEY }

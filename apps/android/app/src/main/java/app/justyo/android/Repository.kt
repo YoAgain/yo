@@ -1434,7 +1434,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** The hub answered this device's own request: whatever it refused before is over. */
     private fun hubTook() {
         if (refusalsKept.contains("now")) refusalsKept.edit { remove("now") }
-        if (state.value.refused != null) mutable.update { it.copy(refused = null, refusedLater = false) }
+        if (state.value.refused) mutable.update { it.copy(refused = false, refusedLater = false) }
     }
     /** The inbox failed with [e]: a 401 left after the core signed anew counts, anything else says nothing. */
     private suspend fun hubRefused(e: Exception, c: YoClient) {
@@ -1442,29 +1442,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val user = c.userId(); val time = System.currentTimeMillis()
         val now = (HubRefusals.of(refusalsKept.getString("now", null))?.takeIf { it.user == user } ?: HubRefusals(user)).refused(time)
         refusalsKept.edit { putString("now", now.text()) }
-        if (state.value.refused != null || !now.lasts(time)) return
+        if (state.value.refused || !now.lasts(time)) return
         val answers = try { transport.publicGet("/.well-known/yo-hub", 8).first == 200 }
             catch (e: CancellationException) { throw e } catch (_: Exception) { false }
         if (!answers) return
-        val way = if (savedAccountOf(c) != null) Refused.CAN_SIGN_IN else Refused.NEEDS_KEY
-        sessions.ifNow(c) { mutable.update { it.copy(refused = way) } }
-    }
-    private suspend fun savedAccountOf(c: YoClient): SyncedItem? = savedAccount()?.takeIf {
-        it.userId.hex().equals(c.userId(), ignoreCase = true) && (it.accountKey.isNotEmpty() || syncedItemDoor(it) != null)
+        sessions.ifNow(c) { mutable.update { it.copy(refused = true) } }
     }
     fun refusedNotNow() = mutable.update { it.copy(refusedLater = true) }
-    /** "Sign In Again", tapped: the hub is asked once more first, and only with the account's item in Block Store does
-     *  this device's state go for a new one. */
-    internal suspend fun signInAgain() {
-        val began = sessions.now ?: return
-        val c = began.client
-        refusedNotNow() // offline or the hub away: said again when Yo comes back
-        try { c.ownDevices(); return hubTook() } catch (e: YoException.Refused) { if (e.status.toInt() != 401) throw e }
-        val item = savedAccountOf(c)
-        if (item == null) { mutable.update { it.copy(refused = Refused.NEEDS_KEY, refusedLater = false) }; return }
-        signOut(only = began.id)
-        if (client == null) signInSaved(item)
-    }
 
     @Synchronized private fun listen() {
         if (!(foreground || state.value.keepConnection)) {

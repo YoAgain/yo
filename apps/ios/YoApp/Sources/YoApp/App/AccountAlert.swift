@@ -17,6 +17,10 @@ import UIKit
   private var window: UIWindow?
   private var shown: Content?
 
+  /// No saved sign-in here: said before anything is tapped.
+  private static let needsKey =
+    "Yo can’t sign you in again by itself. You need your recovery key, a passkey or another device that is signed in."
+
   /// What the account needs said, if anything.
   static func content(_ accounts: AccountStore) -> Content? {
     if accounts.broken {
@@ -27,7 +31,9 @@ import UIKit
           button: "Try Again")
         : Content(
           title: "Can’t Open Your Account",
-          message: "Yo can’t open your account on this device. Sign in again to keep using it.\n\n(\(accounts.brokenWhy))",
+          message: accounts.brokenNeedsKey
+            ? "Yo can’t open your account on this device. \(needsKey) If you have none of these, close Yo and open it again later instead.\n\n(\(accounts.brokenWhy))"
+            : "Yo can’t open your account on this device. Sign in again to keep using it.\n\n(\(accounts.brokenWhy))",
           button: "Sign In Again")
     }
     if accounts.updateStalled {
@@ -44,7 +50,7 @@ import UIKit
           button: "Sign In Again", later: "Not Now")
         : Content(
           title: "Signed Out by the Server",
-          message: "\(what) To keep using Yo, sign out in Settings, then sign in with your passkey, recovery key or another device.",
+          message: "\(what) \(needsKey) Without one of these, don’t sign out or delete Yo: your account can’t be recovered.",
           button: "OK")
     }
     return nil

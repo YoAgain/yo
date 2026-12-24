@@ -122,7 +122,7 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
   nonisolated static func missing() -> String { "" }
   static let onScreen = false, key = "account"
   var client: YoClient?, secret: Data?
-  var opening = false, broken = false, updating = false, updateStalled = false, brokenWhy = "", hubDown = false
+  var opening = false, broken = false, brokenNeedsKey = false, updating = false, updateStalled = false, brokenWhy = "", hubDown = false
   func hubTook() {}
   var reopening: Task<Bool, Never>?
   var inVault = false, hasVault = true, vaultPasskeys: [VaultPasskey] = [], vaultRecoveryKeyConfirmed = false

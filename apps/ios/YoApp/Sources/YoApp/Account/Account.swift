@@ -497,6 +497,8 @@ final class AccountStore {
             brokenWhy = "shared storage unavailable for 30 seconds"
             broken = true
             accountLog.error("open: \(self.brokenWhy, privacy: .public); recovering")
+            // Without the account's item nothing here signs in again: the person decides (`AccountAlert`).
+            if brokenNeedsKey { return }
             return await recover()
           }
         } else {
@@ -575,10 +577,10 @@ final class AccountStore {
     refused = SyncedAccount.load(account.userID) == nil ? .needsKey : .canSignIn
   }
 
-  /// "Sign In Again", tapped: the hub is asked once more first, and only with the account's item in the iCloud
-  /// Keychain does this device's state go for a new one.
+  /// "Sign In Again", tapped: the hub is asked once more first. This device's state goes aside, whole, while the
+  /// account's item in the iCloud Keychain signs in; it comes back if that fails (`StateReturn`).
   func signInAgain() async {
-    guard refused == .canSignIn, let client, let account else { return }
+    guard refused == .canSignIn, !opening, let client, let account else { return }
     do {
       _ = try await Hub.run(reportErrors: false) { try client.ownDevices() }
       return hubTook()
@@ -592,8 +594,41 @@ final class AccountStore {
       refused = .needsKey
       return
     }
-    reset()
-    _ = await Diagnostics.attempt({ try await restore(synced: item) })
+    let session = self.session
+    opening = true
+    defer { opening = false }
+    self.client = nil
+    do {
+      try await Hub.run(reportErrors: false) { try RegistrationDatabase.away() }
+    } catch {
+      self.client = client
+      refusedLater = true
+      return
+    }
+    var next = Refused.canSignIn
+    do {
+      if try await restore(synced: item, replacing: account) {
+        hubTook()
+        Task.detached(priority: .userInitiated) { client.close() }
+        _ = try? await Hub.run { try RegistrationDatabase.done() }
+        return
+      }
+      next = .needsKey  // no such door at the hub
+    } catch AccountError.hub(let error) where retryLater(error: error) {
+    } catch AccountError.tooMany {
+    } catch is CancellationError {
+    } catch { next = .needsKey }
+    accountLog.error("sign in again: did not go, the state before is back")
+    guard session == self.session, self.account == account else { return }
+    self.client = nil
+    do {
+      try await Hub.run { try RegistrationDatabase.back() }
+      try await openOnce()
+    } catch {
+      accountLog.error("sign in again: \(String(describing: error), privacy: .public)")  // `watchState` opens it
+    }
+    refused = next
+    refusedLater = next == .canSignIn
   }
 
   private(set) var brokenWhy = ""
@@ -607,13 +642,19 @@ final class AccountStore {
   private(set) var hubDown = false
 
   private var opening = false
-  private(set) var broken = false
+  private(set) var broken = false {
+    didSet { brokenNeedsKey = broken && account.map { SyncedAccount.load($0.userID) == nil } ?? false }
+  }
+  /// Nothing here signs the account in again: said before the tap.
+  private(set) var brokenNeedsKey = false
 
   private enum Unopened: Error { case notNow, gone }
 
   nonisolated private static func openShared(_ transport: HubTransport) throws -> Opened {
     try Perf.timed("launch.core.open") { () throws -> Opened in
       if SharedStateFile.app {
+        // A "Sign In Again" that Yo was ended in: the state before comes back unless the new one is in.
+        try RegistrationDatabase.settle()
         // The app's own copy from before the App Group into the group where it has none (issue #20; deletes nothing).
         StateKeyOneCopy.beforeOpening()
         // Shared with the extensions: opened without the turn; each step that may write takes it (SharedState.swift).
@@ -899,6 +940,8 @@ final class AccountStore {
     }
     let item = account.flatMap { SyncedAccount.load($0.userID) }
     accountLog.error("recover: \(item == nil ? "no iCloud Keychain item" : "registering again", privacy: .public)")
+    // It may open one day after all (a keychain or disk that did not answer): aside, not cleared.
+    if SharedStateFile.app { _ = try? await Hub.run(reportErrors: false) { try RegistrationDatabase.setAside() } }
     reset()
     if let item { _ = try? await restore(synced: item) }
   }

@@ -78,4 +78,30 @@ p = try Phone("old key")
 let now = p
 check((try? p.register("new key", meanwhile: { try "new key".write(to: now.file, atomically: true, encoding: .utf8) }).get()) == "old"
   && p.kept.isEmpty, "another process made the new one meanwhile: that one")
+
+// "Sign In Again": the state goes aside and comes back unless the new one is in.
+func entries(_ p: Phone) -> [String] { p.kept.map { $0.lastPathComponent }.sorted() }
+p = try Phone("my key")
+try StateReturn.away(p.folder, aside: p.aside)
+check(!FileManager.default.fileExists(atPath: p.folder.path) && entries(p) == ["return"], "out of the way")
+_ = try p.open("half a sign-in")
+try StateReturn.back(p.folder, aside: p.aside)
+check((try? p.open("my key")) == "old" && FileManager.default.fileExists(atPath: p.folder.appendingPathComponent("tables.sqlite-wal").path), "a failed one: all as it was")
+check(p.kept.count == 1 && entries(p) != ["return"], "what it left is aside")
+for (signedIn, there) in [(false, "my key"), (true, "new")] {
+  p = try Phone("my key")
+  try StateReturn.away(p.folder, aside: p.aside)
+  _ = try p.open("new")
+  try StateReturn.settle(p.folder, aside: p.aside) { signedIn }
+  check((try? p.open(there)) == "old" && p.kept.count == 1 && entries(p) != ["return"], "Yo ended in between, signed in \(signedIn)")
+}
+p = try Phone("my key")
+try StateReturn.away(p.folder, aside: p.aside)
+try StateReturn.settle(p.folder, aside: p.aside) { true }
+check((try? p.open("my key")) == "old", "ended before the new one was made")
+p = try Phone("my key")
+try StateReturn.away(p.folder, aside: p.aside)
+_ = try p.open("new")
+check((try? StateReturn.settle(p.folder, aside: p.aside) { throw Fail.busy }) == nil && entries(p) == ["return"], "not known now: later")
+check((try? StateReturn.away(p.folder, aside: p.aside)) == nil && entries(p) == ["return"], "one waiting to come back is never replaced")
 print("state-aside: ok")
