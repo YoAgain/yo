@@ -3,7 +3,7 @@
 /// The transport, the keychain item and the generic helpers are the client core's (namespace `oy`).
 pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
 use oy_client::identity;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::panic::Location;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
@@ -1773,10 +1773,46 @@ pub struct YoClient {
     devices: Mutex<Option<HashSet<(u8, u64)>>>,
     /// Handed out by a step whose call failed then (`failed_after`).
     not_handed: Mutex<Vec<Event>>,
+    /// When the hub last answered this device, and the question whether it still is the account's (`still_here`).
+    met: Met,
     /// Whose turn it is to upload what goes to several chats (`upload_media_shared`).
     sharing: shared::Turns,
     /// What this device's acknowledgements of photos and videos are tagged with (`ack_media`).
     ack_key: yo_core::media::AckKey,
+}
+
+/// When the hub last answered this device (`YoClient::still_here`), and the one question at a time.
+#[derive(Default)]
+struct Met {
+    hub: Mutex<Option<std::time::SystemTime>>,
+    /// How many questions ended, and whether the last one said that another device has the account.
+    asked: Mutex<(u64, bool)>,
+    asking: Mutex<()>,
+    /// One is still out that nobody waits for any more.
+    out: Arc<AtomicBool>,
+    /// Longer than `PATIENCE`, for a test on a busy machine.
+    patience: Mutex<Option<std::time::Duration>>,
+}
+
+impl Met {
+    /// So long without an answer, and another device may well have the account by now. Shorter: a gap in the coverage,
+    /// where what waits goes at once.
+    const LONG: std::time::Duration = std::time::Duration::from_secs(60);
+    /// What waits is held no longer than this by a slow way or a hub that says nothing.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
+
+    fn now(&self) {
+        *locked(&self.hub) = Some(std::time::SystemTime::now());
+    }
+
+    /// Also when the clock went back: nobody knows.
+    fn long_ago(&self) -> bool {
+        locked(&self.hub).and_then(|at| at.elapsed().ok()).is_none_or(|since| since >= Self::LONG)
+    }
+}
+
+fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Whose device the client is, as its last step left it.
@@ -1850,6 +1886,7 @@ impl YoClient {
             brake: Default::default(),
             devices: Mutex::new(None),
             not_handed: Mutex::default(),
+            met: Met::default(),
         })
     }
 
@@ -1991,8 +2028,90 @@ impl YoClient {
         Ok(Some(sent))
     }
 
+    /// For tests (`Met::patience`).
+    #[doc(hidden)]
+    pub fn wait_for_hub(&self, at_most: std::time::Duration) {
+        *locked(&self.met.patience) = Some(at_most);
+    }
+
+    /// Whether a Yo waited for the hub for long (no network, or it was down), or since before this process.
+    fn waited(&self) -> bool {
+        use yo_core::OutboxReason::{Next, Offline};
+        let waits =
+            |c: &Client| c.waiting_unheld() > 0 && c.outbox_view().iter().any(|e| matches!(e.reason, Offline | Next));
+        self.met.long_ago() && self.look(waits).unwrap_or(false)
+    }
+
+    /// Before what waited for long goes: another device may have the account by now, and the hub, not told who sends,
+    /// takes a Yo of this one all the same; the friend's app drops it. So the inbox is asked first, once for all that
+    /// waits, and only its clear "replaced" holds them back (`unsent_yos`). No answer, or any other: they go.
+    fn still_here(&self) -> Result<(), YoError> {
+        if !self.waited() {
+            return Ok(());
+        }
+        let before = locked(&self.met.asked).0;
+        let _one = locked(&self.met.asking);
+        let (asked, replaced) = *locked(&self.met.asked);
+        // Another step asked meanwhile, for these too.
+        if asked != before {
+            return if replaced { Err(YoError::Replaced) } else { Ok(()) };
+        }
+        let answer = self.ask_inbox();
+        *locked(&self.met.asked) = (asked + 1, matches!(answer, Err(YoError::Replaced)));
+        answer
+    }
+
+    /// None of the answer is taken in but "replaced": the rest comes again with the next look.
+    fn ask_inbox(&self) -> Result<(), YoError> {
+        let out = self.met.out.clone();
+        if out.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let begun = self.with(|c| c.sync_begin_shared_no_ack(0));
+        let look = match begun {
+            Ok(Ok((look, deliveries))) => {
+                if let Some(deliveries) = deliveries {
+                    shared::Locked::forget(self, &deliveries);
+                }
+                Arc::new(look)
+            }
+            // Whoever sends says it.
+            _ => {
+                out.store(false, Ordering::Release);
+                return Ok(());
+            }
+        };
+        let (said, says) = std::sync::mpsc::channel();
+        let (asks, done) = (look.clone(), out.clone());
+        let ask = move || {
+            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| asks.send()));
+            done.store(false, Ordering::Release);
+            _ = answer.map(|answer| said.send(answer));
+        };
+        if std::thread::Builder::new().spawn(ask).is_err() {
+            out.store(false, Ordering::Release);
+            return Ok(());
+        }
+        match says.recv_timeout(locked(&self.met.patience).unwrap_or(Met::PATIENCE)) {
+            Ok(Ok(answer)) if answer.status == 410 => {
+                self.with(|c| c.sync_end(&look, Ok(answer)))??;
+                Err(YoError::Replaced)
+            }
+            // The hub is there, whatever it says: not asked again with every try.
+            Ok(Ok(_)) => {
+                self.met.now();
+                Ok(())
+            }
+            Ok(Err(_)) | Err(_) => Ok(()),
+        }
+    }
+
     /// The outbox sent without the turn; what does not go now waits for the next round.
     fn deliver_waiting(&self) -> Vec<Event> {
+        // Replaced: the inbox says so right after.
+        if let Err(YoError::Replaced) = self.still_here() {
+            return Vec::new();
+        }
         match self.with(|c| c.deliver_begin()) {
             Ok(Ok(deliveries)) if !deliveries.is_empty() => shared::deliver(self, deliveries).unwrap_or_default(),
             _ => Vec::new(),
@@ -2033,7 +2152,15 @@ impl YoClient {
     /// One look at the inbox, with the work due before it.
     /// `parts`: a full answer is handed out before the next is asked for (`sync_part`).
     fn receive_round(&self, wait_s: u64, unsaved: bool, parts: bool) -> Result<Vec<Event>, YoError> {
-        let (wait, deliveries) = self.with(|c| c.sync_begin_shared_no_ack(wait_s))??;
+        let (wait, mut deliveries) = self.with(|c| c.sync_begin_shared_no_ack(wait_s))??;
+        // None: nothing waits, or a guest, which sends nothing. On their way they do not count as waiting.
+        if deliveries.is_some() && self.met.long_ago() {
+            if let Some(deliveries) = deliveries.take() {
+                shared::Locked::forget(self, &deliveries);
+            }
+            self.still_here()?;
+            deliveries = self.with(|c| c.deliver_begin())?.ok().filter(|d| !d.is_empty());
+        }
         // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
         // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
         // long turn is one iOS may suspend the app in (0xdead10cc). What does not go now waits for the next sync.
@@ -2062,6 +2189,7 @@ impl YoClient {
         };
         match self.with(end).and_then(|received| Ok(received?)) {
             Ok(received) => {
+                self.met.now();
                 delivered.extend(received);
                 Ok(delivered)
             }
@@ -2420,6 +2548,9 @@ impl YoClient {
 
     /// Sends again what the hub did not take yet (`waiting`), without holding the client.
     pub fn deliver(&self) -> Result<Vec<YoEvent>, YoError> {
+        if let Err(YoError::Replaced) = self.still_here() {
+            return Err(YoError::Replaced);
+        }
         let deliveries = self.with(|c| c.deliver_begin())??;
         events(Ok(shared::deliver(self, deliveries)?))
     }
@@ -2574,6 +2705,37 @@ impl YoClient {
     pub fn outbox_goes(&self) -> bool {
         let sending = |c: &Client| c.outbox_view().iter().any(|e| e.reason == yo_core::OutboxReason::Sending);
         self.look(|c| c.waiting_unheld() > 0 || sending(c)).unwrap_or(true)
+    }
+
+    /// The Yos, photos and videos sent from here that nobody has: for the word on a device that was replaced, whose outbox
+    /// goes no more. One to a group counts once, and not if any member has it; nor one on its way right now, nor what
+    /// waits for its receiver (`waiting_unheld`). For the main thread: as the last step left it, and none if one that runs
+    /// does not end within a second.
+    pub fn unsent_yos(&self) -> u32 {
+        let count = |c: &Client| {
+            let mut to: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for entry in c.outbox_view().into_iter().filter(|e| e.user != c.user_id()) {
+                if let Some(group) = entry.group {
+                    to.entry(group).or_default().push(entry.count);
+                }
+            }
+            let envelopes: usize = to.values().flatten().sum();
+            let nobody = |group: &String| all_waits(c, &shared::Target::Group(group.clone()));
+            let groups: usize = to.iter().filter(|(g, _)| nobody(g)).filter_map(|(_, waits)| waits.iter().min()).sum();
+            c.waiting_unheld().saturating_sub(envelopes) + groups
+        };
+        let until = Instant::now() + std::time::Duration::from_secs(1);
+        let unsent = loop {
+            match self.client.try_lock() {
+                Ok(client) => break count(&client),
+                Err(TryLockError::Poisoned(client)) => break count(&client.into_inner()),
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(TryLockError::WouldBlock) => break 0,
+            }
+        };
+        unsent.try_into().unwrap_or(u32::MAX)
     }
 
     /// What waits for `user` (id) waits for them alone: a request past its bucket (spec 3.3: at the hub's time, or at

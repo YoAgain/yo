@@ -1576,6 +1576,232 @@ impl HttpTransport for LostAnswer {
     }
 }
 
+/// Yos made without a network, and another device takes the account: the first one can say how many nobody has. One to a
+/// group is one, whatever its members, and one that reached a member is none.
+#[test]
+fn a_replaced_device_knows_how_many_of_its_yos_nobody_has() {
+    let hub = TestHub::start();
+    let n = random_u64() % 1_000_000_000;
+    let name = username(n);
+    let way = Arc::new(LostAnswer { app: App(Http::new(hub.url())), down: false.into() });
+    let disk = Disk::new();
+    let register = |to: Arc<dyn HttpTransport>, account: Option<Vec<u8>>| {
+        let disk = if account.is_none() { disk.clone() } else { Disk::new() };
+        register_on(to, disk, vec![7; 32], name.clone(), account, None, None, 0, String::new()).unwrap()
+    };
+    let a = register(way.clone(), None);
+    let others: Vec<_> = (1..=2).map(|i| client(&hub, &username(n + i), "MEMBER", Disk::new())).collect();
+    for one in &others {
+        a.send_yo(one.user_id()).unwrap();
+        one.sync(0).unwrap();
+        one.accept(a.user_id()).unwrap();
+    }
+    let group = a.create_group("Crowd".into(), others.iter().map(|c| c.user_id()).collect()).unwrap().id;
+    a.sync(0).unwrap();
+    a.maintenance().unwrap();
+    assert_eq!((a.waiting_unheld(), a.unsent_yos()), (0, 0));
+
+    way.down.store(true, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..2 {
+        a.send_yo(others[0].user_id()).unwrap();
+    }
+    assert_eq!(a.unsent_yos(), 2);
+    a.send(yo::SendTarget::Group { id: group }, yo::MessageKind::Yo).unwrap();
+    assert_eq!((a.waiting_unheld(), a.unsent_yos()), (4, 3), "an envelope for each member, one Yo");
+    register(Arc::new(App(Http::new(hub.url()))), Some(a.account_secret()));
+    way.down.store(false, std::sync::atomic::Ordering::Relaxed);
+    // Started anew: when the hub last answered, nobody knows.
+    let a = reopen(way, disk, vec![7; 32]).unwrap();
+    a.wait_for_hub(std::time::Duration::from_secs(30));
+    assert!(matches!(a.sync(0), Err(yo::YoError::Replaced)));
+    assert_eq!(a.unsent_yos(), 3, "none of them went meanwhile");
+    assert!(others.iter().all(|one| yos(&drain(one), &a.user_id()) == 0));
+}
+
+/// The hub as a phone back from a gap finds it: what it says to the first inbox request, how far away it is, and what
+/// was asked of it since `back`.
+struct Return {
+    app: App,
+    down: AtomicBool,
+    first: Mutex<Option<&'static str>>,
+    trip_ms: AtomicI64,
+    lines: [Mutex<bool>; 2],
+    back: Mutex<std::time::Instant>,
+    inbox: AtomicI64,
+    went: Mutex<Vec<std::time::Duration>>,
+}
+
+impl Return {
+    fn new(hub: &TestHub) -> Arc<Return> {
+        Arc::new(Return {
+            app: App(Http::new(hub.url())),
+            down: false.into(),
+            first: Mutex::new(None),
+            trip_ms: 0.into(),
+            lines: Default::default(),
+            back: Mutex::new(std::time::Instant::now()),
+            inbox: 0.into(),
+            went: Mutex::default(),
+        })
+    }
+
+    fn back(&self, first: Option<&'static str>, trip_ms: i64) {
+        *self.first.lock().unwrap() = first;
+        self.trip_ms.store(trip_ms, Ordering::Relaxed);
+        self.lines.iter().for_each(|line| *line.lock().unwrap() = false);
+        self.went.lock().unwrap().clear();
+        self.inbox.store(0, Ordering::Relaxed);
+        *self.back.lock().unwrap() = std::time::Instant::now();
+        self.down.store(false, Ordering::Relaxed);
+    }
+}
+
+impl HttpTransport for Return {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        use std::time::Duration;
+        let says = |status, error: Option<&str>| HttpResult {
+            status,
+            body: Vec::new(),
+            error: error.map(str::to_owned),
+            headers: Vec::new(),
+        };
+        if self.down.load(Ordering::Relaxed) {
+            return says(0, Some("offline"));
+        }
+        let inbox = method == "GET" && path.starts_with(oyip::net::api::INBOX);
+        if inbox {
+            self.inbox.fetch_add(1, Ordering::Relaxed);
+            let first = self.first.lock().unwrap().take();
+            match first {
+                Some("silent") => {
+                    std::thread::sleep(Duration::from_secs(20));
+                    return says(0, Some("timeout"));
+                }
+                Some("broken") => return says(0, Some("reset")),
+                Some(status) => return says(status.parse().unwrap(), None),
+                None => {}
+            }
+        }
+        // A line of its own for what is signed and what is not, each opened first (TCP, TLS 1.3).
+        let sends = method == "POST" && path.starts_with(oyip::net::api::INBOX) && path != oyip::net::api::INBOX_ACK;
+        let trip = Duration::from_millis(self.trip_ms.load(Ordering::Relaxed) as u64);
+        {
+            let mut open = self.lines[usize::from(sends)].lock().unwrap();
+            if !std::mem::replace(&mut *open, true) {
+                std::thread::sleep(2 * trip);
+            }
+        }
+        std::thread::sleep(trip);
+        let answer = self.app.request(method, path, headers, body);
+        if sends && answer.status < 300 {
+            self.went.lock().unwrap().push(self.back.lock().unwrap().elapsed());
+        }
+        answer
+    }
+}
+
+/// `friends` new friends of an account whose way to the hub is a `Return`, then one Yo to each without a network.
+fn back_with_yos(hub: &TestHub, friends: u64, anew: bool) -> (Arc<YoClient>, Arc<Return>, Vec<Arc<YoClient>>) {
+    let n = random_u64() % 1_000_000_000;
+    let (way, disk) = (Return::new(hub), Disk::new());
+    let register = |to| register_on(to, disk.clone(), vec![7; 32], username(n), None, None, None, 0, String::new());
+    let mut a = register(way.clone()).unwrap();
+    let friends: Vec<_> = (1..=friends).map(|i| client(hub, &username(n + i), "FRIEND", Disk::new())).collect();
+    for one in &friends {
+        a.send_yo(one.user_id()).unwrap();
+        one.sync(0).unwrap();
+        one.accept(a.user_id()).unwrap();
+        one.maintenance().unwrap();
+        drain(one);
+    }
+    drain(&a);
+    a.maintenance().unwrap();
+    way.down.store(true, Ordering::Relaxed);
+    for one in &friends {
+        a.send_yo(one.user_id()).unwrap();
+    }
+    if anew {
+        a = reopen(way.clone(), disk, vec![7; 32]).unwrap();
+    }
+    (a, way, friends)
+}
+
+/// Asked before what waited goes, a hub that says nothing, breaks off or has no time holds no Yo back: each goes with
+/// that very step, once, whichever step it is.
+#[test]
+fn only_a_clear_replaced_holds_back_what_waited() {
+    let hub = TestHub::start();
+    for first in ["silent", "broken", "429", "500", "503", "401"] {
+        for step in ["deliver", "sync", "maintenance"] {
+            let (a, way, friends) = back_with_yos(&hub, 2, true);
+            way.back(Some(first), 0);
+            let began = std::time::Instant::now();
+            // What the inbox said may be told; the Yos went all the same.
+            _ = match step {
+                "deliver" => a.deliver(),
+                "sync" => a.sync(0),
+                _ => a.maintenance(),
+            };
+            let took = began.elapsed();
+            assert_eq!(a.waiting_unheld(), 0, "{first}, {step}: some wait on");
+            assert_eq!(a.unsent_yos(), 0, "{first}, {step}");
+            assert!(took.as_secs() < 3, "{first}, {step}: held for {took:?}");
+            _ = a.sync(0);
+            for one in &friends {
+                assert_eq!(yos(&drain(one), &a.user_id()), 1, "{first}, {step}: once");
+            }
+        }
+    }
+}
+
+/// One question for all that waits, also when several steps go at once (the app and a job for it); none after a short
+/// gap. Each Yo arrives once.
+#[test]
+fn what_waited_is_asked_about_once_for_all() {
+    let hub = TestHub::start();
+    for (anew, asked) in [(true, 1), (false, 0)] {
+        let (a, way, friends) = back_with_yos(&hub, 8, anew);
+        way.back(None, 50);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| a.deliver().unwrap());
+            }
+        });
+        assert_eq!(way.inbox.load(Ordering::Relaxed), asked, "started anew: {anew}");
+        assert_eq!(a.waiting_unheld(), 0);
+        a.sync(0).unwrap();
+        for one in &friends {
+            assert_eq!(yos(&drain(one), &a.user_id()), 1);
+        }
+    }
+}
+
+/// How long after the network came back the first and the last of 8 Yos were at the hub.
+/// `cargo test -p yo-tests --test e2e -- --ignored --nocapture how_soon_what_waited_goes`
+#[test]
+#[ignore = "a measurement"]
+fn how_soon_what_waited_goes() {
+    let hub = TestHub::start();
+    for trip_ms in [80, 1000] {
+        for (anew, gap) in [(false, "short gap"), (true, "long gap")] {
+            for step in ["deliver", "sync"] {
+                let mut times = Vec::new();
+                for _ in 0..3 {
+                    let (a, way, _friends) = back_with_yos(&hub, 8, anew);
+                    way.back(None, trip_ms);
+                    _ = if step == "deliver" { a.deliver() } else { a.sync(0) };
+                    let went = way.went.lock().unwrap().clone();
+                    assert_eq!(went.len(), 8);
+                    times.push((went.iter().min().unwrap().as_millis(), went.iter().max().unwrap().as_millis()));
+                }
+                println!("{trip_ms} ms, {gap}, {step}: first and last after (ms) {times:?}");
+            }
+        }
+    }
+}
+
 /// A sign-in again whose answer was lost, and its lookup too: tried again, it finishes the device the hub took (the
 /// Yo that came for it meanwhile arrives) instead of registering yet another one.
 #[test]
