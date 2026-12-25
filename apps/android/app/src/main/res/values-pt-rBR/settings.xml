@@ -96,7 +96,7 @@
     <string name="passkey_try">Testar com bloqueio de tela</string>
     <string name="passkey_try_again">Não deu certo. Tente de novo.</string>
     <string name="passkeys_header">Cada chave de acesso pode recuperar sua conta num celular novo. Adicione uma em cada chave de segurança ou gerenciador de senhas que você usa.</string>
-    <string name="passkeys_limit">Você pode ter até 5 chaves de acesso. Remova uma para adicionar outra.</string>
+    <plurals name="passkeys_limit"><item quantity="one">Você pode ter até %1$d chave de acesso. Remova-a para adicionar outra.</item><item quantity="many">Você pode ter até %1$d chaves de acesso. Remova uma para adicionar outra.</item><item quantity="other">Você pode ter até %1$d chaves de acesso. Remova uma para adicionar outra.</item></plurals>
     <string name="passkeys_title">Chaves de acesso</string>
     <string name="privacy_policy">Privacidade</string>
     <string name="problem_needs_screen_lock">Precisa de bloqueio de tela</string>

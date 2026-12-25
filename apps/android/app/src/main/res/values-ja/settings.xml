@@ -96,7 +96,7 @@
     <string name="passkey_try">画面ロックで試す</string>
     <string name="passkey_try_again">うまくいきませんでした。もう一度お試しください。</string>
     <string name="passkeys_header">どのパスキーでも新しいデバイスでアカウントを復旧できます。お使いのセキュリティキーやパスワードマネージャーに追加してください。</string>
-    <string name="passkeys_limit">パスキーは5個まで登録できます。追加するには1つ削除してください。</string>
+    <plurals name="passkeys_limit"><item quantity="other">パスキーは%1$d個まで登録できます。追加するには1つ削除してください。</item></plurals>
     <string name="passkeys_title">パスキー</string>
     <string name="privacy_policy">プライバシーポリシー</string>
     <string name="problem_needs_screen_lock">画面ロックが必要</string>

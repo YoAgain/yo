@@ -96,7 +96,7 @@
     <string name="passkey_try">Prova con il blocco schermo</string>
     <string name="passkey_try_again">Non ha funzionato. Riprova.</string>
     <string name="passkeys_header">Ogni passkey può recuperare l’account su un nuovo telefono. Aggiungine una su ogni chiave di sicurezza o gestore di password che usi.</string>
-    <string name="passkeys_limit">Puoi avere fino a 5 passkey. Rimuovine una per aggiungerne un’altra.</string>
+    <plurals name="passkeys_limit"><item quantity="one">Puoi avere fino a %1$d passkey. Rimuovila per aggiungerne un’altra.</item><item quantity="many">Puoi avere fino a %1$d passkey. Rimuovine una per aggiungerne un’altra.</item><item quantity="other">Puoi avere fino a %1$d passkey. Rimuovine una per aggiungerne un’altra.</item></plurals>
     <string name="passkeys_title">Passkey</string>
     <string name="privacy_policy">Privacy</string>
     <string name="problem_needs_screen_lock">Serve il blocco schermo</string>

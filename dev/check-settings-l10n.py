@@ -12,6 +12,7 @@ Only Settings is translated; the list, its controls, the camera, sending, sign-u
 2. No English left in a Settings source outside the localization: a literal that reads as UI text fails unless it is
    in ALLOWED (terms kept in every language, names), and on Android a Settings screen takes its strings from
    settings.xml only (the core's strings.xml stays English and untranslated).
+   A text that counts (iOS `tr("…", one: "…", count: n)`, Android <plurals>) has every form its language needs (FORMS).
 3. A translation much longer than its English fails (the rows have one line; shorten rather than wrap): wider than
    1.6 × the English + 8 columns (CJK counts two; the 8 lets "Add" be "Hinzufügen"), for English up to 40 characters; longer texts (footers, messages,
    which wrap anyway) only warn.
@@ -69,6 +70,13 @@ NOT_UI_LINE = re.compile(r"(\bLog\.\w\(|\bprint\(|HalfPages|DeviceTrail|\bpage i
 LIMIT_RATIO, LIMIT_SLACK, LIMIT_CHARS = 1.6, 8, 40
 # "Yo" as a word of its own (CJK letters around it count as a border).
 YO = re.compile(r"(?<![A-Za-z])Yo(?![A-Za-z])")
+
+# The forms a number takes in each language (iOS: Settings/Plural.swift's rules; "other" is the key's own line, the rest
+# "key|form"). Android's lint wants "many" (millions) for some too.
+FORMS = {"en": {"one", "other"}, "de": {"one", "other"}, "el": {"one", "other"}, "es": {"one", "other"}, "fr": {"one", "other"},
+         "it": {"one", "other"}, "ja": {"other"}, "ko": {"other"}, "pt-BR": {"one", "other"}, "ru": {"one", "few", "many", "other"}}
+ANDROID_MANY = {"es", "fr", "it", "pt-BR"}
+COUNTED = re.compile(r'\btr\(\s*"((?:[^"\\]|\\.)*)",\s*one:\s*"((?:[^"\\]|\\.)*)"')
 
 problems: list[str] = []
 warnings: list[str] = []
@@ -164,6 +172,18 @@ def ui_text(text: str) -> bool:
 
 # iOS
 
+def ios_counted() -> dict[str, str]:
+    """Texts that count: the English for many and for 1."""
+    counted: dict[str, str] = {}
+    for path in IOS_SCOPE:
+        source = "\n".join(line for _, line in code_lines(path))
+        for many, one in COUNTED.findall(source):
+            counted[unescape(many)] = unescape(one)
+            if placeholders(unescape(many), False) != {(1, "lld")} or placeholders(unescape(one), False) != {(1, "lld")}:
+                fail(f"{path.relative_to(ROOT)}: “{many}” counts: it and its “one” take a single %lld")
+    return counted
+
+
 def core_english() -> dict[str, str]:
     """The core's ProductText cases (Swift's lower camel case) and their English."""
     source = (CORE_UI / "lib.rs").read_text()
@@ -197,7 +217,7 @@ def ios_keys() -> dict[str, str]:
                     keys.setdefault(word, f"{rel}:{number} (core status word)")
             for m in LITERAL.finditer(line):
                 before = line[:m.start()]
-                if re.search(r"\b(?:tr|trKey)\(\s*$", before) or NOT_UI_BEFORE.search(before) or NOT_UI_LINE.search(line):
+                if re.search(r"\b(?:tr|trKey)\(\s*$|\bone:\s*$", before) or NOT_UI_BEFORE.search(before) or NOT_UI_LINE.search(line):
                     continue
                 if ui_text(m.group(1)):
                     fail(f"{rel}:{number}: English in Settings outside tr(): \"{m.group(1)}\"")
@@ -222,6 +242,10 @@ def read_strings(path: pathlib.Path) -> dict[str, str]:
 
 def check_ios() -> set[str]:
     keys = ios_keys()
+    counted = ios_counted()
+    for key, where in keys.items():
+        if re.search(r"%lld (?:days|passkeys)\b", key) and key not in counted:
+            fail(f"{where}: “{key}” counts: give tr() its one: and count:")
     languages = set()
     for path in sorted((IOS / "Resources/Settings").glob("*.strings")):
         code = path.stem
@@ -238,7 +262,18 @@ def check_ios() -> set[str]:
             if re.search(YO, key) and not re.search(YO, value):
                 fail(f"{rel}: “{value}” lost the word Yo of “{key}”")
             check_length(f"{rel}", key, value)
-        for key in sorted(set(table) - set(keys)):
+        if code not in FORMS:
+            fail(f"{rel}: “{code}” has no plural forms in FORMS and Plural.swift")
+        forms = {f"{key}|{form}": key for key in counted for form in FORMS.get(code, set()) - {"other"}}
+        for form, key in forms.items():
+            value = table.get(form)
+            if value is None or not value.strip():
+                fail(f"{rel}: missing “{form}”")
+                continue
+            if placeholders(key, False) != placeholders(value, False):
+                fail(f"{rel}: “{form}” has other placeholders than “{key}”")
+            check_length(f"{rel}", key, value)
+        for key in sorted(set(table) - set(keys) - set(forms)):
             fail(f"{rel}: “{key}” is no longer used in Settings: remove it")
     return languages
 
@@ -302,6 +337,10 @@ def check_android() -> set[str]:
                 pairs = [(value.get("other", ""), "")]
             else:  # every quantity the language has, each against the English "other" (its values, its length)
                 pairs = [(value["other"], text) for text in got.values()]
+            if isinstance(value, dict) and isinstance(got, dict):
+                want = FORMS.get(code, set()) | ({"many"} if code in ANDROID_MANY else set())
+                if set(got) != want:
+                    fail(f"{rel}: “{name}” has the forms {sorted(got)}, {code} needs {sorted(want)}")
             for en, tr in pairs:
                 if not isinstance(tr, str) or not tr.strip():
                     fail(f"{rel}: “{name}” is empty or not of its kind")

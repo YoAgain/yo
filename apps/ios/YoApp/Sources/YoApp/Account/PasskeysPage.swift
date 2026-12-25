@@ -45,7 +45,8 @@ struct PasskeysPage: View {
         .textCase(nil)
       } footer: {
         if atLimit {
-          Text(tr("You can have up to %lld passkeys. Remove one to add another.", Self.limit))
+          Text(tr("You can have up to %lld passkeys. Remove one to add another.",
+            one: "You can have up to %lld passkey. Remove it to add another.", count: Self.limit))
         }
       }
       if accounts.passkeyToConfirm {

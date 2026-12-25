@@ -8,6 +8,7 @@
 "%@, test Yo to Yo roundtrip" = "%@, Yo-zu-Yo-Round-Trip testen";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, Yo-zu-Yo-Round-Trip: %2$@";
 "%lld days old" = "%lld Tage alt";
+"%lld days old|one" = "%lld Tag alt";
 "%lld of %lld" = "%1$lld von %2$lld";
 "%lld of 16 Devices" = "%lld von 16 Geräten";
 "A connected service can Yo you and sees the Yos you send it." = "Ein verbundener Dienst kann dir ein Yo senden und sieht die Yos, die du ihm sendest.";
@@ -169,7 +170,7 @@
 "Only your linked devices can get into your account. Save your recovery key or add a passkey now." = "Nur deine verknüpften Geräte kommen in deinen Account. Sichere jetzt deinen Recovery Key oder füge einen Passkey hinzu.";
 "Only your devices can read it." = "Nur deine Geräte können ihn lesen.";
 "Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device." = "Optional: Sichere deinen Account-Schlüssel mit einem Passkey. Face ID oder dein Passwort-Manager entsperrt ihn auf einem neuen Gerät.";
-"Optionally, keep a recovery key. Enter it on another device to get your account back." = "Optional: Bewahre einen Recovery Key auf. Gib ihn auf einem anderen Gerät ein, um deinen Account zurückzubekommen.";
+"Optionally, keep a recovery key. Enter it on another device to get your account back." = "Optional: Sichere einen Recovery Key (Wiederherstellungsschlüssel). Gib ihn auf einem anderen Gerät ein, um deinen Account zurückzubekommen.";
 "Passkey" = "Passkey";
 "Passkey On" = "Passkey an";
 "Passkeys" = "Passkeys";
@@ -210,7 +211,7 @@
 "Server Ping" = "Server-Ping";
 "Services" = "Dienste";
 "Services you connect, like IFTTT, show here." = "Verbundene Dienste wie IFTTT erscheinen hier.";
-"Set Up" = "Eingerichtet";
+"Is Set Up" = "Eingerichtet";
 "Shared Server" = "Gemeinsamer Server";
 "Show Key" = "Anzeigen";
 "Show or Save Recovery Key" = "Recovery Key anzeigen oder sichern";
@@ -279,6 +280,7 @@
 "Yos" = "Yos";
 "You" = "Du";
 "You can have up to %lld passkeys. Remove one to add another." = "Du kannst bis zu %lld Passkeys haben. Entferne einen, um einen neuen hinzuzufügen.";
+"You can have up to %lld passkeys. Remove one to add another.|one" = "Du kannst bis zu %lld Passkey haben. Entferne ihn, um einen neuen hinzuzufügen.";
 "You won’t get their Yos." = "Du bekommst keine Yos mehr von diesem Kontakt.";
 "Your account is protected by an account key that only your devices hold." = "Dein Account ist mit einem Account-Schlüssel geschützt, den nur deine Geräte haben.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "Dein Account ist nicht gesichert. Richte Wege zur Wiederherstellung ein, um an deinen Account zu kommen.";

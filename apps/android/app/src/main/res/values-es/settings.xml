@@ -96,7 +96,7 @@
     <string name="passkey_try">Probar con bloqueo de pantalla</string>
     <string name="passkey_try_again">No ha funcionado. Inténtalo de nuevo.</string>
     <string name="passkeys_header">Cada llave de acceso puede recuperar tu cuenta en un teléfono nuevo. Añade una en cada llave de seguridad o gestor de contraseñas que uses.</string>
-    <string name="passkeys_limit">Puedes tener hasta 5 llaves de acceso. Quita una para añadir otra.</string>
+    <plurals name="passkeys_limit"><item quantity="one">Puedes tener hasta %1$d llave de acceso. Quítala para añadir otra.</item><item quantity="many">Puedes tener hasta %1$d llaves de acceso. Quita una para añadir otra.</item><item quantity="other">Puedes tener hasta %1$d llaves de acceso. Quita una para añadir otra.</item></plurals>
     <string name="passkeys_title">Llaves de acceso</string>
     <string name="privacy_policy">Política de privacidad</string>
     <string name="problem_needs_screen_lock">Requiere bloqueo de pantalla</string>

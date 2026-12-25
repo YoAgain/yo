@@ -96,7 +96,7 @@
     <string name="passkey_try">Проверить блокировкой экрана</string>
     <string name="passkey_try_again">Не получилось. Попробуйте ещё раз.</string>
     <string name="passkeys_header">Каждый ключ доступа может вернуть аккаунт на новом телефоне. Добавьте по одному на каждый ключ безопасности и в каждый менеджер паролей.</string>
-    <string name="passkeys_limit">Можно до 5 ключей доступа. Удалите один, чтобы добавить новый.</string>
+    <plurals name="passkeys_limit"><item quantity="one">Можно до %1$d ключа доступа. Удалите один, чтобы добавить новый.</item><item quantity="few">Можно до %1$d ключей доступа. Удалите один, чтобы добавить новый.</item><item quantity="many">Можно до %1$d ключей доступа. Удалите один, чтобы добавить новый.</item><item quantity="other">Можно до %1$d ключей доступа. Удалите один, чтобы добавить новый.</item></plurals>
     <string name="passkeys_title">Ключи доступа</string>
     <string name="privacy_policy">Конфиденциальность</string>
     <string name="problem_needs_screen_lock">Нужна блокировка экрана</string>

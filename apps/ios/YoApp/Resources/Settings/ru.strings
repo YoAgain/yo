@@ -7,7 +7,10 @@
 "%@, done" = "%@, готово";
 "%@, test Yo to Yo roundtrip" = "%@, проверить путь Yo туда и обратно";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, путь Yo туда и обратно: %2$@";
-"%lld days old" = "%lld дн.";
+"%lld days old" = "%lld дня";
+"%lld days old|one" = "%lld день";
+"%lld days old|few" = "%lld дня";
+"%lld days old|many" = "%lld дней";
 "%lld of %lld" = "%1$lld из %2$lld";
 "%lld of 16 Devices" = "Устройств: %lld из 16";
 "A connected service can Yo you and sees the Yos you send it." = "Подключённый сервис может отправлять вам Yo и видит Yo, которые вы ему шлёте.";
@@ -210,7 +213,7 @@
 "Server Ping" = "Пинг сервера";
 "Services" = "Сервисы";
 "Services you connect, like IFTTT, show here." = "Здесь появятся подключённые сервисы, например IFTTT.";
-"Set Up" = "Настроено";
+"Is Set Up" = "Настроено";
 "Shared Server" = "Общий сервер";
 "Show Key" = "Показать";
 "Show or Save Recovery Key" = "Показать или сохранить ключ";
@@ -279,6 +282,9 @@
 "Yos" = "Yo";
 "You" = "Вы";
 "You can have up to %lld passkeys. Remove one to add another." = "Можно до %lld ключей доступа. Удалите один, чтобы добавить новый.";
+"You can have up to %lld passkeys. Remove one to add another.|one" = "Можно до %lld ключа доступа. Удалите один, чтобы добавить новый.";
+"You can have up to %lld passkeys. Remove one to add another.|few" = "Можно до %lld ключей доступа. Удалите один, чтобы добавить новый.";
+"You can have up to %lld passkeys. Remove one to add another.|many" = "Можно до %lld ключей доступа. Удалите один, чтобы добавить новый.";
 "You won’t get their Yos." = "Вы больше не получите Yo от этого контакта.";
 "Your account is protected by an account key that only your devices hold." = "Аккаунт защищён ключом, который есть только у ваших устройств.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "Аккаунт не защищён. Настройте способы восстановления, чтобы не потерять доступ.";

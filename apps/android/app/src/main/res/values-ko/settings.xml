@@ -96,7 +96,7 @@
     <string name="passkey_try">화면 잠금으로 테스트</string>
     <string name="passkey_try_again">잘 안 됐어요. 다시 시도하세요.</string>
     <string name="passkeys_header">각 패스키로 새 휴대전화에서 계정을 복구할 수 있어요. 사용하는 보안 키나 비밀번호 관리자마다 하나씩 추가하세요.</string>
-    <string name="passkeys_limit">패스키는 최대 5개까지 둘 수 있어요. 추가하려면 하나를 제거하세요.</string>
+    <plurals name="passkeys_limit"><item quantity="other">패스키는 최대 %1$d개까지 둘 수 있어요. 추가하려면 하나를 제거하세요.</item></plurals>
     <string name="passkeys_title">패스키</string>
     <string name="privacy_policy">개인정보 처리방침</string>
     <string name="problem_needs_screen_lock">화면 잠금 필요</string>

@@ -34,7 +34,7 @@ struct AccountPage: View {
             if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) {
               RecoveryBadge()
             } else {
-              Image(systemName: Check.ok.symbol).foregroundStyle(Check.ok.color).accessibilityLabel(tr("Set Up"))
+              Image(systemName: Check.ok.symbol).foregroundStyle(Check.ok.color).accessibilityLabel(tr("Is Set Up"))
             }
           } label: {
             Label(tr("Security"), systemImage: "shield.fill").labelStyle(Tile(.amethyst))

@@ -97,7 +97,7 @@
     <string name="passkey_try">Try with Screen Lock</string>
     <string name="passkey_try_again">That didn’t work. Try again.</string>
     <string name="passkeys_header">Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use.</string>
-    <string name="passkeys_limit">You can have up to 5 passkeys. Remove one to add another.</string>
+    <plurals name="passkeys_limit"><item quantity="one">You can have up to %1$d passkey. Remove it to add another.</item><item quantity="other">You can have up to %1$d passkeys. Remove one to add another.</item></plurals>
     <string name="passkeys_title">Passkeys</string>
     <string name="privacy_policy">Privacy Policy</string>
     <string name="problem_needs_screen_lock">Needs a Screen Lock</string>

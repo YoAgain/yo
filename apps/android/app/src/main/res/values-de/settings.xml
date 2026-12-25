@@ -96,7 +96,7 @@
     <string name="passkey_try">Mit Displaysperre testen</string>
     <string name="passkey_try_again">Das hat nicht geklappt. Versuch es noch mal.</string>
     <string name="passkeys_header">Jeder Passkey bringt deinen Account auf einem neuen Telefon zurück. Füge auf jedem Sicherheitsschlüssel und in jedem Passwort-Manager einen hinzu.</string>
-    <string name="passkeys_limit">Du kannst bis zu 5 Passkeys haben. Entferne einen, um einen neuen hinzuzufügen.</string>
+    <plurals name="passkeys_limit"><item quantity="one">Du kannst bis zu %1$d Passkey haben. Entferne ihn, um einen neuen hinzuzufügen.</item><item quantity="other">Du kannst bis zu %1$d Passkeys haben. Entferne einen, um einen neuen hinzuzufügen.</item></plurals>
     <string name="passkeys_title">Passkeys</string>
     <string name="privacy_policy">Datenschutz</string>
     <string name="problem_needs_screen_lock">Displaysperre nötig</string>
@@ -105,7 +105,7 @@
     <string name="recovery_help_backup">Deine Kontakte, Gruppen und Einstellungen liegen auf dem Server von Yo, verschlüsselt mit einem Schlüssel aus deinem Account-Schlüssel, damit ein neues Telefon sie wiederfindet. Yos, Fotos und Videos werden nicht gesichert.</string>
     <string name="recovery_help_footer">Das Account-Backup ist Ende-zu-Ende-verschlüsselt. Der Server von Yo speichert es, kann es aber nicht lesen.</string>
     <string name="recovery_help_intro">Dein Account ist mit einem Account-Schlüssel geschützt, den nur deine Geräte haben.</string>
-    <string name="recovery_help_key">Optional: Bewahre einen Recovery Key auf. Gib ihn auf einem beliebigen Telefon ein, um deinen Account zurückzubekommen.</string>
+    <string name="recovery_help_key">Optional: Sichere einen Recovery Key (Wiederherstellungsschlüssel). Gib ihn auf einem Telefon ein, um deinen Account zurückzubekommen.</string>
     <string name="recovery_help_passkey">Optional: Sichere deinen Account-Schlüssel mit einem Passkey. Deine Displaysperre oder dein Passwort-Manager entsperrt ihn auf einem neuen Telefon.</string>
     <string name="refill_pending">Schlüssel werden ergänzt</string>
     <string name="safety_mismatch">Der Code passt nicht. Prüfe, ob du den Code dieses Kontakts gescannt hast.</string>

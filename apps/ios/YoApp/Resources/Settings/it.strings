@@ -8,6 +8,7 @@
 "%@, test Yo to Yo roundtrip" = "%@, prova andata e ritorno da Yo a Yo";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, andata e ritorno da Yo a Yo: %2$@";
 "%lld days old" = "%lld giorni";
+"%lld days old|one" = "%lld giorno";
 "%lld of %lld" = "%1$lld su %2$lld";
 "%lld of 16 Devices" = "Dispositivi: %lld su 16";
 "A connected service can Yo you and sees the Yos you send it." = "Un servizio collegato può inviarti Yo e vede gli Yo che gli invii.";
@@ -210,7 +211,7 @@
 "Server Ping" = "Ping del server";
 "Services" = "Servizi";
 "Services you connect, like IFTTT, show here." = "I servizi collegati, come IFTTT, appaiono qui.";
-"Set Up" = "Configurato";
+"Is Set Up" = "Configurato";
 "Shared Server" = "Server condiviso";
 "Show Key" = "Mostra";
 "Show or Save Recovery Key" = "Mostra o salva la chiave";
@@ -279,6 +280,7 @@
 "Yos" = "Yo";
 "You" = "Tu";
 "You can have up to %lld passkeys. Remove one to add another." = "Puoi avere fino a %lld passkey. Rimuovine una per aggiungerne un’altra.";
+"You can have up to %lld passkeys. Remove one to add another.|one" = "Puoi avere fino a %lld passkey. Rimuovila per aggiungerne un’altra.";
 "You won’t get their Yos." = "Non riceverai più i suoi Yo.";
 "Your account is protected by an account key that only your devices hold." = "Il tuo account è protetto da una chiave che hanno solo i tuoi dispositivi.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "Il tuo account non è protetto. Configura dei metodi di recupero per accedervi.";

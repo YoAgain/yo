@@ -96,7 +96,7 @@
     <string name="passkey_try">Δοκιμή με κλείδωμα οθόνης</string>
     <string name="passkey_try_again">Δεν πέτυχε. Δοκίμασε ξανά.</string>
     <string name="passkeys_header">Κάθε κλειδί πρόσβασης μπορεί να επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο. Πρόσθεσε ένα σε κάθε κλειδί ασφαλείας ή διαχειριστή κωδικών πρόσβασης που χρησιμοποιείς.</string>
-    <string name="passkeys_limit">Μπορείς να έχεις έως 5 κλειδιά πρόσβασης. Αφαίρεσε ένα για να προσθέσεις άλλο.</string>
+    <plurals name="passkeys_limit"><item quantity="one">Μπορείς να έχεις έως %1$d κλειδί πρόσβασης. Αφαίρεσέ το για να προσθέσεις άλλο.</item><item quantity="other">Μπορείς να έχεις έως %1$d κλειδιά πρόσβασης. Αφαίρεσε ένα για να προσθέσεις άλλο.</item></plurals>
     <string name="passkeys_title">Κλειδιά πρόσβασης</string>
     <string name="privacy_policy">Πολιτική απορρήτου</string>
     <string name="problem_needs_screen_lock">Χρειάζεται κλείδωμα οθόνης</string>

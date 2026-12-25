@@ -96,7 +96,7 @@
     <string name="passkey_try">Essayer avec le verrouillage de l’écran</string>
     <string name="passkey_try_again">Ça n’a pas marché. Réessaie.</string>
     <string name="passkeys_header">Chaque clé d’accès peut récupérer ton compte sur un nouveau téléphone. Ajoutes-en une sur chaque clé de sécurité ou gestionnaire de mots de passe.</string>
-    <string name="passkeys_limit">Tu peux avoir jusqu’à 5 clés d’accès. Retires-en une pour en ajouter une autre.</string>
+    <plurals name="passkeys_limit"><item quantity="one">Tu peux avoir jusqu’à %1$d clé d’accès. Retire-la pour en ajouter une autre.</item><item quantity="many">Tu peux avoir jusqu’à %1$d clés d’accès. Retires-en une pour en ajouter une autre.</item><item quantity="other">Tu peux avoir jusqu’à %1$d clés d’accès. Retires-en une pour en ajouter une autre.</item></plurals>
     <string name="passkeys_title">Clés d’accès</string>
     <string name="privacy_policy">Confidentialité</string>
     <string name="problem_needs_screen_lock">Verrouillage de l’écran requis</string>

@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.exceptions.CreateCredentialCancellationException
@@ -147,7 +148,7 @@ internal const val PASSKEY_LIMIT = 5
     // None added where this phone can make none (F-Droid below Android 14): the list still shows, to remove one.
     if (passkeysOffered()) Section(
         null,
-        if (atLimit) stringResource(R.string.passkeys_limit) else null,
+        if (atLimit) pluralStringResource(R.plurals.passkeys_limit, limit, limit) else null,
         Setting(
             stringResource(R.string.passkey_add),
             Icons.Default.Add,

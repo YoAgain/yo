@@ -487,7 +487,9 @@ private struct IdentitySheet: View {
           StatusRow(
             title: tr("One-Time Keys"), value: "\(status.prekeysAtHub)" + (status.refillPending ? " · " + tr("Refilling") : ""),
             check: checks[0])
-          StatusRow(title: tr("Signed Key"), value: tr("%lld days old", Int(status.signedPrekeyDays)), check: checks[1])
+          StatusRow(
+            title: tr("Signed Key"), value: tr("%lld days old", one: "%lld day old", count: Int(status.signedPrekeyDays)),
+            check: checks[1])
           StatusRow(title: tr("Quantum-Safe Sessions"), value: tr("%lld of %lld", Int(status.pqSessions), Int(status.devices)), check: checks[2])
           // A new friend waits for a session until the first Yo between you.
           let contacts = productContactsCheck(encrypted: tally.map { UInt32($0.encrypted) }, total: UInt32(tally?.total ?? 0))

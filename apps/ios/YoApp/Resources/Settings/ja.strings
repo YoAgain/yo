@@ -210,7 +210,7 @@
 "Server Ping" = "サーバーPing";
 "Services" = "サービス";
 "Services you connect, like IFTTT, show here." = "IFTTTなど接続したサービスがここに表示されます。";
-"Set Up" = "設定済み";
+"Is Set Up" = "設定済み";
 "Shared Server" = "共有サーバー";
 "Show Key" = "キーを表示";
 "Show or Save Recovery Key" = "復旧キーを表示または保存";

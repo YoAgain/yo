@@ -76,6 +76,11 @@ import SwiftUI
     guard let value = table[key], !value.isEmpty else { return key }
     return value
   }
+
+  func text(_ key: String, form: String) -> String {
+    guard let value = table["\(key)|\(form)"], !value.isEmpty else { return text(key) }
+    return value
+  }
 }
 
 /// An English Settings text kept as a value and translated where it is shown (`tr(value)`): a key for
@@ -89,6 +94,16 @@ func trKey(_ key: String) -> String { key }
 /// orders them otherwise).
 @MainActor func tr(_ key: String, _ arguments: any CVarArg...) -> String {
   String(format: SettingsLanguage.shared.text(key), locale: SettingsLanguage.shared.locale, arguments: arguments)
+}
+
+/// A Settings text that counts: `key` is the English for many, `one` for 1 (both with one "%lld"). A language's other forms
+/// are in its file under "key|form" (`pluralForm`), "other" under the key itself.
+@MainActor func tr(_ key: String, one: String, count: Int) -> String {
+  let language = SettingsLanguage.shared
+  let form = pluralForm(count, language.code)
+  let text = language.code == "en" ? (form == "one" ? one : key)
+    : form == "other" ? language.text(key) : language.text(key, form: form)
+  return String(format: text, locale: language.locale, count)
 }
 
 extension View {
