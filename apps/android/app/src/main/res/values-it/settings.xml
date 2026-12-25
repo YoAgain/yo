@@ -257,7 +257,7 @@
     <string name="ways_name_message">Solo i tuoi dispositivi possono leggerlo.</string>
     <string name="ways_name_title">Dai un nome</string>
     <string name="ways_not_confirmed">Non confermata</string>
-    <string name="ways_off">Disattivata</string>
+    <string name="ways_off">Disattivate</string>
     <string name="ways_only_linked">Solo i tuoi dispositivi collegati possono accedere all’account. Salva ora la chiave di recupero o aggiungi una passkey.</string>
     <string name="ways_only_linked_key">Solo i tuoi dispositivi collegati possono accedere all’account. Salva ora la chiave di recupero.</string>
     <string name="ways_only_this">Solo questo dispositivo può accedere all’account. Salva ora la chiave di recupero o aggiungi una passkey.</string>

@@ -267,7 +267,7 @@
     <string name="ways_save">Сохранить</string>
     <string name="ways_second">Добавьте второй способ входа: сохраните ключ восстановления или добавьте ключ доступа.</string>
     <string name="ways_second_key">Добавьте второй способ входа: сохраните ключ восстановления.</string>
-    <string name="ways_used">Использовано</string>
+    <string name="ways_used">Использована</string>
     <string name="create_new_recovery_key">Создать новый ключ восстановления</string>
     <string name="create_new_recovery_key_title">Создать новый ключ восстановления?</string>
     <string name="settings_create">Создать</string>
