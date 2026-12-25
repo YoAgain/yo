@@ -28,11 +28,11 @@
     <string name="google_backup_footer">Dein Account-Schlüssel liegt Ende-zu-Ende-verschlüsselt in deinem Google-Konto: Ein neues Telefon meldet sich von selbst an.</string>
     <string name="google_backup_needs_screen_lock_short">Displaysperre nötig</string>
     <string name="google_backup_off">Dein Account ist nicht gesichert. Google verschlüsselt ihn nur mit Displaysperre Ende-zu-Ende: Richte sie in den Android-Einstellungen ein und schalte das hier ein.</string>
-    <string name="google_backup_off_device_backup">Dein Account ist nicht gesichert. Google bewahrt ihn Ende-zu-Ende-verschlüsselt im Geräte-Backup auf, das aus ist: Schalte Backup by Google in den Android-Einstellungen ein (Google › Backup).</string>
+    <string name="google_backup_off_device_backup">Dein Account ist nicht gesichert. Google bewahrt ihn Ende-zu-Ende-verschlüsselt in der Sicherung des Geräts auf, die aus ist: Schalte sie in den Android-Einstellungen ein (Google › Sicherung).</string>
     <string name="google_backup_retries">Noch nicht gesichert. Yo versucht es beim Öffnen noch einmal.</string>
     <string name="google_backup_row">Google-Backup</string>
     <string name="google_backup_turn_off">Google-Backup ausschalten?</string>
-    <string name="google_backup_turn_on_device_backup">Backup by Google einschalten</string>
+    <string name="google_backup_turn_on_device_backup">Google-Sicherung einschalten</string>
     <string name="google_backup_turned_off">Dein Account ist nicht bei Google gesichert. Ein neues Telefon meldet sich nur mit deinem Recovery Key an.</string>
     <string name="how_recovery_works">So funktioniert die Wiederherstellung</string>
     <string name="key_age">Alter des signierten Schlüssels (Tage)</string>
@@ -42,7 +42,7 @@
     <string name="md_active_yesterday">gestern aktiv</string>
     <string name="md_add">Hinzufügen</string>
     <string name="md_add_device">Gerät hinzufügen</string>
-    <string name="md_add_message">%1$s und du könnt euch Yo senden.</string>
+    <string name="md_add_message">%1$s und du könnt euch ein Yo senden.</string>
     <string name="md_add_title">%1$s hinzufügen?</string>
     <string name="md_confirm_message">Dieses Gerät bekommt Zugriff auf deinen Account: deinen Namen, deine Freunde und Yos. Mach nur weiter, wenn der Code auf einem Gerät vor dir ist.</string>
     <string name="md_confirm_title">Dieses Gerät verknüpfen?</string>
@@ -52,12 +52,12 @@
     <string name="md_limit_remove_other">Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuch es dann noch mal.</string>
     <string name="md_limit_wait">Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuch es dann noch mal.</string>
     <string name="md_feedback">Feedback</string>
-    <string name="md_invalid_code">Das ist kein aktueller Yo-Link-Code.</string>
+    <string name="md_invalid_code">Das ist kein aktueller Yo-Code zum Verknüpfen.</string>
     <string name="md_left_footer">„Linkshänder“ tauscht die Seiten der Leisten und legt die Einstellungen nach unten rechts.</string>
     <string name="md_look">Darstellung</string>
     <string name="md_my_code">Mein Code</string>
     <string name="md_paste_code">Code einfügen</string>
-    <string name="md_remove_message">Es wird abgemeldet und kann keine Yos senden oder empfangen, bis es wieder verknüpft ist.</string>
+    <string name="md_remove_message">Das Gerät wird abgemeldet und kann keine Yos senden oder empfangen, bis es wieder verknüpft ist.</string>
     <string name="md_remove_title">%1$s entfernen?</string>
     <string name="md_scan">Scannen</string>
     <string name="md_scan_again">Erneut scannen</string>
@@ -65,7 +65,7 @@
     <string name="md_security_footer">Der Recovery Key oder ein Passkey bringt deinen Account auf ein neues Telefon zurück.</string>
     <string name="md_security_footer_key">Der Recovery Key bringt deinen Account auf ein neues Telefon zurück.</string>
     <string name="md_this_device">Dieses Gerät</string>
-    <string name="needs_attention">Braucht Aufmerksamkeit</string>
+    <string name="needs_attention">Bitte prüfen</string>
     <string name="no_blocked_contacts">Keine blockierten Kontakte</string>
     <string name="no_contacts">Keine Kontakte</string>
     <string name="no_contacts_yet">Noch keine Kontakte.</string>
@@ -78,7 +78,7 @@
     <string name="passkey_may_replace">Ein neuer kann ihn in deinem Passwort-Manager ersetzen.</string>
     <string name="passkey_create_new">Neu erstellen</string>
     <string name="settings_recovery_confirm_title">Recovery Key bestätigen</string>
-    <string name="settings_recovery_confirm_message">Gib den Recovery Key ein, den du gespeichert hast.</string>
+    <string name="settings_recovery_confirm_message">Gib den Recovery Key ein, den du gesichert hast.</string>
     <string name="settings_recovery_confirm_wrong">Das ist nicht dein aktueller Recovery Key.</string>
     <string name="passkey_added_on">Hinzugefügt am %1$s</string>
     <string name="passkey_already_exists">Dieser Passwort-Manager oder Schlüssel hat schon einen Passkey für deinen Account.</string>
@@ -95,7 +95,7 @@
     <string name="passkey_rename_title">Passkey umbenennen</string>
     <string name="passkey_try">Mit Displaysperre testen</string>
     <string name="passkey_try_again">Das hat nicht geklappt. Versuch es noch mal.</string>
-    <string name="passkeys_header">Jeder Passkey bringt deinen Account auf einem neuen Telefon zurück. Füge auf jedem Sicherheitsschlüssel oder Passwort-Manager einen hinzu.</string>
+    <string name="passkeys_header">Jeder Passkey bringt deinen Account auf einem neuen Telefon zurück. Füge auf jedem Sicherheitsschlüssel und in jedem Passwort-Manager einen hinzu.</string>
     <string name="passkeys_limit">Du kannst bis zu 5 Passkeys haben. Entferne einen, um einen neuen hinzuzufügen.</string>
     <string name="passkeys_title">Passkeys</string>
     <string name="privacy_policy">Datenschutz</string>
@@ -114,7 +114,7 @@
     <string name="services_connected_since">Verbunden seit %1$s</string>
     <string name="services_connecting">Verbinde …</string>
     <string name="services_disconnect">Trennen</string>
-    <string name="services_disconnect_message">%1$s kann dir kein Yo mehr senden und vergisst deinen Account. Du kannst ihn später wieder verbinden.</string>
+    <string name="services_disconnect_message">%1$s kann dir kein Yo mehr senden und vergisst deinen Account. Du kannst den Dienst später wieder verbinden.</string>
     <string name="services_disconnect_title">%1$s trennen?</string>
     <string name="services_disconnecting">Trenne …</string>
     <string name="services_footer">Ein verbundener Dienst kann dir ein Yo senden und sieht die Yos, die du ihm sendest.</string>
@@ -155,7 +155,7 @@
     <string name="settings_recovery_key_line">Bewahre ihn sicher auf. Er bringt deinen Account zurück.</string>
     <string name="settings_remove">Entfernen</string>
     <string name="settings_renew_push">Push neu registrieren</string>
-    <string name="settings_retry">Erneut</string>
+    <string name="settings_retry">Wiederholen</string>
     <string name="settings_save_again">Erneut sichern</string>
     <string name="settings_save_recovery_key">Recovery Key sichern</string>
     <string name="settings_saved">Gesichert</string>
@@ -200,11 +200,11 @@
     <string name="type_to_confirm">Gib %1$s zur Bestätigung ein.</string>
     <string name="ui_account">Account</string>
     <string name="ui_account_key">Account-Schlüssel</string>
-    <string name="ui_anonymous_crash_reports_include_android_version_os_exit_reason_an">Anonyme Absturz- und Fehlerberichte: Code-Details, Build, Android-Version und Modell. Kein Account, keine Namen, Yos oder Fotos. Ausgeschaltet bleiben sie auf diesem Telefon.</string>
-    <string name="ui_anyone_with_this_key_can_sign_in_as_you_keep_it_safe_and_don">Wer diesen Schlüssel hat, kann sich als du anmelden. Bewahre ihn sicher auf und teile ihn nicht.</string>
+    <string name="ui_anonymous_crash_reports_include_android_version_os_exit_reason_an">Anonyme Absturz- und Fehlerberichte: Code-Details, Build, Android-Version und Modell. Kein Account, keine Namen, Yos oder Fotos. Ist das aus, bleiben sie auf diesem Telefon.</string>
+    <string name="ui_anyone_with_this_key_can_sign_in_as_you_keep_it_safe_and_don">Wer diesen Schlüssel hat, kann sich mit deinem Account anmelden. Bewahre ihn sicher auf und teile ihn nicht.</string>
     <string name="ui_back">Zurück</string>
     <string name="ui_blocked">Blockiert</string>
-    <string name="ui_blocked_friends_can_t_send_you_yos_tap_unblock_to_unblock">Blockierte Freunde können dir keine Yos senden. Tippe auf „Freigeben“, um sie freizugeben.</string>
+    <string name="ui_blocked_friends_can_t_send_you_yos_tap_unblock_to_unblock">Blockierte Freunde können dir keine Yos senden. Tippe auf „Entblocken“, um das zu ändern.</string>
     <string name="ui_changed_confirm_before_sending">Geändert – vor dem Senden bestätigen</string>
     <string name="ui_checking">Prüfe …</string>
     <string name="ui_confirm_it_s_you">Bestätige, dass du es bist</string>
@@ -241,7 +241,7 @@
     <string name="ui_sign_out_cd2476">Abmelden?</string>
     <string name="ui_source">Quellcode</string>
     <string name="ui_status">Status</string>
-    <string name="ui_unblock">Freigeben</string>
+    <string name="ui_unblock">Entblocken</string>
     <string name="ui_unchanged">Unverändert</string>
     <string name="ui_undo_before_sending">Rückgängig vor dem Senden</string>
     <string name="ui_verified_contacts">Verifizierte Kontakte</string>
@@ -249,7 +249,7 @@
     <string name="ui_yes">Ja</string>
     <string name="ui_yo_is_mit_licensed_this_app_includes_libsignal_licensed_unde">Yo steht unter der MIT-Lizenz. Diese App enthält libsignal unter AGPL-3.0. Vollständiger zugehöriger Quellcode: dieses Repository, einschließlich der nicht committeten Android-Änderungen dieses Entwicklungs-Builds.</string>
     <string name="ui_yo_team">Yo-Team</string>
-    <string name="unblock_name">%1$s freigeben?</string>
+    <string name="unblock_name">%1$s entblocken?</string>
     <plurals name="undo_seconds"><item quantity="one">%1$d Sekunde warten</item><item quantity="other">%1$d Sekunden warten</item></plurals>
     <string name="verified">Verifiziert</string>
     <string name="verify_message">Nur wenn die Codes übereinstimmen. Vergleiche sie mit %1$s persönlich oder am Telefon.</string>
@@ -265,8 +265,8 @@
     <string name="ways_other_device">Auf einem anderen Gerät</string>
     <string name="ways_rename">Umbenennen</string>
     <string name="ways_save">Speichern</string>
-    <string name="ways_second">Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key oder füge einen Passkey hinzu.</string>
-    <string name="ways_second_key">Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key.</string>
+    <string name="ways_second">Richte einen zweiten Weg zurück ein: Sichere deinen Recovery Key oder füge einen Passkey hinzu.</string>
+    <string name="ways_second_key">Richte einen zweiten Weg zurück ein: Sichere deinen Recovery Key.</string>
     <string name="ways_used">Benutzt</string>
     <string name="create_new_recovery_key">Neuen Recovery Key erstellen</string>
     <string name="create_new_recovery_key_title">Neuen Recovery Key erstellen?</string>

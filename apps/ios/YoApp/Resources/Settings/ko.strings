@@ -2,7 +2,7 @@
    Settings sources. dev/check-settings-l10n.py checks that every key is here. */
 
 "%1$@ can Yo you and you can Yo %1$@." = "%@ 님과 서로 Yo를 보낼 수 있어요.";
-"%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@은(는) 더 이상 Yo를 보낼 수 없고 내 계정을 잊어요. 나중에 다시 연결할 수 있어요.";
+"%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@은(는) 더 이상 Yo를 보낼 수 없고 내 계정 정보를 지워요. 나중에 다시 연결할 수 있어요.";
 "%@ this month" = "이번 달 %@";
 "%@, done" = "%@, 완료";
 "%@, test Yo to Yo roundtrip" = "%@, Yo 간 왕복 테스트";
@@ -10,7 +10,7 @@
 "%lld days old" = "%lld일 경과";
 "%lld of %lld" = "%1$lld/%2$lld";
 "%lld of 16 Devices" = "기기 %lld/16";
-"A connected service can Yo you and sees the Yos you send it." = "연결된 서비스는 Yo를 보낼 수 있고 내가 보낸 Yo를 볼 수 있어요.";
+"A connected service can Yo you and sees the Yos you send it." = "연결된 서비스는 나에게 Yo를 보낼 수 있고, 내가 그 서비스에 보낸 Yo를 볼 수 있어요.";
 "A new one may replace it in your password manager." = "새로 만들면 비밀번호 관리자에서 기존 패스키가 바뀔 수 있어요.";
 "About" = "정보";
 "About & Legal" = "정보 및 법적 고지";
@@ -98,7 +98,7 @@
 "Disconnecting…" = "연결 해제 중…";
 "Do You Already Have a Passkey?" = "이미 패스키가 있나요?";
 "Done" = "완료";
-"Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "패스키마다 새 휴대전화에서 계정을 복구할 수 있어요. 사용하는 보안 키나 비밀번호 관리자마다 하나씩 추가하세요.";
+"Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "각 패스키로 새 휴대전화에서 계정을 복구할 수 있어요. 사용하는 보안 키나 비밀번호 관리자마다 하나씩 추가하세요.";
 "Encrypted Friends" = "암호화된 친구";
 "Encryption" = "암호화";
 "End-to-end encrypted" = "종단 간 암호화됨";
@@ -127,7 +127,7 @@
 "Language" = "언어";
 "Leaving Yo for good?" = "Yo를 완전히 떠나시나요?";
 "Left-Handed" = "왼손잡이";
-"Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "왼손잡이는 바의 좌우를 바꾸고 설정을 오른쪽 아래로 옮겨요.";
+"Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "‘왼손잡이’를 켜면 바의 좌우가 바뀌고 설정이 오른쪽 아래로 옮겨져요.";
 "Link" = "연결";
 "Link this device?" = "이 기기를 연결할까요?";
 "Look" = "모양";
@@ -163,7 +163,7 @@
 "On another device" = "다른 기기";
 "One-Time Keys" = "일회용 키";
 "Online" = "온라인";
-"Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "iCloud 키체인만 남아요. 접근 권한을 잃으면 계정을 잃을 수 있어요. 비밀번호 관리자에서도 패스키를 삭제하세요.";
+"Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "iCloud 키체인만 남아요. 여기에 접근할 수 없게 되면 계정을 잃을 수 있어요. 비밀번호 관리자에서도 패스키를 삭제하세요.";
 "Only if the codes match. Compare them with %@ in person or on a call." = "코드가 일치할 때만 표시하세요. %@ 님과 직접 또는 통화로 비교하세요.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "이 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.";
 "Only your linked devices can get into your account. Save your recovery key or add a passkey now." = "연결된 내 기기만 계정에 들어갈 수 있어요. 지금 복구 키를 저장하거나 패스키를 추가하세요.";
@@ -205,7 +205,7 @@
 "Sealed Yos" = "봉인된 Yo";
 "Security" = "보안";
 "Send" = "보내기";
-"Send Crashes" = "비정상 종료 보내기";
+"Send Crashes" = "비정상 종료 보고서 보내기";
 "Server" = "서버";
 "Server Ping" = "서버 핑";
 "Services" = "서비스";
@@ -266,7 +266,7 @@
 "Usage" = "사용량";
 "Used" = "사용됨";
 "User ID" = "사용자 ID";
-"Username “%@” is free again." = "‘%@’ 이름이 해제돼요.";
+"Username “%@” is free again." = "사용자 이름 ‘%@’을(를) 다시 사용할 수 있게 돼요.";
 "Verified" = "인증됨";
 "Version" = "버전";
 "Wait 5 s Before Sending" = "보내기 전 5초 대기";
@@ -286,10 +286,10 @@
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "연락처, 그룹, 설정은 계정 키에서 만든 키로 암호화되어 Yo 서버에 보관되므로 새 기기에서 다시 찾을 수 있어요. Yo, 사진, 동영상은 백업되지 않아요.";
 "Your password manager can’t do this. Try iCloud Keychain." = "사용 중인 비밀번호 관리자는 지원하지 않아요. iCloud 키체인을 사용해 보세요.";
 "Your recovery key isn’t on this device." = "복구 키가 이 기기에 없어요.";
-"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "복구 키가 저장되지 않았어요. 공유한 키로는 계정을 복구할 수 없어요.";
+"Your recovery key was not saved. If you shared it, it won’t bring your account back." = "복구 키가 저장되지 않았어요. 공유했더라도 그 키로는 계정을 복구할 수 없어요.";
 "Your recovery key was not saved. Try again." = "복구 키가 저장되지 않았어요. 다시 시도하세요.";
 "Your saved recovery key will stop working." = "저장한 복구 키는 더 이상 작동하지 않아요.";
-"Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "저장한 복구 키는 더 이상 작동하지 않아요. iCloud 키체인만 남아요. 접근 권한을 잃으면 계정을 잃을 수 있어요.";
+"Your saved recovery key will stop working. Only iCloud Keychain will remain. If you lose access to it, you may lose your account." = "저장한 복구 키는 더 이상 작동하지 않아요. iCloud 키체인만 남아요. 여기에 접근할 수 없게 되면 계정을 잃을 수 있어요.";
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "저장한 복구 키는 더 이상 작동하지 않아요. 새 키는 한 번만 표시돼요. 바로 저장하세요.";
 "Open Yo on one of your other devices. Until then, friends you add here stay on this iPhone." = "다른 기기에서 Yo를 열어 주세요. 그때까지 여기서 추가한 친구는 이 iPhone에만 남아 있어요.";
 "Open Yo on one of your other devices. Until then, friends you add here stay on this iPad." = "다른 기기에서 Yo를 열어 주세요. 그때까지 여기서 추가한 친구는 이 iPad에만 남아 있어요.";

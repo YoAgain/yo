@@ -1,7 +1,7 @@
 /* Settings in Greek (#39): "English" = "Greek"; the keys are the English of tr("…") in the
    Settings sources. dev/check-settings-l10n.py checks that every key is here. */
 
-"%1$@ can Yo you and you can Yo %1$@." = "Εσύ και %@ θα μπορείτε να στέλνετε Yo μεταξύ σας.";
+"%1$@ can Yo you and you can Yo %1$@." = "Εσύ και η επαφή %@ θα μπορείτε να στέλνετε Yo μεταξύ σας.";
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "Η υπηρεσία %@ δεν μπορεί πια να σου στέλνει Yo και ξεχνά τον λογαριασμό σου. Μπορείς να τη συνδέσεις ξανά αργότερα.";
 "%@ this month" = "%@ αυτόν τον μήνα";
 "%@, done" = "%@, ολοκληρώθηκε";
@@ -11,7 +11,7 @@
 "%lld of %lld" = "%1$lld από %2$lld";
 "%lld of 16 Devices" = "%lld από 16 συσκευές";
 "A connected service can Yo you and sees the Yos you send it." = "Μια συνδεδεμένη υπηρεσία μπορεί να σου στέλνει Yo και βλέπει τα Yo που της στέλνεις.";
-"A new one may replace it in your password manager." = "Ένα νέο μπορεί να το αντικαταστήσει στον διαχειριστή κωδικών σου.";
+"A new one may replace it in your password manager." = "Ένα νέο μπορεί να το αντικαταστήσει στον διαχειριστή κωδικών πρόσβασης.";
 "About" = "Πληροφορίες";
 "About & Legal" = "Πληροφορίες & νομικά";
 "Account" = "Λογαριασμός";
@@ -26,7 +26,7 @@
 "active today" = "ενεργή σήμερα";
 "active yesterday" = "ενεργή χθες";
 "Add" = "Προσθήκη";
-"Add %@?" = "Προσθήκη %@;";
+"Add %@?" = "Προσθήκη «%@»;";
 "Add a second way back: save your recovery key or add a passkey." = "Πρόσθεσε έναν δεύτερο τρόπο ανάκτησης: αποθήκευσε το κλειδί ανάκτησης ή πρόσθεσε ένα κλειδί πρόσβασης.";
 "Add Device" = "Προσθήκη συσκευής";
 "Add Friends" = "Προσθήκη φίλων";
@@ -37,7 +37,7 @@
 "Auto" = "Αυτόματα";
 "Backs up your account now" = "Δημιουργεί αντίγραφο του λογαριασμού σου τώρα";
 "Block" = "Αποκλεισμός";
-"Block %@?" = "Αποκλεισμός %@;";
+"Block %@?" = "Αποκλεισμός «%@»;";
 "Block Contact" = "Αποκλεισμός επαφής";
 "Block Contact…" = "Αποκλεισμός επαφής…";
 "Blocked" = "Αποκλεισμένοι";
@@ -94,7 +94,7 @@
 "Devices" = "Συσκευές";
 "Direct" = "Απευθείας";
 "Disconnect" = "Αποσύνδεση";
-"Disconnect %@?" = "Αποσύνδεση %@;";
+"Disconnect %@?" = "Αποσύνδεση «%@»;";
 "Disconnecting…" = "Αποσύνδεση…";
 "Do You Already Have a Passkey?" = "Έχεις ήδη κλειδί πρόσβασης;";
 "Done" = "Τέλος";
@@ -116,7 +116,7 @@
 "iCloud Keychain" = "Κλειδοθήκη iCloud";
 "Icon Couldn’t Be Changed" = "Το εικονίδιο δεν άλλαξε";
 "Identity" = "Ταυτότητα";
-"If someone might have used it: also make a new Recovery Key." = "Αν μπορεί να το χρησιμοποίησε κάποιος: φτιάξε και νέο κλειδί ανάκτησης.";
+"If someone might have used it: also make a new Recovery Key." = "Αν ενδέχεται να το χρησιμοποίησε κάποιος: φτιάξε και νέο κλειδί ανάκτησης.";
 "If you already have a recovery key, a new one replaces it." = "Αν έχεις ήδη κλειδί ανάκτησης, ένα νέο το αντικαθιστά.";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "Δεν μπορεί πια να επαναφέρει τον λογαριασμό σου. Διάγραψέ το και από τον διαχειριστή κωδικών πρόσβασης ή το κλειδί ασφαλείας.";
 "It gets signed out and can’t send or get Yos until it’s linked again." = "Αποσυνδέεται και δεν μπορεί να στείλει ή να λάβει Yo μέχρι να συνδεθεί ξανά.";
@@ -164,7 +164,7 @@
 "One-Time Keys" = "Κλειδιά μίας χρήσης";
 "Online" = "Σε σύνδεση";
 "Only iCloud Keychain will remain. If you lose access to it, you may lose your account. Delete the passkey in your password manager too." = "Θα μείνει μόνο η Κλειδοθήκη iCloud. Αν χάσεις την πρόσβαση σε αυτήν, μπορεί να χάσεις τον λογαριασμό σου. Διάγραψε το κλειδί πρόσβασης και από τον διαχειριστή κωδικών πρόσβασης.";
-"Only if the codes match. Compare them with %@ in person or on a call." = "Μόνο αν οι κωδικοί ταιριάζουν. Σύγκρινέ τους με %@ από κοντά ή σε κλήση.";
+"Only if the codes match. Compare them with %@ in person or on a call." = "Μόνο αν οι κωδικοί ταιριάζουν. Σύγκρινέ τους με την επαφή %@ από κοντά ή σε κλήση.";
 "Only this device can get into your account. Save your recovery key or add a passkey now." = "Μόνο αυτή η συσκευή μπαίνει στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα κλειδί πρόσβασης.";
 "Only your linked devices can get into your account. Save your recovery key or add a passkey now." = "Μόνο οι συνδεδεμένες συσκευές σου μπαίνουν στον λογαριασμό σου. Αποθήκευσε τώρα το κλειδί ανάκτησης ή πρόσθεσε ένα κλειδί πρόσβασης.";
 "Only your devices can read it." = "Μόνο οι συσκευές σου μπορούν να το διαβάσουν.";
@@ -180,11 +180,11 @@
 "Problem" = "Πρόβλημα";
 "Push Notifications" = "Γνωστοποιήσεις push";
 "Quantum-Safe Sessions" = "Μετακβαντικές συνεδρίες";
-"Ready" = "Έτοιμο";
+"Ready" = "Έτοιμες";
 "Recovery Key" = "Κλειδί ανάκτησης";
 "Refilling" = "Αναπλήρωση";
 "Remove" = "Αφαίρεση";
-"Remove %@?" = "Αφαίρεση %@;";
+"Remove %@?" = "Αφαίρεση «%@»;";
 "Remove and New Recovery Key" = "Αφαίρεση και νέο κλειδί ανάκτησης";
 "Rename" = "Μετονομασία";
 "Rename Passkey" = "Μετονομασία κλειδιού";
@@ -205,7 +205,7 @@
 "Sealed Yos" = "Σφραγισμένα Yo";
 "Security" = "Ασφάλεια";
 "Send" = "Αποστολή";
-"Send Crashes" = "Αποστολή καταρρεύσεων";
+"Send Crashes" = "Αποστολή αναφορών";
 "Server" = "Διακομιστής";
 "Server Ping" = "Ping διακομιστή";
 "Services" = "Υπηρεσίες";
@@ -259,7 +259,7 @@
 "Unable to Delete Account" = "Ο λογαριασμός δεν διαγράφηκε";
 "Unavailable" = "Μη διαθέσιμο";
 "Unblock" = "Άρση αποκλεισμού";
-"Unblock %@?" = "Άρση αποκλεισμού %@;";
+"Unblock %@?" = "Άρση αποκλεισμού «%@»;";
 "Unread reply from the Yo team" = "Μη αναγνωσμένη απάντηση από την ομάδα του Yo";
 "Update" = "Ενημέρωση";
 "Updating…" = "Ενημέρωση…";
@@ -269,7 +269,7 @@
 "Username “%@” is free again." = "Το όνομα «%@» είναι ξανά ελεύθερο.";
 "Verified" = "Επαληθεύτηκε";
 "Version" = "Έκδοση";
-"Wait 5 s Before Sending" = "Αναμονή 5 δευτ. πριν την αποστολή";
+"Wait 5 s Before Sending" = "Αναμονή 5 δευτ. πριν από την αποστολή";
 "Website" = "Ιστότοπος";
 "Without a passkey or a saved recovery key, your account may be lost with this phone. Save your recovery key first." = "Χωρίς κλειδί πρόσβασης ή αποθηκευμένο κλειδί ανάκτησης, ο λογαριασμός σου μπορεί να χαθεί μαζί με αυτό το τηλέφωνο. Αποθήκευσε πρώτα το κλειδί ανάκτησης.";
 "Yesterday" = "Χθες";
@@ -281,8 +281,8 @@
 "You can have up to %lld passkeys. Remove one to add another." = "Μπορείς να έχεις έως %lld κλειδιά πρόσβασης. Αφαίρεσε ένα για να προσθέσεις άλλο.";
 "You won’t get their Yos." = "Δεν θα λαμβάνεις τα Yo αυτής της επαφής.";
 "Your account is protected by an account key that only your devices hold." = "Ο λογαριασμός σου προστατεύεται από ένα κλειδί λογαριασμού που έχουν μόνο οι συσκευές σου.";
-"Your account isn’t secured. Set up recovery methods to access your account." = "Ο λογαριασμός σου δεν είναι ασφαλισμένος. Ρύθμισε τρόπους ανάκτησης για να έχεις πρόσβαση στον λογαριασμό σου.";
-"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "Το κλειδί λογαριασμού σου είναι αποθηκευμένο στην Κλειδοθήκη iCloud, ώστε οι άλλες συσκευές Apple σου να μπορούν να συνδεθούν στο Yo.";
+"Your account isn’t secured. Set up recovery methods to access your account." = "Ο λογαριασμός σου δεν είναι προστατευμένος. Ρύθμισε τρόπους ανάκτησης για να έχεις πρόσβαση στον λογαριασμό σου.";
+"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "Το κλειδί λογαριασμού σου είναι αποθηκευμένο στην Κλειδοθήκη iCloud, ώστε οι άλλες συσκευές σου Apple να μπορούν να συνδεθούν στο Yo.";
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Οι επαφές, οι ομάδες και οι ρυθμίσεις σου φυλάσσονται στον διακομιστή του Yo, κρυπτογραφημένες με κλειδί που παράγεται από το κλειδί λογαριασμού σου, ώστε μια νέα συσκευή να τις βρει ξανά. Τα Yo, οι φωτογραφίες και τα βίντεο δεν περιλαμβάνονται στο αντίγραφο.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Ο διαχειριστής κωδικών πρόσβασης δεν το υποστηρίζει. Δοκίμασε την Κλειδοθήκη iCloud.";
 "Your recovery key isn’t on this device." = "Το κλειδί ανάκτησης δεν είναι σε αυτή τη συσκευή.";
@@ -293,7 +293,7 @@
 "Your saved recovery key will stop working. The new one is shown once: save it right away." = "Το αποθηκευμένο κλειδί ανάκτησης θα πάψει να λειτουργεί. Το νέο εμφανίζεται μόνο μία φορά: αποθήκευσέ το αμέσως.";
 "Open Yo on one of your other devices. Until then, friends you add here stay on this iPhone." = "Άνοιξε το Yo σε μία από τις άλλες συσκευές σου. Μέχρι τότε, οι φίλοι που προσθέτεις εδώ μένουν μόνο σε αυτό το iPhone.";
 "Open Yo on one of your other devices. Until then, friends you add here stay on this iPad." = "Άνοιξε το Yo σε μία από τις άλλες συσκευές σου. Μέχρι τότε, οι φίλοι που προσθέτεις εδώ μένουν μόνο σε αυτό το iPad.";
-"Open Yo on one of your other devices. Until then, friends you add here stay on this Mac." = "Άνοιξε το Yo σε μία από τις άλλες συσκευές σου. Μέχρι τότε, οι φίλοι που προσθέτεις εδώ μένουν μόνο σε αυτό το Mac.";
+"Open Yo on one of your other devices. Until then, friends you add here stay on this Mac." = "Άνοιξε το Yo σε μία από τις άλλες συσκευές σου. Μέχρι τότε, οι φίλοι που προσθέτεις εδώ μένουν μόνο σε αυτόν τον Mac.";
 "Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "Οι φίλοι που πρόσθεσες σε αυτή τη συσκευή δεν έχουν αποθηκευτεί ακόμη στον λογαριασμό σου. Άνοιξε πρώτα το Yo σε άλλη συσκευή, αλλιώς θα χαθούν.";
 "Yo Not Sent Yet" = "Το Yo δεν στάλθηκε ακόμη";
 "Open Yo to send it." = "Άνοιξε το Yo για να σταλεί.";

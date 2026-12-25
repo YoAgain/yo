@@ -19,7 +19,7 @@
     <string name="blocked_contacts">Αποκλεισμένες επαφές</string>
     <string name="clear_verification">Αφαίρεση επαλήθευσης</string>
     <string name="compare_code">Σύγκριση κωδικού</string>
-    <string name="compare_safety">Σύγκρινε αυτόν τον αριθμό ασφαλείας με %1$s από κοντά ή σε κλήση.</string>
+    <string name="compare_safety">Σύγκρινε αυτόν τον αριθμό ασφαλείας με την επαφή %1$s από κοντά ή σε κλήση.</string>
     <string name="contacts_groups">Ομάδες</string>
     <string name="delete_cant_undo">Δεν αναιρείται.</string>
     <string name="delete_friends_cant_reach">Οι φίλοι σου δεν θα σε βρίσκουν πια.</string>
@@ -42,8 +42,8 @@
     <string name="md_active_yesterday">ενεργή χθες</string>
     <string name="md_add">Προσθήκη</string>
     <string name="md_add_device">Προσθήκη συσκευής</string>
-    <string name="md_add_message">Εσύ και %1$s θα μπορείτε να στέλνετε Yo μεταξύ σας.</string>
-    <string name="md_add_title">Προσθήκη %1$s;</string>
+    <string name="md_add_message">Εσύ και η επαφή %1$s θα μπορείτε να στέλνετε Yo μεταξύ σας.</string>
+    <string name="md_add_title">Προσθήκη «%1$s»;</string>
     <string name="md_confirm_message">Αυτή η συσκευή αποκτά πρόσβαση στον λογαριασμό σου: το όνομά σου, τους φίλους και τα Yo σου. Συνέχισε μόνο αν ο κωδικός βρίσκεται σε συσκευή μπροστά σου.</string>
     <string name="md_confirm_title">Σύνδεση αυτής της συσκευής;</string>
     <string name="md_devices">Συσκευές</string>
@@ -58,7 +58,7 @@
     <string name="md_my_code">Ο κωδικός μου</string>
     <string name="md_paste_code">Επικόλληση κωδικού</string>
     <string name="md_remove_message">Αποσυνδέεται και δεν μπορεί να στείλει ή να λάβει Yo μέχρι να συνδεθεί ξανά.</string>
-    <string name="md_remove_title">Αφαίρεση %1$s;</string>
+    <string name="md_remove_title">Αφαίρεση «%1$s»;</string>
     <string name="md_scan">Σάρωση</string>
     <string name="md_scan_again">Νέα σάρωση</string>
     <string name="md_security">Ασφάλεια</string>
@@ -75,7 +75,7 @@
     <string name="passkey_confirm">Επιβεβαίωση</string>
     <string name="passkey_confirm_once">Επιβεβαίωσέ το μία φορά, ώστε να συνεχίσει να επαναφέρει τον λογαριασμό σου.</string>
     <string name="passkey_have_one">Έχεις ήδη κλειδί πρόσβασης;</string>
-    <string name="passkey_may_replace">Ένα νέο μπορεί να το αντικαταστήσει στον διαχειριστή κωδικών σου.</string>
+    <string name="passkey_may_replace">Ένα νέο μπορεί να το αντικαταστήσει στον διαχειριστή κωδικών πρόσβασης.</string>
     <string name="passkey_create_new">Δημιουργία</string>
     <string name="settings_recovery_confirm_title">Επιβεβαίωση κλειδιού</string>
     <string name="settings_recovery_confirm_message">Γράψε το κλειδί ανάκτησης που αποθήκευσες.</string>
@@ -90,7 +90,7 @@
     <string name="passkey_remove_last_message">Χωρίς κλειδί πρόσβασης ή αποθηκευμένο κλειδί ανάκτησης, ο λογαριασμός σου μπορεί να χαθεί μαζί με αυτό το τηλέφωνο. Αποθήκευσε πρώτα το κλειδί ανάκτησης.</string>
     <string name="passkey_remove_message">Δεν μπορεί πια να επαναφέρει τον λογαριασμό σου. Διάγραψέ το και από τον διαχειριστή κωδικών πρόσβασης ή το κλειδί ασφαλείας.</string>
     <string name="passkey_remove_new_key">Αφαίρεση και νέο κλειδί ανάκτησης</string>
-    <string name="passkey_remove_suspicion">Αν μπορεί να το χρησιμοποίησε κάποιος: φτιάξε και νέο κλειδί ανάκτησης.</string>
+    <string name="passkey_remove_suspicion">Αν ενδέχεται να το χρησιμοποίησε κάποιος: φτιάξε και νέο κλειδί ανάκτησης.</string>
     <string name="passkey_removed_key_failed">Το κλειδί πρόσβασης αφαιρέθηκε, αλλά δεν δημιουργήθηκε νέο κλειδί ανάκτησης: %1$s Απενεργοποίησε και ενεργοποίησε ξανά το κλειδί ανάκτησης στην Ασφάλεια για να φτιάξεις ένα.</string>
     <string name="passkey_rename_title">Μετονομασία κλειδιού</string>
     <string name="passkey_try">Δοκιμή με κλείδωμα οθόνης</string>
@@ -115,7 +115,7 @@
     <string name="services_connecting">Σύνδεση…</string>
     <string name="services_disconnect">Αποσύνδεση</string>
     <string name="services_disconnect_message">Η υπηρεσία %1$s δεν μπορεί πια να σου στέλνει Yo και ξεχνά τον λογαριασμό σου. Μπορείς να τη συνδέσεις ξανά αργότερα.</string>
-    <string name="services_disconnect_title">Αποσύνδεση %1$s;</string>
+    <string name="services_disconnect_title">Αποσύνδεση «%1$s»;</string>
     <string name="services_disconnecting">Αποσύνδεση…</string>
     <string name="services_footer">Μια συνδεδεμένη υπηρεσία μπορεί να σου στέλνει Yo και βλέπει τα Yo που της στέλνεις.</string>
     <string name="services_footer_none">Οι υπηρεσίες που συνδέεις, όπως το IFTTT, εμφανίζονται εδώ.</string>
@@ -124,7 +124,7 @@
     <string name="settings_account_recovery">Ανάκτηση λογαριασμού</string>
     <string name="settings_add_friends">Προσθήκη φίλων</string>
     <string name="settings_block">Αποκλεισμός</string>
-    <string name="settings_block_name">Αποκλεισμός %1$s;</string>
+    <string name="settings_block_name">Αποκλεισμός «%1$s»;</string>
     <string name="settings_cancel">Ακύρωση</string>
     <string name="settings_close">Κλείσιμο</string>
     <string name="settings_create_passkey">Δημιουργία κλειδιού πρόσβασης</string>
@@ -168,7 +168,7 @@
     <string name="settings_terms_of_use">Όροι χρήσης</string>
     <string name="settings_turn_off">Απενεργοποίηση</string>
     <string name="settings_turn_off_passkey">Απενεργοποίηση κλειδιού πρόσβασης;</string>
-    <string name="sign_out_unsecured">Ο λογαριασμός σου δεν είναι ασφαλισμένος. Ρύθμισε τρόπους ανάκτησης για να έχεις πρόσβαση στον λογαριασμό σου.</string>
+    <string name="sign_out_unsecured">Ο λογαριασμός σου δεν είναι προστατευμένος. Ρύθμισε τρόπους ανάκτησης για να έχεις πρόσβαση στον λογαριασμό σου.</string>
     <string name="status_connection">Σύνδεση</string>
     <string name="status_place_chicago">Σικάγο</string>
     <string name="status_place_tokyo">Τόκιο</string>
@@ -181,7 +181,7 @@
     <string name="status_not_allowed">Δεν επιτρέπονται</string>
     <string name="status_notifications">Ειδοποιήσεις</string>
     <string name="status_push_via">Push μέσω</string>
-    <string name="status_ready">Έτοιμο</string>
+    <string name="status_ready">Έτοιμες</string>
     <string name="status_server">Διακομιστής</string>
     <string name="status_total_yos">Σύνολο Yo</string>
     <string name="status_usage">Χρήση</string>
@@ -204,7 +204,7 @@
     <string name="ui_anyone_with_this_key_can_sign_in_as_you_keep_it_safe_and_don">Όποιος έχει αυτό το κλειδί μπορεί να συνδεθεί ως εσύ. Φύλαξέ το καλά και μην το μοιράζεσαι.</string>
     <string name="ui_back">Πίσω</string>
     <string name="ui_blocked">Αποκλεισμένοι</string>
-    <string name="ui_blocked_friends_can_t_send_you_yos_tap_unblock_to_unblock">Οι αποκλεισμένοι φίλοι δεν σου στέλνουν Yo. Πάτησε «Άρση αποκλεισμού» για να το αλλάξεις.</string>
+    <string name="ui_blocked_friends_can_t_send_you_yos_tap_unblock_to_unblock">Οι αποκλεισμένοι φίλοι δεν μπορούν να σου στείλουν Yo. Πάτησε «Άρση αποκλεισμού» για να το αλλάξεις.</string>
     <string name="ui_changed_confirm_before_sending">Άλλαξε — επιβεβαίωσε πριν στείλεις</string>
     <string name="ui_checking">Έλεγχος…</string>
     <string name="ui_confirm_it_s_you">Επιβεβαίωσε ότι είσαι εσύ</string>
@@ -230,12 +230,12 @@
     <string name="ui_no_reply">Καμία απάντηση</string>
     <string name="ui_not_checked">Δεν ελέγχθηκε</string>
     <string name="ui_on_yo">Στο Yo</string>
-    <string name="ui_post_quantum">Μετακβαντικές</string>
+    <string name="ui_post_quantum">Μετακβαντικές συνεδρίες</string>
     <string name="ui_privacy_relay">Ιδιωτική αναμετάδοση</string>
     <string name="ui_round_trip">Μετάβαση-επιστροφή</string>
     <string name="ui_save">Αποθήκευση…</string>
     <string name="ui_save_image">Αποθήκευση εικόνας…</string>
-    <string name="ui_send_crashes">Αποστολή καταρρεύσεων</string>
+    <string name="ui_send_crashes">Αποστολή αναφορών</string>
     <string name="ui_sessions">Συνεδρίες</string>
     <string name="ui_sign_out">Αποσύνδεση</string>
     <string name="ui_sign_out_cd2476">Αποσύνδεση;</string>
@@ -243,16 +243,16 @@
     <string name="ui_status">Κατάσταση</string>
     <string name="ui_unblock">Άρση αποκλεισμού</string>
     <string name="ui_unchanged">Αμετάβλητο</string>
-    <string name="ui_undo_before_sending">Αναίρεση πριν την αποστολή</string>
+    <string name="ui_undo_before_sending">Αναίρεση πριν από την αποστολή</string>
     <string name="ui_verified_contacts">Επαληθευμένες επαφές</string>
     <string name="ui_waiting">Αναμονή</string>
     <string name="ui_yes">Ναι</string>
     <string name="ui_yo_is_mit_licensed_this_app_includes_libsignal_licensed_unde">Το Yo διατίθεται με άδεια MIT. Η εφαρμογή περιλαμβάνει το libsignal, με άδεια AGPL-3.0. Πλήρης αντίστοιχος πηγαίος κώδικας: αυτό το αποθετήριο, μαζί με τις μη καταχωρισμένες αλλαγές Android αυτού του development build.</string>
     <string name="ui_yo_team">Ομάδα Yo</string>
-    <string name="unblock_name">Άρση αποκλεισμού %1$s;</string>
+    <string name="unblock_name">Άρση αποκλεισμού «%1$s»;</string>
     <plurals name="undo_seconds"><item quantity="one">Αναμονή %1$d δευτερολέπτου</item><item quantity="other">Αναμονή %1$d δευτερολέπτων</item></plurals>
     <string name="verified">Επαληθεύτηκε</string>
-    <string name="verify_message">Μόνο αν οι κωδικοί ταιριάζουν. Σύγκρινέ τους με %1$s από κοντά ή σε κλήση.</string>
+    <string name="verify_message">Μόνο αν οι κωδικοί ταιριάζουν. Σύγκρινέ τους με την επαφή %1$s από κοντά ή σε κλήση.</string>
     <string name="verify_name">Να σημανθεί η επαφή %1$s ως επαληθευμένη;</string>
     <string name="ways_name_message">Μόνο οι συσκευές σου μπορούν να το διαβάσουν.</string>
     <string name="ways_name_title">Ονομασία συσκευής</string>
@@ -276,7 +276,7 @@
     <string name="settings_no_camera">Χωρίς κάμερα</string>
     <string name="ways_cloud">Αντίγραφο στο cloud</string>
     <string name="status_push_refused">Ο διακομιστής του Yo δεν δέχεται το %1$s, οπότε το Yo κρατά τη δική του σύνδεση.</string>
-    <string name="status_push_unopened">Άνοιξε το %1$s μία φορά και μετά επέστρεψε στο Yo.</string>
+    <string name="status_push_unopened">Άνοιξε το %1$s μία φορά και μετά επίστρεψε στο Yo.</string>
     <string name="recovery_save_failed">Το κλειδί ανάκτησης δεν αποθηκεύτηκε. Δοκίμασε ξανά.</string>
     <string name="recovery_replace_title">Αντικατάσταση κλειδιού ανάκτησης;</string>
     <string name="recovery_replace">Έχεις ήδη κλειδί ανάκτησης. Ένα νέο το αντικαθιστά.</string>

@@ -23,9 +23,9 @@
     <string name="contacts_groups">그룹</string>
     <string name="delete_cant_undo">되돌릴 수 없어요.</string>
     <string name="delete_friends_cant_reach">친구가 더 이상 연락할 수 없어요.</string>
-    <string name="delete_name_free">‘%1$s’ 이름이 해제돼요.</string>
+    <string name="delete_name_free">사용자 이름 ‘%1$s’을(를) 다시 사용할 수 있게 돼요.</string>
     <string name="delete_needs_screen_lock">계정을 삭제하려면 화면 잠금이 필요해요. Android 설정에서 설정하세요.</string>
-    <string name="google_backup_footer">계정 키는 Google 계정에 종단 간 암호화되어 있어요. 새 휴대전화는 자동으로 로그인해요.</string>
+    <string name="google_backup_footer">계정 키는 Google 계정에 종단 간 암호화되어 보관돼요. 새 휴대전화에서는 자동으로 로그인돼요.</string>
     <string name="google_backup_needs_screen_lock_short">화면 잠금 필요</string>
     <string name="google_backup_off">계정이 백업되지 않았어요. Google은 화면 잠금이 있을 때만 종단 간 암호화해요. Android 설정에서 화면 잠금을 설정한 뒤 이 옵션을 켜세요.</string>
     <string name="google_backup_off_device_backup">계정이 백업되지 않았어요. Google은 기기 백업에 종단 간 암호화해 보관하는데 기기 백업이 꺼져 있어요. Android 설정(Google › 백업)에서 켜세요.</string>
@@ -53,7 +53,7 @@
     <string name="md_limit_wait">제거한 기기의 자리는 10분 뒤에 비워져요. 그때 다시 시도하세요.</string>
     <string name="md_feedback">피드백</string>
     <string name="md_invalid_code">유효한 Yo 연결 코드가 아니에요.</string>
-    <string name="md_left_footer">왼손잡이는 바의 좌우를 바꾸고 설정을 오른쪽 아래로 옮겨요.</string>
+    <string name="md_left_footer">‘왼손잡이’를 켜면 바의 좌우가 바뀌고 설정이 오른쪽 아래로 옮겨져요.</string>
     <string name="md_look">모양</string>
     <string name="md_my_code">내 코드</string>
     <string name="md_paste_code">코드 붙여넣기</string>
@@ -95,7 +95,7 @@
     <string name="passkey_rename_title">패스키 이름 변경</string>
     <string name="passkey_try">화면 잠금으로 테스트</string>
     <string name="passkey_try_again">잘 안 됐어요. 다시 시도하세요.</string>
-    <string name="passkeys_header">패스키마다 새 휴대전화에서 계정을 복구할 수 있어요. 사용하는 보안 키나 비밀번호 관리자마다 하나씩 추가하세요.</string>
+    <string name="passkeys_header">각 패스키로 새 휴대전화에서 계정을 복구할 수 있어요. 사용하는 보안 키나 비밀번호 관리자마다 하나씩 추가하세요.</string>
     <string name="passkeys_limit">패스키는 최대 5개까지 둘 수 있어요. 추가하려면 하나를 제거하세요.</string>
     <string name="passkeys_title">패스키</string>
     <string name="privacy_policy">개인정보 처리방침</string>
@@ -114,10 +114,10 @@
     <string name="services_connected_since">%1$s부터 연결됨</string>
     <string name="services_connecting">연결 중…</string>
     <string name="services_disconnect">연결 해제</string>
-    <string name="services_disconnect_message">%1$s은(는) 더 이상 Yo를 보낼 수 없고 내 계정을 잊어요. 나중에 다시 연결할 수 있어요.</string>
+    <string name="services_disconnect_message">%1$s은(는) 더 이상 Yo를 보낼 수 없고 내 계정 정보를 지워요. 나중에 다시 연결할 수 있어요.</string>
     <string name="services_disconnect_title">%1$s 연결을 해제할까요?</string>
     <string name="services_disconnecting">연결 해제 중…</string>
-    <string name="services_footer">연결된 서비스는 Yo를 보낼 수 있고 내가 보낸 Yo를 볼 수 있어요.</string>
+    <string name="services_footer">연결된 서비스는 나에게 Yo를 보낼 수 있고, 내가 그 서비스에 보낸 Yo를 볼 수 있어요.</string>
     <string name="services_footer_none">IFTTT 같은 연결된 서비스가 여기에 표시돼요.</string>
     <string name="services_none">연결된 서비스 없음</string>
     <string name="services_title">서비스</string>
@@ -195,7 +195,7 @@
     <string name="turn_off_passkey_message">비밀번호 관리자에서도 패스키를 삭제하세요.</string>
     <string name="turn_off_passkey_first">이 휴대전화에서는 패스키를 쓸 수 없어요. 먼저 패스키를 끈 다음 복구 키를 끄세요.</string>
     <string name="turn_off_recovery_key">복구 키를 끌까요?</string>
-    <string name="turn_off_recovery_key_google">저장한 복구 키는 더 이상 작동하지 않아요. Google 백업만 남아요. 접근 권한을 잃으면 계정을 잃을 수 있어요.</string>
+    <string name="turn_off_recovery_key_google">저장한 복구 키는 더 이상 작동하지 않아요. Google 백업만 남아요. 여기에 접근할 수 없게 되면 계정을 잃을 수 있어요.</string>
     <string name="turn_off_recovery_key_message">저장한 복구 키는 더 이상 작동하지 않아요.</string>
     <string name="type_to_confirm">확인하려면 %1$s을(를) 입력하세요.</string>
     <string name="ui_account">계정</string>
@@ -235,7 +235,7 @@
     <string name="ui_round_trip">왕복</string>
     <string name="ui_save">저장…</string>
     <string name="ui_save_image">이미지 저장…</string>
-    <string name="ui_send_crashes">비정상 종료 보내기</string>
+    <string name="ui_send_crashes">비정상 종료 보고서 보내기</string>
     <string name="ui_sessions">세션</string>
     <string name="ui_sign_out">로그아웃</string>
     <string name="ui_sign_out_cd2476">로그아웃할까요?</string>
@@ -275,14 +275,14 @@
     <string name="settings_camera_denied">코드를 스캔하려면 Android 설정에서 카메라 접근을 허용하세요.</string>
     <string name="settings_no_camera">카메라 없음</string>
     <string name="ways_cloud">클라우드 백업</string>
-    <string name="status_push_refused">Yo 서버가 %1$s을(를) 받지 않아 Yo가 자체 연결을 유지해요.</string>
+    <string name="status_push_refused">Yo 서버가 %1$s을(를) 지원하지 않아 Yo가 자체 연결을 유지해요.</string>
     <string name="status_push_unopened">%1$s을(를) 한 번 연 다음 Yo로 돌아오세요.</string>
     <string name="recovery_save_failed">복구 키가 저장되지 않았어요. 다시 시도하세요.</string>
     <string name="recovery_replace_title">복구 키를 바꿀까요?</string>
     <string name="recovery_replace">이미 복구 키가 있어요. 새 키가 기존 키를 대체해요.</string>
     <string name="recovery_replace_unsure">이미 복구 키가 있다면 새 키가 기존 키를 대체해요.</string>
     <string name="recovery_replace_go">바꾸기</string>
-    <string name="sign_out_unsaved_key">복구 키가 저장되지 않았어요. 공유한 키로는 계정을 복구할 수 없어요.</string>
+    <string name="sign_out_unsaved_key">복구 키가 저장되지 않았어요. 공유했더라도 그 키로는 계정을 복구할 수 없어요.</string>
     <string name="sign_out_check_key">복구 키를 아직 가지고 있는지 확인하세요.</string>
     <string name="status_push_unproven">%1$s을(를) 통해 Yo가 도착하면 %1$s(으)로 전환돼요. 그때까지 Yo가 자체 연결을 유지해요. 계속 그대로면 %1$s을(를) 한 번 여세요.</string>
     <string name="backup_waits_phone">다른 기기에서 Yo를 열어 주세요. 그때까지 여기서 추가한 친구는 이 휴대전화에만 남아 있어요.</string>

@@ -1,8 +1,8 @@
 /* Settings in German (#39): "English" = "German"; the keys are the English of tr("…") in the
    Settings sources. dev/check-settings-l10n.py checks that every key is here. */
 
-"%1$@ can Yo you and you can Yo %1$@." = "%@ und du könnt euch Yo senden.";
-"%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@ kann dir kein Yo mehr senden und vergisst deinen Account. Du kannst ihn später wieder verbinden.";
+"%1$@ can Yo you and you can Yo %1$@." = "%@ und du könnt euch ein Yo senden.";
+"%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@ kann dir kein Yo mehr senden und vergisst deinen Account. Du kannst den Dienst später wieder verbinden.";
 "%@ this month" = "%@ diesen Monat";
 "%@, done" = "%@, erledigt";
 "%@, test Yo to Yo roundtrip" = "%@, Yo-zu-Yo-Round-Trip testen";
@@ -19,7 +19,7 @@
 "Account Backup is end-to-end encrypted. Yo’s server stores it but can’t read it." = "Das Account-Backup ist Ende-zu-Ende-verschlüsselt. Der Server von Yo speichert es, kann es aber nicht lesen.";
 "Account Key" = "Account-Schlüssel";
 "Account Recovery" = "Wiederherstellung";
-"Account recovery needs attention" = "Wiederherstellung braucht Aufmerksamkeit";
+"Account recovery needs attention" = "Wiederherstellung bitte prüfen";
 "Account Security" = "Account-Sicherheit";
 "Actions for %@" = "Aktionen für %@";
 "active %@" = "aktiv am %@";
@@ -27,7 +27,7 @@
 "active yesterday" = "gestern aktiv";
 "Add" = "Hinzufügen";
 "Add %@?" = "%@ hinzufügen?";
-"Add a second way back: save your recovery key or add a passkey." = "Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key oder füge einen Passkey hinzu.";
+"Add a second way back: save your recovery key or add a passkey." = "Richte einen zweiten Weg zurück ein: Sichere deinen Recovery Key oder füge einen Passkey hinzu.";
 "Add Device" = "Gerät hinzufügen";
 "Add Friends" = "Freunde hinzufügen";
 "Add Passkey" = "Passkey hinzufügen";
@@ -67,7 +67,7 @@
 "Connected To" = "Verbunden mit";
 "Connecting…" = "Verbinde …";
 "Contacts" = "Kontakte";
-"Contacts need attention" = "Kontakte brauchen Aufmerksamkeit";
+"Contacts need attention" = "Kontakte bitte prüfen";
 "Copied" = "Kopiert";
 "Copy" = "Kopieren";
 "Couldn’t add passkey. Try again." = "Passkey nicht hinzugefügt. Versuch es noch mal.";
@@ -98,11 +98,11 @@
 "Disconnecting…" = "Trenne …";
 "Do You Already Have a Passkey?" = "Hast du schon einen Passkey?";
 "Done" = "Fertig";
-"Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "Jeder Passkey bringt deinen Account auf einem neuen Telefon zurück. Füge auf jedem Sicherheitsschlüssel oder Passwort-Manager einen hinzu.";
+"Each passkey can bring your account back on a new phone. Add one on each security key or password manager you use." = "Jeder Passkey bringt deinen Account auf einem neuen Telefon zurück. Füge auf jedem Sicherheitsschlüssel und in jedem Passwort-Manager einen hinzu.";
 "Encrypted Friends" = "Verschlüsselte Freunde";
 "Encryption" = "Verschlüsselung";
 "End-to-end encrypted" = "Ende-zu-Ende-verschlüsselt";
-"Enter the recovery key you saved." = "Gib den Recovery Key ein, den du gespeichert hast.";
+"Enter the recovery key you saved." = "Gib den Recovery Key ein, den du gesichert hast.";
 "Failed" = "Fehlgeschlagen";
 "Feedback" = "Feedback";
 "Frankfurt" = "Frankfurt";
@@ -114,12 +114,12 @@
 "How Account Recovery Works" = "So funktioniert die Wiederherstellung";
 "How can we help?" = "Wie können wir helfen?";
 "iCloud Keychain" = "iCloud-Schlüsselbund";
-"Icon Couldn’t Be Changed" = "Symbol nicht geändert";
+"Icon Couldn’t Be Changed" = "Symbol konnte nicht geändert werden";
 "Identity" = "Identität";
 "If someone might have used it: also make a new Recovery Key." = "Falls ihn jemand benutzt haben könnte: Erstelle auch einen neuen Recovery Key.";
 "If you already have a recovery key, a new one replaces it." = "Falls du schon einen Recovery Key hast, ersetzt ihn ein neuer.";
 "It can’t bring your account back any more. Delete it in your password manager or on the security key too." = "Er bringt deinen Account nicht mehr zurück. Lösche ihn auch im Passwort-Manager oder auf dem Sicherheitsschlüssel.";
-"It gets signed out and can’t send or get Yos until it’s linked again." = "Es wird abgemeldet und kann keine Yos senden oder empfangen, bis es wieder verknüpft ist.";
+"It gets signed out and can’t send or get Yos until it’s linked again." = "Das Gerät wird abgemeldet und kann keine Yos senden oder empfangen, bis es wieder verknüpft ist.";
 "Just now" = "Gerade eben";
 "Keep it safe. It brings your account back." = "Bewahre ihn sicher auf. Er bringt deinen Account zurück.";
 "Key" = "Schlüssel";
@@ -234,7 +234,7 @@
 "Terms" = "AGB";
 "That code doesn’t match. Check you scanned this contact’s code." = "Der Code passt nicht. Prüfe, ob du den Code dieses Kontakts gescannt hast.";
 "That didn’t work. Try again." = "Das hat nicht geklappt. Versuch es noch mal.";
-"That isn’t a current Yo link code." = "Das ist kein aktueller Yo-Link-Code.";
+"That isn’t a current Yo link code." = "Das ist kein aktueller Yo-Code zum Verknüpfen.";
 "That isn’t a friend’s code." = "Das ist kein Code eines Freundes.";
 "That isn’t a Yo code." = "Das ist kein Yo-Code.";
 "That isn’t your current recovery key." = "Das ist nicht dein aktueller Recovery Key.";
@@ -256,10 +256,10 @@
 "Turn Off Recovery Key?" = "Recovery Key ausschalten?";
 "Turn the recovery key off and on again in Security to make one." = "Schalte den Recovery Key unter Sicherheit aus und wieder ein, um einen zu erstellen.";
 "Type %@ to confirm." = "Gib %@ zur Bestätigung ein.";
-"Unable to Delete Account" = "Account nicht gelöscht";
+"Unable to Delete Account" = "Account konnte nicht gelöscht werden";
 "Unavailable" = "Nicht verfügbar";
-"Unblock" = "Freigeben";
-"Unblock %@?" = "%@ freigeben?";
+"Unblock" = "Entblocken";
+"Unblock %@?" = "%@ entblocken?";
 "Unread reply from the Yo team" = "Ungelesene Antwort vom Yo-Team";
 "Update" = "Update";
 "Updating…" = "Aktualisiere …";

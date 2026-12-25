@@ -2,7 +2,7 @@
    Settings sources. dev/check-settings-l10n.py checks that every key is here. */
 
 "%1$@ can Yo you and you can Yo %1$@." = "Você e %@ podem se enviar um Yo.";
-"%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@ não poderá mais te enviar nenhum Yo e esquecerá sua conta. Você pode conectar de novo depois.";
+"%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@ não poderá mais enviar nenhum Yo para você e esquecerá sua conta. Você pode conectar de novo depois.";
 "%@ this month" = "%@ neste mês";
 "%@, done" = "%@, concluído";
 "%@, test Yo to Yo roundtrip" = "%@, testar ida e volta de Yo a Yo";
@@ -10,10 +10,10 @@
 "%lld days old" = "%lld dias";
 "%lld of %lld" = "%1$lld de %2$lld";
 "%lld of 16 Devices" = "%lld de 16 dispositivos";
-"A connected service can Yo you and sees the Yos you send it." = "Um serviço conectado pode te enviar um Yo e vê os Yos que você manda para ele.";
+"A connected service can Yo you and sees the Yos you send it." = "Um serviço conectado pode enviar um Yo para você e vê os Yos que você manda para ele.";
 "A new one may replace it in your password manager." = "Uma nova pode substituí-la no seu gerenciador de senhas.";
 "About" = "Sobre";
-"About & Legal" = "Sobre e Legal";
+"About & Legal" = "Sobre e avisos legais";
 "Account" = "Conta";
 "Account Backup" = "Backup da conta";
 "Account Backup is end-to-end encrypted. Yo’s server stores it but can’t read it." = "O backup da conta tem criptografia de ponta a ponta. O servidor do Yo o guarda, mas não consegue lê-lo.";
@@ -106,7 +106,7 @@
 "Failed" = "Falhou";
 "Feedback" = "Feedback";
 "Frankfurt" = "Frankfurt";
-"Friends can’t reach you anymore." = "Amigos não te acham mais.";
+"Friends can’t reach you anymore." = "Seus amigos não conseguem mais falar com você.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "Seus amigos usam estas chaves públicas para iniciar conversas criptografadas com você. Suas chaves privadas ficam com você.";
 "Groups" = "Grupos";
 "Hide Key" = "Ocultar";
@@ -114,7 +114,7 @@
 "How Account Recovery Works" = "Como funciona a recuperação";
 "How can we help?" = "Como podemos ajudar?";
 "iCloud Keychain" = "Chaves do iCloud";
-"Icon Couldn’t Be Changed" = "Ícone não alterado";
+"Icon Couldn’t Be Changed" = "Não foi possível alterar o ícone";
 "Identity" = "Identidade";
 "If someone might have used it: also make a new Recovery Key." = "Se alguém pode tê-la usado, crie também uma nova chave reserva.";
 "If you already have a recovery key, a new one replaces it." = "Se você já tem uma chave reserva, uma nova a substitui.";
@@ -127,7 +127,7 @@
 "Language" = "Idioma";
 "Leaving Yo for good?" = "Vai deixar o Yo de vez?";
 "Left-Handed" = "Canhoto";
-"Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "Canhoto inverte os lados das barras e move os ajustes para baixo à direita.";
+"Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "Canhoto inverte os lados das barras e move os Ajustes para baixo à direita.";
 "Link" = "Vincular";
 "Link this device?" = "Vincular este dispositivo?";
 "Look" = "Aparência";
@@ -154,7 +154,7 @@
 "Not confirmed" = "Não confirmada";
 "Not end-to-end encrypted" = "Sem criptografia de ponta a ponta";
 "Not Saved" = "Não salvo";
-"Not sent. Tap to try again." = "Não enviado. Toque para tentar de novo.";
+"Not sent. Tap to try again." = "Não enviada. Toque para tentar de novo.";
 "Not Yet" = "Ainda não";
 "Notifications" = "Notificações";
 "Off" = "Desativada";
@@ -185,7 +185,7 @@
 "Refilling" = "Repondo";
 "Remove" = "Remover";
 "Remove %@?" = "Remover %@?";
-"Remove and New Recovery Key" = "Remover e nova chave";
+"Remove and New Recovery Key" = "Remover e nova chave reserva";
 "Rename" = "Renomear";
 "Rename Passkey" = "Renomear chave de acesso";
 "Renew Push Registration" = "Renovar registro push";
@@ -241,7 +241,7 @@
 "The passkey is removed, but no new recovery key was made: %@" = "A chave de acesso foi removida, mas nenhuma chave reserva nova foi criada: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "A chave reserva ou uma chave de acesso recupera sua conta num celular novo.";
 "This code expired or was already used. Make a new one on the new device." = "Este código expirou ou já foi usado. Crie outro no dispositivo novo.";
-"The place of a device you removed is free after 10 minutes. Try again then." = "O lugar de um dispositivo removido fica livre após 10 minutos. Tente de novo depois disso.";
+"The place of a device you removed is free after 10 minutes. Try again then." = "A vaga de um dispositivo removido fica livre após 10 minutos. Tente de novo depois disso.";
 "Tokyo" = "Tóquio";
 "You already have a recovery key. A new one replaces it." = "Você já tem uma chave reserva. Uma nova substitui a atual.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Sua conta tem 16 dispositivos. Remova um no seu outro dispositivo em Yodentity › Dispositivos e tente de novo.";
@@ -253,10 +253,10 @@
 "Try with Face ID" = "Testar com Face ID";
 "Turn Off" = "Desativar";
 "Turn Off Passkey?" = "Desativar chave de acesso?";
-"Turn Off Recovery Key?" = "Desativar a chave?";
+"Turn Off Recovery Key?" = "Desativar a chave reserva?";
 "Turn the recovery key off and on again in Security to make one." = "Desative e ative de novo a chave reserva em Segurança para criar uma.";
 "Type %@ to confirm." = "Digite %@ para confirmar.";
-"Unable to Delete Account" = "Conta não apagada";
+"Unable to Delete Account" = "Não foi possível apagar a conta";
 "Unavailable" = "Indisponível";
 "Unblock" = "Desbloquear";
 "Unblock %@?" = "Desbloquear %@?";
