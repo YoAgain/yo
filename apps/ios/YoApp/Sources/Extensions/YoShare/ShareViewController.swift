@@ -137,20 +137,10 @@ final class ShareModel {
     }
     files = Task {
       var made: [Shared] = []
-      for (provider, kind) in picked {
-        // Cut off: with a name tapped the app gets the rest as shared.
-        if Task.isCancelled, !sending { break }
-        if Task.isCancelled, kind == .photo {
-          if let url = await Self.lastCopy(provider, type: .image) {
-            made.append(.original(url, kind))
-          } else if let data = await Self.imageData(provider) {
-            let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).jpg")
-            if (try? data.write(to: url)) != nil { made.append(.original(url, kind)) }
-          } else {
-            missing.append(.photo)
-          }
-          continue
-        }
+      var at = 0
+      while at < picked.count, !Task.isCancelled {
+        let (provider, kind) = picked[at]
+        at += 1
         switch kind {
         case .photo:
           if let url = await copyFile(provider, type: .image) {
@@ -162,16 +152,14 @@ final class ShareModel {
             try? FileManager.default.removeItem(at: url)
             Self.measure("photo made")
             if let file { made.append(.ready(file)) } else { missing.append(.photo) }
-          } else if !Task.isCancelled, let data = await Self.imageData(provider),
-            let file = await Task.detached(priority: .userInitiated, operation: { MediaFile.photo(data) }).value
-          {
-            made.append(.ready(file))
+          } else if Task.isCancelled {
+            at -= 1  // asked for once more, with the rest
           } else {
             missing.append(.photo)
           }
         case .video:
           guard var url = await copyFile(provider, type: .movie) else {
-            missing.append(.video)
+            if Task.isCancelled { at -= 1 } else { missing.append(.video) }
             continue
           }
           var chosen = false
@@ -228,6 +216,14 @@ final class ShareModel {
           } else {
             made.append(.original(url, .video, cut: chosen))
           }
+        }
+      }
+      // Cut off: with a name tapped the app gets the rest as shared, whatever of it comes within a moment.
+      if Task.isCancelled, sending, at < picked.count {
+        let rest = picked[at...]
+        let files = await PickFetch.last(rest.map { Self.source($0.0, $0.1 == .photo ? .image : .movie) })
+        for ((_, kind), url) in zip(rest, files) {
+          if let url { made.append(.original(url, kind)) } else { missing.append(kind) }
         }
       }
       originals = Self.originals(of: made)
@@ -443,29 +439,35 @@ final class ShareModel {
     originals.removeAll()
   }
 
-  private static func imageData(_ provider: NSItemProvider) async -> Data? {
-    let data: Data? = await withCheckedContinuation { done in
-      _ = provider.loadDataRepresentation(for: .image) { data, _ in done.resume(returning: data) }
-    }
-    if let data { return data }
-    guard provider.canLoadObject(ofClass: UIImage.self) else { return nil }
-    return await withCheckedContinuation { done in
-      _ = provider.loadObject(ofClass: UIImage.self) { image, _ in
-        done.resume(returning: (image as? UIImage)?.jpegData(compressionQuality: 0.9))
-      }
-    }
-  }
-
-  /// The file is ours only while the handler runs.
+  /// The file is ours only while the handler runs. A picture handed over without one (a screenshot being edited) is
+  /// written to one.
   private static func source(_ provider: NSItemProvider, _ type: UTType) -> PickFetch.Start {
     nonisolated(unsafe) let provider = provider
     return { done in
       provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, _ in
-        guard let url else { return done(nil) }
-        let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(url.pathExtension)")
-        done((try? FileManager.default.copyItem(at: url, to: copy)) != nil ? copy : nil)
+        if let url {
+          let copy = Self.place(url.pathExtension)
+          return done((try? FileManager.default.copyItem(at: url, to: copy)) != nil ? copy : nil)
+        }
+        guard type == .image else { return done(nil) }
+        _ = provider.loadDataRepresentation(for: .image) { data, _ in
+          if let url = Self.written(data) { return done(url) }
+          guard provider.canLoadObject(ofClass: UIImage.self) else { return done(nil) }
+          _ = provider.loadObject(ofClass: UIImage.self) { image, _ in
+            done(Self.written((image as? UIImage)?.jpegData(compressionQuality: 0.9)))
+          }
+        }
       }
     }
+  }
+
+  nonisolated private static func place(_ ending: String) -> URL {
+    FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(ending)")
+  }
+
+  nonisolated private static func written(_ data: Data?) -> URL? {
+    let url = place("jpg")
+    return data.flatMap { (try? $0.write(to: url)) != nil ? url : nil }
   }
 
   /// However long it takes, with a word on how far it is; cut off, at once nil.
@@ -486,14 +488,7 @@ final class ShareModel {
       let url = await withTaskCancellationHandler { await ask.value } onCancel: { ask.cancel() }
       if let url { return url }
     } while askAgain && !Task.isCancelled
-    // Cut off while it was coming: it may be here in a moment, for the app.
-    return Task.isCancelled && sending ? await Self.lastCopy(provider, type: type) : nil
-  }
-
-  /// The sheet is going: only what comes within a moment. The task is cut off already, so in one of its own.
-  private static func lastCopy(_ provider: NSItemProvider, type: UTType) async -> URL? {
-    let source = source(provider, type)
-    return await Task { try? await PickFetch.file(limit: 3, source) }.value
+    return nil
   }
 }
 

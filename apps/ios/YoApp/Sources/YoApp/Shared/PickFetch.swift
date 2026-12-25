@@ -63,6 +63,16 @@ enum PickFetch {
     throw NotDelivered()
   }
 
+  /// What was asked for and is not here as it all ends: each asked for once more, all at the same time, so one that hangs
+  /// (iCloud) holds up neither the others nor what is ready. After `limit` seconds nil stands for each that did not come.
+  /// Also in a task cancelled already.
+  static func last(_ starts: [Start], limit: Double = 3) async -> [URL?] {
+    let asked = starts.map { start in Task { try? await file(limit: limit, start) } }
+    var files: [URL?] = []
+    for one in asked { files.append(await one.value) }
+    return files
+  }
+
   /// Nil while there is nothing to tell: many sources go from nothing to all.
   private static func part(of progress: Progress) -> Double? {
     let part = progress.fractionCompleted
