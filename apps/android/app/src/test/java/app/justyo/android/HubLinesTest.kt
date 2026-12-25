@@ -298,7 +298,7 @@ class HubLinesTest {
             ends.complete(runCatching { race.run {
                 val call = lines.signed.newCall(Request.Builder().url(url("/v1/blobs/t/first")).put(ByteArray(9).toRequestBody()).build())
                 UploadRace.current.get()!!.call = call
-                val watch = by.Upload(call, lines.signed, false, 100_000, 60, race, 200, sent)
+                val watch = by.Upload(call, lines.signed, false, 100_000, 60, race, 200, sent = sent)
                 try { call.execute().use { check(it.code == 200) } } finally { watch.end() }
             } })
         }
