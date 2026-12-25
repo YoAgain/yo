@@ -260,7 +260,7 @@ are OyIP's (§3.4). In Yo:
 - A photo or video that could not go for now says "Waiting to Send" and is tried again by itself: without a connection
   for as long as it takes, and at once when a network comes; past the hub's limit the same. "Not Sent · Tap to Retry" it
   says only once the hub refused it, or answered eight tries in a row with an error of its own.
-- A Yo the core could not queue without a connection (the first to a friend) is kept by the app and says the same.
+- A Yo the core could not queue without a connection (the first to a friend) is kept by the app, from the tap on, and says the same.
 - Yo ended in the middle of sending a photo or video never makes two of it: its blob's id is saved with the message in the
   outbox.
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct

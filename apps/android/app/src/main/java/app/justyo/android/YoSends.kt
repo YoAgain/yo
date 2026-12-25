@@ -35,6 +35,8 @@ internal interface YoWays<C : Any> {
     suspend fun reopen(): Boolean
     /** Another device has the account. */
     suspend fun replaced(began: Session<C>)
+    /** None went to them from here yet: the core can not take it before the hub said who they are. */
+    fun first(friend: Friend): Boolean
     /** By what a Yo was kept for: a user, a group, a name. */
     fun friend(target: String): Friend?
     /** It is with the core. [said]: what the bar says of it. */
@@ -91,12 +93,12 @@ internal class YoSends<C : Any>(
             send(c, friend, target, unsent.begin(target, kept == Kept.TAPPED) ?: return null, began, null, kept) {}
         }
         val number = tap ?: UUID.randomUUID().toString()
-        // Slow (no answer, a dead connection, one before it): Yo may end before it does.
+        // The first to somebody, or slow (no answer, a dead connection, one before it): Yo may end before it does.
         val under = Any()
         var ended = false
         var held = false
         val hold = scope.launch(on) {
-            delay(HOLD_MS)
+            if (!ways.first(friend)) delay(HOLD_MS)
             val waits = synchronized(under) {
                 if (ended) null else sessions.during(began.id) { held = true; unsent.hold(target, number, tap) }
             }
@@ -231,7 +233,7 @@ internal class YoSends<C : Any>(
     }
 
     private companion object {
-        /** Most Yos are with the core long before: nothing is written for them. */
+        /** Most Yos but a first one are with the core long before: nothing is written for them. */
         const val HOLD_MS = 500L
     }
 }

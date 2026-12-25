@@ -284,6 +284,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         override suspend fun deliver(client: YoClient) = absorb(client.deliver(), client)
         override suspend fun reopen(): Boolean = reopenClosed()
         override suspend fun replaced(began: Session<YoClient>) { signOut(replaced = true, only = began.id) }
+        override fun first(friend: Friend) = friend.key !in state.value.lastSent
         override fun friend(target: String) = friendOf(target)
         override suspend fun went(friend: Friend, events: List<YoEvent>, began: Session<YoClient>, client: YoClient, said: (String) -> Unit) = sent(friend, events, began, client, said)
         override suspend fun after(error: Exception, began: Session<YoClient>) { if (!StorageFull.failed(error)) failed(error, began.id) }

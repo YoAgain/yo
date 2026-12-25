@@ -317,9 +317,11 @@ final class Inbox {
     let number = UUID().uuidString
     let end = await Task { () async -> YoEnd in await SendTime.shared.during { () async -> YoEnd in
       let failed = YoEnd(words: productText(text: .notSent, lang: .english))
-      // Slow (no answer, a dead connection, one before it): Yo may end before it does.
+      // The first to somebody (the core can not take it before the hub said who they are), or slow (no answer, a dead
+      // connection, one before it): Yo may end before it does. Any other is with the core long before: nothing is written.
+      let first = Stats.lastSent(to: friend.name) == nil
       let hold = Task {
-        try? await Task.sleep(for: .milliseconds(500))
+        if !first { try? await Task.sleep(for: .milliseconds(500)) }
         guard !Task.isCancelled, account != nil, accounts.account?.userID == account else { return }
         holding.insert(number)
         unsent.hold(friend.key, to: friend.target, number)

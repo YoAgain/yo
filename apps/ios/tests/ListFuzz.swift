@@ -210,7 +210,7 @@ struct Dice: RandomNumberGenerator {
           continue
         }
         tapped += 1
-        recent.append(Time.now)
+        if Stats.lastSent(to: friend.name) != nil { recent.append(Time.now) }  // a first one is on the disk at once
         note("tap \(friend.name)")
         let (inbox, accounts) = (inbox, accounts)
         Task { [self] in

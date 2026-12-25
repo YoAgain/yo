@@ -207,6 +207,7 @@ class YoSendsTest {
             signedOut = true
             old?.closed = true
         }
+        override fun first(friend: Friend) = friend.name.removePrefix("name:") !in known
         override fun friend(target: String): Friend? {
             val name = target.removePrefix("name:")
             if (name !in FRIENDS && !target.startsWith("group:")) return null
@@ -247,12 +248,14 @@ class YoSendsTest {
         var tapped = 0
         var mayBeGone = 0
         var recent = ArrayList<Long>()
+        /** On disk at once: gone only where Yo ended in the very moment of the tap. */
+        var firsts = ArrayList<Long>()
         var before = 0
 
         fun ended() = (world.arrived.filter { it.first == account }.map { it.third } + world.refused.filter { it.first == account }.map { it.second }).toSet().size
         /** Yo ends here: what says that it waits is on disk, but for the last half second. */
         fun end() {
-            val young = recent.count { time.now - it <= 600 }
+            val young = recent.count { time.now - it <= 600 } + firsts.count { it == time.now }
             val disk = UnsentYos(world, clock = { 0 }) {}.let { kept ->
                 val was = world.dead; world.dead = true // reads only
                 runCatching { kept.load() }; world.dead = was; kept
@@ -267,7 +270,7 @@ class YoSendsTest {
         }
         fun start() {
             world.dead = false; world.endsIn = -1
-            app = App(world, account); recent.clear()
+            app = App(world, account); recent.clear(); firsts.clear()
             world.note("Yo starts")
         }
         fun pass(ms: Long) {
@@ -286,7 +289,8 @@ class YoSendsTest {
         fun step() {
             when (random.nextInt(24)) {
                 in 0..6 -> if (account != null && app.sessions.now != null) repeat(random.nextInt(1, 4)) {
-                    app.tap(TARGETS.random(random))?.let { tapped++; recent += time.now; world.note("tap") }
+                    val to = TARGETS.random(random)
+                    app.tap(to)?.let { tapped++; (if (to in app.known) recent else firsts) += time.now; world.note("tap $to") }
                 }
                 7 -> app.unsent.targets().randomOrNull(random)?.let { app.tapBar(it) }
                 8, 9 -> { world.network = !world.network; if (world.network) app.sends.repeater.now() }
@@ -345,6 +349,21 @@ class YoSendsTest {
         run.app.sends.repeater.now()
         run.time.pass(200_000) { false }
         assertEquals(listOf("n1"), run.world.arrived.map { it.third })
+    }
+
+    /** The first to somebody: nothing but Yo has it until the hub said who that is. Yo ended right after the tap, it goes once. */
+    @Test fun aFirstYoIsKeptFromTheTapOn() {
+        for (seed in 1..60) for (cut in listOf(0L, 1L, 20L, 200L, 499L)) for (network in listOf(true, false)) {
+            val run = Run(seed)
+            run.world.network = network
+            run.app.tap("typed"); run.tapped++
+            run.time.pass(cut) { false }
+            run.end(); run.start()
+            run.world.network = true; run.app.sends.repeater.now()
+            run.time.pass(200_000) { false }
+            assertEquals("seed $seed, ended after $cut ms, network $network", 1, run.world.arrived.size)
+            assertEquals(0, run.app.all())
+        }
     }
 
     /** The widget's work stopped while its Yo waited its turn: run anew it finds the Yo kept and sends none; it goes by itself. */

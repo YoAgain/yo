@@ -225,7 +225,11 @@ enum ContactPages {
   static func contact(_ client: YoClient, where found: (YoContact) -> Bool) throws -> YoContact? { nil }
 }
 enum Username { static func skeleton(_ name: String) -> String { name } }
-@MainActor enum Stats { static func sentYo(to name: String, at: Date) {} }
+@MainActor enum Stats {
+  static var went: Set<String> = []
+  static func sentYo(to name: String, at: Date) { went.insert(name) }
+  static func lastSent(to name: String) -> Date? { went.contains(name) ? Time.date : nil }
+}
 @MainActor final class Problems {
   static let shared = Problems()
   var told: [ProductProblem] = []
@@ -315,7 +319,7 @@ struct Friend {
     files[file.path] = nil
     _ = alive()
   }
-  static func wipe() { (error, files, Kept.disk.values, Kept.disk.saved) = (nil, [:], [:], [:]) }
+  static func wipe() { Stats.went = []; (error, files, Kept.disk.values, Kept.disk.saved) = (nil, [:], [:], [:]) }
 }
 /// The defaults: they never tell what did not reach the disk.
 @MainActor final class Kept {
@@ -451,6 +455,7 @@ enum MediaStorage {
     await goesOnce()
     await refusedLater()
     await beforeTheFirst()
+    await aFirstIsKeptFromTheTapOn()
     await failedStays()
     await openedAgain()
     await notOpened()
@@ -464,6 +469,25 @@ enum MediaStorage {
     if !(await Fuzz.main()) { failed = true }
     if failed { exit(1) }
     print("list-send: ok")
+  }
+
+  /// The first to somebody: nothing but Yo has it until the hub said who that is. Yo ended right after the tap, it goes once.
+  static func aFirstIsKeptFromTheTapOn() async {
+    let way = Hub.way
+    for cut in [0, 0.001, 0.02, 0.2, 0.499] {
+      Disk.wipe()
+      let app = App(YoClient()), core = app.core
+      Hub.way = { (0.4, 0.4) }
+      Task { _ = await app.inbox.send(to: ben, accounts: app.accounts, friends: app.friends) }
+      await Time.pass(cut)
+      await app.over()
+      Hub.way = way
+      let next = App(YoClient(core: core))
+      next.opened()
+      await Time.pass(60)
+      expect(core.taken.count == 1 && kept == 0, "a first Yo, Yo ended after \(cut) s: \(core.taken.count) went, kept \(kept)")
+      await next.over()
+    }
   }
 
   /// Three wait. The network comes, Yo ends in any of the tries, a tap comes meanwhile: three went, none is kept.
