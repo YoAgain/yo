@@ -73,7 +73,7 @@
     <string name="passkey_actions">パスキーの操作</string>
     <string name="passkey_add">パスキーを追加</string>
     <string name="passkey_confirm">確認</string>
-    <string name="passkey_confirm_once">一度確認すると、これからもアカウントを復元できます。</string>
+    <string name="passkey_confirm_once">一度確認すると、これからもアカウントを復旧できます。</string>
     <string name="passkey_have_one">パスキーはすでにありますか？</string>
     <string name="passkey_may_replace">新しいパスキーを作ると、パスワードマネージャーで置き換わることがあります。</string>
     <string name="passkey_create_new">新規作成</string>
@@ -285,11 +285,12 @@
     <string name="sign_out_unsaved_key">復旧キーは保存されていません。共有したキーではアカウントを復旧できません。</string>
     <string name="sign_out_check_key">復旧キーがまだ手元にあるか確認してください。</string>
     <string name="status_push_unproven">%1$s経由でYoが届くと、%1$sに切り替わります。それまでYoは独自の接続を維持します。切り替わらない場合は、%1$sを一度開いてください。</string>
-    <string name="backup_waits_phone">ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのスマートフォンにだけ保存されます。</string>
-    <string name="backup_waits_tablet">ほかのデバイスでYoを開いてください。それまで、ここで追加した友だちはこのタブレットにだけ保存されます。</string>
-    <string name="sign_out_not_saved">このデバイスで追加した友だちは、まだアカウントに保存されていません。先に別のデバイスでYoを開かないと失われます。</string>
+    <string name="backup_waits_phone">ほかのデバイスでYoを開いてください。それまで、ここで追加した友達はこのスマートフォンにだけ保存されます。</string>
+    <string name="backup_waits_tablet">ほかのデバイスでYoを開いてください。それまで、ここで追加した友達はこのタブレットにだけ保存されます。</string>
+    <string name="sign_out_not_saved">このデバイスで追加した友達は、まだアカウントに保存されていません。先に別のデバイスでYoを開かないと失われます。</string>
     <string name="unsent_note_title">Yoはまだ送信されていません</string>
     <string name="unsent_note_text">Yoを開いて送信してください。</string>
     <string name="device_replaced">アカウントは別のデバイスで使用されています。</string>
+    <string name="device_removed_inactive">このデバイスは長期間使用されていなかったため、削除されました。別のデバイスからもう一度リンクしてください。</string>
     <string name="replaced_unsent">送信されなかったYo：%1$d件</string>
 </resources>

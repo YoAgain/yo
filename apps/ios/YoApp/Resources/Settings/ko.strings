@@ -259,7 +259,7 @@
 "Unable to Delete Account" = "계정을 삭제하지 못함";
 "Unavailable" = "사용 불가";
 "Unblock" = "차단 해제";
-"Unblock %@?" = "%@ 님 차단 해제?";
+"Unblock %@?" = "%@ 님 차단을 해제할까요?";
 "Unread reply from the Yo team" = "읽지 않은 Yo 팀 답장";
 "Update" = "업데이트";
 "Updating…" = "업데이트 중…";
@@ -298,4 +298,5 @@
 "Yo Not Sent Yet" = "Yo가 아직 전송되지 않았어요";
 "Open Yo to send it." = "Yo를 열어 보내세요.";
 "Your account is in use on another device." = "계정이 다른 기기에서 사용 중이에요.";
+"This device was removed because it wasn't used for a long time. Link it again from your other device." = "오랫동안 사용하지 않아 이 기기가 제거됐어요. 다른 기기에서 다시 연결하세요.";
 "Yos not sent: %lld." = "전송되지 않은 Yo: %lld개";

@@ -257,7 +257,7 @@
     <string name="ways_name_message">Solo i tuoi dispositivi possono leggerlo.</string>
     <string name="ways_name_title">Dai un nome</string>
     <string name="ways_not_confirmed">Non confermata</string>
-    <string name="ways_off">No</string>
+    <string name="ways_off">Disattivata</string>
     <string name="ways_only_linked">Solo i tuoi dispositivi collegati possono accedere all’account. Salva ora la chiave di recupero o aggiungi una passkey.</string>
     <string name="ways_only_linked_key">Solo i tuoi dispositivi collegati possono accedere all’account. Salva ora la chiave di recupero.</string>
     <string name="ways_only_this">Solo questo dispositivo può accedere all’account. Salva ora la chiave di recupero o aggiungi una passkey.</string>
@@ -291,5 +291,6 @@
     <string name="unsent_note_title">Yo non ancora inviato</string>
     <string name="unsent_note_text">Apri Yo per inviarlo.</string>
     <string name="device_replaced">Il tuo account è in uso su un altro dispositivo.</string>
+    <string name="device_removed_inactive">Questo dispositivo è stato rimosso perché non veniva usato da molto tempo. Collegalo di nuovo dall’altro dispositivo.</string>
     <string name="replaced_unsent">Yo non inviati: %1$d.</string>
 </resources>

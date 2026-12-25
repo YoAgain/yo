@@ -241,10 +241,10 @@
 "The passkey is removed, but no new recovery key was made: %@" = "Der Passkey ist entfernt, aber es wurde kein neuer Recovery Key erstellt: %@";
 "The recovery key or a passkey brings your account back on a new phone." = "Der Recovery Key oder ein Passkey bringt deinen Account auf ein neues Telefon zurück.";
 "This code expired or was already used. Make a new one on the new device." = "Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.";
-"The place of a device you removed is free after 10 minutes. Try again then." = "Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuche es dann noch einmal.";
+"The place of a device you removed is free after 10 minutes. Try again then." = "Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuch es dann noch mal.";
 "Tokyo" = "Tokio";
 "You already have a recovery key. A new one replaces it." = "Du hast schon einen Recovery Key. Ein neuer ersetzt ihn.";
-"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuche es dann noch einmal.";
+"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuch es dann noch mal.";
 "This Device" = "Dieses Gerät";
 "This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Dieses Gerät bekommt Zugriff auf deinen Account: deinen Namen, deine Freunde und Yos. Mach nur weiter, wenn der Code auf einem Gerät vor dir ist.";
 "This password manager or key already has a passkey for your account." = "Dieser Passwort-Manager oder Schlüssel hat schon einen Passkey für deinen Account.";
@@ -279,7 +279,7 @@
 "Yos" = "Yos";
 "You" = "Du";
 "You can have up to %lld passkeys. Remove one to add another." = "Du kannst bis zu %lld Passkeys haben. Entferne einen, um einen neuen hinzuzufügen.";
-"You won’t get their Yos." = "Du bekommst keine Yos mehr von ihnen.";
+"You won’t get their Yos." = "Du bekommst keine Yos mehr von diesem Kontakt.";
 "Your account is protected by an account key that only your devices hold." = "Dein Account ist mit einem Account-Schlüssel geschützt, den nur deine Geräte haben.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "Dein Account ist nicht gesichert. Richte Wege zur Wiederherstellung ein, um an deinen Account zu kommen.";
 "Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "Dein Account-Schlüssel liegt im iCloud-Schlüsselbund, damit sich deine anderen Apple-Geräte bei Yo anmelden können.";
@@ -298,4 +298,5 @@
 "Yo Not Sent Yet" = "Yo noch nicht gesendet";
 "Open Yo to send it." = "Öffne Yo, um es zu senden.";
 "Your account is in use on another device." = "Dein Account wird auf einem anderen Gerät genutzt.";
+"This device was removed because it wasn't used for a long time. Link it again from your other device." = "Dieses Gerät wurde entfernt, weil es lange nicht genutzt wurde. Verknüpfe es über dein anderes Gerät neu.";
 "Yos not sent: %lld." = "Nicht gesendete Yos: %lld.";

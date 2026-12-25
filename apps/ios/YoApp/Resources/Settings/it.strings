@@ -157,7 +157,7 @@
 "Not sent. Tap to try again." = "Non inviato. Tocca per riprovare.";
 "Not Yet" = "Non ancora";
 "Notifications" = "Notifiche";
-"Off" = "No";
+"Off" = "Disattivata";
 "Offline" = "Offline";
 "OK" = "OK";
 "On another device" = "Su un altro dispositivo";
@@ -298,4 +298,5 @@
 "Yo Not Sent Yet" = "Yo non ancora inviato";
 "Open Yo to send it." = "Apri Yo per inviarlo.";
 "Your account is in use on another device." = "Il tuo account è in uso su un altro dispositivo.";
+"This device was removed because it wasn't used for a long time. Link it again from your other device." = "Questo dispositivo è stato rimosso perché non veniva usato da molto tempo. Collegalo di nuovo dall’altro dispositivo.";
 "Yos not sent: %lld." = "Yo non inviati: %lld.";

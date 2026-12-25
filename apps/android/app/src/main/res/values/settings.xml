@@ -292,5 +292,6 @@
     <string name="unsent_note_title">Yo Not Sent Yet</string>
     <string name="unsent_note_text">Open Yo to send it.</string>
     <string name="device_replaced">Your account is in use on another device.</string>
+    <string name="device_removed_inactive">This device was removed because it wasn\'t used for a long time. Link it again from your other device.</string>
     <string name="replaced_unsent">Yos not sent: %1$d.</string>
 </resources>

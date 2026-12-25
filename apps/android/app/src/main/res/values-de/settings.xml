@@ -15,7 +15,7 @@
     <string name="backup_yesterday">Gestern</string>
     <string name="block_contact">Kontakt blockieren</string>
     <string name="block_contact_more">Kontakt blockieren …</string>
-    <string name="block_their_yos">Du bekommst keine Yos mehr von ihnen.</string>
+    <string name="block_their_yos">Du bekommst keine Yos mehr von diesem Kontakt.</string>
     <string name="blocked_contacts">Blockierte Kontakte</string>
     <string name="clear_verification">Verifizierung entfernen</string>
     <string name="compare_code">Code vergleichen</string>
@@ -35,7 +35,7 @@
     <string name="google_backup_turn_on_device_backup">Backup by Google einschalten</string>
     <string name="google_backup_turned_off">Dein Account ist nicht bei Google gesichert. Ein neues Telefon meldet sich nur mit deinem Recovery Key an.</string>
     <string name="how_recovery_works">So funktioniert die Wiederherstellung</string>
-    <string name="key_age">Alter Signaturschlüssel (Tage)</string>
+    <string name="key_age">Alter des signierten Schlüssels (Tage)</string>
     <string name="md_about">Info</string>
     <string name="md_active_on">aktiv am %1$s</string>
     <string name="md_active_today">heute aktiv</string>
@@ -49,8 +49,8 @@
     <string name="md_devices">Geräte</string>
     <string name="md_devices_count">%1$d von 16 Geräten</string>
     <string name="md_expired_other">Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.</string>
-    <string name="md_limit_remove_other">Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuche es dann noch einmal.</string>
-    <string name="md_limit_wait">Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuche es dann noch einmal.</string>
+    <string name="md_limit_remove_other">Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuch es dann noch mal.</string>
+    <string name="md_limit_wait">Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuch es dann noch mal.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Das ist kein aktueller Yo-Link-Code.</string>
     <string name="md_left_footer">„Linkshänder“ tauscht die Seiten der Leisten und legt die Einstellungen nach unten rechts.</string>
@@ -174,12 +174,12 @@
     <string name="status_place_tokyo">Tokio</string>
     <string name="status_place_frankfurt">Frankfurt</string>
     <string name="status_shared_server">Gemeinsamer Server</string>
-    <string name="status_push_notifications">Push-Mitteilungen</string>
+    <string name="status_push_notifications">Push-Benachrichtigungen</string>
     <string name="status_connected_to">Verbunden mit</string>
     <string name="status_crashes">Abstürze</string>
     <string name="status_no_token">Kein Token</string>
     <string name="status_not_allowed">Nicht erlaubt</string>
-    <string name="status_notifications">Mitteilungen</string>
+    <string name="status_notifications">Benachrichtigungen</string>
     <string name="status_push_via">Push über</string>
     <string name="status_ready">Bereit</string>
     <string name="status_server">Server</string>
@@ -233,8 +233,8 @@
     <string name="ui_post_quantum">Post-Quanten</string>
     <string name="ui_privacy_relay">Privacy Relay</string>
     <string name="ui_round_trip">Round Trip</string>
-    <string name="ui_save">Sichern …</string>
-    <string name="ui_save_image">Bild sichern …</string>
+    <string name="ui_save">Speichern …</string>
+    <string name="ui_save_image">Bild speichern …</string>
     <string name="ui_send_crashes">Abstürze senden</string>
     <string name="ui_sessions">Sitzungen</string>
     <string name="ui_sign_out">Abmelden</string>
@@ -264,7 +264,7 @@
     <string name="ways_only_this_key">Nur dieses Gerät kommt in deinen Account. Sichere jetzt deinen Recovery Key.</string>
     <string name="ways_other_device">Auf einem anderen Gerät</string>
     <string name="ways_rename">Umbenennen</string>
-    <string name="ways_save">Sichern</string>
+    <string name="ways_save">Speichern</string>
     <string name="ways_second">Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key oder füge einen Passkey hinzu.</string>
     <string name="ways_second_key">Leg einen zweiten Weg zurück an: Sichere deinen Recovery Key.</string>
     <string name="ways_used">Benutzt</string>
@@ -291,5 +291,6 @@
     <string name="unsent_note_title">Yo noch nicht gesendet</string>
     <string name="unsent_note_text">Öffne Yo, um es zu senden.</string>
     <string name="device_replaced">Dein Account wird auf einem anderen Gerät genutzt.</string>
+    <string name="device_removed_inactive">Dieses Gerät wurde entfernt, weil es lange nicht genutzt wurde. Verknüpfe es über dein anderes Gerät neu.</string>
     <string name="replaced_unsent">Nicht gesendete Yos: %1$d.</string>
 </resources>

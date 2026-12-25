@@ -42,7 +42,7 @@
     <string name="md_active_yesterday">actif hier</string>
     <string name="md_add">Ajouter</string>
     <string name="md_add_device">Ajouter un appareil</string>
-    <string name="md_add_message">%1$s et toi pouvez vous envoyer des Yo.</string>
+    <string name="md_add_message">%1$s et toi pouvez vous envoyer un Yo.</string>
     <string name="md_add_title">Ajouter %1$s ?</string>
     <string name="md_confirm_message">Cet appareil aura accès à ton compte : ton nom, tes amis et tes Yos. Continue seulement si le code est sur un appareil devant toi.</string>
     <string name="md_confirm_title">Associer cet appareil ?</string>
@@ -117,7 +117,7 @@
     <string name="services_disconnect_message">%1$s ne pourra plus t’envoyer de Yo et oubliera ton compte. Tu pourras le reconnecter plus tard.</string>
     <string name="services_disconnect_title">Déconnecter %1$s ?</string>
     <string name="services_disconnecting">Déconnexion…</string>
-    <string name="services_footer">Un service connecté peut t’envoyer des Yo et voit ceux que tu lui envoies.</string>
+    <string name="services_footer">Un service connecté peut t’envoyer un Yo et voit les Yos que tu lui envoies.</string>
     <string name="services_footer_none">Les services connectés, comme IFTTT, s’affichent ici.</string>
     <string name="services_none">Aucun service connecté</string>
     <string name="services_title">Services</string>
@@ -257,7 +257,7 @@
     <string name="ways_name_message">Seuls tes appareils peuvent le lire.</string>
     <string name="ways_name_title">Nommer l’appareil</string>
     <string name="ways_not_confirmed">Non confirmée</string>
-    <string name="ways_off">Non</string>
+    <string name="ways_off">Désactivée</string>
     <string name="ways_only_linked">Seuls tes appareils associés ont accès à ton compte. Enregistre ta clé de secours ou ajoute une clé d’accès maintenant.</string>
     <string name="ways_only_linked_key">Seuls tes appareils associés ont accès à ton compte. Enregistre ta clé de secours maintenant.</string>
     <string name="ways_only_this">Seul cet appareil a accès à ton compte. Enregistre ta clé de secours ou ajoute une clé d’accès maintenant.</string>
@@ -291,5 +291,6 @@
     <string name="unsent_note_title">Yo pas encore envoyé</string>
     <string name="unsent_note_text">Ouvre Yo pour l’envoyer.</string>
     <string name="device_replaced">Ton compte est utilisé sur un autre appareil.</string>
+    <string name="device_removed_inactive">Cet appareil a été retiré car il n’a pas été utilisé depuis longtemps. Associe-le à nouveau depuis ton autre appareil.</string>
     <string name="replaced_unsent">Yos non envoyés : %1$d.</string>
 </resources>
