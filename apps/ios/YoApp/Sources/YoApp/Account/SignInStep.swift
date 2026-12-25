@@ -21,16 +21,20 @@ enum SignInStep {
   /// In front all the time, and another process kept the state or the connections were made anew: so many tries more.
   private static let triesInFront = 3
 
-  static func run<T>(_ phone: Phone, _ step: @MainActor () async throws -> T) async throws -> T {
+  /// `cancelled`: the person's Cancel, which ends the core's tries but not this task. No try begins after it.
+  static func run<T>(
+    _ phone: Phone, cancelled: @MainActor () -> Bool = { false }, _ step: @MainActor () async throws -> T
+  ) async throws -> T {
     var tries = 0
     while true {
+      guard !cancelled() else { throw CancellationError() }
       let left = phone.left()
       let end = phone.begin()
       defer { end() }
       do {
         return try await step()
       } catch {
-        guard !Task.isCancelled else { throw error }
+        guard !Task.isCancelled, !cancelled() else { throw error }
         if phone.left() != left || phone.inBackground() {
           guard cutOff(error) else { throw error }
         } else {

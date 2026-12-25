@@ -68,15 +68,59 @@ let offline = YoError.Network(message: "offline")
   precondition(always.0 == 4 && always.1 != nil && phone.begun == phone.ended)
   // The screen was closed meanwhile: not made again.
   phone = Phone()
-  var n = 0
+  var (n, cancelled) = (0, false)
   let closed = Task { try await SignInStep.run(phone.given) { n += 1; phone.left += 1; phone.background = true; throw ended } }
   try? await Task.sleep(for: .milliseconds(100))
   closed.cancel()
   let over = await closed.result
   if case .success = over { preconditionFailure("closed") }
   precondition(n == 1)
+  // The person's Cancel, which ends the core's tries only: never another one. Left and back during it, cut off, or the
+  // state kept by another process.
+  for error in [offline, YoError.Closed, SharedAccess.unavailable, cut] {
+    phone = Phone()
+    var (n, cancelled) = (0, false)
+    let ended = Task {
+      try await SignInStep.run(phone.given, cancelled: { cancelled }) {
+        n += 1
+        if n == 1 {
+          phone.leave()
+          try? await Task.sleep(for: .milliseconds(600))
+          precondition(phone.left == 1 && !phone.background, "back in front")
+          cancelled = true
+          throw error
+        }
+      }
+    }
+    if case .success = await ended.result { preconditionFailure("signed in after Cancel: \(error), \(n) tries") }
+    precondition(n == 1 && phone.begun == phone.ended, "\(error): \(n) tries after Cancel")
+  }
+  // In front all the time, and while it waits to be back in front.
+  phone = Phone()
+  (n, cancelled) = (0, false)
+  do {
+    try await SignInStep.run(phone.given, cancelled: { cancelled }) { n += 1; cancelled = true; throw cut }
+    preconditionFailure("signed in after Cancel")
+  } catch { precondition(n == 1) }
+  phone = Phone()
+  (n, cancelled) = (0, false)
+  do {
+    try await SignInStep.run(phone.given, cancelled: { cancelled }) {
+      n += 1
+      phone.leave()
+      Task { try? await Task.sleep(for: .milliseconds(100)); cancelled = true }
+      throw ended
+    }
+    preconditionFailure("signed in after Cancel")
+  } catch { precondition(n == 1, "\(n) tries") }
+  // Cancelled before it began. And an answer that came all the same counts: the account is there.
+  let never = try? await SignInStep.run(phone.given, cancelled: { true }) { 1 }
+  precondition(never == nil)
+  cancelled = false
+  let came = try? await SignInStep.run(phone.given, cancelled: { cancelled }) { cancelled = true; return 1 }
+  precondition(came == 1)
   // The words: never the connection's for a turn taken back.
   precondition(SharedAccess.interrupted(cut) && SharedAccess.interrupted(ended) && SharedAccess.interrupted(SharedAccess.unavailable) && !SharedAccess.interrupted(offline))
 }
 await check()
-print("Sign-in step: left and back, the hub's answers, another process, a closed screen and the words passed")
+print("Sign-in step: left and back, the hub's answers, another process, a closed screen, Cancel and the words passed")

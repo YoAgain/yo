@@ -687,7 +687,9 @@ extension SignInStep {
   private static var timesLeft = 0
   private static var observer: NSObjectProtocol?
 
-  static func run<T>(_ step: @MainActor () async throws -> T) async throws -> T {
+  static func run<T>(
+    cancelled: @MainActor () -> Bool = { false }, _ step: @MainActor () async throws -> T
+  ) async throws -> T {
     if observer == nil {
       observer = NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -701,7 +703,7 @@ extension SignInStep {
         _ = task.start(BackgroundTime.begin("yo.signInStep") { task.end() })
         return { task.end() }
       })
-    return try await run(phone, step)
+    return try await run(phone, cancelled: cancelled, step)
   }
 }
 

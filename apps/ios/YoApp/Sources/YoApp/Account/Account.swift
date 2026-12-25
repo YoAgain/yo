@@ -1071,13 +1071,14 @@ final class AccountStore {
       if cancelled { cancelRegistration() }
     }
     await deleting?.value  // the signed-out state goes first
+    guard !cancelled else { throw CancellationError() }
     let transport = Hub.transport
     let push = Push.shared.registration
     // Beside an account shown (an old install's update) nothing is set aside.
     let unlocked = replacing == nil && UIApplication.shared.isProtectedDataAvailable
     do {
       // Its answers are kept with the state: made again after iOS took its time, it is the same device.
-      let opened = try await SignInStep.run { try await Hub.run {
+      let opened = try await SignInStep.run(cancelled: { self.cancelled }) { try await Hub.run {
         let make = { (db: StateDb, key: Data, lock: StateLock?) in
           // Linked by v2 into an account with a vault: the device takes its place in the vault (Oy spec 2.5, 2.6).
           if let linked {
@@ -1691,7 +1692,7 @@ final class AccountStore {
     let transport = Hub.transport
     do {
       guard
-        let opened = try await SignInStep.run({
+        let opened = try await SignInStep.run(cancelled: { self.cancelled }, {
           try await Hub.run { try openBackup(transport: transport, userId: userID, door: door) }
         })
       else {
