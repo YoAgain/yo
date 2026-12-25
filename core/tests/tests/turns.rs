@@ -2444,11 +2444,14 @@ fn chance(seed: u64) {
             let second = pal.second.lock().unwrap().as_ref().map(|one| one.client.clone());
             [Some(pal.who.client.clone()), second].into_iter().flatten()
         });
-        let late: Vec<Arc<YoClient>> = all.chain([app.clone()]).filter(|c| waits(c)).collect();
+        // What came of a device not known yet waits there for its next question, one a minute (`deferred_due`).
+        let parked = |c: &YoClient| c.core_for_tests(|c| c.saved().state.deferred.len());
+        let late: Vec<Arc<YoClient>> = all.chain([app.clone()]).filter(|c| waits(c) || parked(c) > 0).collect();
         if end == (writes.clone(), due.clone()) || late.is_empty() {
             break;
         }
-        println!("WAITS seed {seed}: {} of those who changed, minute {minute}", late.len());
+        let held: usize = late.iter().map(|c| parked(c)).sum();
+        println!("WAITS seed {seed}: {} of those who changed, {held} parked, minute {minute}, {end:?}", late.len());
         late.iter().for_each(|c| later_by(c, 3 + minute));
         // The time passes for the app too, though nothing waits there: it may have something to finish for the account's
         // other device.
