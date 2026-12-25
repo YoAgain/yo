@@ -5,7 +5,7 @@ pub use oy_client::bindings::{Header, HttpResult, HttpTransport};
 use oy_client::identity;
 use std::collections::{BTreeMap, HashSet};
 use std::panic::Location;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 use yo_core::backup::{Door, PasskeyDoor};
@@ -1871,6 +1871,8 @@ struct Met {
     /// The hub said that another device has the account, and the state could not take it in yet (another process had the
     /// turn): the core does not refuse by itself. Nothing goes until it is taken in or the hub gives out the inbox.
     untold: AtomicBool,
+    /// How many steps may have taken what waits before it was asked about (`InHand`).
+    in_hand: AtomicUsize,
     /// One is still out that nobody waits for any more.
     out: Arc<AtomicBool>,
     /// Longer than `PATIENCE`, for a test on a busy machine.
@@ -1901,6 +1903,25 @@ impl Met {
     /// Also when the clock went back: nobody knows.
     fn long_ago(&self) -> bool {
         locked(&self.hub).and_then(|at| at.elapsed().ok()).is_none_or(|since| since >= Self::LONG)
+    }
+}
+
+/// From before a step that takes what waits until it is asked about or put back: on its way by the state, it still
+/// counts as waiting (`YoClient::waited`).
+struct InHand<'a>(Option<&'a Met>);
+
+impl<'a> InHand<'a> {
+    fn new(met: &'a Met) -> Self {
+        met.in_hand.fetch_add(1, Ordering::SeqCst);
+        InHand(Some(met))
+    }
+}
+
+impl Drop for InHand<'_> {
+    fn drop(&mut self) {
+        if let Some(met) = self.0 {
+            met.in_hand.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -2183,10 +2204,25 @@ impl YoClient {
 
     /// Whether a Yo waited for the hub for long (no network, or it was down), or since before this process.
     fn waited(&self) -> bool {
-        use yo_core::OutboxReason::{Next, Offline};
-        let waits =
-            |c: &Client| c.waiting_unheld() > 0 && c.outbox_view().iter().any(|e| matches!(e.reason, Offline | Next));
+        use yo_core::OutboxReason::{Next, Offline, Sending};
+        // Read with the client held, as it is taken and put back: what is seen on its way has its `InHand`.
+        let waits = |c: &Client| {
+            let in_hand = self.met.in_hand.load(Ordering::SeqCst) > 0;
+            (in_hand || c.waiting_unheld() > 0)
+                && c.outbox_view().iter().any(|e| matches!(e.reason, Offline | Next) || in_hand && e.reason == Sending)
+        };
         self.met.long_ago() && self.look(waits).unwrap_or(false)
+    }
+
+    /// `InHand` for a step that takes all that waits. Not counted where that is only what the app sends by itself
+    /// (receipts, keys, names): a Yo tapped meanwhile is not held up for it. What another step has on its way may be a Yo
+    /// and wait again by then.
+    fn in_hand(&self) -> InHand<'_> {
+        let sending = |c: &Client| c.outbox_view().iter().any(|e| e.reason == yo_core::OutboxReason::Sending);
+        if self.met.long_ago() && !self.look(|c| c.waiting_unheld() > 0 || sending(c)).unwrap_or(true) {
+            return InHand(None);
+        }
+        InHand::new(&self.met)
     }
 
     /// Before what waited for long goes: another device may have the account by now, and the hub, not told who sends,
@@ -2222,12 +2258,18 @@ impl YoClient {
         Ok(())
     }
 
-    /// What a step took to send, once `still_here` had its say. On their way they do not count as waiting: taken anew.
-    fn still_to_go(&self, deliveries: yo_core::Deliveries) -> Result<Option<yo_core::Deliveries>, YoError> {
+    /// What a step took to send (`taken`: since before it), once `still_here` had its say. On their way they do not
+    /// count as waiting: taken anew.
+    fn still_to_go(
+        &self,
+        deliveries: yo_core::Deliveries,
+        taken: InHand,
+    ) -> Result<Option<yo_core::Deliveries>, YoError> {
         if !self.met.untold() && !self.met.long_ago() {
             return Ok(Some(deliveries));
         }
         shared::Locked::forget(self, &deliveries);
+        drop(taken);
         self.still_here()?;
         let deliveries = shared::deliver_begin(self).ok().filter(|d| !d.is_empty());
         if deliveries.is_none() {
@@ -2243,6 +2285,7 @@ impl YoClient {
         if out.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
+        let taken = self.in_hand();
         let look = match shared::sync_begin(&Asking(self), 0) {
             Ok((look, deliveries)) => {
                 if let Some(deliveries) = deliveries {
@@ -2256,6 +2299,7 @@ impl YoClient {
                 return Ok(());
             }
         };
+        drop(taken);
         let (said, says) = std::sync::mpsc::channel();
         let (asks, done) = (look.clone(), out.clone());
         let ask = move || {
@@ -2309,11 +2353,15 @@ impl YoClient {
     /// (`shared::sync_begin`, `shared::sync_end`): no turn is held for more than one request.
     /// `parts`: a full answer is handed out before the next is asked for (`sync_part`).
     fn receive_round(&self, wait_s: u64, unsaved: bool, parts: bool) -> Result<Vec<Event>, YoError> {
+        let taken = self.in_hand();
         let (wait, deliveries) = shared::sync_begin(self, wait_s)?;
         // None: nothing waits, or a guest, which sends nothing.
         let deliveries = match deliveries {
-            Some(deliveries) => self.still_to_go(deliveries)?,
-            None => None,
+            Some(deliveries) => self.still_to_go(deliveries, taken)?,
+            None => {
+                drop(taken);
+                None
+            }
         };
         // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
         // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
@@ -3252,10 +3300,11 @@ impl YoClient {
     /// The threads shown here (user or group ids, hex): this account's other devices let their notifications of them
     /// go, through the newest message received here (spec 3.2).
     pub fn mark_seen(&self, threads: Vec<String>) -> Result<(), YoError> {
+        let taken = self.in_hand();
         if let Some(deliveries) = self.with(|c| c.mark_seen_begin(&threads))?? {
             // Without the turn, as a sync's outbox. It is saved: what does not go now waits for the next sync, in the
             // next process too. What the delivery received is in the state: the next look has it.
-            if let Ok(Some(deliveries)) = self.still_to_go(deliveries) {
+            if let Ok(Some(deliveries)) = self.still_to_go(deliveries, taken) {
                 _ = shared::deliver(self, deliveries);
             }
         }

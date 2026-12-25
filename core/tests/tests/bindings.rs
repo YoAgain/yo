@@ -1641,6 +1641,9 @@ struct Return {
     gone: Mutex<Option<std::time::Instant>>,
     /// What this device asks and says of its own keys fails.
     fails_keys: AtomicBool,
+    /// A delivery stands still as long as this is set, and then breaks off; how many did.
+    holds: AtomicBool,
+    held: AtomicI64,
 }
 
 impl Return {
@@ -1656,6 +1659,8 @@ impl Return {
             went: Mutex::default(),
             gone: Mutex::new(None),
             fails_keys: false.into(),
+            holds: false.into(),
+            held: 0.into(),
         })
     }
 
@@ -1697,6 +1702,16 @@ impl HttpTransport for Return {
                     return says(0, Some("timeout"));
                 }
                 Some("broken") => return says(0, Some("reset")),
+                // Answered now, and here only after a later one said "replaced".
+                Some("late") => {
+                    let answer = self.app.request(method, path, headers, body);
+                    self.gone.lock().unwrap().take();
+                    // Later than a step tries to note it.
+                    while self.gone.lock().unwrap().is_none_or(|at| at.elapsed().as_millis() < 1400) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    return answer;
+                }
                 Some(status) => {
                     if status == "410" {
                         self.gone.lock().unwrap().get_or_insert_with(std::time::Instant::now);
@@ -1708,6 +1723,14 @@ impl HttpTransport for Return {
         }
         // A line of its own for what is signed and what is not, each opened first (TCP, TLS 1.3).
         let sends = method == "POST" && path.starts_with(oyip::net::api::INBOX) && path != oyip::net::api::INBOX_ACK;
+        if sends && self.holds.load(Ordering::SeqCst) {
+            self.held.fetch_add(1, Ordering::SeqCst);
+            let began = std::time::Instant::now();
+            while self.holds.load(Ordering::SeqCst) && began.elapsed().as_secs() < 10 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            return says(0, Some("reset"));
+        }
         let trip = Duration::from_millis(self.trip_ms.load(Ordering::Relaxed) as u64);
         {
             let mut open = self.lines[usize::from(sends)].lock().unwrap();
@@ -1892,6 +1915,39 @@ fn replaced_not_noted_ends_with_the_next_inbox() {
     }
 }
 
+/// The answer to a look at the inbox from before "replaced" comes after it: it takes nothing back.
+#[test]
+fn an_older_inbox_takes_no_replaced_back() {
+    let hub = TestHub::start();
+    let (a, way, friends, disk) = back_with_yos_on(&hub, 1, true);
+    way.back(None, 0);
+    a.sync(0).unwrap();
+    drain(&friends[0]);
+    let (name, secret, friend) = (a.username().unwrap(), a.account_secret(), friends[0].user_id());
+    drop(a);
+    let lock = Arc::new(TakenAtGone { process: Process::new(&disk), way: way.clone(), refused: false.into() });
+    let a = reopen_with(way.clone(), &disk, lock.clone());
+    a.wait_for_hub(std::time::Duration::from_secs(30));
+    way.back(Some("late"), 0);
+    std::thread::scope(|scope| {
+        let look = scope.spawn(|| a.sync(0));
+        Between::until(|| way.inbox.load(Ordering::SeqCst) == 1);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        way.down.store(true, Ordering::SeqCst);
+        a.send_yo(friend.clone()).unwrap();
+        assert_eq!(a.unsent_yos(), 1);
+        let new: Arc<dyn HttpTransport> = Arc::new(App(Http::new(hub.url())));
+        register_on(new, Disk::new(), vec![7; 32], name, Some(secret), None, None, 0, String::new()).unwrap();
+        way.down.store(false, Ordering::SeqCst);
+        assert!(matches!(a.send_yo(friend.clone()), Err(yo::YoError::Replaced)));
+        assert!(lock.refused.load(Ordering::SeqCst), "it was noted");
+        _ = look.join().unwrap();
+    });
+    assert!(matches!(a.send_yo(friend), Err(yo::YoError::Replaced)), "taken back");
+    assert_eq!(a.unsent_yos(), 1);
+    assert_eq!(yos(&drain(&friends[0]), &a.user_id()), 0);
+}
+
 /// The hub's "replaced" holds with the call that heard it, also where the state could not take it in: nothing goes,
 /// nothing is said to have gone, and the next look at the inbox takes it in.
 #[test]
@@ -1953,6 +2009,178 @@ fn replaced_holds_also_where_it_could_not_be_noted() {
         assert_eq!(a.unsent_yos(), 2, "{step}: afterwards");
         assert!(friends.iter().all(|one| yos(&drain(one), &a.user_id()) == 0), "{step}: went afterwards");
     }
+}
+
+/// The turn on a `Disk`, one step taking what waits (thread "takes") as another looks whether something does (thread
+/// "looks"): each pauses until the other is where it would slip through, or for two seconds.
+struct Between {
+    process: Arc<Process>,
+    way: Arc<Return>,
+    taken: AtomicBool,
+    looked: AtomicBool,
+    /// "takes" stops before its so many-th turn from now until another one's delivery has failed (`Return::holds`).
+    stops: AtomicI64,
+    failed: AtomicBool,
+}
+
+impl Between {
+    fn new(disk: &Arc<Disk>, way: &Arc<Return>) -> Arc<Self> {
+        Arc::new(Between {
+            process: Process::new(disk),
+            way: way.clone(),
+            taken: false.into(),
+            looked: false.into(),
+            stops: 0.into(),
+            failed: false.into(),
+        })
+    }
+
+    fn is(thread: &str) -> bool {
+        std::thread::current().name() == Some(thread)
+    }
+
+    fn until(so: impl Fn() -> bool) {
+        let began = std::time::Instant::now();
+        while !so() && began.elapsed().as_secs() < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+impl yo::StateLock for Between {
+    fn front(&self) -> bool {
+        true
+    }
+
+    fn doing(&self, _: String) {}
+
+    fn lock(&self) -> Result<(), yo::YoError> {
+        if Self::is("takes") && self.stops.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.way.holds.store(false, Ordering::SeqCst);
+            Self::until(|| self.failed.load(Ordering::SeqCst));
+        }
+        // It looked, and goes on to send once the first has put back what it took and asks the hub.
+        if Self::is("looks") && !self.looked.swap(true, Ordering::SeqCst) {
+            Self::until(|| self.way.inbox.load(Ordering::SeqCst) > 0);
+        }
+        yo::StateLock::lock(self.process.as_ref())
+    }
+
+    fn held(&self) -> bool {
+        yo::StateLock::held(self.process.as_ref())
+    }
+
+    fn unlock(&self, saved: bool) {
+        yo::StateLock::unlock(self.process.as_ref(), saved);
+        // Taken, not asked about yet: saved, or in the turn it stopped before.
+        let took = saved || self.stops.load(Ordering::SeqCst) == 0;
+        if took && Self::is("takes") && !self.taken.swap(true, Ordering::SeqCst) {
+            Self::until(|| self.looked.load(Ordering::SeqCst));
+        }
+    }
+}
+
+/// What one step just took to send still counts as waiting for another that looks right then: it asks too, and nothing
+/// goes from a device that was replaced.
+#[test]
+fn what_another_step_just_took_still_waits() {
+    let hub = TestHub::start();
+    for step in ["deliver", "maintenance", "sync", "yo"] {
+        let (a, way, friends, disk) = back_with_yos_on(&hub, 2, true);
+        let (name, secret) = (a.username().unwrap(), a.account_secret());
+        drop(a);
+        let lock = Between::new(&disk, &way);
+        let a = reopen_with(way.clone(), &disk, lock.clone());
+        // The hub far enough away that the second goes on while the first still waits for its answer.
+        way.back(None, 300);
+        a.wait_for_hub(std::time::Duration::from_secs(30));
+        let new: Arc<dyn HttpTransport> = Arc::new(App(Http::new(hub.url())));
+        register_on(new, Disk::new(), vec![7; 32], name, Some(secret), None, None, 0, String::new()).unwrap();
+        std::thread::scope(|scope| {
+            let named = |name: &str| std::thread::Builder::new().name(name.into());
+            named("takes").spawn_scoped(scope, || _ = a.sync(0)).unwrap();
+            Between::until(|| lock.taken.load(Ordering::SeqCst));
+            let looks = || match step {
+                "deliver" => _ = a.deliver(),
+                "maintenance" => _ = a.maintenance(),
+                "sync" => _ = a.sync(0),
+                _ => _ = a.send_yo(friends[0].user_id()),
+            };
+            named("looks").spawn_scoped(scope, looks).unwrap();
+        });
+        assert!(friends.iter().all(|one| yos(&drain(one), &a.user_id()) == 0), "{step}: some went");
+        assert_eq!(a.unsent_yos(), 2, "{step}");
+        assert!(matches!(a.sync(0), Err(yo::YoError::Replaced)), "{step}");
+    }
+}
+
+/// The same where the Yo was on its way as the step that takes it looked: after a long time away one sends it (its
+/// question had no answer) and fails, and the other, wherever it was by then, takes it.
+#[test]
+fn what_was_on_its_way_as_a_step_looked_still_waits() {
+    let hub = TestHub::start();
+    for stops in 1..=4 {
+        let (a, way, friends, disk) = back_with_yos_on(&hub, 1, true);
+        let (name, secret) = (a.username().unwrap(), a.account_secret());
+        drop(a);
+        let lock = Between::new(&disk, &way);
+        let a = reopen_with(way.clone(), &disk, lock.clone());
+        way.back(Some("broken"), 300);
+        way.holds.store(true, Ordering::SeqCst);
+        a.wait_for_hub(std::time::Duration::from_secs(30));
+        let new: Arc<dyn HttpTransport> = Arc::new(App(Http::new(hub.url())));
+        register_on(new, Disk::new(), vec![7; 32], name, Some(secret), None, None, 0, String::new()).unwrap();
+        std::thread::scope(|scope| {
+            let named = |name: &str| std::thread::Builder::new().name(name.into());
+            scope.spawn(|| {
+                _ = a.deliver();
+                lock.failed.store(true, Ordering::SeqCst);
+            });
+            Between::until(|| way.held.load(Ordering::SeqCst) == 1);
+            way.inbox.store(0, Ordering::SeqCst);
+            lock.stops.store(stops, Ordering::SeqCst);
+            named("takes").spawn_scoped(scope, || _ = a.sync(0)).unwrap();
+            Between::until(|| lock.taken.load(Ordering::SeqCst));
+            named("looks").spawn_scoped(scope, || _ = a.deliver()).unwrap();
+            Between::until(|| lock.looked.load(Ordering::SeqCst));
+            way.holds.store(false, Ordering::SeqCst);
+        });
+        assert_eq!(yos(&drain(&friends[0]), &a.user_id()), 0, "{stops}: it went");
+        assert_eq!(a.unsent_yos(), 1, "{stops}");
+        assert!(matches!(a.sync(0), Err(yo::YoError::Replaced)), "{stops}");
+    }
+}
+
+/// The same for one nobody got that is put into the outbox again: taken and put back, it waits all the while.
+#[test]
+fn what_is_queued_again_waits_for_another_that_looks() {
+    let hub = TestHub::start();
+    let (a, way, friends, disk) = back_with_yos_on(&hub, 1, true);
+    way.back(None, 0);
+    a.sync(0).unwrap();
+    let friend = friends[0].user_id();
+    assert_eq!((a.unsent_yos(), yos(&drain(&friends[0]), &a.user_id())), (0, 1));
+    let (name, secret) = (a.username().unwrap(), a.account_secret());
+    drop(a);
+    let lock = Between::new(&disk, &way);
+    let a = reopen_with(way.clone(), &disk, lock.clone());
+    let kept = yo::YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
+    let lost = YoEvent::NotSent { user: friend.clone(), group: None, sent_at_ms: 1, kind: a_photo(1) };
+    kept.took(vec![lost], a.clone(), 1);
+    way.back(None, 0);
+    a.wait_for_hub(std::time::Duration::from_secs(30));
+    let new: Arc<dyn HttpTransport> = Arc::new(App(Http::new(hub.url())));
+    register_on(new, Disk::new(), vec![7; 32], name, Some(secret), None, None, 0, String::new()).unwrap();
+    std::thread::scope(|scope| {
+        let named = |name: &str| std::thread::Builder::new().name(name.into());
+        let takes = || assert!(kept.queue_again(friend.clone(), a.clone()).unwrap().queued);
+        named("takes").spawn_scoped(scope, takes).unwrap();
+        Between::until(|| lock.taken.load(Ordering::SeqCst));
+        named("looks").spawn_scoped(scope, || _ = a.deliver()).unwrap();
+    });
+    assert_eq!(a.unsent_yos(), 1, "it went");
+    assert!(matches!(a.sync(0), Err(yo::YoError::Replaced)));
+    assert_eq!(a.unsent_yos(), 1);
 }
 
 /// One question for all that waits, also when several steps go at once (the app and a job for it); none after a short

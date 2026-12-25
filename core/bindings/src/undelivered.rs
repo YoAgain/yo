@@ -2,7 +2,7 @@
 //! into the client's state in the very save that has it in the outbox again (`Client::for_command`): that state alone says
 //! what went, whatever the file has. The file is written with every change, under the lock it was made under.
 
-use super::{Client, MessageKind, SendTarget, YoClient, YoError, YoEvent};
+use super::{Client, InHand, MessageKind, SendTarget, YoClient, YoError, YoEvent};
 use oy_client::AppContent;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -93,6 +93,7 @@ impl YoUndelivered {
             due(c).then(|| c.for_command(Some(&again.id), |c| c.send_begin(user, again.content.clone())))
         };
         let mut received = Vec::new();
+        let taken = InHand::new(&client.met);
         let mut begun = client.with(begin)?;
         if let Some(None) = begun {
             received = client.with(|c| c.open_chat(user))??.1;
@@ -102,6 +103,7 @@ impl YoUndelivered {
             None => return Ok(None),
             Some(Some(deliveries)) => yo_core::shared::Locked::forget(client, &deliveries),
             Some(None) => {
+                drop(taken);
                 let sent = client
                     .with(|c| due(c).then(|| c.for_command(Some(&again.id), |c| c.send(user, again.content.clone()))));
                 let Some(sent) = sent?.transpose()? else { return Ok(None) };
