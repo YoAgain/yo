@@ -3656,3 +3656,114 @@ fn a_turn_refused_for_a_moment_holds_up_no_yo_and_sends_none_twice() {
         }
     }
 }
+
+/// A line that stops for good at one of its requests, before the hub has it or before its answer is given, and says so:
+/// there its process is ended.
+struct EndsAt {
+    http: Arc<Http>,
+    left: Mutex<usize>,
+    heard: bool,
+}
+
+impl HttpTransport for EndsAt {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let ends = {
+            let mut left = self.left.lock().unwrap();
+            *left = left.wrapping_sub(1);
+            *left == usize::MAX
+        };
+        let stop = || {
+            println!("\nENDS {method} {}", &path[..path.len().min(24)]);
+            loop {
+                std::thread::park();
+            }
+        };
+        if ends && !self.heard {
+            stop();
+        }
+        let answer = plain(&self.http, &method, &path, headers, &body);
+        if ends {
+            stop();
+        }
+        answer
+    }
+}
+
+/// A Yo whose process is killed at any request of its call is there once: from the first request to a friend on it is
+/// saved, and the app that starts next, which sends the number it kept again, sends no second one.
+#[test]
+fn a_yo_whose_process_is_killed_in_its_call_goes_once() {
+    use std::io::BufRead;
+    const NAME: &str = "turns::a_yo_whose_process_is_killed_in_its_call_goes_once";
+    let open = |line: Arc<dyn HttpTransport>, db: Arc<yo::StateDb>| {
+        let app = YoClient::open_db(line, db, vec![7; 32], false, None).unwrap();
+        app.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+        app.set_zk_params(yo_tests::zk_params()).unwrap();
+        app
+    };
+    let send = |app: &Arc<YoClient>, to: &str| {
+        let kept = yo::YoUndelivered::new(None, app.user_id(), Arc::new(Paper), 0);
+        kept.send_numbered(SendTarget::Contact { id: to.into() }, MessageKind::Yo, "tap".into(), app.clone())
+    };
+    // The process that is killed: this test again.
+    if let Ok(how) = std::env::var("YO_KILLED_IN_CALL") {
+        let how: Vec<&str> = how.split('\n').collect();
+        let line = EndsAt {
+            http: Http::new(how[1].into()),
+            left: Mutex::new(how[3].parse().unwrap()),
+            heard: how[4] == "true",
+        };
+        let app = open(Arc::new(line), Disk::open_at(how[0]));
+        let went = send(&app, how[2]);
+        println!("\nBACK {}", went.is_ok());
+        return;
+    }
+    let hub = TestHub::start();
+    for stranger in [false, true] {
+        let mut killed = 0;
+        for at in 0.. {
+            let mut over = false;
+            for heard in [false, true] {
+                let (a, b) = if stranger { (watched(&hub), watched(&hub)) } else { friends(&hub) };
+                // Added by name: known from then on, without a session.
+                let to = b.client.user_id();
+                if stranger {
+                    a.client.maintenance().unwrap();
+                }
+                let (path, disk) = (a.disk.path(), a.disk.clone());
+                drop(a);
+                let how = [path, hub.url(), to.clone(), at.to_string(), heard.to_string()].join("\n");
+                let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", NAME, "--nocapture", "--test-threads", "1"])
+                    .env("YO_KILLED_IN_CALL", how)
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let lines = std::io::BufReader::new(process.stdout.take().unwrap()).lines();
+                let said = lines.map_while(Result::ok).find(|l| l.starts_with("ENDS") || l.starts_with("BACK"));
+                process.kill().unwrap();
+                process.wait().unwrap();
+                let said = said.expect("neither at a request nor back");
+                let case = format!("stranger {stranger}, at the {at}th, heard {heard}: {said}");
+                over |= said.starts_with("BACK");
+                let app = open(Arc::new(Slow(Http::new(hub.url()), 0)), disk.db());
+                let saved = app.waiting() > 0;
+                println!("KILLED {case}; saved {saved}");
+                assert!(saved || stranger || over, "{case}: not saved");
+                killed += usize::from(!over);
+                // As the app that starts next: what it kept under its number, then all that waits.
+                _ = send(&app, &to).unwrap();
+                app.deliver().unwrap();
+                app.maintenance().unwrap();
+                let got: usize = (0..3).map(|_| yos(&b.client.sync(0).unwrap())).sum();
+                assert_eq!((got, app.waiting()), (1, 0), "{case}");
+            }
+            if over {
+                break;
+            }
+        }
+        assert!(killed > 0, "stranger {stranger}");
+    }
+}
