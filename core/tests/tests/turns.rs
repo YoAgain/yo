@@ -2505,6 +2505,15 @@ fn chance(seed: u64) {
         );
     }
     assert_eq!((reached, from), (writes, due), "seed {seed}: whoever changed meanwhile, {meanwhile:?}");
+    // What a call received the hub is told as the next one begins: what came with the last one above is told now.
+    for _ in 0..4 {
+        if !still_waits(&app).iter().any(|what| what.contains("not told to the hub")) {
+            break;
+        }
+        println!("TOLD NEXT seed {seed}: {:?}", still_waits(&app));
+        show(app.maintenance().unwrap(), false);
+        app.acknowledge_events();
+    }
     // Nobody's memory says that something is under way, and the app's has nothing left to do.
     let mut left: Vec<String> = under_way(&app).into_iter().map(|what| format!("app: {what}")).collect();
     left.extend(still_waits(&app).into_iter().map(|what| format!("app still: {what}")));
