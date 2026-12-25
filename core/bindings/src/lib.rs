@@ -2100,6 +2100,7 @@ impl YoClient {
     /// `send`, its Yo saved with `number` (`YoUndelivered::send_numbered`).
     fn send_as(&self, target: SendTarget, kind: MessageKind, number: Option<&str>) -> Result<Vec<YoEvent>, YoError> {
         self.brake.pass();
+        self.ask_first();
         let content = Content::try_from(kind)?;
         let target = target.into();
         let sending = Sending { number, ..Sending::new(self, &target, false) };
@@ -2194,6 +2195,27 @@ impl YoClient {
         answer
     }
 
+    /// Before a call that sends or uploads something new: what waited for long would go with it. Replaced: the core has
+    /// it noted and refuses the call itself.
+    fn ask_first(&self) {
+        _ = self.still_here();
+    }
+
+    /// What a step took to send, once `still_here` had its say. On their way they do not count as waiting: taken anew.
+    fn still_to_go(&self, deliveries: yo_core::Deliveries) -> Result<Option<yo_core::Deliveries>, YoError> {
+        if !self.met.long_ago() {
+            return Ok(Some(deliveries));
+        }
+        shared::Locked::forget(self, &deliveries);
+        self.still_here()?;
+        let deliveries = shared::deliver_begin(self).ok().filter(|d| !d.is_empty());
+        if deliveries.is_none() {
+            // Signed out meanwhile: nothing more is asked for that account.
+            self.current(|_| ())?;
+        }
+        Ok(deliveries)
+    }
+
     /// None of the answer is taken in but "replaced": the rest comes again with the next look.
     fn ask_inbox(&self) -> Result<(), YoError> {
         let out = self.met.out.clone();
@@ -2254,19 +2276,12 @@ impl YoClient {
     /// (`shared::sync_begin`, `shared::sync_end`): no turn is held for more than one request.
     /// `parts`: a full answer is handed out before the next is asked for (`sync_part`).
     fn receive_round(&self, wait_s: u64, unsaved: bool, parts: bool) -> Result<Vec<Event>, YoError> {
-        let (wait, mut deliveries) = shared::sync_begin(self, wait_s)?;
-        // None: nothing waits, or a guest, which sends nothing. On their way they do not count as waiting.
-        if deliveries.is_some() && self.met.long_ago() {
-            if let Some(deliveries) = deliveries.take() {
-                shared::Locked::forget(self, &deliveries);
-            }
-            self.still_here()?;
-            deliveries = shared::deliver_begin(self).ok().filter(|d| !d.is_empty());
-            if deliveries.is_none() {
-                // Signed out meanwhile: nothing more is asked for that account.
-                self.current(|_| ())?;
-            }
-        }
+        let (wait, deliveries) = shared::sync_begin(self, wait_s)?;
+        // None: nothing waits, or a guest, which sends nothing.
+        let deliveries = match deliveries {
+            Some(deliveries) => self.still_to_go(deliveries)?,
+            None => None,
+        };
         // The outbox goes as `deliver` does, without the turn: under it, a slow network kept the notification service
         // and every other step waiting as long as the envelopes took (past their 10 s, the push showed unread), and a
         // long turn is one iOS may suspend the app in (0xdead10cc). What does not go now waits for the next sync.
@@ -2686,6 +2701,7 @@ impl YoClient {
         once: Arc<dyn OneSend>,
     ) -> Result<Option<Vec<YoEvent>>, YoError> {
         self.brake.pass();
+        self.ask_first();
         let content = Content::try_from(kind)?;
         let target = match target.into() {
             shared::Target::User(to) => shared::Target::User(shared::user_for(self, &to)?),
@@ -2740,6 +2756,7 @@ impl YoClient {
         media: YoMedia,
         ciphertext: Vec<u8>,
     ) -> Result<Vec<YoEvent>, YoError> {
+        self.ask_first();
         let media = media.try_into()?;
         // As `shared::upload`, but what opening received needs no save when the upload fails (`given`).
         let (fetches, received) = shared::open(self, &target.into())?;
@@ -2758,6 +2775,7 @@ impl YoClient {
         media: YoMedia,
         ciphertext: Vec<u8>,
     ) -> Result<SharedUpload, YoError> {
+        self.ask_first();
         let media = media.try_into()?;
         let (media, received) =
             shared::upload_shared(self, &self.sharing, &target.into(), &share, &media, &ciphertext)?;
@@ -3189,6 +3207,7 @@ impl YoClient {
 
     /// Blocks (or unblocks) a user by user id or handle: nothing from them is shown, nothing is sent to them.
     pub fn set_blocked(&self, who: String, blocked: bool) -> Result<(), YoError> {
+        self.ask_first();
         shared::set_blocked(self, &who, blocked)
     }
 
@@ -3198,7 +3217,9 @@ impl YoClient {
         if let Some(deliveries) = self.with(|c| c.mark_seen_begin(&threads))?? {
             // Without the turn, as a sync's outbox. It is saved: what does not go now waits for the next sync, in the
             // next process too. What the delivery received is in the state: the next look has it.
-            _ = shared::deliver(self, deliveries);
+            if let Ok(Some(deliveries)) = self.still_to_go(deliveries) {
+                _ = shared::deliver(self, deliveries);
+            }
         }
         Ok(())
     }

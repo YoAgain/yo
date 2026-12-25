@@ -1764,6 +1764,52 @@ fn only_a_clear_replaced_holds_back_what_waited() {
     }
 }
 
+/// A Yo no other process sends.
+struct Always;
+
+impl yo::OneSend for Always {
+    fn take(&self) -> bool {
+        true
+    }
+    fn put_back(&self) {}
+    fn queued(&self) {}
+}
+
+/// Whatever is done first after a long time away, what waited stays with a device that was replaced: a new Yo, a photo, an
+/// accepted request, a block taken back or a chat looked at would each have taken it along.
+#[test]
+fn no_first_step_takes_along_what_waited_on_a_replaced_device() {
+    let hub = TestHub::start();
+    for step in ["yo", "once", "photo", "accept", "unblock", "seen", "deliver", "sync", "maintenance"] {
+        let (a, way, friends) = back_with_yos(&hub, 2, true);
+        way.back(None, 0);
+        a.wait_for_hub(std::time::Duration::from_secs(30));
+        let name = a.username().unwrap();
+        let new: Arc<dyn HttpTransport> = Arc::new(App(Http::new(hub.url())));
+        register_on(new, Disk::new(), vec![7; 32], name, Some(a.account_secret()), None, None, 0, String::new())
+            .unwrap();
+        let friend = friends[0].user_id();
+        let to = yo::SendTarget::Contact { id: friend.clone() };
+        // Refused or not: what counts is what went.
+        match step {
+            "yo" => _ = a.send_yo(friend),
+            "once" => _ = a.send_once(to, yo::MessageKind::Yo, Arc::new(Always)),
+            "photo" => {
+                let sealed = yo::seal_media(vec![1; 100], 1, 1).unwrap();
+                _ = a.upload_media_to(to, sealed.media, sealed.ciphertext);
+            }
+            "accept" => _ = a.accept(friend),
+            "unblock" => _ = a.set_blocked(friend, false),
+            "seen" => _ = a.mark_seen(vec![friend]),
+            "deliver" => _ = a.deliver(),
+            "sync" => _ = a.sync(0),
+            _ => _ = a.maintenance(),
+        }
+        assert_eq!(a.unsent_yos(), 2, "{step}: some went");
+        assert!(friends.iter().all(|one| yos(&drain(one), &a.user_id()) == 0), "{step}");
+    }
+}
+
 /// One question for all that waits, also when several steps go at once (the app and a job for it); none after a short
 /// gap. Each Yo arrives once.
 #[test]
