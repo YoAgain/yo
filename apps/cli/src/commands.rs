@@ -922,6 +922,10 @@ pub fn done_before(context: &Context, command: &[String], became: Became) -> Out
     let target = Target::parse(to);
     let mut became = Some(became);
     if !matches!(became, Some(Became::Taken | Became::Dropped)) {
+        // The listener that had it may have ended with that word.
+        if crate::account::read_file(context.config, REPLACED).is_some() {
+            still_here(context)?;
+        }
         // Queued, but its process may have ended before it was let go as a request.
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
         if words[0] == "send" && as_request(&words).0 {

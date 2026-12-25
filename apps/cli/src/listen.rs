@@ -1214,6 +1214,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&config.state);
     }
 
+    /// A command whose listener ended with the word "replaced", its Yo queued by then, runs again under its id: nothing
+    /// goes any more, and it does not say "sent". With nothing noted, or the hub knowing the device, it goes, once.
+    #[test]
+    fn a_command_run_again_on_a_replaced_device_sends_nothing() {
+        let hub = yo_tests::TestHub::start();
+        let someone = || {
+            let name = yo_tests::username(yo_tests::random_u64() % 1_000_000_000);
+            yo_tests::register(yo_tests::Http::new(hub.url()), &name, None)
+        };
+        let (mut alice, mut bob) = (someone(), someone());
+        let config = test_config("again");
+        let http = yo_tests::Http::new(hub.url());
+        let (bot, _db) = backed_bot(&config, [11u8; 32], http.clone(), &mut alice, &mut bob);
+        let to = yo_tests::user_id(alice.user_id());
+        let command = ["send".to_owned(), alice.user_id().to_owned()];
+        let client = Mutex::new(bot);
+        let mut yos = || {
+            let events = alice.sync(0).unwrap();
+            alice.after_sync().unwrap();
+            events.iter().filter(|e| matches!(e, Event::Message { .. })).count()
+        };
+        for (noted, gone) in [(false, false), (true, false), (true, true)] {
+            let id = crate::once::new_id().unwrap();
+            let context = Context {
+                client: &client,
+                config: &config,
+                listening: false,
+                id: Some(&id),
+                emit: &|_: Vec<Event>| {},
+            };
+            http.fault(&oyip::net::api::deliver_path(&to), yo_tests::Fault::Answer(503));
+            let first = crate::once::run(&context, &command).map_err(|failure| failure.error);
+            assert_eq!(first.unwrap()["sent"], false);
+            assert_eq!(yos(), 0);
+            if noted {
+                crate::commands::note_replaced(&config);
+            }
+            if gone {
+                http.fault("/v1/devices", yo_tests::Fault::Answer(410));
+            }
+            let again = crate::once::run(&context, &command).map_err(|failure| (failure.code, failure.error));
+            match gone {
+                true => assert_eq!(again, Err((crate::GONE, "this device was replaced".to_owned()))),
+                false => assert_eq!(again.unwrap()["sent"], true),
+            }
+            assert_eq!(yos(), usize::from(!gone), "noted {noted}, gone {gone}");
+        }
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
     #[test]
     fn give_way_waits_for_a_reply_past_the_old_20ms_window() {
         let hub = yo_tests::TestHub::start();
