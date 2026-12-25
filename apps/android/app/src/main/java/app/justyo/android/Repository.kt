@@ -288,6 +288,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         override fun friend(target: String) = friendOf(target)
         override suspend fun went(friend: Friend, events: List<YoEvent>, began: Session<YoClient>, client: YoClient, said: (String) -> Unit) = sent(friend, events, began, client, said)
         override suspend fun after(error: Exception, began: Session<YoClient>) { if (!StorageFull.failed(error)) failed(error, began.id) }
+        override fun slow(friend: Friend) = synchronized(listLock) {
+            // As on iOS: what the bar says already of another stays.
+            if (state.value.listRows[friend.key]?.noticeDeadline == null) present { notice(it, friend.key, copy(ProductText.SENDING), false) }
+        }
         override fun says(friend: Friend, text: ProductText) = copy(text).also { showSent(friend, it) }
         override fun asks(target: String) = markUnsent(target)
         override fun banner(problem: ProductProblem, stays: Boolean) = Problems.report(problem, stays, ::retryNow)

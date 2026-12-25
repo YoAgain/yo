@@ -43,6 +43,8 @@ internal interface YoWays<C : Any> {
     suspend fun went(friend: Friend, events: List<uniffi.yo.YoEvent>, began: Session<C>, client: C, said: (String) -> Unit)
     /** What followed on a Yo that went failed. */
     suspend fun after(error: Exception, began: Session<C>)
+    /** Still under way after half a second: its bar says "Sending". */
+    fun slow(friend: Friend)
     /** It did not go: what the bar says instead, and whether it did before. */
     fun says(friend: Friend, text: ProductText): String
     /** Whether the bar asks for a tap is looked at again. */
@@ -98,11 +100,16 @@ internal class YoSends<C : Any>(
         var ended = false
         var held = false
         val hold = scope.launch(on) {
-            if (!ways.first(friend)) delay(HOLD_MS)
+            val first = ways.first(friend)
+            if (!first) delay(HOLD_MS)
             val waits = synchronized(under) {
                 if (ended) null else sessions.during(began.id) { held = true; unsent.hold(target, number, tap) }
             }
             if (waits == false) ways.asks(target)
+            // The widget says so itself, on the widget. Never after its end was said.
+            if (tap != null) return@launch
+            if (first) delay(HOLD_MS)
+            synchronized(under) { if (!ended) sessions.during(began.id) { ways.slow(friend) } }
         }
         fun ended() { synchronized(under) { ended = true }; hold.cancel() }
         try {

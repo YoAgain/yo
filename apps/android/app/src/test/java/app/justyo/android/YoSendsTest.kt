@@ -215,7 +215,7 @@ class YoSendsTest {
             return Friend(key = name, name = "name:$name", color = 0, user = name.takeIf { it != "typed" || it in known })
         }
         override suspend fun went(friend: Friend, events: List<YoEvent>, began: Session<Core>, client: Core, said: (String) -> Unit) {
-            said("sent"); yield()
+            said("sent"); bar += "sent"; yield()
             known += friend.name.removePrefix("name:")
             if (world.random.nextInt(8) == 0) throw YoException.Save("the list")
         }
@@ -223,8 +223,10 @@ class YoSendsTest {
         override fun says(friend: Friend, text: ProductText): String {
             val kept = unsent.numbers()[friend.target].orEmpty() + unsent.numbers()[friend.name].orEmpty()
             if (text == ProductText.WAITING_TO_SEND) promised += kept else promised -= kept.toSet()
-            world.note("${friend.target}: $text"); return text.name
+            bar += text.name; world.note("${friend.target}: $text"); return text.name
         }
+        val bar = ArrayList<String>()
+        override fun slow(friend: Friend) { bar += "sending" }
         override fun asks(target: String) {}
         override fun banner(problem: ProductProblem, stays: Boolean) { banner += problem; if (stays) standing = problem }
         override fun bannerOver(problem: ProductProblem) { if (standing == problem) standing = null }
@@ -364,6 +366,22 @@ class YoSendsTest {
             assertEquals("seed $seed, ended after $cut ms, network $network", 1, run.world.arrived.size)
             assertEquals(0, run.app.all())
         }
+    }
+
+    /** "Sending" from half a second on, once, and nothing of it after the end; not for a quick one nor a widget's. */
+    @Test fun aSlowOneSaysSending() {
+        val seen = HashSet<List<String>>()
+        for (seed in 1..200) for (to in listOf("anna", "typed")) for (known in listOf(true, false)) for (tap in listOf(null, "t1")) {
+            val run = Run(seed)
+            if (known) run.app.known += to
+            run.app.tap(to, tap)
+            run.time.pass(499) { false }
+            assertTrue("too soon: ${run.app.bar}", "sending" !in run.app.bar)
+            run.time.pass(60_000) { false }
+            assertEquals("sent", run.app.bar.last())
+            if (tap == null) seen += run.app.bar.toList() else assertEquals(listOf("sent"), run.app.bar)
+        }
+        assertEquals(setOf(listOf("sent"), listOf("sending", "sent")), seen)
     }
 
     /** The widget's work stopped while its Yo waited its turn: run anew it finds the Yo kept and sends none; it goes by itself. */
