@@ -227,6 +227,15 @@ class HubLinesTest {
         assertTrue("nothing leaves any more: dead", yo.ends(2_000))
     }
 
+    /** Two uploads, one on the Yo's dead connection and one on another that lives: the bytes are the other's. */
+    @Test fun aYoOnADeadConnectionIsFoundBesideTwoPhotos() {
+        val left = java.util.concurrent.atomic.AtomicLong()
+        val by = Unanswered(lines, 200, System::nanoTime, { true }, { true }, {}, sent = { left.addAndGet(QUIET) })
+        ask("PUT", "/v1/blobs/t/x"); by.Upload(last, lines.signed, true, 60_000, 60, shares = lines.signed) { left.get() }
+        ask("PUT", "/v1/blobs/t/y"); by.Upload(last, lines.up, false, 60_000, 60) { left.get() }
+        assertTrue("it waited for the other photo", watched(by, "POST", "/v1/inbox/a", node = true).ends(1_500))
+    }
+
     /** The photo has a connection of its own: what leaves there says nothing about the Yo's. */
     @Test fun aYoOnADeadConnectionIsFoundBesideAPhoto() {
         val left = java.util.concurrent.atomic.AtomicLong()

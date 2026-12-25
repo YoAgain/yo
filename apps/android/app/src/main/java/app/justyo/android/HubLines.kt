@@ -177,8 +177,9 @@ internal class Unanswered(
             // On connections made for this just now, the hub itself may be slow.
             val rest = if (node || !lines.current(line)) 0 else lines.rest()
             if (rest > 0) { next = later(rest); return }
-            // Behind a photo on the same connection whose bytes still leave, on a slow line: it only waits its turn.
-            val now = sent(); val moves = had >= 0 && now - had >= QUIET && rising.any { it.fills(line, node) }
+            // Behind a photo on the same connection whose bytes still leave, on a slow line: it only waits its turn. With
+            // another upload elsewhere nobody knows whose bytes left: then the hub is asked.
+            val now = sent(); val moves = had >= 0 && now - had >= QUIET && rising.isNotEmpty() && rising.all { it.fills(line, node) }
             had = now
             if (moves || !answers()) { if (!over) next = later(ms) }
             else if (!over) lines.dead(call, line, node, ready)
