@@ -231,9 +231,26 @@ class HubLinesTest {
     @Test fun aYoOnADeadConnectionIsFoundBesideTwoPhotos() {
         val left = java.util.concurrent.atomic.AtomicLong()
         val by = Unanswered(lines, 200, System::nanoTime, { true }, { true }, {}, sent = { left.addAndGet(QUIET) })
-        ask("PUT", "/v1/blobs/t/x"); by.Upload(last, lines.signed, true, 60_000, 60, shares = lines.signed) { left.get() }
-        ask("PUT", "/v1/blobs/t/y"); by.Upload(last, lines.up, false, 60_000, 60) { left.get() }
+        val there = ask("PUT", "/v1/blobs/t/x"); by.Upload(last, lines.signed, true, 60_000, 60, shares = lines.signed) { left.get() }
+        val other = ask("PUT", "/v1/blobs/t/y"); by.Upload(last, lines.up, false, 60_000, 60) { left.get() }
         assertTrue("it waited for the other photo", watched(by, "POST", "/v1/inbox/a", node = true).ends(1_500))
+        // Only the Yo goes again: both photos go on where they are, the one there may live after all.
+        assertFalse(there.ends(300)); assertFalse(other.ends(300))
+        answerAll()
+        for (photo in listOf(there, other)) { assertTrue(photo.ends(2_000)); assertEquals(200, photo.code) }
+    }
+
+    /** Two slow photos, both on the Yo's connection: what leaves is on it, so the Yo waits, and nothing there ends. */
+    @Test fun aYoBehindTwoSlowPhotosWaitsItsTurn() {
+        val left = java.util.concurrent.atomic.AtomicLong()
+        val by = Unanswered(lines, 200, System::nanoTime, { true }, { questions.incrementAndGet(); true }, {}, sent = { left.addAndGet(QUIET) })
+        val photos = listOf("x", "y").map { name ->
+            ask("PUT", "/v1/blobs/t/$name").also { by.Upload(last, lines.signed, true, 200, 60, shares = lines.signed) { left.get() } }
+        }
+        val yo = watched(by, "POST", "/v1/inbox/a", node = true)
+        assertFalse(yo.ends(1_500)); assertEquals("nobody asked", 0, questions.get())
+        answerAll()
+        for (one in photos + yo) { assertTrue(one.ends(2_000)); assertEquals(200, one.code) }
     }
 
     /** The photo has a connection of its own: what leaves there says nothing about the Yo's. */
