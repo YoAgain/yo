@@ -290,4 +290,6 @@
     <string name="sign_out_not_saved">このデバイスで追加した友だちは、まだアカウントに保存されていません。先に別のデバイスでYoを開かないと失われます。</string>
     <string name="unsent_note_title">Yoはまだ送信されていません</string>
     <string name="unsent_note_text">Yoを開いて送信してください。</string>
+    <string name="device_replaced">アカウントは別のデバイスで使用されています。</string>
+    <string name="replaced_unsent">送信されなかったYo：%1$d件</string>
 </resources>

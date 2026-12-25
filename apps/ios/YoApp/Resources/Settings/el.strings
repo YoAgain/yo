@@ -297,3 +297,5 @@
 "Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "Οι φίλοι που πρόσθεσες σε αυτή τη συσκευή δεν έχουν αποθηκευτεί ακόμα στον λογαριασμό σου. Άνοιξε πρώτα το Yo σε άλλη συσκευή, αλλιώς θα χαθούν.";
 "Yo Not Sent Yet" = "Το Yo δεν στάλθηκε ακόμα";
 "Open Yo to send it." = "Άνοιξε το Yo για να σταλεί.";
+"Your account is in use on another device." = "Ο λογαριασμός σου χρησιμοποιείται σε άλλη συσκευή.";
+"Yos not sent: %lld." = "Yo που δεν στάλθηκαν: %lld.";

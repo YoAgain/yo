@@ -297,3 +297,5 @@
 "Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "Друзья, добавленные на этом устройстве, ещё не сохранены в аккаунте. Сначала откройте Yo на другом устройстве, иначе они пропадут.";
 "Yo Not Sent Yet" = "Yo ещё не отправлен";
 "Open Yo to send it." = "Откройте Yo, чтобы отправить.";
+"Your account is in use on another device." = "Ваш аккаунт используется на другом устройстве.";
+"Yos not sent: %lld." = "Не отправлено Yo: %lld.";

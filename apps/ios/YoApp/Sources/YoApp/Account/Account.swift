@@ -312,6 +312,8 @@ final class AccountStore {
   @ObservationIgnored var leaving: @MainActor () -> Void = {}
   /// `reset` wipes the media files: what waited in memory for them goes too.
   @ObservationIgnored var wiping: @MainActor () -> Void = {}
+  /// What waits in the app itself, not with the core (`YoApp`).
+  @ObservationIgnored var unsentHere: @MainActor () -> Int = { 0 }
 
   init() {
     let saved = UserDefaults.standard.data(forKey: Self.key)
@@ -480,6 +482,7 @@ final class AccountStore {
         return  // signed out meanwhile: whatever that one's state said is nothing about the next account
       } catch YoError.Replaced {
         accountLog.error("open: replaced")
+        keepUnsent(of: nil)
         reset()
         replacedHere = true
         removedInactiveHere = false
@@ -1996,9 +1999,17 @@ final class AccountStore {
   func replaced(_ client: YoClient) {
     guard client === self.client else { return }
     let inactive = client.removedAsInactive()
+    keepUnsent(of: client)
     reset()
     replacedHere = true
     removedInactiveHere = inactive
+  }
+
+  /// Before all of it goes with `reset`: how many Yos from here nobody has, said with `replacedHere`. The most where Yo
+  /// ended in between and hears of it again.
+  private func keepUnsent(of client: YoClient?) {
+    let now = unsentHere() + Int(client?.unsentYos() ?? 0)
+    replacedUnsent = replacedHere ? max(replacedUnsent, now) : now
   }
 
   /// The hub said another phone took the account (410): the welcome says so, once, instead of only showing the way
@@ -2006,6 +2017,12 @@ final class AccountStore {
   var replacedHere: Bool {
     get { UserDefaults.standard.bool(forKey: "account.replacedHere") }
     set { UserDefaults.standard.set(newValue, forKey: "account.replacedHere") }
+  }
+
+  /// How many Yos, photos and videos were never sent from here as `replacedHere` came.
+  var replacedUnsent: Int {
+    get { UserDefaults.standard.integer(forKey: "account.replacedUnsent") }
+    set { UserDefaults.standard.set(newValue, forKey: "account.replacedUnsent") }
   }
 
   /// The hub removed this device as dormant beside another device in use (410 `inactive`).

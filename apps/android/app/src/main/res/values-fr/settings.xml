@@ -290,4 +290,6 @@
     <string name="sign_out_not_saved">Les amis ajoutés sur cet appareil ne sont pas encore enregistrés dans ton compte. Ouvre d’abord Yo sur un autre appareil, sinon ils seront perdus.</string>
     <string name="unsent_note_title">Yo pas encore envoyé</string>
     <string name="unsent_note_text">Ouvre Yo pour l’envoyer.</string>
+    <string name="device_replaced">Ton compte est utilisé sur un autre appareil.</string>
+    <string name="replaced_unsent">Yos non envoyés : %1$d.</string>
 </resources>

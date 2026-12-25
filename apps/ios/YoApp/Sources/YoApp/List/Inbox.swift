@@ -643,6 +643,7 @@ final class Inbox {
   var unsentHere: Set<String>? { unsent.isRead ? Set(unsent.all.map(\.number).filter { NotSentYet.shared.isSure($0) }) : nil }
   /// Yos that are not with the core.
   @ObservationIgnored private let unsent = UnsentYos()
+  var unsentCount: Int { unsent.all.count }
   /// The bars with a Yo kept here that failed, not for the network: they say "Not Sent · Tap to Retry".
   private(set) var unsentBars: Set<UUID> = []
   /// How a kept Yo ended, for its bar (nil: "Sent Yo"): nobody waits for the answer as after a tap.

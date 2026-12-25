@@ -32,6 +32,7 @@ part() { sed -n "/^  $1/,/^  }/p" "$account"; }
   part "private func hub<"
   part "func deleteAccount() async"
   part "func replaced("
+  part "private func keepUnsent("
   # What a sign-out does at once; the rest is files and the keychain.
   sed -n "/^  func reset(/,/^    wiping()/p" "$account"
   echo "  }"
@@ -39,6 +40,7 @@ part() { sed -n "/^  $1/,/^  }/p" "$account"; }
   echo "@MainActor enum YoApp {"
   sed -n "/^  private static func forget(/,/^  }/p" "$app/App/YoApp.swift"
   echo "  static func wire(_ accounts: AccountStore, _ friends: Friends, _ inbox: Inbox, _ outbox: MediaOutbox) {"
+  grep "^    accounts.unsentHere = " "$app/App/YoApp.swift"
   sed -n "/^    accounts.wiping = {/,/^    }/p" "$app/App/YoApp.swift"
   echo "  }"
   echo "}"

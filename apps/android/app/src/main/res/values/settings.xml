@@ -291,4 +291,6 @@
     <string name="sign_out_not_saved">Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost.</string>
     <string name="unsent_note_title">Yo Not Sent Yet</string>
     <string name="unsent_note_text">Open Yo to send it.</string>
+    <string name="device_replaced">Your account is in use on another device.</string>
+    <string name="replaced_unsent">Yos not sent: %1$d.</string>
 </resources>

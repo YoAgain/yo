@@ -297,3 +297,5 @@
 "Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "このデバイスで追加した友だちは、まだアカウントに保存されていません。先に別のデバイスでYoを開かないと失われます。";
 "Yo Not Sent Yet" = "Yoはまだ送信されていません";
 "Open Yo to send it." = "Yoを開いて送信してください。";
+"Your account is in use on another device." = "アカウントは別のデバイスで使用されています。";
+"Yos not sent: %lld." = "送信されなかったYo：%lld件";

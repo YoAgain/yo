@@ -297,3 +297,5 @@
 "Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "이 기기에서 추가한 친구가 아직 계정에 저장되지 않았어요. 먼저 다른 기기에서 Yo를 열지 않으면 사라져요.";
 "Yo Not Sent Yet" = "Yo가 아직 전송되지 않았어요";
 "Open Yo to send it." = "Yo를 열어 보내세요.";
+"Your account is in use on another device." = "계정이 다른 기기에서 사용 중이에요.";
+"Yos not sent: %lld." = "전송되지 않은 Yo: %lld개";

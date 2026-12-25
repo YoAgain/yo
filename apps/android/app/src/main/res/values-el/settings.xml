@@ -290,4 +290,6 @@
     <string name="sign_out_not_saved">Οι φίλοι που πρόσθεσες σε αυτή τη συσκευή δεν έχουν αποθηκευτεί ακόμα στον λογαριασμό σου. Άνοιξε πρώτα το Yo σε άλλη συσκευή, αλλιώς θα χαθούν.</string>
     <string name="unsent_note_title">Το Yo δεν στάλθηκε ακόμα</string>
     <string name="unsent_note_text">Άνοιξε το Yo για να σταλεί.</string>
+    <string name="device_replaced">Ο λογαριασμός σου χρησιμοποιείται σε άλλη συσκευή.</string>
+    <string name="replaced_unsent">Yo που δεν στάλθηκαν: %1$d.</string>
 </resources>

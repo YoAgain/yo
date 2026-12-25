@@ -32,6 +32,7 @@ final class YoClient: @unchecked Sendable {
   func addPasskeyDoor(prf: Data, credential: Data, name: String) throws -> Data { try step(); lock.withLock { doors += 1 }; return Data() }
   func deleteAccount() throws { try step() }
   func removedAsInactive() -> Bool { false }
+  func unsentYos() -> UInt32 { isClosed() ? 0 : 4 }
 }
 enum Hub {
   static let isDevApp = false, transport = 0
@@ -171,7 +172,8 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
   var restored = false, storageRead = false, friendsSeeded = false, wordsSaved = true, storing: Task<Void, Never>?
   var securing: (k: Data, code: String)?, newPasskey: Data?, pendingPasskey: Made?
   var passkeyTurnedOff = false, passkeyTaken = false, passkeySettled = false, passkeyNone = false
-  var replacedHere = false, removedInactiveHere = false
+  var replacedHere = false, removedInactiveHere = false, replacedUnsent = 0
+  var unsentHere: @MainActor () -> Int = { 0 }
   var wiping: @MainActor () -> Void = {}
   let passkeys = Passkeys()
   func leave() async {}
@@ -190,9 +192,13 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
 @MainActor final class Inbox {
   struct Undelivered { @MainActor func clear() { log.append("undelivered") } }
   let undelivered = Undelivered()
-  func forgetMedia() { log.append("kept Yos") }
+  func forgetMedia() { log.append("kept Yos"); unsentCount = 0 }
+  var unsentCount = 2
 }
-@MainActor final class MediaOutbox { func clear(wiping: Bool = false) { log.append(wiping ? "outbox, not read again" : "outbox") } }
+@MainActor final class MediaOutbox {
+  var unsentCount = 1
+  func clear(wiping: Bool = false) { log.append(wiping ? "outbox, not read again" : "outbox"); unsentCount = 0 }
+}
 @MainActor enum ShareInbox { static func clear() { log.append("shares") } }
 @MainActor enum LateYo { static func forgetAll() { log.append("late") } }
 @MainActor final class NotSentYet {
@@ -254,6 +260,7 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
       check(log.contains(what), "without a window \(what) stay: \(log)")
     }
     check(log.last == "outbox, not read again", "the outbox counts as read until its files went: \(log)")
+    check(store.replacedHere && store.replacedUnsent == 7, "what waited is counted before it goes: \(store.replacedUnsent)")
   }
 
   @MainActor static func push() async {

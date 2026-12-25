@@ -639,10 +639,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 if (client == null && storageInTheWay(it)) throw it
             }
         }
-        if (client == null && vault.read(OwnDeviceCleanup.REMOVED_INACTIVE_KEY) != null) {
-            vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
-            mutable.update { it.copy(error = context.getString(R.string.device_removed_inactive)) }
-        }
+        if (client == null) replacedNote.text(context)?.let { text -> mutable.update { it.copy(error = text) } }
         mutable.update { it.copy(loading = false, waiting = null, storageWaits = false) }
         StorageFull.written()
         if (foreground) {
@@ -900,7 +897,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     ?: YoClient.registerUsernameDb(transport, db, key, null, name, account,
                         seed, storageKey, null, 0u, "", attest)
                 recordRegistration(c)
-                vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+                replacedNote.over()
                 return c
             } catch (limit: YoException.DeviceLimit) {
                 val request = Replacement(limit.devices, CompletableDeferred())
@@ -956,7 +953,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         vault.delete("keychain-door"); vault.write("vault-mode-due", byteArrayOf(1))
         val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
         recordRegistration(c)
-        pin(c); sessions.begin(c); vault.delete("left"); vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+        pin(c); sessions.begin(c); vault.delete("left"); replacedNote.over()
         // Gone on with after a lost answer, it has the vault only later: the door is made then (`vaultStepOnline`).
         vaultHeard(c); runCatching { keepDoor(c) }
         // The recovery key is the person's alone with the vault, on no phone (issue #20): its door says there is one.
@@ -1009,7 +1006,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             YoClient.registerThroughDoorDb(transport, file.database(key), key, null, door, 0u, "")
         } catch (_: YoException.NotOnYo) { vault.delete("vault-mode-due"); return false }
         recordRegistration(c)
-        pin(c); sessions.begin(c); vault.delete("left"); vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+        pin(c); sessions.begin(c); vault.delete("left"); replacedNote.over()
         vaultHeard(c)
         if (door !is YoDoorSecret.Keychain) runCatching { keepDoor(c) }
         // A recovery key typed in is not kept (issue #20): with the vault it is the person's alone.
@@ -1490,6 +1487,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             .apply { setReferenceCounted(false) }
     }.getOrNull()
     private val unsentNote = UnsentNote(vault)
+    private val replacedNote = ReplacedNote(vault)
+    /** The start screen shows it, and is in front. */
+    fun replacedSeen() { scope.launch(Dispatchers.IO) { if (client == null) replacedNote.over() } }
     /** The Yos, photos and videos from here the hub has not taken, whether they go by themselves or ask for a tap; not what waits
      *  for its receiver. Null: signed out. */
     private suspend fun unsent(): UnsentNote.Waiting? {
@@ -2588,9 +2588,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val ended = sessions.now?.id
         val old = sessions.end(); passkeyBackup = false; ended?.let(RoundTrip.shared::signedOut)
         notifications.clear()
-        val removedInactive = replaced && old?.removedAsInactive() == true
-        if (removedInactive) vault.write(OwnDeviceCleanup.REMOVED_INACTIVE_KEY, byteArrayOf(1))
-        else vault.delete(OwnDeviceCleanup.REMOVED_INACTIVE_KEY)
+        if (replaced) replacedNote.keep(old?.removedAsInactive() == true,
+            unsentYos.numbers().values.sumOf { it.size } + (old?.let { media.unsentOf(it.userId()) + it.unsentYos().toInt() } ?: 0))
+        else replacedNote.over()
         hubTook()
         doorKey = null // a recovery key shown once, gone with the account (issue #20)
         Push.unregister(context) // the push service forgets this install too (UnifiedPush); the hub is told below
@@ -2611,8 +2611,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 seen.clear(); unseen.clear(); removedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
                 synchronized(listLock) {
                     listJob?.cancel();unseenJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()
-                    val removedNote = if (removedInactive) context.getString(R.string.device_removed_inactive) else null
-                    mutable.value=AppState(loading=false, googleBackup=backupWanted(), error=removedNote)
+                    val replacedText = if (replaced) replacedNote.text(context) else null
+                    mutable.value=AppState(loading=false, googleBackup=backupWanted(), error=replacedText)
                 }
             } }
         }

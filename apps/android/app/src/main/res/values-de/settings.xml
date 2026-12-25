@@ -290,4 +290,6 @@
     <string name="sign_out_not_saved">Freunde, die du auf diesem Gerät hinzugefügt hast, sind noch nicht in deinem Account gesichert. Öffne Yo zuerst auf einem anderen Gerät, sonst gehen sie verloren.</string>
     <string name="unsent_note_title">Yo noch nicht gesendet</string>
     <string name="unsent_note_text">Öffne Yo, um es zu senden.</string>
+    <string name="device_replaced">Dein Account wird auf einem anderen Gerät genutzt.</string>
+    <string name="replaced_unsent">Nicht gesendete Yos: %1$d.</string>
 </resources>

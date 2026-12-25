@@ -297,3 +297,5 @@
 "Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost." = "Los amigos añadidos en este dispositivo aún no se han guardado en tu cuenta. Abre Yo antes en otro dispositivo o se perderán.";
 "Yo Not Sent Yet" = "Yo aún no enviado";
 "Open Yo to send it." = "Abre Yo para enviarlo.";
+"Your account is in use on another device." = "Tu cuenta se está usando en otro dispositivo.";
+"Yos not sent: %lld." = "Yos no enviados: %lld.";

@@ -173,10 +173,11 @@ struct Onboarding: View {
       looked = true
       // Another phone took the account, or this device was removed as unused: said on the welcome and Sign In card.
       let moved = accounts.replacedHere
-        ? replacedDeviceMessage(inactive: accounts.removedInactiveHere)
+        ? replacedNote(inactive: accounts.removedInactiveHere, unsent: accounts.replacedUnsent)
         : nil
       accounts.replacedHere = false
       accounts.removedInactiveHere = false
+      accounts.replacedUnsent = 0
       problem = moved
       if fresh {
         let back = await accounts.restoreFromKeychain(fresh: true)

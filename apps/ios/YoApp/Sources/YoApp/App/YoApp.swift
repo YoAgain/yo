@@ -141,6 +141,7 @@ struct YoApp: App {
       friends.add("YoGPT")
     }
     // Also signed out in the background, before there is a window.
+    accounts.unsentHere = { inbox.unsentCount + outbox.unsentCount }
     accounts.wiping = {
       Self.forget(friends, inbox, outbox)
       outbox.clear(wiping: true)  // last: its files go only after this

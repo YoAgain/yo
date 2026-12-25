@@ -290,4 +290,6 @@
     <string name="sign_out_not_saved">Друзья, добавленные на этом устройстве, ещё не сохранены в аккаунте. Сначала откройте Yo на другом устройстве, иначе они пропадут.</string>
     <string name="unsent_note_title">Yo ещё не отправлен</string>
     <string name="unsent_note_text">Откройте Yo, чтобы отправить.</string>
+    <string name="device_replaced">Ваш аккаунт используется на другом устройстве.</string>
+    <string name="replaced_unsent">Не отправлено Yo: %1$d.</string>
 </resources>

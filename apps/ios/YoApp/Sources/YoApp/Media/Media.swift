@@ -467,6 +467,9 @@ final class MediaOutbox {
   }
 
 
+  /// Photos and videos not with the core yet.
+  var unsentCount: Int { load() ? items.count : 0 }
+
   /// Signed out (the files went with MediaStorage.clearAll). `wiping`: they go with it after this, so the queue
   /// counts as read (empty) and is not read back from the disk before they went.
   func clear(wiping: Bool = false) {

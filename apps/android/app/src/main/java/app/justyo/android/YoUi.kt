@@ -90,8 +90,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withStateAtLeast
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -247,6 +249,8 @@ import uniffi.yo.usernameValid
         LinkDevicePage(model.deviceLink, page)
         return
     }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(s.error) { if (s.error != null) lifecycle.withStateAtLeast(Lifecycle.State.RESUMED) { repo.replacedSeen() } }
     val field = remember(repo) { YoNameField(repo.transport) }
     var sequence by remember(field) { mutableStateOf(name.takeIf { it.isNotEmpty() }?.let { field.typed(it, repo.ownsPendingRegistration(it)) }) }
     var state by remember(field) { mutableStateOf(field.state()) }

@@ -293,6 +293,8 @@ class MediaQueue(
             own.filter { it.target !in others }.map { it.id }.toSet()
         }
     }
+    /** All of them of [owner], whatever they wait for. */
+    suspend fun unsentOf(owner: String): Int { load(); return gate.withLock { outgoing.count { it.owner == owner } } }
     /** An upload is on its way now. */
     @Volatile var uploads = false
         private set
