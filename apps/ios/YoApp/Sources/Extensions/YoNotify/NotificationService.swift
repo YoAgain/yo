@@ -155,7 +155,9 @@ final class NotificationService: UNNotificationServiceExtension {
   /// The last Yos new since, and whether the inbox was read to its end (`InboxPages`).
   private static func newest(until end: Date) -> Result<(YoClient, [YoEvent], Bool), NotifyFallback.Reason> {
     let client: YoClient
-    switch Perf.timed("nse.open", { Guest.opened(within: lockWait, timeout: 10) }) {
+    switch Perf.timed("nse.open", {
+      Guest.opened(within: lockWait, timeout: 10, followUps: FollowUps(budget: SharedAccess.requestBudget))
+    }) {
     case .success(let opened): client = opened
     case .failure(.keychain(errSecInteractionNotAllowed)): return .failure(.lockedBeforeFirstUnlock)
     case .failure(.noGroup), .failure(.noAccount):

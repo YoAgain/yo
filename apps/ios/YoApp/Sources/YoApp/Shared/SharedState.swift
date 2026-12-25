@@ -244,8 +244,11 @@ enum Guest {
       code: "Save/Io/6922", expected: true)
   }
 
-  /// `seconds`: how long each step that may write waits for the turn.
-  static func opened(within seconds: Double, timeout: TimeInterval = 70) -> Result<YoClient, Failure> {
+  /// `seconds`: how long each step that may write waits for the turn. `followUps`: the time for what is asked after the
+  /// inbox (the notification service).
+  static func opened(within seconds: Double, timeout: TimeInterval = 70, followUps: FollowUps? = nil)
+    -> Result<YoClient, Failure>
+  {
     guard let folder = SharedStateFile.folder else { return .failure(.noGroup) }
     guard StateStorage.exists(folder) else { return .failure(.noAccount) }
     let key: Data
@@ -269,7 +272,7 @@ enum Guest {
     let client: YoClient
     do {
       client = try YoClient.openDb(
-        transport: HubTransport(base: Hub.url, timeout: timeout), db: db, stateKey: key, guest: true,
+        transport: HubTransport(base: Hub.url, timeout: timeout, followUps: followUps), db: db, stateKey: key, guest: true,
         lock: SharedStateFile(wait: seconds))
     } catch YoError.Network {
       return .failure(.busy)

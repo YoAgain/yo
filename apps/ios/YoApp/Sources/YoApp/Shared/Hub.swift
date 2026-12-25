@@ -199,8 +199,12 @@ final class HubTransport: HttpTransport {
   /// The inbox waits up to a minute; the notification extension has 30 s in all.
   let timeout: TimeInterval
 
-  init(base: URL, timeout: TimeInterval = 70) {
+  /// The notification service's alone: its requests after the inbox's answer end in time.
+  private let followUps: FollowUps?
+
+  init(base: URL, timeout: TimeInterval = 70, followUps: FollowUps? = nil) {
     self.base = base
+    self.followUps = followUps
     self.timeout = timeout
     // Oblivious HTTP to the hub's pinned key (spec 4.1); Yo Dev goes direct with YO_DIRECT=1 (a hub before Oy v0.8.0). The app
     // names itself inside the wrapping too: the hub takes that one first.
@@ -437,6 +441,12 @@ final class HubTransport: HttpTransport {
     if look {
       request.timeoutInterval = min(request.timeoutInterval, 15)
     }
+    // The second half of a page is one of them.
+    let page = look && !path.contains("split=2")
+    if let followUps, !page, !longPoll, !route.hasPrefix("/v1/blobs/") {
+      request.timeoutInterval = followUps.timeout(request.timeoutInterval)
+    }
+    defer { if page { followUps?.inboxAnswered() } }
     let task = Self.sessions.task(request, anonymous: anonymous)
     let diagnosticUpload = Noise.ownUpload(path)
     let attestation = route == "/v1/attest" || route == "/v1/attest/challenge"
