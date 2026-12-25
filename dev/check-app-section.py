@@ -30,8 +30,9 @@ WANTED = {
     "push": {"apns_topic": "app.justyo.ios", "alert": "You may have received a Yo", "sound": "yo.caf",
              "category": "yo", "data_key": "yo"},
     "attestation": {"play_package": "app.justyo.android"},
-    "limits": {"group_size": 20},
 }
+# The most members of a group (OyIP 3.4), named in the section: every app takes 20, OyIP 50 at most.
+GROUP_SIZE = range(20, 51)
 
 
 def main():
@@ -49,6 +50,9 @@ def main():
         for key, value in wanted.items():
             if app.get(table, {}).get(key) != value:
                 errors.append(f"{table}.{key} must be {value!r}")
+    size = app.get("limits", {}).get("group_size")
+    if type(size) is not int or size not in GROUP_SIZE:
+        errors.append(f"limits.group_size must be {GROUP_SIZE[0]} to {GROUP_SIZE[-1]}, not {size!r}")
     for key in ("link", "vault", "vault_offer", "vault_enforce", "vault_reset"):
         if key in app and not isinstance(app[key], bool):
             errors.append(f"{key} must be true or false")
