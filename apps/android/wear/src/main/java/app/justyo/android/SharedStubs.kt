@@ -34,3 +34,9 @@ internal object OwnDeviceCleanup {
     const val KEY = "own-device"
     const val REMOVED_INACTIVE_KEY = "removed-inactive"
 }
+
+/** The name of the phone's note that another device has the account (ReplacedNote.kt), for the shared Vault alone: the
+ *  watch writes none. */
+internal object ReplacedNote {
+    const val KEY = "replaced-unsent"
+}
