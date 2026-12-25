@@ -2765,8 +2765,9 @@ fn a_sign_in_cut_off_at_any_request_stays_one_device() {
                         linked = yo::link_wait(app(), request, 5).unwrap();
                     }
                 }
-                let secret =
-                    old.as_ref().map_or_else(|| random_u64().to_le_bytes().repeat(4), |old| old.account_secret());
+                // Whole and random: two names with one key would be one account.
+                let new = || (0..4).flat_map(|_| random_u64().to_le_bytes()).collect();
+                let secret = old.as_ref().map_or_else(new, |old| old.account_secret());
                 let disk = Disk::new();
                 let sign_in = |phone: Arc<UntilTaken>| match way {
                     "door" => {
