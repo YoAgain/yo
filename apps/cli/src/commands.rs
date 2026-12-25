@@ -2,7 +2,7 @@
 
 use crate::{jpeg, Failure};
 use serde_json::{json, Value};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use yo_core::connect::ConnectRequest;
 use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 use yo_core::media::{self, Media};
@@ -72,9 +72,8 @@ type Outcome = Result<Value, Failure>;
 /// next command or sync): else the account's other and new devices never saw it (found with a watch: "No friends
 /// yet" in an account the CLI made).
 pub fn run(context: &Context, command: &[String]) -> Outcome {
-    let sends = command.first().is_some_and(|word| word == "send");
-    let outcome = match sends && crate::account::read_file(context.config, REPLACED).is_some() {
-        true => still_here(context).and_then(|()| run_command(context, command)),
+    let outcome = match takes_along(command) {
+        true => known(context, NOTHING_SENT).and_then(|()| run_command(context, command)),
         false => run_command(context, command),
     };
     if outcome.as_ref().is_err_and(|failure| failure.code == crate::GONE) {
@@ -102,7 +101,7 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
 }
 
 /// There once the hub said that this device was replaced, to a command or a listener: a Yo sent sealed is taken all the
-/// same, and dropped by who gets it. Only a reason to ask before the next one (`still_here`).
+/// same, and dropped by who gets it. The hub is asked before the next one (`known`).
 const REPLACED: &str = "replaced";
 
 const MAYBE_ARRIVED: &str = "this device was replaced: this may not have arrived";
@@ -111,16 +110,48 @@ pub fn note_replaced(config: &crate::Config) {
     let _ = crate::account::write_file(config, REPLACED, b"1");
 }
 
+const NOTHING_SENT: &str =
+    "this device may have been replaced, and the hub gave no clear answer: nothing was sent, try again later";
+
+/// For one that is in the outbox already: sent anew, it would arrive twice.
+const NOT_SENT_YET: &str = "this device may have been replaced, and the hub gave no clear answer: not sent yet. \
+     It waits here and goes once the hub knows this device; do not send it again";
+
+/// Whether a command sends something, or takes along what waits.
+fn takes_along(command: &[String]) -> bool {
+    let words: Vec<&str> = command.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["groups", "list"] => false,
+        ["groups", _, ..] | ["requests", "accept", ..] | ["add" | "sync" | "disconnect" | "unblock", ..] => true,
+        _ => crate::once::needs_id(command),
+    }
+}
+
+/// With `REPLACED` noted, whether the hub says that this device is the account's: only that ends the note. Without the
+/// note nothing is asked.
+pub fn noted_asked(client: &Mutex<Client>, config: &crate::Config) -> yo_core::Result<()> {
+    if crate::account::read_file(config, REPLACED).is_none() {
+        return Ok(());
+    }
+    client.lock().unwrap_or_else(PoisonError::into_inner).own_devices()?;
+    let _ = std::fs::remove_file(config.state.join(REPLACED));
+    Ok(())
+}
+
+/// Before anything goes: no clear answer holds it back too, and says `unclear`.
+fn known(context: &Context, unclear: &str) -> Result<(), Failure> {
+    noted_asked(context.client, context.config).map_err(|error| match crate::gone(&error) {
+        true => error.into(),
+        false => Failure { error: unclear.into(), retryable: unclear == NOTHING_SENT, ..Failure::from(error) },
+    })
+}
+
 /// Asks the hub whether this device is still the account's: an error only if it says no. Never asked with every send.
 fn still_here(context: &Context) -> Result<(), Failure> {
     let asked = context.client().own_devices();
     match asked {
         Err(error) if crate::gone(&error) => Err(error.into()),
-        Ok(_) => {
-            let _ = std::fs::remove_file(context.config.state.join(REPLACED));
-            Ok(())
-        }
-        Err(_) => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -923,9 +954,7 @@ pub fn done_before(context: &Context, command: &[String], became: Became) -> Out
     let mut became = Some(became);
     if !matches!(became, Some(Became::Taken | Became::Dropped)) {
         // The listener that had it may have ended with that word.
-        if crate::account::read_file(context.config, REPLACED).is_some() {
-            still_here(context)?;
-        }
+        known(context, NOT_SENT_YET)?;
         // Queued, but its process may have ended before it was let go as a request.
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
         if words[0] == "send" && as_request(&words).0 {

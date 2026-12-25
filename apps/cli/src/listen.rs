@@ -436,7 +436,10 @@ pub(crate) fn receive(
         listener.brake.wait();
         let began = Instant::now();
         // A fresh account needs its profile key before the first event can trigger a reply on the socket.
-        let result = if maintained.is_none_or(|at| at.elapsed() >= MAINTENANCE) {
+        let result = if let Err(error) = crate::commands::noted_asked(listener.client, listener.config) {
+            // Noted as replaced: nothing goes, and nothing is taken in, before the hub says otherwise.
+            Err(error)
+        } else if maintained.is_none_or(|at| at.elapsed() >= MAINTENANCE) {
             maintained = Some(Instant::now());
             // A vault let in while listening (a sibling sealed it the key): the recovery key saved here before goes
             // (issue #20).
@@ -1261,6 +1264,99 @@ mod tests {
             }
             assert_eq!(yos(), usize::from(!gone), "noted {noted}, gone {gone}");
         }
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    fn test_listener<'a>(client: &'a Mutex<Client>, config: &'a Config, out: &'a Out) -> Listener<'a> {
+        Listener {
+            client,
+            config,
+            out,
+            exit_on_close: false,
+            manual_ack: false,
+            drain: None,
+            running: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
+            brake: Default::default(),
+            claims: None,
+            held: Mutex::default(),
+            under_way: Default::default(),
+        }
+    }
+
+    /// Noted as replaced, and the hub gives no clear answer: no command and no listener sends, or says "sent". Once the
+    /// hub knows the device the note is gone and each goes, once. Without the note nothing is asked: it waits as ever.
+    #[test]
+    fn noted_as_replaced_nothing_goes_without_a_clear_answer() {
+        let hub = yo_tests::TestHub::start();
+        let someone = || {
+            let name = yo_tests::username(yo_tests::random_u64() % 1_000_000_000);
+            yo_tests::register(yo_tests::Http::new(hub.url()), &name, None)
+        };
+        let (mut alice, mut bob) = (someone(), someone());
+        let config = test_config("unclear");
+        let http = yo_tests::Http::new(hub.url());
+        let (bot, _db) = backed_bot(&config, [12u8; 32], http.clone(), &mut alice, &mut bob);
+        let to = yo_tests::user_id(alice.user_id());
+        let send = ["send".to_owned(), alice.user_id().to_owned()];
+        let client = Mutex::new(bot);
+        let mut yos = || {
+            let events = alice.sync(0).unwrap();
+            alice.after_sync().unwrap();
+            events.iter().filter(|e| matches!(e, Event::Message { .. })).count()
+        };
+        let run = |id: &str, command: &[String]| {
+            let emit = &|_: Vec<Event>| {};
+            let context = Context { client: &client, config: &config, listening: false, id: Some(id), emit };
+            crate::once::run(&context, command).map_err(|failure| (failure.code, failure.retryable, failure.error))
+        };
+        let new = || crate::once::new_id().unwrap();
+        let noted = || crate::account::read_file(&config, "replaced").is_some();
+        let (devices, deliver) = ("/v1/devices", oyip::net::api::deliver_path(&to));
+        use yo_tests::Fault;
+        let unclear: [fn() -> Fault; 3] = [|| Fault::Answer(503), || Fault::Answer(429), || Fault::LoseAnswer];
+        for (status, fault) in unclear.into_iter().enumerate() {
+            // A new one: not even queued.
+            crate::commands::note_replaced(&config);
+            let id = new();
+            for command in [&send[..], &["sync".to_owned()]] {
+                http.fault(devices, fault());
+                let (code, retryable, said) = run(&id, command).unwrap_err();
+                assert!(code != 0 && code != crate::GONE && retryable, "{status}: {code}");
+                assert!(said.contains("may have been replaced") && said.contains("nothing was sent"), "{said}");
+            }
+            assert!(noted() && client.lock().unwrap().outbox_view().is_empty(), "{status}");
+            assert_eq!(yos(), 0, "{status}");
+            assert_eq!(run(&id, &send).unwrap()["sent"], true, "{status}: the hub knows the device");
+            assert_eq!((yos(), noted()), (1, false), "{status}");
+
+            // One that waits already: it stays, and goes once.
+            let id = new();
+            http.fault(&deliver, Fault::Answer(503));
+            assert_eq!(run(&id, &send).unwrap()["sent"], false);
+            crate::commands::note_replaced(&config);
+            http.fault(devices, fault());
+            let (code, retryable, said) = run(&id, &send).unwrap_err();
+            assert!(code != 0 && code != crate::GONE && !retryable && said.contains("do not send it again"), "{said}");
+            assert_eq!((yos(), noted()), (0, true), "{status}");
+            // Nor does a listener take it along.
+            let out: Out = Mutex::new(Some(Box::new(std::io::sink())));
+            let listener = test_listener(&client, &config, &out);
+            http.fault(devices, fault());
+            let rounds = std::sync::atomic::AtomicU32::new(0);
+            receive(&listener, &|| rounds.fetch_add(1, Ordering::SeqCst) > 0, None);
+            assert_eq!((yos(), noted()), (0, true), "{status}: the listener");
+            assert_eq!(run(&id, &send).unwrap()["sent"], true, "{status}");
+            assert_eq!((yos(), noted()), (1, false), "{status}");
+        }
+        // Without the note: not asked, and what the hub does not take waits.
+        http.fault(devices, Fault::Answer(410));
+        http.fault(&deliver, Fault::Answer(503));
+        let id = new();
+        assert_eq!(run(&id, &send).unwrap()["sent"], false);
+        assert_eq!(yos(), 0);
+        assert_eq!(run(&id, &send).unwrap()["sent"], true);
+        assert_eq!(yos(), 1);
         let _ = std::fs::remove_dir_all(&config.state);
     }
 
