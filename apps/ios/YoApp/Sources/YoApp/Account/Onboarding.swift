@@ -122,10 +122,10 @@ struct Onboarding: View {
             .fixedSize()
           }
           .accessibilityLabel("Got Yo? Sign In")
-          .opacity(signingUp ? 0 : 1)
-          .accessibilityHidden(signingUp)
-          if signingUp {
-            Button("Cancel") { accounts.cancelSignIn() }
+          .opacity(signingUp || pending ? 0 : 1)
+          .accessibilityHidden(signingUp || pending)
+          if signingUp || pending {
+            Button("Cancel", action: cancelSignUp)
               .font(.system(size: 15, weight: .semibold))
               .environment(\.isEnabled, true)  // the page is disabled meanwhile
               .accessibilityIdentifier("onboarding.cancel")
@@ -264,6 +264,13 @@ struct Onboarding: View {
   private func signUp() {
     guard !busy, !pending, let nameField else { return }
     finish(registrationRefusal == nil ? nameField.signUp() : .shake)
+  }
+
+  /// Cancel: the name is still being checked, or it signs up.
+  private func cancelSignUp() {
+    guard pending, let nameField else { return accounts.cancelSignIn() }
+    sequence = nameField.cancelSignUp(text: name, ownKey: NewAccountKey.has(name))
+    nameState = nameField.state()
   }
 
   private func finish(_ decision: YoSignUp) {

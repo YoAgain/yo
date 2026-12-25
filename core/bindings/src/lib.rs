@@ -1671,6 +1671,17 @@ impl YoNameField {
         sign_up_of(self.lock().sign_up())
     }
 
+    /// Cancel while a Sign Up waits for the check: it waits no more, and the check under way decides nothing. `text`
+    /// is checked anew: the check number to run, as from `typed`.
+    pub fn cancel_sign_up(&self, text: String, own_key: bool) -> Option<u64> {
+        let mut field = self.lock();
+        field.typed_own("", false);
+        field.typed_own(&text, own_key);
+        let seq = (field.view().phase == yo_core::name_field::Phase::Checking).then(|| field.seq());
+        self.changed.notify_all();
+        seq
+    }
+
     pub fn state(&self) -> YoNameState {
         Self::state_of(&self.lock(), None)
     }

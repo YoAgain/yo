@@ -378,8 +378,13 @@ import uniffi.yo.usernameValid
             OnboardingButton(copy(ProductText.SIGN_UP), busy, register)
             OnboardingNote(s.error.takeIf { step == 0 })
             // While it signs up, Cancel in this line's place.
-            if (submitting) TextButton(
-                onClick = repo::cancelSignIn, modifier = Modifier.padding(top = 14.dp), contentPadding = PaddingValues(0.dp),
+            if (submitting || state.signupPending) TextButton(
+                onClick = {
+                    if (submitting) repo.cancelSignIn() else {
+                        sequence = field.cancelSignUp(name, repo.ownsPendingRegistration(name))
+                        state = field.state()
+                    }
+                }, modifier = Modifier.padding(top = 14.dp), contentPadding = PaddingValues(0.dp),
             ) {
                 Text(stringResource(R.string.ui_cancel), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             } else TextButton(

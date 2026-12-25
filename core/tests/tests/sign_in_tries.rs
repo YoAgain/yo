@@ -411,3 +411,37 @@ fn the_steps_before_a_sign_in_go_on_too() {
         assert!(none.is_none() && line.met() == 3, "{met:?}");
     }
 }
+
+/// Cancel while Sign Up waits for the name check: it ends then, signs up nobody, and the name is checked anew.
+#[test]
+fn cancelled_a_sign_up_does_not_wait_for_the_name() {
+    let hub = Way::new("name");
+    for met in [Met::Later, Met::Lost] {
+        let line = Line::new(&hub.hub, 0, i64::MAX, met);
+        let field = yo::YoNameField::new(line.clone());
+        field.device_done(0, None);
+        let check = field.typed(hub.name.clone(), false).unwrap();
+        assert!(matches!(field.sign_up(), yo::YoSignUp::Wait));
+        let (shown, took) = std::thread::scope(|s| {
+            let checking = s.spawn(|| {
+                yo::patience_for_tests(Duration::from_secs(60), Duration::from_secs(4));
+                let shown = field.check(check);
+                (shown, Instant::now())
+            });
+            while line.met() == 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let cancelled = Instant::now();
+            let again = field.cancel_sign_up(hub.name.clone(), false).unwrap();
+            assert!(again != check && !field.state().signup_pending, "{met:?}");
+            let (shown, ended) = checking.join().unwrap();
+            line.times.store(0, SeqCst);
+            let anew = field.check(again);
+            assert!(anew.phase == yo::YoNamePhase::Ok && anew.decided.is_none(), "{met:?}");
+            (shown, ended - cancelled)
+        });
+        assert!(shown.decided.is_none() && took < Duration::from_secs(2), "{met:?}: {took:?}");
+        assert!(matches!(field.sign_up(), yo::YoSignUp::Go), "{met:?}: tapped again");
+    }
+}
