@@ -118,7 +118,7 @@ class MediaQueueTest {
         sessions.begin(core)
         picked("A", "one")
         queue.wake()
-        until("went") { queue.went("1") == true }
+        until("went") { queue.went("1") == true && "sent" in said }
         assertEquals(listOf("sent"), said)
         assertNull(Problems.text.value)
         assertEquals("the shared one, then its own", 2, core.asked.size)
@@ -155,20 +155,21 @@ class MediaQueueTest {
             android.os.SystemClock.now += Backoff.waitMs(1) + 1
             queue.retry()
         }
-        until("both went") { queue.went("1") == true && queue.went("2") == true }
+        until("both went") { queue.went("1") == true && queue.went("2") == true && said.count { it == "sent" } == 2 }
         assertEquals("one second try", listOf("one"), own)
         assertEquals("a Yo for each, once", 2, core.asked.size)
         assertEquals("sent", 2, said.count { it == "sent" })
         // There by the second alone, the first friend's Yo names that; else both name the shared one.
         if (second && !first) assertTrue(core.asked.contains(1))
         else assertEquals("one upload for both", 1, core.asked.toSet().size)
-        assertTrue("nothing kept", kept.names().none { it.startsWith("out-") })
+        until("nothing kept") { kept.names().none { it.startsWith("out-") } }
     }
     @Test fun aSecondTryBesideASharedUploadIsThereFirst() = besideShared(first = false, second = true)
     @Test fun aSecondTryAndTheSharedUploadAreBothThere() = besideShared(first = true, second = true)
     @Test fun aSecondTryFailsAndTheSharedUploadIsThere() = besideShared(first = true, second = false)
     @Test fun aSharedUploadAndItsSecondTryFailAndItGoesLater() = besideShared(first = false, second = false)
 
+    /** A photo counts as gone a moment before it is said: what is [said] is waited for too. */
     private suspend fun until(what: String, done: suspend () -> Boolean) = try {
         withTimeout(10_000) { while (!done()) delay(10) }
     } catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("$what: $said", e) }
@@ -284,7 +285,7 @@ class MediaQueueTest {
         assertEquals("never asked again before its time", listOf(1), uploads)
         limited = false
         then()
-        until("went") { queue.went("1") == true }
+        until("went") { queue.went("1") == true && "sent" in said }
         assertEquals(listOf("WAITING_TO_SEND", "sent"), said)
         assertEquals(listOf(1, 1), uploads)
     }
@@ -303,7 +304,7 @@ class MediaQueueTest {
         assertEquals("told once", listOf("WAITING_TO_SEND"), said)
         offline = false
         queue.connected()
-        until("went") { queue.went("1") == true }
+        until("went") { queue.went("1") == true && "sent" in said }
         assertEquals(listOf("WAITING_TO_SEND", "sent"), said)
     }
 
@@ -326,7 +327,7 @@ class MediaQueueTest {
             trying.await()
             queue.connected()
             over.countDown()
-            until("went, a send $sends, $before before") { queue.went("1") == true }
+            until("went, a send $sends, $before before") { queue.went("1") == true && "sent" in said }
             assertEquals(before + 2, tries.get())
             assertEquals(List(before) { "WAITING_TO_SEND" } + "sent", said)
             sessions.end(); queue.clear(); kept.all.clear()
@@ -384,7 +385,7 @@ class MediaQueueTest {
         assertEquals("not by itself any more", 2, uploads.size)
         broken = false
         queue.retry("friend")
-        until("went") { queue.went("1") == true }
+        until("went") { queue.went("1") == true && "sent" in said }
         assertEquals(listOf("WAITING_TO_SEND", "unsent true", "sent", "unsent false").sorted(), said.sorted())
     }
 
@@ -500,7 +501,7 @@ class MediaQueueTest {
         assertEquals("told once", listOf("CONFIRM_NEW_KEY"), said)
         left = 0
         queue.confirmed("other")
-        until("went") { queue.went("1") == true }
+        until("went") { queue.went("1") == true && "sent" in said }
         assertEquals(listOf("CONFIRM_NEW_KEY", "sent"), said.filter { !it.startsWith("unsent") })
     }
 
