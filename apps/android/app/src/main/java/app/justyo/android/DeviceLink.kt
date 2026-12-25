@@ -33,12 +33,18 @@ internal sealed interface LinkScreen {
 internal class DeviceLink(private val scope: CoroutineScope, private val repo: Repository, private val context: Context) {
     var screen by mutableStateOf<LinkScreen?>(null)
         private set
+    /** Cancel tapped while it registers: the page goes once what is out at the hub is answered. */
+    var closing by mutableStateOf(false)
+        private set
     private var job: Job? = null
     private var bundle: YoLinked? = null
 
     fun close() {
-        // What is under way at the hub cannot be taken back (a tap before the page without Cancel is drawn).
-        if (screen is LinkScreen.Registering) return
+        if (screen is LinkScreen.Registering) {
+            closing = true
+            repo.cancelSignIn()
+            return
+        }
         // Its registration, saved as its answer was lost: not finished by itself later.
         if (screen is LinkScreen.Retry) repo.cancelRegistration()
         job?.cancel()
@@ -87,6 +93,7 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
 
     private suspend fun register() {
         val linked = checkNotNull(bundle)
+        closing = false
         screen = LinkScreen.Registering
         try {
             // To its end, also with the activity gone meanwhile: never half signed in.
@@ -98,7 +105,10 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
             screen = null
             throw e
         } catch (e: Exception) {
-            if (repo.state.value.username == null) {
+            if (repo.signInCancelled) {
+                bundle = null
+                screen = null
+            } else if (repo.state.value.username == null) {
                 // Vault linking cannot pass a replacement slot; free one on the other device first.
                 if (e is YoException.DeviceLimit) {
                     bundle = null
@@ -131,7 +141,7 @@ internal fun joinPauses(): List<Long> = List(20) { 3_000L } + List(36) { 15_000L
 @Composable internal fun LinkDevicePage(flow: DeviceLink, page: LinkScreen) {
     val context = LocalContext.current
     val colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-    val canClose = page != LinkScreen.Registering
+    val canClose = page != LinkScreen.Registering || !flow.closing
     BackHandler { if (canClose) flow.close() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {

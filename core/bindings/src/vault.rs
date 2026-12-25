@@ -3,7 +3,7 @@
 //! core's (`oy_client::vault`); this is its Swift and Kotlin surface.
 
 use crate::{
-    asked_again, first_turn, key_of, wire, HttpTransport, Shared, StateDb, StateLock, Turn, YoClient, YoError,
+    asked_again, first_turn, key_of, patience, wire, HttpTransport, Shared, StateDb, StateLock, Turn, YoClient, YoError,
 };
 use oy_client::vault::{BackupStatus, Migrated, VaultScope, MAX_PASSKEYS};
 use oyip::net::vault::{DoorOpen, VaultState, DOOR_PASSKEY, DOOR_RECOVERY_KEY, MAILBOX_DEVICE};
@@ -332,24 +332,26 @@ impl YoClient {
             mailbox_seed: Some(seed),
         };
         let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
-        let http: Arc<dyn yo_core::Transport> = wire(transport);
-        let mut turn = first_turn(&lock)?;
-        // Its admit token is good once: the hub may have it from the try whose answer was lost.
-        if let Some(resumed) = Self::resumed(&http, &db, &key, &lock, &mut turn, linked.account_secret)? {
-            // The vault key comes from a device that holds it, once this one's mailbox is offered.
-            let _ = resumed.vault_sync();
-            return Ok(resumed);
-        }
-        let shared = Shared { admitted: true, ..Shared::new(&db, db.0.word()?, lock.clone()) };
-        if let Some(turn) = &mut turn {
-            turn.store = Some(shared.store.clone());
-        }
-        let store = shared.store.clone();
-        let mut client = Client::register_linked(http.clone(), store, key, &linked, None, push, vault_scope())
-            .map_err(|e| db.answered(&key, &http, e))?;
-        shared.keep(&mut client, &db, key)?;
-        drop(turn);
-        Ok(Self::on(client, shared))
+        patience::tried(transport, &db.2, |http| {
+            let mut turn = first_turn(&lock)?;
+            // Its admit token is good once: the hub may have it from the try whose answer was lost.
+            if let Some(resumed) = Self::resumed(http, &db, &key, &lock, &mut turn, linked.account_secret)? {
+                // The vault key comes from a device that holds it, once this one's mailbox is offered.
+                let _ = resumed.vault_sync();
+                return Ok(resumed);
+            }
+            let shared = Shared { admitted: true, ..Shared::new(&db, db.0.word()?, lock.clone()) };
+            if let Some(turn) = &mut turn {
+                turn.store = Some(shared.store.clone());
+            }
+            let store = shared.store.clone();
+            let mut client =
+                Client::register_linked(http.clone(), store, key, &linked, None, push.clone(), vault_scope())
+                    .map_err(|e| db.answered(&key, http, e))?;
+            shared.keep(&mut client, &db, key)?;
+            drop(turn);
+            Ok(Self::on(client, shared))
+        })
     }
 
     /// A new phone through a door (spec 2.6): opens the vault, registers into `db` under the turn with a new hub
@@ -366,39 +368,43 @@ impl YoClient {
     ) -> Result<Arc<Self>, YoError> {
         let key = key_of(state_key)?;
         let door = door_of(door)?;
-        let http: Arc<dyn yo_core::Transport> = wire(transport);
         // An identity bound for this network and app only: none pinned, no vault to come back to.
         let scope = vault_scope().ok_or(YoError::State)?;
-        let at_the_door = AtTheDoor(http.as_ref(), Mutex::default());
-        let opened = Client::open_door(&at_the_door, &scope, &door)?;
-        let vault = at_the_door.1.into_inner().unwrap_or_else(PoisonError::into_inner);
         let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
-        let mut turn = first_turn(&lock)?;
-        if let Some(vault) = vault {
-            if let Some(client) = Self::gone_on(&http, &db, &key, &lock, &mut turn, opened.account_secret(), &vault)? {
-                return Ok(client);
+        patience::tried(transport, &db.2, |http| {
+            let at_the_door = AtTheDoor(http.as_ref(), Mutex::default());
+            let opened = Client::open_door(&at_the_door, &scope, &door)?;
+            let vault = at_the_door.1.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let mut turn = first_turn(&lock)?;
+            if let Some(vault) = vault {
+                if let Some(client) = Self::gone_on(http, &db, &key, &lock, &mut turn, opened.account_secret(), &vault)?
+                {
+                    return Ok(client);
+                }
             }
-        }
-        // The one that cannot go on (another device wrote the vault since): the new one takes it out.
-        let before = db.0.load_backed(&key).ok().and_then(|(loaded, _)| match loaded {
-            Loaded::Newer { state, .. } if state.vault_join_due && state.account_secret == opened.account_secret() => {
-                Some(state.device_key)
+            // The one that cannot go on (another device wrote the vault since): the new one takes it out.
+            let before = db.0.load_backed(&key).ok().and_then(|(loaded, _)| match loaded {
+                Loaded::Newer { state, .. }
+                    if state.vault_join_due && state.account_secret == opened.account_secret() =>
+                {
+                    Some(state.device_key)
+                }
+                _ => None,
+            });
+            let shared = Shared::new(&db, db.0.word()?, lock.clone());
+            if let Some(turn) = &mut turn {
+                turn.store = Some(shared.store.clone());
             }
-            _ => None,
-        });
-        let shared = Shared::new(&db, db.0.word()?, lock.clone());
-        if let Some(turn) = &mut turn {
-            turn.store = Some(shared.store.clone());
-        }
-        let store = shared.store.clone();
-        let mut client = Client::register_through_door(http.clone(), store, key, opened, &door, None, push)
-            .map_err(|e| db.answered(&key, &http, e))?;
-        shared.keep(&mut client, &db, key)?;
-        if let Some(before) = before {
-            let _ = client.remove_device_by_key(&before);
-        }
-        drop(turn);
-        Ok(Self::on(client, shared))
+            let store = shared.store.clone();
+            let mut client = Client::register_through_door(http.clone(), store, key, opened, &door, None, push.clone())
+                .map_err(|e| db.answered(&key, http, e))?;
+            shared.keep(&mut client, &db, key)?;
+            if let Some(before) = before {
+                let _ = client.remove_device_by_key(&before);
+            }
+            drop(turn);
+            Ok(Self::on(client, shared))
+        })
     }
 }
 

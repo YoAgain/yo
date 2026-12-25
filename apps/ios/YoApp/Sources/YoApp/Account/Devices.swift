@@ -569,6 +569,8 @@ struct LinkThisDevicePage: View {
   @State private var showCode = false
   @State private var pick: UInt8?
   @State private var busy = false
+  /// Cancel tapped while it registers.
+  @State private var cancelling = false
   @State private var problem: String?
   /// Counted by Try Again: the page's one task, so closing it ends the try under way whichever it is.
   @State private var attempt = 0
@@ -586,8 +588,8 @@ struct LinkThisDevicePage: View {
       .scrollBounceBehavior(.basedOnSize)
       .background(Color.amethyst.ignoresSafeArea())
       .toolbar {
-        // Not while it registers (as Android): what is under way at the hub cannot be taken back.
-        if phase != .linking, !busy {
+        // Also while it registers (as Android): then the page goes once what is out at the hub is answered.
+        if !cancelling {
           ToolbarItem(placement: .topBarLeading) { Button(role: .close) { cancel() } }
         }
       }
@@ -712,6 +714,10 @@ struct LinkThisDevicePage: View {
 
   /// Its registration, saved if its answer was lost, goes too, and its device at the hub if it got there.
   private func cancel() {
+    if phase == .linking || busy {
+      cancelling = true
+      return accounts.cancelSignIn()
+    }
     if linked != nil { accounts.cancelRegistration() }
     close()
   }
@@ -719,6 +725,8 @@ struct LinkThisDevicePage: View {
   private func register(_ got: YoLinked, replace: UInt8?) async {
     do {
       try await accounts.link(got, replace: replace)
+      close()
+    } catch is CancellationError {
       close()
     } catch AccountError.hub(.DeviceLimit(let devices)) {
       if got.vault != nil {

@@ -32,6 +32,7 @@ mod later_tests;
 mod list;
 #[cfg(test)]
 mod name_field_tests;
+mod patience;
 mod product;
 mod qr;
 #[cfg(test)]
@@ -346,7 +347,7 @@ pub trait StateDiagnostics: Send + Sync {
 
 /// The account's state, one SQLite database (WAL) the app and its extensions share, opened by each process.
 #[derive(uniffi::Object)]
-pub struct StateDb(Arc<yo_core::statedb::StateDb>, Mutex<Option<Client>>);
+pub struct StateDb(Arc<yo_core::statedb::StateDb>, Mutex<Option<Client>>, patience::Stop);
 
 impl StateDb {
     /// A registration the hub answered (`registration::answered`). One refused for good goes from the database;
@@ -399,7 +400,7 @@ impl StateDb {
     ) -> Result<Arc<Self>, YoError> {
         let report: yo_core::statedb::Report = Arc::new(move |kind| diagnostics.failure(kind));
         let db = yo_core::statedb::StateDb::open_fresh(path, key_of(state_key)?, report)?;
-        Ok(Arc::new(Self(Arc::new(db), Mutex::new(None))))
+        Ok(Arc::new(Self(Arc::new(db), Mutex::new(None), patience::Stop::default())))
     }
 
     /// Every later access to this database runs within `access`.
@@ -417,6 +418,12 @@ impl StateDb {
         Ok(self.0.registered::<Content>()?)
     }
 
+    /// The person's Cancel while a sign-in into this database goes on by itself (`patience`): no further try. The call
+    /// under way returns its last failure once its request, if one is out, is answered; then `give_up_registration`.
+    pub fn stop_trying(&self) {
+        self.2.stop();
+    }
+
     /// Given up by the person (Cancel): a registration the hub has not answered yet goes, so no later start finishes it.
     /// None if there was none; a state that signed in stays. Its `leave` is for after, off the person's way.
     pub fn give_up_registration(
@@ -424,6 +431,7 @@ impl StateDb {
         transport: Arc<dyn HttpTransport>,
         state_key: Vec<u8>,
     ) -> Result<Option<Arc<YoGivenUp>>, YoError> {
+        self.stop_trying();
         *self.aside() = None;
         let http: Arc<dyn yo_core::Transport> = wire(transport);
         let Some(client) = self.unanswered(&key_of(state_key)?, &http)? else { return Ok(None) };
@@ -1306,7 +1314,9 @@ pub fn open_backup(
             Door::Code(&code)
         }
     };
-    let opened = Client::open_backup(&*wire(transport), user_id.as_deref(), &door)?;
+    let opened = patience::tried(transport, &patience::Stop::default(), |http| {
+        Ok(Client::open_backup(http.as_ref(), user_id.as_deref(), &door)?)
+    })?;
     Ok(opened.map(|o| YoOpenedBackup { k: o.k.to_vec(), sealed: o.plain, record: o.record.into() }))
 }
 
@@ -1408,7 +1418,7 @@ pub struct YoLinkedVault {
 /// New device: opens a link at the hub with a one-time key (spec 2.5). `Refused` 404: the hub adds no devices.
 #[uniffi::export]
 pub fn link_start(transport: Arc<dyn HttpTransport>) -> Result<YoLinkRequest, YoError> {
-    let r = yo_core::link::start(&*wire(transport))?;
+    let r = patience::tried(transport, &patience::Stop::default(), |http| Ok(yo_core::link::start(http.as_ref())?))?;
     Ok(YoLinkRequest { id: r.id, secret: r.secret.to_vec(), text: r.text, pq: r.pq })
 }
 
@@ -1421,7 +1431,8 @@ pub fn link_wait(
 ) -> Result<Option<YoLinked>, YoError> {
     let request =
         yo_core::link::Request { id: request.id, secret: key_of(request.secret)?, text: request.text, pq: request.pq };
-    Ok(yo_core::link::wait(&*wire(transport), &request, wait_s)?.map(|l| {
+    let linked = patience::tried_later(transport, |http| Ok(yo_core::link::wait(http.as_ref(), &request, wait_s)?))?;
+    Ok(linked.map(|l| {
         let vault = match (l.user_id, l.vault_key, l.admit, l.mailbox_seed) {
             (Some(user), Some(vault_key), Some(admit), Some(seed)) => Some(YoLinkedVault {
                 user_id: user.to_vec(),
@@ -1560,7 +1571,10 @@ impl YoNameField {
     /// Fetches the unsigned challenge for the platform to attest over (App Attest, Play Integrity); `None`
     /// (off at the hub, no answer): the device is not verifiable, nothing to attest.
     pub fn start_device_check(&self) -> Option<Vec<u8>> {
-        let challenge = Client::attest_open_challenge(&*wire(self.transport.clone())).ok().flatten();
+        let challenge =
+            patience::tried_later(self.transport.clone(), |http| Ok(Client::attest_open_challenge(http.as_ref())?))
+                .ok()
+                .flatten();
         match &challenge {
             Some(c) => *self.challenge.lock().unwrap_or_else(PoisonError::into_inner) = Some(c.clone()),
             None => self.device_done(0, None),
@@ -1614,11 +1628,23 @@ impl YoNameField {
                     .0;
             };
             drop(field);
-            let answer =
-                Client::username_check(&*wire(self.transport.clone()), &query.text, query.challenge.as_deref())
+            let asked = patience::Asked::on(self.transport.clone());
+            let mut pauses = patience::Pauses::new();
+            let answer = loop {
+                let answer = Client::username_check(asked.as_ref(), &query.text, query.challenge.as_deref())
                     .map(|c| (c.status, c.name_min))
                     .map_err(drop);
-            field = self.lock();
+                field = self.lock();
+                // The hub says "later", or the connection broke off with Sign Up tapped: asked again, the spinner stays.
+                let away = if field.view().signup_pending { asked.away() } else { asked.later() };
+                let Some(pause) = away.and_then(|named| pauses.next(named)) else { break answer };
+                let same = |field: &mut yo_core::name_field::NameField| field.seq() == query.seq;
+                field = self.changed.wait_timeout_while(field, pause, same).unwrap_or_else(|e| e.into_inner()).0;
+                if field.seq() != query.seq {
+                    break answer;
+                }
+                drop(field);
+            };
             if field.seq() != query.seq {
                 return Self::state_of(&field, None); // a newer text's: its own check, and the app's to ask again
             }
@@ -2473,31 +2499,32 @@ impl YoClient {
     ) -> Result<Arc<Self>, YoError> {
         let key = key_of(state_key)?;
         let secret = key_of(account_secret)?;
-        let http: Arc<dyn yo_core::Transport> = wire(transport);
-        let mut turn = first_turn(&lock)?;
-        let aside = db.aside().take_if(|refused| refused.account_secret() == secret);
-        if let Some(mut refused) = aside.filter(|_| matches!(db.0.word(), Ok(None))) {
-            refused.persist_to(Shared::new(&db, None, lock.clone()).store, key)?;
-        }
-        // Not readable now is not none (`Save`): the choice is asked for again, nothing goes.
-        let (Loaded::Newer { word, state, records }, backing) = db.0.load_backed(&key)? else {
-            return Err(YoError::State);
-        };
-        let admitted = state.admit_hash.is_some();
-        let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
-        vault::set_up(&mut client);
-        if !client.is_registering() || client.account_secret() != secret {
-            return Err(YoError::State);
-        }
-        let shared = Shared { admitted, ..Shared::new(&db, Some(word), lock.clone()) };
-        if let Some(turn) = &mut turn {
-            turn.store = Some(shared.store.clone());
-        }
-        client.persist_to(shared.store.clone(), key)?;
-        client.replace_on_register(replace)?;
-        client.finish_registration().map_err(|e| db.answered(&key, &http, e))?;
-        drop(turn);
-        Ok(Self::on(client, shared))
+        patience::tried(transport, &db.2, |http| {
+            let mut turn = first_turn(&lock)?;
+            let aside = db.aside().take_if(|refused| refused.account_secret() == secret);
+            if let Some(mut refused) = aside.filter(|_| matches!(db.0.word(), Ok(None))) {
+                refused.persist_to(Shared::new(&db, None, lock.clone()).store, key)?;
+            }
+            // Not readable now is not none (`Save`): the choice is asked for again, nothing goes.
+            let (Loaded::Newer { word, state, records }, backing) = db.0.load_backed(&key)? else {
+                return Err(YoError::State);
+            };
+            let admitted = state.admit_hash.is_some();
+            let (mut client, _) = Client::from_backed_snapshot(http.clone(), *state, records, backing)?;
+            vault::set_up(&mut client);
+            if !client.is_registering() || client.account_secret() != secret {
+                return Err(YoError::State);
+            }
+            let shared = Shared { admitted, ..Shared::new(&db, Some(word), lock.clone()) };
+            if let Some(turn) = &mut turn {
+                turn.store = Some(shared.store.clone());
+            }
+            client.persist_to(shared.store.clone(), key)?;
+            client.replace_on_register(replace)?;
+            client.finish_registration().map_err(|e| db.answered(&key, http, e))?;
+            drop(turn);
+            Ok(Self::on(client, shared))
+        })
     }
 
     /// Registers a username into `db` under the turn, replacing what is there; saved before the request leaves. The
@@ -2526,24 +2553,35 @@ impl YoClient {
         let seed = legacy_seed.map(key_of).transpose()?;
         let legacy = legacy_storage_key.map(key_of).transpose()?.or(seed.map(|seed| yo_core::storage::key(&seed)));
         let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
-        let mut turn = first_turn(&lock)?;
-        let http: Arc<dyn yo_core::Transport> = wire(transport);
-        if let Some(secret) = account {
-            if let Some(resumed) = Self::resumed(&http, &db, &key, &lock, &mut turn, secret)? {
-                return Ok(resumed);
+        // Without a key of the app's nothing tells that a registration kept here is this one's: tried once.
+        patience::tried_if(account.is_some(), transport, &db.2, |http| {
+            let mut turn = first_turn(&lock)?;
+            if let Some(secret) = account {
+                if let Some(resumed) = Self::resumed(http, &db, &key, &lock, &mut turn, secret)? {
+                    return Ok(resumed);
+                }
             }
-        }
-        let shared = Shared::new(&db, db.0.word()?, lock.clone());
-        if let Some(turn) = &mut turn {
-            turn.store = Some(shared.store.clone());
-        }
-        let store = shared.store.clone();
-        let mut client =
-            Client::register_username_saved(http.clone(), store, key, &username, account, legacy, name, push, attest)
-                .map_err(|e| db.answered(&key, &http, e))?;
-        shared.keep(&mut client, &db, key)?;
-        drop(turn);
-        Ok(Self::on(client, shared))
+            let shared = Shared::new(&db, db.0.word()?, lock.clone());
+            if let Some(turn) = &mut turn {
+                turn.store = Some(shared.store.clone());
+            }
+            let store = shared.store.clone();
+            let mut client = Client::register_username_saved(
+                http.clone(),
+                store,
+                key,
+                &username,
+                account,
+                legacy,
+                name.clone(),
+                push.clone(),
+                attest.clone(),
+            )
+            .map_err(|e| db.answered(&key, http, e))?;
+            shared.keep(&mut client, &db, key)?;
+            drop(turn);
+            Ok(Self::on(client, shared))
+        })
     }
 
     /// Sends again what the hub did not take yet (`waiting`), without holding the client.
@@ -3301,6 +3339,9 @@ impl YoClient {
         events(self.with(|c| c.leave_group(&group))?)
     }
 }
+
+#[cfg(feature = "test-support")]
+pub use patience::{patience_for_tests, patience_of_the_apps};
 
 #[cfg(feature = "test-support")]
 impl YoClient {

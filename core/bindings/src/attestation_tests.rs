@@ -43,6 +43,7 @@ fn attestation_schedule_survives_reopen() {
         StateDb(
             Arc::new(yo_core::statedb::StateDb::open_fresh(&path, key, Arc::new(|_| {})).unwrap()),
             Default::default(),
+            Default::default(),
         )
     };
     let shared = Shared::new(&open(), None, None);

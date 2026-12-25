@@ -198,6 +198,7 @@ func syncedItemWithDoor(item: SyncedItem, secret: Data) -> SyncedItem? {
 let accountKey = Data([42])
 
 @MainActor final class Store {
+  var cancelled = false
   var account: Account? {
     didSet { if let account, let secret { SyncedAccount.save(account, secret: secret, inVault: inVault) } }
   }

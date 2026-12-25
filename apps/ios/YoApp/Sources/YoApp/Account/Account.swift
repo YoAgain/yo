@@ -287,6 +287,8 @@ final class AccountStore {
   private var securing: (k: Data, code: String)?
   private var newPasskey: Data?
   private var registering = false
+  /// The person cancelled the sign-in under way (`cancelSignIn`).
+  private var cancelled = false
   /// The client a door is being made with (`keepDoor`): a signed-out account's that still waits is not the next one's.
   private var keepingDoor: YoClient?
   /// Restored and storage not seen yet: its app icon is this phone's to take (`takeStorage`).
@@ -1062,8 +1064,12 @@ final class AccountStore {
   ) async throws -> Opened {
     // A second tap while signing in: the person is told to wait.
     guard !registering, account == replacing else { throw Diagnostics.expected(AccountError.busy) }
+    guard !cancelled else { throw CancellationError() }
     registering = true
-    defer { registering = false }
+    defer {
+      registering = false
+      if cancelled { cancelRegistration() }
+    }
     await deleting?.value  // the signed-out state goes first
     let transport = Hub.transport
     let push = Push.shared.registration
@@ -1112,9 +1118,12 @@ final class AccountStore {
           userID: client.userId(), deviceKey: client.deviceKey())
         return Opened(client)
       } }
+      cancelled = false  // its answer was on the way already
       cleanupOwnDevice(opened.client)
       RecoveryWords.unstage()  // of an account before, Yo deleted since: `secureWords` would take it up
       return opened
+    } catch _ where cancelled {
+      throw CancellationError()
     } catch YoError.Refused(let status) where status == 409 {
       throw AccountError.taken
     } catch YoError.Refused(let status) where status == 429 {
@@ -1128,6 +1137,7 @@ final class AccountStore {
 
   /// The key is kept until the hub answered (`NewAccountKey`), so retrying after a lost answer keeps the name.
   func register(_ username: String, attest: YoAttest? = nil) async throws {
+    cancelled = false
     let opened: Opened
     do {
       opened = try await register(username, secret: NewAccountKey.secret(for: username), attest: attest)
@@ -1571,6 +1581,7 @@ final class AccountStore {
   /// Linked from another device of the account (spec 2.5): registers as an added device with what it handed over.
   /// `replace`: after `DeviceLimit`, the device the owner chose to go for this one.
   func link(_ linked: YoLinked, replace: UInt8? = nil) async throws {
+    cancelled = false
     let opened = try await register(
       linked.username, secret: linked.accountSecret, legacyStorageKey: linked.legacyStorageKey, replace: replace,
       linked: linked.vault == nil ? nil : linked)
@@ -1613,7 +1624,18 @@ final class AccountStore {
     }
   }
 
+  /// The person's Cancel while Yo signs in: the core tries no more, and what is saved of it goes (`register`). An answer
+  /// already on its way still counts: then the account is signed in.
+  func cancelSignIn() {
+    cancelled = true
+    Task.detached(priority: .userInitiated) {
+      let database = try? SharedStateFile.app ? SharedStateFile.database() : StateFile.database()
+      database?.stopTrying()
+    }
+  }
+
   func restoreWithPasskey() async throws {
+    cancelled = false
     let answer = try await passkeys.ask(salt: BackupRecord.prfSalt)
     guard let prf = answer.prf else { throw Diagnostics.expected(AccountError.noPRF) }
     if try await restoreThroughDoor(.passkey(prf: prf)) { return }
@@ -1622,6 +1644,7 @@ final class AccountStore {
   }
 
   func restore(code: String) async throws {
+    cancelled = false
     if try await restoreThroughDoor(.recoveryKey(key: code)) {
       wordsSaved = true
       return
@@ -1825,6 +1848,7 @@ final class AccountStore {
     synced item: SyncedAccount.Item, legacyStorageKey: Data? = nil, replacing previous: Account? = nil
   ) async throws -> Bool {
     guard account == previous else { return false }
+    cancelled = false
     // The item of an account with a vault holds its keychain door, never the account key (Oy spec 2.6).
     if let door = syncedItemDoor(item: item) {
       return try await restoreThroughDoor(.keychain(secret: door), synced: item, replacing: previous)

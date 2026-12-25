@@ -377,7 +377,12 @@ import uniffi.yo.usernameValid
             Spacer(Modifier.height(10.dp))
             OnboardingButton(copy(ProductText.SIGN_UP), busy, register)
             OnboardingNote(s.error.takeIf { step == 0 })
-            TextButton(
+            // While it signs up, Cancel in this line's place.
+            if (submitting) TextButton(
+                onClick = repo::cancelSignIn, modifier = Modifier.padding(top = 14.dp), contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(stringResource(R.string.ui_cancel), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            } else TextButton(
                 onClick = { focusManager.clearFocus(); repo.clearError(); step = 2 },
                 enabled = !busy, modifier = Modifier.padding(top = 14.dp),
                 contentPadding = PaddingValues(0.dp),
@@ -416,7 +421,8 @@ import uniffi.yo.usernameValid
         }
     }
     if (step == 2) ModalBottomSheet(
-        onDismissRequest = { if (step == 2) { repo.clearError(); step = 0 } },
+        // Swiped away while it signs in: cancelled.
+        onDismissRequest = { if (step == 2) { repo.cancelSignIn(); repo.clearError(); step = 0 } },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Amethyst,
         contentColor = Color.White,

@@ -19,6 +19,8 @@ struct Onboarding: View {
   @State private var step = Step.welcome
   @State private var name = ""
   @State private var busy = false
+  /// Signing up a new name: Cancel is there meanwhile.
+  @State private var signingUp = false
   @State private var problem: String?
   /// The silent look for an iCloud Keychain account happens once, not each time the welcome comes back.
   @State private var looked = false
@@ -44,7 +46,8 @@ struct Onboarding: View {
     .foregroundStyle(.white)
     .animation(.smooth(duration: 0.35), value: step)
     .preferredColorScheme(.dark)
-    .sheet(isPresented: $signingInCard) { signInCard.appObjects() }
+    // Swiped away while it signs in: cancelled.
+    .sheet(isPresented: $signingInCard, onDismiss: { if busy { accounts.cancelSignIn() } }) { signInCard.appObjects() }
   }
 
   /// "By continuing you agree to the Terms.", Terms a white underlined link (no purple on purple).
@@ -108,16 +111,26 @@ struct Onboarding: View {
         }
 
         Note(problem)
-        // "Got Yo? Sign In" centred as one line.
-        Button { go(.logIn) } label: {
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(ProductText.gotYo.english).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
-            Text(ProductText.signIn.english).font(.yo(18))
+        // "Got Yo? Sign In" centred as one line; in its place Cancel while it signs up.
+        ZStack {
+          Button { go(.logIn) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(ProductText.gotYo.english).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+              Text(ProductText.signIn.english).font(.yo(18))
+            }
+            .lineLimit(1)
+            .fixedSize()
           }
-          .lineLimit(1)
-          .fixedSize()
+          .accessibilityLabel("Got Yo? Sign In")
+          .opacity(signingUp ? 0 : 1)
+          .accessibilityHidden(signingUp)
+          if signingUp {
+            Button("Cancel") { accounts.cancelSignIn() }
+              .font(.system(size: 15, weight: .semibold))
+              .environment(\.isEnabled, true)  // the page is disabled meanwhile
+              .accessibilityIdentifier("onboarding.cancel")
+          }
         }
-        .accessibilityLabel("Got Yo? Sign In")
         .padding(.top, 14)
 
         // Signing up agrees to the terms (App Review 1.2), said under the buttons; the link opens them in Safari.
@@ -290,16 +303,19 @@ struct Onboarding: View {
     problem = nil
     do {
       try await accounts.restore(synced: item)
+    } catch is CancellationError {
     } catch {
       problem = Problems.words(for: error)
     }
   }
 
   private func register() async {
-    defer { busy = false }
+    signingUp = true
+    defer { (busy, signingUp) = (false, false) }
     problem = nil
     do {
       try await accounts.register(name, attest: nameField?.attestation())
+    } catch is CancellationError {
     } catch AccountError.taken {
       registrationRefusal = .taken
       UINotificationFeedbackGenerator().notificationOccurred(.error)
@@ -327,6 +343,7 @@ struct Onboarding: View {
     problem = nil
     do {
       try await accounts.restore(code: code)
+    } catch is CancellationError {
     } catch {
       problem = Problems.words(for: error)
     }
@@ -343,6 +360,7 @@ struct Onboarding: View {
     problem = nil
     do {
       try await accounts.restoreWithPasskey()
+    } catch is CancellationError {
     } catch {
       problem = (error as? AccountError)?.errorDescription ?? "We couldn’t sign you in with a passkey. Try again or use your recovery key."
     }

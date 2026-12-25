@@ -805,7 +805,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** A page's own action failed with [e] in the session [origin]: a `410` signs that one out. The page says the rest. */
     fun ifReplaced(e: Exception, origin: Long) { if (e is YoException.Replaced) command(origin) { throw e } }
     private suspend fun failed(e: Exception, origin: Long) {
-        if (ofAccountBefore(e, sessions.isOver(origin))) return
+        if (signInCancelled || ofAccountBefore(e, sessions.isOver(origin))) return
         // A client closed under the app (its state written by another client meanwhile): opened again, no problem then.
         if (e is YoException.Closed && reopenClosed()) return
         if (e is YoException.Replaced) return signOut(replaced = true, only = origin)
@@ -824,7 +824,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** This phone keeps the key of its own interrupted sign-up for [name]: the hub's "taken" is this phone's. */
     fun ownsPendingRegistration(name: String): Boolean = runCatching { vault.has(registrationKey(name)) }.getOrDefault(false)
     suspend fun register(name: String, attest: YoAttest? = null) = accountTurn.withLock {
-        check(client == null)
+        check(client == null); cancelled = false
         mutable.update { it.copy(busy = true) }
         try {
             require(usernameValid(name)) { context.getString(R.string.valid_name) }
@@ -842,7 +842,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         } finally { mutable.update { it.copy(busy = false) } }
     }
     suspend fun restore(codeText: String) = accountTurn.withLock {
-        check(client == null)
+        check(client == null); cancelled = false
         mutable.update { it.copy(busy = true) }
         try {
             val code = recoveryKeyParse(codeText) ?: recoveryKeyParse(codeText.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.takeLast(64))
@@ -854,7 +854,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     internal suspend fun restorePasskey(answer: Passkeys.Answer) = accountTurn.withLock {
-        check(client == null)
+        check(client == null); cancelled = false
         mutable.update { it.copy(busy = true) }
         try {
             if (restoreThroughDoor(YoDoorSecret.Passkey(answer.prf))) return@withLock
@@ -886,6 +886,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      */
     private suspend fun registerCore(name: String, account: ByteArray, attest: YoAttest? = null,
         replace: UByte? = null, seed: ByteArray? = null, storageKey: ByteArray? = null): YoClient {
+        if (cancelled) throw CancellationException()
         val key = vault.secret("state-key")
         vault.write("vault-mode-due", byteArrayOf(1))
         var number = replace
@@ -908,6 +909,21 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 finally { pendingReplacement.value = null }
             }
         }
+    }
+
+    /** The person cancelled the sign-in under way: what it ends with is not told. */
+    @Volatile private var cancelled = false
+    val signInCancelled get() = cancelled && client == null
+
+    /** The person's Cancel while Yo signs in: the core tries no more, and what is saved of it goes. An answer already on
+     *  its way still counts: then the account is signed in. Nothing under way: nothing. */
+    fun cancelSignIn() {
+        if (client != null || !accountTurn.isLocked) return
+        cancelled = true
+        scope.launch(Dispatchers.IO) {
+            runCatching { vault.read("state-key")?.let { file.database(it).stopTrying() } }
+        }
+        cancelRegistration()
     }
 
     /** Cancel: a registration saved but not answered goes, then its device at the hub if it got there (asked once). An
@@ -948,7 +964,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     private suspend fun linkIntoVault(linked: YoLinked) = accountTurn.withLock {
-        check(client == null)
+        check(client == null); cancelled = false
         val key = vault.secret("state-key")
         vault.delete("keychain-door"); vault.write("vault-mode-due", byteArrayOf(1))
         val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
@@ -972,7 +988,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      * name registered anew after a deletion is another account (a kept sign-in of `migrate` names none).
      */
     private suspend fun signIn(item: SyncedItem, storageKey: ByteArray? = null, replace: UByte? = null) = accountTurn.withLock {
-        check(client == null)
+        check(client == null); cancelled = false
         // The item of an account with a vault holds its keychain door, never the account key (Oy spec 2.6).
         syncedItemDoor(item)?.let { door ->
             vault.write("keychain-door", door)
