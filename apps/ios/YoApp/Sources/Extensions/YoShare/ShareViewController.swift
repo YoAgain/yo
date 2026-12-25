@@ -1,7 +1,8 @@
-// The share sheet: tap bars to send the same media to several friends, then Done. Sends with the app's own state
-// (SharedState) one item after the other (an extension has about 120 MB). Each lies in the group's outbox for the app
-// first (ShareNote): what cannot go now, cannot be made small for lack of memory, or is cut off, the app sends. A video
-// over the limit goes through VideoTrimmer first; closed before that came up, the app asks instead (ShareInbox).
+// The share sheet: tap bars to send the same media to several friends, then Done. Each tap counts at once; it sends with
+// the app's own state (SharedState) one friend, one item after the other (an extension has about 120 MB). Each lies in
+// the group's outbox for the app from the tap on (ShareNote): what cannot go now, cannot be made small for lack of
+// memory, or is cut off, the app sends. A video over the limit goes through VideoTrimmer first; closed before that came
+// up, the app asks instead (ShareInbox).
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -71,7 +72,8 @@ final class ShareViewController: UIViewController {
 @MainActor @Observable
 final class ShareModel {
   enum Feedback: Equatable {
-    case sending, sent, queued, failed
+    /// `next`: tapped, and it goes once those tapped before it did.
+    case next, sending, sent, queued, failed
     /// It waits, and for what (`ProductWait`).
     case waits(String)
   }
@@ -85,6 +87,7 @@ final class ShareModel {
   let list = ShareBridge.readList()
   let ready = ShareBridge.container != nil
   private(set) var feedback: [String: Feedback] = [:]
+  /// Something tapped is on its way or in line.
   private(set) var sending = false
   private(set) var counts = (photos: 0, videos: 0)
   /// Over the limit and the trimmer could not cut it: nothing of this share goes.
@@ -104,8 +107,13 @@ final class ShareModel {
   private let stop = Stop()
   /// With an item's place, what names it for every friend it goes to: uploaded once for all of them.
   private let sheet = UUID().uuidString
-  /// What was tapped last is in the group's outbox, for the app should this end.
-  private var keeping: Task<[(item: Given, note: ShareNote)], Never>?
+  private struct Tap {
+    let friend: ShareBridge.Friend
+    /// Over once all of it is in the group's outbox, for the app should this end.
+    let keeping: Task<[(item: Given, note: ShareNote)], Never>
+  }
+  /// Who was tapped, in that order.
+  private var taps: [Tap] = []
   private var trim: VideoTrim?
   /// Done was tapped while it sends: the sheet closes by itself.
   private var closing = false
@@ -272,6 +280,7 @@ final class ShareModel {
 
   func title(_ friend: ShareBridge.Friend) -> String {
     switch feedback[friend.to] {
+    case .next: return productText(text: .sending, lang: .english)
     case .sending: return productSendWords(mark: mark, sending: true, lang: .english)
     case .sent: return productSendWords(mark: mark, sending: false, lang: .english)
     case .queued: return productText(text: .shareQueued, lang: .english)
@@ -281,39 +290,66 @@ final class ShareModel {
     }
   }
 
+  /// Each friend once, also while another one's is on its way.
   func canGive(to friend: ShareBridge.Friend) -> Bool {
-    productShareCanSend(sending: sending, tooLong: refused != nil, hasMedia: counts.photos + counts.videos > 0,
-      hasFeedback: feedback[friend.to] != nil)
+    !closing && !cancelled && productShareCanSend(
+      sending: false, tooLong: refused != nil, hasMedia: counts.photos + counts.videos > 0, hasFeedback: feedback[friend.to] != nil)
   }
 
+  /// Into the group's outbox now, whoever is still being sent to; from there one friend after the other, as tapped.
   func give(to friend: ShareBridge.Friend) {
     guard canGive(to: friend), let files, let owner = list?.owner else { return }
-    sending = true
-    feedback[friend.to] = .sending
+    feedback[friend.to] = sending ? .next : .sending
+    let before = taps.last?.keeping
     let keeping = Task { [sheet] in
       let made = await files.value.enumerated().map { Given(media: $1, share: "\(sheet)/\($0)") }
+      _ = await before?.value  // the app sends them in the order they were written
       return await Task.detached(priority: .userInitiated) {
         made.map { (item: $0, note: Self.keep($0, for: friend, of: owner)) }
       }.value
     }
-    self.keeping = keeping
+    taps.append(Tap(friend: friend, keeping: keeping))
+    guard !sending else { return }
+    sending = true
     Task {
-      defer {
-        sending = false
-        if cancelled { removeOriginals() }
-      }
-      let items = await keeping.value
-      let stop = stop
-      let lifetime = lifetime
-      let began = Date.now
-      let outcome = await CoreThreads.run { lifetime.run { Self.send(items, to: friend, owner: owner, stop: stop) } }
-      if outcome.sent > 0 { IntentSent.note(to: friend.to, back: false, began: began) }
-      if outcome.failed > 0 || items.isEmpty || !missing.isEmpty {
-        feedback[friend.to] = .failed
-      } else {
-        feedback[friend.to] = outcome.waits.map { .waits($0) } ?? (outcome.queued > 0 ? .queued : .sent)
-      }
+      while let tap = taps.first(where: { under($0) }) { await send(tap, owner: owner) }
+      sending = false
+      if cancelled { removeOriginals() }
     }
+  }
+
+  private func under(_ tap: Tap) -> Bool { [.next, .sending].contains(feedback[tap.friend.to]) }
+
+  /// However it ends for this friend, the next one's turn comes. The sheet ended: it is the app's, said at once.
+  private func send(_ tap: Tap, owner: String) async {
+    let friend = tap.friend
+    feedback[friend.to] = .sending
+    let items = await tap.keeping.value
+    let stop = stop
+    let lifetime = lifetime
+    let began = Date.now
+    let outcome = await CoreThreads.run { lifetime.run { Self.send(items, to: friend, owner: owner, stop: stop) } }
+    if outcome.sent > 0 { IntentSent.note(to: friend.to, back: false, began: began) }
+    if outcome.failed > 0 || items.isEmpty || !missing.isEmpty {
+      feedback[friend.to] = .failed
+    } else {
+      feedback[friend.to] = outcome.waits.map { .waits($0) } ?? (outcome.queued > 0 ? .queued : .sent)
+    }
+    if cancelled { tell(outcome.failed) }
+  }
+
+  /// Its turn did not come before the end: the app has it, or there was no room to keep it.
+  private func leave(_ tap: Tap, _ items: [(item: Given, note: ShareNote)]) {
+    let lost = items.count { !$0.note.kept }
+    // One under way says itself how it ended.
+    if cancelled, feedback[tap.friend.to] == .next { tell(lost) }
+    feedback[tap.friend.to] = !items.isEmpty && missing.isEmpty && lost == 0 ? .queued : .failed
+  }
+
+  /// Not sent, and nobody sees the bar any more: the app says it at its next start.
+  private func tell(_ lost: Int) {
+    guard let container = ShareBridge.container else { return }
+    for _ in 0..<lost { PickNotes.lost(in: container).add(UUID(), video: counts.photos == 0) }
   }
 
   /// What is shared, and what names it.
@@ -379,27 +415,30 @@ final class ShareModel {
     Hub.bytes(client.userId())?.base64EncodedString()
   }
 
-  /// Done: what was tapped is sent first, for five seconds at most; what does not go by then the app sends, which the
-  /// bar says for a second. A second tap closes at once.
+  /// Done: what was tapped is sent first, for five seconds at most in all; what does not go by then the app sends, which
+  /// its bar says for a second. A second tap closes at once.
   func close() {
-    guard !closing, let to = feedback.first(where: { $0.value == .sending })?.key else { return cancel() }
+    let left = taps.filter { under($0) }
+    guard !closing, !left.isEmpty else { return cancel() }
     closing = true
     Task {
       let end = ContinuousClock.now + .seconds(5)
       while sending, closing, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
       guard closing else { return }
-      if feedback[to] == .sent { return cancel() }
+      let ended = { self.taps.map { self.feedback[$0.friend.to] } }
+      if ended().allSatisfy({ $0 == .sent }) { return cancel() }
       if sending {
         halt()
-        Task {
-          let items = await keeping?.value ?? []
-          guard feedback[to] == .sending else { return }
-          feedback[to] = !items.isEmpty && missing.isEmpty && items.allSatisfy(\.note.kept) ? .queued : .failed
+        for tap in left {
+          Task {
+            let items = await tap.keeping.value
+            if under(tap) { leave(tap, items) }
+          }
         }
       }
       try? await Task.sleep(for: .seconds(1))
       // Not Sent stays to be read.
-      if feedback[to] == .failed { closing = false } else if closing { cancel() }
+      if ended().contains(.failed) { closing = false } else if closing { cancel() }
     }
   }
 
@@ -408,7 +447,7 @@ final class ShareModel {
     guard !cancelled else { return }
     cancelled = true
     halt()
-    guard sending, let keeping else {
+    guard sending else {
       removeOriginals()
       return done()
     }
@@ -419,7 +458,11 @@ final class ShareModel {
       if expired { over.signal() } else { over.wait() }
     }
     Task {
-      _ = await keeping.value
+      for tap in taps {
+        let items = await tap.keeping.value
+        if feedback[tap.friend.to] == .next { leave(tap, items) }
+      }
+      removeOriginals()
       done()
       over.signal()
     }
@@ -521,7 +564,7 @@ struct ShareView: View {
                   Button {
                     model.give(to: friend)
                   } label: {
-                    Text(model.title(friend))
+                    words(friend)
                       .font(.yo(Metrics.rowFont))
                       .foregroundStyle(model.feedback[friend.to] == .failed ? Color.alizarin : .white)
                       .lineLimit(1)
@@ -577,6 +620,12 @@ struct ShareView: View {
       .animation(.smooth, value: model.refused)
     }
     .preferredColorScheme(.dark)  // white on purple, as the app's list
+  }
+
+  /// In line behind another one: a clock before it, and the name for VoiceOver as on every bar.
+  private func words(_ friend: ShareBridge.Friend) -> Text {
+    model.feedback[friend.to] == .next
+      ? Text("\(Image(systemName: "clock")) \(model.title(friend))") : Text(verbatim: model.title(friend))
   }
 
   private func note(_ text: String) -> some View {

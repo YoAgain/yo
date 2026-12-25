@@ -67,7 +67,7 @@ enum VideoRefusal { case tooLong, unreadable; static func of(seconds: Double?, p
 
 enum ShareBridge {
   struct Friend: Sendable { var name = "Mia", to = "mia" }
-  struct List: Sendable { let owner = "me", friends = [Friend()] }
+  struct List: Sendable { let owner = "bWU=", friends = ["mia", "ben", "zoe"].map { Friend(name: $0, to: $0) } }
   struct Share { let id: UUID, data: Data }
   struct Yo { }
   static let container: URL? = FileManager.default.temporaryDirectory.appendingPathComponent("group")
@@ -75,11 +75,13 @@ enum ShareBridge {
   static func readList() -> List? { List() }
   static func note(_ id: UUID, in dir: URL) -> URL { dir.appendingPathComponent("\(id.uuidString).json") }
   static func media(_ share: Share, in dir: URL) -> URL { dir.appendingPathComponent("\(share.id.uuidString).jpg") }
-  static func put(_ file: MediaFile, for _: Friend, of _: String, share: String) -> Share? { put(file.data, share) }
-  static func putOriginal(_ url: URL, kind: MediaFile.Kind, cut: Bool, for _: Friend, of _: String, share: String) -> Share? {
-    (try? Data(contentsOf: url)).flatMap { put($0, share) }
+  static func put(_ file: MediaFile, for to: Friend, of _: String, share: String) -> Share? { put(file.data, to, share) }
+  static func putOriginal(_ url: URL, kind: MediaFile.Kind, cut: Bool, for to: Friend, of _: String, share: String) -> Share? {
+    (try? Data(contentsOf: url)).flatMap { put($0, to, share) }
   }
-  private static func put(_ data: Data, _ place: String) -> Share? {
+  private static func put(_ data: Data, _ to: Friend, _ share: String) -> Share? {
+    if world.noRoom.contains(to.to) { return nil }
+    let place = "\(world.next()) \(to.to) \(share.split(separator: "/").last!)"
     let share = Share(id: UUID(), data: data)
     try! FileManager.default.createDirectory(at: outbox!, withIntermediateDirectories: true)
     try! data.write(to: media(share, in: outbox!))
@@ -93,24 +95,59 @@ enum ShareBridge {
   static func post(_: [Yo]) async {}
 }
 
-// The core and iOS: the state is locked, so all that is tapped is the app's.
+// The core and iOS.
+
+/// The hub and the state: closed, all that is tapped is the app's.
+final class World: @unchecked Sendable {
+  private let lock = NSLock()
+  private var state = (number: 100, open: false, takes: 0.0, refuses: Set<String>(), noRoom: Set<String>(), arrived: [String](),
+    uploads: [String: Int](), at: 0, most: 0)
+  func next() -> Int { lock.withLock { state.number += 1; return state.number } }
+  func begin(open: Bool, takes: Double, refuses: Set<String>, noRoom: Set<String>) {
+    lock.withLock { state = (100, open, takes, refuses, noRoom, [], [:], 0, 0) }
+  }
+  var open: Bool { lock.withLock { state.open } }
+  var takes: Double { lock.withLock { state.takes } }
+  var refuses: Set<String> { lock.withLock { state.refuses } }
+  var noRoom: Set<String> { lock.withLock { state.noRoom } }
+  /// What the friends got, in its order: "mia 1".
+  var arrived: [String] { lock.withLock { state.arrived } }
+  /// The most sends at the same time.
+  var most: Int { lock.withLock { state.most } }
+  var uploads: [String: Int] { lock.withLock { state.uploads } }
+  func enter() { lock.withLock { state.at += 1; state.most = max(state.most, state.at) } }
+  func leave(_ got: String?) { lock.withLock { state.at -= 1; if let got { state.arrived.append(got) } } }
+  func upload(_ share: String) { lock.withLock { state.uploads[share, default: 0] += 1 } }
+}
+let world = World()
 
 struct YoEvent: Sendable {}
 struct YoGroup { var id = "", name = "" }
-struct Uploaded { var media = 0, events: [YoEvent] = [] }
-struct Sealed { var media = 0, ciphertext = Data() }
-enum MessageKind { case photo(media: Int), video(media: Int, durationMs: UInt32) }
+struct Uploaded { var media = "", events: [YoEvent] = [] }
+struct Sealed { var media = "", ciphertext = Data() }
+enum MessageKind { case photo(media: String), video(media: String, durationMs: UInt32) }
 final class YoClient: Sendable {
   func userId() -> String { "me" }
   func groups() throws -> [YoGroup] { [] }
-  func uploadMediaShared(target: String, share: String, media: Int, ciphertext: Data) throws -> Uploaded { Uploaded() }
-  func sendOnce(target: String, kind: MessageKind, once: OneSend) throws -> [YoEvent]? { [] }
+  func uploadMediaShared(target: String, share: String, media: String, ciphertext: Data) throws -> Uploaded {
+    world.upload(share)
+    return Uploaded(media: media)
+  }
+  func sendOnce(target: String, kind: MessageKind, once: OneSend) throws -> [YoEvent]? {
+    world.enter()
+    Thread.sleep(forTimeInterval: world.takes)
+    guard !world.refuses.contains(target) else { world.leave(nil); throw YoError.Refused(status: 404) }
+    guard once.take() else { world.leave(nil); return nil }
+    once.queued()
+    if case .photo(let media) = kind { world.leave("\(target) \(media)") } else { world.leave(target) }
+    return []
+  }
   func sendWaits(target: String) -> Bool? { nil }
 }
-enum Guest { static func open(within: Double) -> YoClient? { nil } }
+enum Guest { static func open(within: Double) -> YoClient? { world.open ? YoClient() : nil } }
 enum Hub { static func bytes(_ hex: String) -> Data? { Data(hex.utf8) } }
 func sendTarget(to: String) -> String { to }
-func sealMedia(plain: Data, width: UInt16, height: UInt16) throws -> Sealed { Sealed() }
+func sealMedia(plain: Data, width: UInt16, height: UInt16) throws -> Sealed { Sealed(media: String(decoding: plain, as: UTF8.self)) }
 enum Diagnostics { static func record(_: Error) {} }
 enum IntentSent { static func note(to: String, back: Bool, began: Date) {} }
 enum CoreThreads { static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T { await Task.detached { work() }.value } }
@@ -137,20 +174,30 @@ func productShareLimits() -> ShareLimits { ShareLimits() }
 func productMediaSign(kind: MediaFile.Kind) -> String { "" }
 func productShareSubtitle(photos: UInt32, videos: UInt32, lang: ProductLanguage) -> String { "" }
 func productSendWords(mark: String, sending: Bool, lang: ProductLanguage) -> String { "" }
-func productShareCanSend(sending: Bool, tooLong: Bool, hasMedia: Bool, hasFeedback: Bool) -> Bool { !sending && !hasFeedback }
-extension ProductText { static let shareQueued = ProductText.waitingToSend, notSent = ProductText.waitingToSend }
+func productShareCanSend(sending: Bool, tooLong: Bool, hasMedia: Bool, hasFeedback: Bool) -> Bool {
+  !sending && !tooLong && hasMedia && !hasFeedback
+}
+extension ProductText {
+  static let shareQueued = ProductText.waitingToSend, notSent = ProductText.waitingToSend, sending = ProductText.waitingToSend
+}
 
 // What is checked
 
 /// What the app takes from the group, by its place in the share, and what its next start tells of.
 func appHas() -> (sent: [String], told: [Bool]) {
+  let (sent, told) = appHasFor()
+  return (sent.map { $0.components(separatedBy: " ")[1] }, told)
+}
+
+/// The same with whom it is for: "mia 1", as written.
+func appHasFor() -> (sent: [String], told: [Bool]) {
   let files = (try? FileManager.default.contentsOfDirectory(at: ShareBridge.outbox!, includingPropertiesForKeys: nil)) ?? []
   let notes = files.compactMap { ShareNote.claim($0) }.map { note -> (String, String) in
     let id = String(note.lastPathComponent.prefix { $0 != "." })
     let media = try! Data(contentsOf: ShareBridge.outbox!.appendingPathComponent("\(id).jpg"))
     return (String(decoding: try! Data(contentsOf: note), as: UTF8.self), String(decoding: media, as: UTF8.self))
   }
-  return (notes.sorted { $0.0 < $1.0 }.map(\.1), PickNotes.lost(in: ShareBridge.container!).take())
+  return (notes.sorted { $0.0 < $1.0 }.map { "\($0.0.components(separatedBy: " ")[1]) \($0.1)" }, PickNotes.lost(in: ShareBridge.container!).take())
 }
 
 enum Ends { case swiped, done, byItself }
@@ -160,6 +207,7 @@ enum Ends { case swiped, done, byItself }
   -> (sent: [String], told: [Bool], took: Duration, feedback: ShareModel.Feedback?)
 {
   try? FileManager.default.removeItem(at: ShareBridge.container!)
+  world.begin(open: false, takes: 0, refuses: [], noRoom: [])
   var over = false
   let model = ShareModel(showTrim: { _ in }, done: { over = true })
   model.prepare(items)
@@ -182,7 +230,83 @@ enum Ends { case swiped, done, byItself }
   return (sent, told, took, model.feedback["mia"])
 }
 
+/// Three friends tapped one right after the other, each `twice` or once; then the sheet ends so.
+@MainActor func three(
+  _ items: [NSItemProvider], _ ends: Ends, takes: Double = 0.1, refuses: Set<String> = [], noRoom: Set<String> = [], twice: Bool = false,
+  open: Bool = true
+) async -> (arrived: [String], app: [String], told: [Bool], bars: [ShareModel.Feedback?], atOnce: [ShareModel.Feedback?], over: Bool, took: Duration) {
+  try? FileManager.default.removeItem(at: ShareBridge.container!)
+  world.begin(open: open, takes: takes, refuses: refuses, noRoom: noRoom)
+  var over = false
+  let model = ShareModel(showTrim: { _ in }, done: { over = true })
+  model.prepare(items)
+  try? await Task.sleep(for: .milliseconds(300))
+  let friends = model.friends!
+  for friend in friends {
+    model.give(to: friend)
+    if twice { model.give(to: friend) }
+    try? await Task.sleep(for: .milliseconds(10))
+  }
+  if twice { for friend in friends { model.give(to: friend) } }
+  let bars = { friends.map { model.feedback[$0.to] } }
+  let atOnce = bars()
+  let began = ContinuousClock.now
+  switch ends {
+  case .swiped: model.cancel()
+  case .done: model.close()
+  case .byItself: break
+  }
+  let most = began + .seconds(15)
+  while ContinuousClock.now < most, ends == .byItself ? model.sending : !over && !(ends == .done && !model.sending && bars().contains(.failed)) {
+    try? await Task.sleep(for: .milliseconds(20))
+  }
+  let took = began.duration(to: .now)
+  // What the end cut off goes on until its own step is over.
+  while model.sending, ContinuousClock.now < most { try? await Task.sleep(for: .milliseconds(20)) }
+  try? await Task.sleep(for: .milliseconds(100))
+  let (app, told) = appHasFor()
+  return (world.arrived, app, told, bars(), atOnce, over, took)
+}
+
+@MainActor func checkThree() async {
+  typealias Item = NSItemProvider
+  let two = { [Item("1", .file), Item("2", .memory)] }
+  let all = ["mia 1", "mia 2", "ben 1", "ben 2", "zoe 1", "zoe 2"]
+  // Each tap counts at once, each gets all of it once, in the order tapped, never two at a time, each photo up by one name.
+  let quick = await three(two(), .byItself)
+  check(quick.atOnce == [.sending, .next, .next], "said at once: \(quick)")
+  check(quick.arrived == all && quick.app.isEmpty && quick.bars == [.sent, .sent, .sent], "three friends: \(quick)")
+  check(world.most == 1 && world.uploads.count == 2, "one after the other, two names: \(world.most) \(world.uploads)")
+  // Tapped twice, and once more after the others: still once.
+  let twice = await three(two(), .byItself, twice: true)
+  check(twice.arrived == all && twice.app.isEmpty, "tapped twice: \(twice)")
+  // One fails: the others get it, and it says so.
+  let fails = await three(two(), .byItself, refuses: ["mia"])
+  check(fails.arrived == Array(all[2...]) && fails.app.isEmpty && fails.bars == [.failed, .sent, .sent], "one fails: \(fails)")
+  // Closed while the first is still under way: what is not at a friend is with the app, each once, in its order.
+  for ends in [Ends.swiped, .done] {
+    let cut = await three(two(), ends, takes: ends == .swiped ? 1 : 3)
+    check((cut.arrived + cut.app) == all && !cut.arrived.isEmpty && cut.app.count >= 2 && cut.told.isEmpty && cut.over, "closed, \(ends): \(cut)")
+    check(cut.took < .seconds(8) && !cut.bars.contains(.next) && !cut.bars.contains(.sending), "closed, \(ends), its bars: \(cut)")
+  }
+  // Done with time enough: all sent, then it closes.
+  let done = await three(two(), .done)
+  check(done.arrived == all && done.app.isEmpty && done.over && done.took < .seconds(3), "Done: \(done)")
+  // Done, one refused: it stays to be read.
+  let read = await three(two(), .done, refuses: ["ben"])
+  check(read.arrived.count == 4 && !read.over && read.bars == [.sent, .failed, .sent], "Done, one refused: \(read)")
+  // A photo that hangs, swiped away: the others are with the app for each friend, it is told.
+  let hangs = await three([Item("1", .file), Item("2", .hangs), Item("3", .file)], .swiped)
+  check(hangs.app + hangs.arrived == ["mia 1", "mia 3", "ben 1", "ben 3", "zoe 1", "zoe 3"] && hangs.told == [false], "one hangs: \(hangs)")
+  // No room for one friend's: told, the others' is there.
+  let full = await three(two(), .swiped, takes: 1, noRoom: ["ben"])
+  check(full.arrived + full.app == ["mia 1", "mia 2", "zoe 1", "zoe 2"] && full.told == [false, false], "no room: \(full)")
+  let said = await three(two(), .done, takes: 3, noRoom: ["ben"])
+  check(said.bars[1...] == [.failed, .queued] && !said.over && said.told.isEmpty, "no room, Done: \(said)")
+}
+
 @MainActor func checkAll() async {
+  await checkThree()
   typealias Item = NSItemProvider
   // All here.
   let all = await share([Item("1", .file), Item("2", .memory), Item("3", .file)], .byItself)
