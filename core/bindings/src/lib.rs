@@ -1671,9 +1671,10 @@ impl YoNameField {
         sign_up_of(self.lock().sign_up())
     }
 
-    /// Cancel while a Sign Up waits for the check: it waits no more, and the check under way decides nothing. `text`
-    /// is checked anew: the check number to run, as from `typed`.
-    pub fn cancel_sign_up(&self, text: String, own_key: bool) -> Option<u64> {
+    /// `text` is checked anew, whatever is known of it: the check number to run, as from `typed`. For Sign Up on a name
+    /// that could not be checked; and for Cancel while a Sign Up waits for the check: it waits no more, and the check
+    /// under way decides nothing.
+    pub fn check_anew(&self, text: String, own_key: bool) -> Option<u64> {
         let mut field = self.lock();
         field.typed_own("", false);
         field.typed_own(&text, own_key);

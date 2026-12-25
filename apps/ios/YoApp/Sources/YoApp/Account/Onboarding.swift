@@ -263,14 +263,20 @@ struct Onboarding: View {
 
   private func signUp() {
     guard !busy, !pending, let nameField else { return }
+    // Not checked, as the hub was away: checked again, and Sign Up waits for it.
+    if registrationRefusal == nil, nameState?.phase == .offline { checkAnew(nameField) }
     finish(registrationRefusal == nil ? nameField.signUp() : .shake)
+  }
+
+  private func checkAnew(_ field: YoNameField) {
+    sequence = field.checkAnew(text: name, ownKey: NewAccountKey.has(name))
+    nameState = field.state()
   }
 
   /// Cancel: the name is still being checked, or it signs up.
   private func cancelSignUp() {
     guard pending, let nameField else { return accounts.cancelSignIn() }
-    sequence = nameField.cancelSignUp(text: name, ownKey: NewAccountKey.has(name))
-    nameState = nameField.state()
+    checkAnew(nameField)
   }
 
   private func finish(_ decision: YoSignUp) {

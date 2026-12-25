@@ -302,8 +302,16 @@ import uniffi.yo.usernameValid
             }
         }
     }
+    fun checkAnew() {
+        sequence = field.checkAnew(name, repo.ownsPendingRegistration(name))
+        state = field.state()
+    }
     val register: () -> Unit = {
-        if (!s.busy && !submitting && !state.signupPending) finish(if (registrationRefusal == null) field.signUp() else YoSignUp.SHAKE)
+        if (!s.busy && !submitting && !state.signupPending) {
+            // Not checked, as the hub was away: checked again, and Sign Up waits for it.
+            if (registrationRefusal == null && state.phase == YoNamePhase.OFFLINE) checkAnew()
+            finish(if (registrationRefusal == null) field.signUp() else YoSignUp.SHAKE)
+        }
     }
     // Play Integrity can take longer than the field waits: a name too short without it is checked once more with it.
     fun checkAgain() {
@@ -379,12 +387,7 @@ import uniffi.yo.usernameValid
             OnboardingNote(s.error.takeIf { step == 0 })
             // While it signs up, Cancel in this line's place.
             if (submitting || state.signupPending) TextButton(
-                onClick = {
-                    if (submitting) repo.cancelSignIn() else {
-                        sequence = field.cancelSignUp(name, repo.ownsPendingRegistration(name))
-                        state = field.state()
-                    }
-                }, modifier = Modifier.padding(top = 14.dp), contentPadding = PaddingValues(0.dp),
+                onClick = { if (submitting) repo.cancelSignIn() else checkAnew() }, modifier = Modifier.padding(top = 14.dp), contentPadding = PaddingValues(0.dp),
             ) {
                 Text(stringResource(R.string.ui_cancel), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             } else TextButton(

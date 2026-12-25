@@ -433,7 +433,7 @@ fn cancelled_a_sign_up_does_not_wait_for_the_name() {
             }
             std::thread::sleep(Duration::from_millis(100));
             let cancelled = Instant::now();
-            let again = field.cancel_sign_up(hub.name.clone(), false).unwrap();
+            let again = field.check_anew(hub.name.clone(), false).unwrap();
             assert!(again != check && !field.state().signup_pending, "{met:?}");
             let (shown, ended) = checking.join().unwrap();
             line.times.store(0, SeqCst);
@@ -443,5 +443,21 @@ fn cancelled_a_sign_up_does_not_wait_for_the_name() {
         });
         assert!(shown.decided.is_none() && took < Duration::from_secs(2), "{met:?}: {took:?}");
         assert!(matches!(field.sign_up(), yo::YoSignUp::Go), "{met:?}: tapped again");
+    }
+}
+
+/// The hub was away for the whole name check: Sign Up tapped once it is back checks the name again and goes on by that.
+#[test]
+fn a_name_that_could_not_be_checked_is_checked_again_for_sign_up() {
+    let hub = Way::new("name");
+    for met in [Met::Later, Met::Lost, Met::Says(429)] {
+        let line = Line::new(&hub.hub, 0, 1, met);
+        let field = yo::YoNameField::new(line.clone());
+        field.device_done(0, None);
+        let check = field.typed(hub.name.clone(), false).unwrap();
+        assert!(field.check(check).phase == yo::YoNamePhase::Offline, "{met:?}");
+        let again = field.check_anew(hub.name.clone(), false).unwrap();
+        assert!(matches!(field.sign_up(), yo::YoSignUp::Wait), "{met:?}");
+        assert!(matches!(field.check(again).decided, Some(yo::YoSignUp::Go)), "{met:?}");
     }
 }
