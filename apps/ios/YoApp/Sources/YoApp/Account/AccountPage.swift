@@ -86,14 +86,11 @@ struct AccountPage: View {
           Button(tr("Sign Out"), role: .destructive) { reset() }
           Button(tr("Cancel"), role: .cancel) {}
         } message: { account in
-          // In a vault its doors say it: a recovery key made there, or on another device, is not in `secured`.
-          let safe = account.secured
-            || (accounts.hasVault && (!accounts.vaultPasskeys.isEmpty || accounts.vaultHasRecoveryKey))
           if notSaved {
             Text(tr("Friends added on this device haven’t been saved to your account yet. Open Yo on another device first, or they’ll be lost."))
           } else if RecoveryWords.unsaved {
             Text(tr("Your recovery key was not saved. If you shared it, it won’t bring your account back."))
-          } else if !safe {
+          } else if !accounts.hasWayBack {
             Text(tr("Your account isn’t secured. Set up recovery methods to access your account."))
           } else if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) {
             Text(tr("Check that you still have your recovery key."))

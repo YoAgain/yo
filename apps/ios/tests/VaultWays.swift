@@ -65,7 +65,10 @@ enum SyncedAccount {
     if items[account.userID]?.door != nil { pending.remove(account.userID) } else { pending.insert(account.userID) }
   }
 }
-struct Account: Equatable { var userID = Data([1]); var byPasskey = false; var passkeyAuth: Bool? }
+struct Account: Equatable {
+  var userID = Data([1]); var byPasskey = false; var passkeyAuth: Bool?; var byCode: Bool?
+  var secured: Bool { byPasskey || byCode == true }
+}
 
 /// A password manager: one passkey for each account, a new one in place of the one before.
 @MainActor final class Passkeys {
@@ -270,5 +273,28 @@ for replaced in [false, true] {
 check(!RecoveryRules.keyOn(vault: true, confirmed: false, secured: true, saved: true, here: true), "on as the vault notes it")
 check(RecoveryRules.keyOn(vault: true, confirmed: true, secured: true, saved: false, here: true), "also from another device")
 check(RecoveryRules.keyOn(vault: false, confirmed: false, secured: true, saved: true, here: true), "no vault")
+
+// Signing out: in a vault its doors say whether a way back is left, not that this account once came in through a passkey.
+store = phone(before)
+store.client!.doors = [YoVaultDoor(kind: 2, id: Data([1]), createdMs: 1, credential: Data([7])), keychain]
+await store.refreshVault()
+check(store.hasWayBack, "its passkey")
+store.client!.doors = [keychain]
+await store.refreshVault()
+check(store.account!.secured && !store.hasWayBack, "the last passkey removed, and nobody is told")
+store.client!.doors = [key("mine", made: 60), keychain]
+await store.refreshVault()
+check(store.hasWayBack, "the recovery key is left")
+store.client!.doors = [YoVaultDoor(kind: 2, id: Data([1]), createdMs: 1, credential: Data([7])), key("mine", made: 60)]
+await store.refreshVault()
+check(store.hasWayBack, "both")
+// One of before the vault, not confirmed yet; and without a vault what this phone knows.
+store = phone(before)
+await store.refreshVault()
+check(store.passkeyToConfirm && store.hasWayBack, "one of before the vault")
+for secured in [true, false] {
+  store = phone { $0.hasVault = false; $0.account = Account(byCode: secured) }
+  check(store.hasWayBack == secured, "no vault, secured \(secured)")
+}
 names.forEach(UserDefaults.standard.removeObject)
 print("vault ways: ok")

@@ -58,4 +58,10 @@ enum RecoveryRules {
   static func passkeyToConfirm(vault: Bool, doors: Int, before: Bool, taken: Bool, pending: Bool) -> Bool {
     vault && (pending || before && !taken && doors == 0)
   }
+
+  /// Whether anything but this phone brings the account back. `secured`: what this phone knows, for an account without
+  /// a vault. `passkeyToConfirm`: one of before the vault still does.
+  static func hasWayBack(vault: Bool, passkeys: Int, recoveryKey: Bool, passkeyToConfirm: Bool, secured: Bool) -> Bool {
+    vault ? passkeys > 0 || recoveryKey || passkeyToConfirm : secured
+  }
 }
