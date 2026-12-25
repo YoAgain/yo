@@ -94,9 +94,13 @@ check(said((.coming(.loading(0.2), long: true), true), (.coming(.loading(0.6), l
   == "Loading 2 from Photos… 40%", "two")
 check(said((.coming(.loading(0.2), long: true), true), (.coming(.loading(nil), long: true), true))?.text
   == "Loading 2 from Photos…", "one of them without a number")
-check(said((.coming(.quiet(0.2), long: true), true), (.here, true)) == .init(text: PickWords.stillLoading, again: true), "quiet")
+check(said((.coming(.quiet(0.2), long: true), true), (.here, true)) == .init(text: PickWords.stillLoading, mark: .ring(0.2), again: true), "quiet")
 check(said((.failed, false), (.coming(.quiet(nil), long: true), true))
-  == .init(text: "Couldn’t Load 1 Photo · Try Again", again: true), "failed")
+  == .init(text: "Couldn’t Load 1 Photo · Try Again", mark: .warning, again: true), "failed")
+check(said((.coming(.loading(0.25), long: true), true), (.coming(.loading(0.75), long: true), true))?.mark == .ring(0.5),
+  "the ring as the number")
+check(said((.coming(.loading(0.2), long: true), true), (.coming(.loading(nil), long: true), true))?.mark == .ring(nil),
+  "without a number it turns")
 check(PickWords.notLoaded(videos: [true, true]) == "Couldn’t Load 2 Videos", "videos")
 check(PickWords.unsent(videos: [false]) == "1 photo couldn’t be sent", "unsent")
 check(PickWords.unsent(videos: [false, true]) == "2 items couldn’t be sent", "both kinds")

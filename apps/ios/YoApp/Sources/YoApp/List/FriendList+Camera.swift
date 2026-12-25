@@ -69,8 +69,15 @@ extension FriendList {
   /// In camera mode what to do, in a glass capsule over the controls.
   var title: some View {
     let said = pickSays
-    return Text(said?.text ?? (picked.isEmpty ? "Tap or hold a name" : "Tap a name to send selected media"))
-      .monospacedDigit()
+    return HStack(spacing: 8) {
+      switch said?.mark {
+      case .ring(let part): PickRing(part: part, width: 2.5).controlSize(.small).frame(width: 16, height: 16).accessibilityHidden(true)
+      case .warning: Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+      case nil: EmptyView()
+      }
+      Text(said?.text ?? (picked.isEmpty ? "Tap or hold a name" : "Tap a name to send selected media"))
+        .monospacedDigit()
+    }
       .font(.system(size: 15, weight: .semibold))
       .foregroundStyle(.white)
       .lineLimit(1)
@@ -98,7 +105,7 @@ extension FriendList {
               ForEach(0..<columns, id: \.self) { column in
                 let index = row * columns + column
                 if index < picked.count {
-                  tile(picked[index])
+                  tile(picked[index], ofSeveral: true)
                     .frame(width: side, height: side)
                     .clipped()
                 } else {
@@ -118,19 +125,23 @@ extension FriendList {
     }
   }
 
-  /// Its picture as soon as there is one; how far it is while it comes.
-  private func tile(_ pick: Pick) -> some View {
+  /// Its picture as soon as there is one. Names lie over it, so no sign on it: the hint has that. Of several, one that
+  /// still comes fills with light from below, one that did not come is red.
+  private func tile(_ pick: Pick, ofSeveral: Bool = false) -> some View {
     Color.black
       .overlay { if let image = pick.image { Image(uiImage: image).resizable().scaledToFill() } }
       .overlay {
-        switch pick.step {
-        case .coming(let progress):
-          PickRing(progress: progress, width: 4).frame(width: 44, height: 44)
-            .shadow(color: .black.opacity(0.5), radius: 3)
-        case .failed:
-          Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.5), radius: 3)
-        case .ready, .dropped: EmptyView()
+        if ofSeveral {
+          switch pick.step {
+          case .coming(let progress):
+            ZStack(alignment: .bottom) {
+              Color.white.opacity(0.15)
+              Color.white.opacity(0.3).scaleEffect(y: progress.fraction ?? 0, anchor: .bottom)
+                .animation(.linear(duration: 0.2), value: progress.fraction)
+            }
+          case .failed: Color.red.opacity(0.55)
+          case .ready, .dropped: EmptyView()
+          }
         }
       }
   }

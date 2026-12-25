@@ -258,7 +258,7 @@ final class ShareModel {
 
   /// What the wait is for, or what did not come; a tap asks again for what does not move.
   private var waits: PickWords.Said? {
-    if !missing.isEmpty { return .init(text: PickWords.notLoaded(videos: missing.map { $0 == .video })) }
+    if !missing.isEmpty { return .init(text: PickWords.notLoaded(videos: missing.map { $0 == .video }), mark: .warning) }
     return coming.flatMap { PickWords.of([(one: .coming($0, long: long), video: counts.photos == 0)]) }
   }
 

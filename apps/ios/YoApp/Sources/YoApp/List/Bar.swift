@@ -476,7 +476,7 @@ struct RowButton: View {
           Color.black.opacity(0.35)
         }
         if case .coming(let progress)? = coming.first(where: \.isComing)?.step {
-          PickRing(progress: progress).padding(6)
+          PickRing(part: progress.fraction).padding(6)
         }
       }
       .foregroundStyle(.white)

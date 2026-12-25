@@ -8,6 +8,8 @@
 #                                 (started again when XCTest ends it)
 #   dev/sim.sh notify NAME        a push as the hub sends it, through the notification service's code (YoNotifyProbe:
 #                                 the Simulator runs no notification service itself), shown as it made it
+#   dev/sim.sh share NAME WORDS   the share sheet's own code on pictures held back (YoShareProbe: "12,0,stop"; its words
+#                                 there), for drive.py with app=app.justyo.ios.dev.shareprobe
 #   dev/sim.sh watch-build        the watch app and widgets for Yo Dev
 #   dev/sim.sh watch-test WATCH   the core for the watch Simulator, then the watch unit tests on WATCH
 #   dev/sim.sh watch-standalone   the core for the watch Simulator, then the watch as a device of its own (#31; never
@@ -23,6 +25,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/local.env" ] && . "$here/local.env"
 derived=${YO_SIM_DERIVED:-$here/sim/build}
+# YO_DEV_BUILD=1: with what only Yo Dev has (YO_PICK holds back what is picked in the library), as push.sh builds it.
 # YO_SIM_CONFIG=Release: the app optimized, as on the iPhone (for measuring); Debug by default.
 config=${YO_SIM_CONFIG:-Debug}
 # The build number, as ship.sh stamps it: a hub with a minimum build (426, "Update Yo") refuses the project's 1.
@@ -37,7 +40,8 @@ case ${1:-} in
     "$here/licenses.sh"
     (cd "$here/sim" && "${XCODEGEN:-xcodegen}" generate --quiet)
     xcodebuild build-for-testing -quiet -project "$here/sim/YoSim.xcodeproj" -scheme YoSim -configuration "$config" \
-      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" CURRENT_PROJECT_VERSION="$build"
+      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" CURRENT_PROJECT_VERSION="$build" \
+      ${YO_DEV_BUILD:+'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) YO_DEV'}
     ;;
   watch-build|watch-test|watch-standalone)
     action=build
@@ -129,6 +133,11 @@ print(min(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))["ide
   install)
     xcrun simctl install "$(udid "$2")" "$derived/Build/Products/$config-iphonesimulator/YoApp.app"
     xcrun simctl install "$(udid "$2")" "$derived/Build/Products/$config-iphonesimulator/YoNotifyProbe.app"
+    xcrun simctl install "$(udid "$2")" "$derived/Build/Products/$config-iphonesimulator/YoShareProbe.app"
+    ;;
+  share)
+    SIMCTL_CHILD_YO_SHARE=${3:-0} SIMCTL_CHILD_YO_SHARE_REAL=${YO_SHARE_REAL:-0} \
+      xcrun simctl launch --terminate-running-process "$(udid "$2")" app.justyo.ios.dev.shareprobe
     ;;
   notify)
     made=$(xcrun simctl launch --console-pty --terminate-running-process "$(udid "$2")" app.justyo.ios.dev.probe \

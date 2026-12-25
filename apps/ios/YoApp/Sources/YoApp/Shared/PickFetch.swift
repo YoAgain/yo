@@ -107,26 +107,35 @@ enum PickWords {
     case here, failed
   }
 
+  /// Left of the words.
+  enum Mark: Equatable, Sendable {
+    /// A ring, this far closed; nil: it turns.
+    case ring(Double?)
+    case warning
+  }
+
   struct Said: Equatable, Sendable {
     let text: String
+    let mark: Mark
     /// A tap on it loads again what did not come.
     var again = false
   }
 
   static func of(_ picks: [(one: One, video: Bool)]) -> Said? {
     let failed = picks.filter { $0.one == .failed }
-    if !failed.isEmpty { return Said(text: "\(notLoaded(videos: failed.map(\.video))) · Try Again", again: true) }
+    if !failed.isEmpty { return Said(text: "\(notLoaded(videos: failed.map(\.video))) · Try Again", mark: .warning, again: true) }
     let coming = picks.compactMap { pick -> (PickProgress, Bool)? in
       if case .coming(let progress, let long) = pick.one { (progress, long) } else { nil }
     }
+    // Of all that is still coming; one of them without a number: none.
+    let parts = coming.compactMap(\.0.fraction)
+    let part = parts.isEmpty || parts.count < coming.count ? nil : parts.reduce(0, +) / Double(parts.count)
     if coming.contains(where: { if case .quiet = $0.0 { true } else { false } }) {
-      return Said(text: stillLoading, again: true)
+      return Said(text: stillLoading, mark: .ring(part), again: true)
     }
     guard coming.contains(where: \.1) else { return nil }
-    let parts = coming.compactMap(\.0.fraction)
-    // Of all that is still coming, so the number only grows; one of them without a number: none.
-    let percent = parts.count == coming.count ? " \(Int((parts.reduce(0, +) / Double(parts.count) * 100).rounded(.down)))%" : ""
-    return Said(text: "Loading \(coming.count > 1 ? "\(coming.count) " : "")from Photos…\(percent)")
+    let percent = part.map { " \(Int(($0 * 100).rounded(.down)))%" } ?? ""
+    return Said(text: "Loading \(coming.count > 1 ? "\(coming.count) " : "")from Photos…\(percent)", mark: .ring(part))
   }
 
   static let stillLoading = "Still Loading from Photos · Try Again"

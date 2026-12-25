@@ -204,7 +204,7 @@ struct PickSource: Sendable {
     let mine = round
     work = Task { await make(mine) }
     Task { [weak self] in
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.sleep(for: .seconds(1))
       if let self, round == mine, isComing { long = true }
     }
   }
@@ -386,11 +386,11 @@ struct LibraryPicker: UIViewControllerRepresentable {
 
 /// A pick that is still coming: how far, or only that.
 struct PickRing: View {
-  let progress: PickProgress
+  let part: Double?
   var width = 3.0
 
   var body: some View {
-    if let part = progress.fraction {
+    if let part {
       ZStack {
         Circle().stroke(.white.opacity(0.35), lineWidth: width)
         Circle().trim(from: 0, to: part)
