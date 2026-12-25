@@ -66,7 +66,7 @@ androidComponents {
 
 // The phone app's hub, transport and state storage, compiled here as they are: copied at build time, never edited, so
 // the phone app keeps its files and its builds unchanged. Their phone-only hooks are stubbed in SharedStubs.kt.
-val phoneFiles = listOf("Hub.kt", "HubLines.kt", "Transport.kt", "Storage.kt")
+val phoneFiles = listOf("Hub.kt", "HubLines.kt", "Transport.kt", "UploadRace.kt", "UploadBody.kt", "Storage.kt")
 val phoneDir = rootProject.file("app/src/main/java/app/justyo/android")
 val phoneShared = tasks.register<Sync>("phoneShared") {
     // A file renamed or moved in the phone app fails here, not with a quietly missing copy.
