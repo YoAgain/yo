@@ -205,7 +205,7 @@ let accountKey = Data([42])
   var client: YoClient?
   var secret: Data?
   var inVault = false
-  var restored = false, friendsSeeded = false, passkeyTurnedOff = false
+  var restored = false, friendsSeeded = false, passkeyTurnedOff = false, wordsSaved = true
   var passkeyNone = false, passkeySettled = false
   func refreshVault() async {}
   func addAuthKeys() async {}
@@ -437,6 +437,7 @@ for way in Way.allCases {
   client.fresh = true
   if way == .item { SyncedAccount.items[id] = item(id, signedOut: true) }
   var store = try await signedIn(way, client)
+  if way == .item { check(!store.wordsSaved, "its recovery key is not called saved before it was shown") }
   try await soon { SyncedAccount.items[id]?.door != nil }
   check(SyncedAccount.keysIn == 0, "\(way): the account key went into the keychain again")
   check(SyncedAccount.items[id]?.door.map(client.opens.contains) == true, "\(way): its door is in")
