@@ -1637,6 +1637,10 @@ struct Return {
     back: Mutex<std::time::Instant>,
     inbox: AtomicI64,
     went: Mutex<Vec<std::time::Duration>>,
+    /// When the hub first told an inbox request that another device has the account.
+    gone: Mutex<Option<std::time::Instant>>,
+    /// What this device asks and says of its own keys fails.
+    fails_keys: AtomicBool,
 }
 
 impl Return {
@@ -1650,6 +1654,8 @@ impl Return {
             back: Mutex::new(std::time::Instant::now()),
             inbox: 0.into(),
             went: Mutex::default(),
+            gone: Mutex::new(None),
+            fails_keys: false.into(),
         })
     }
 
@@ -1678,6 +1684,9 @@ impl HttpTransport for Return {
         if self.down.load(Ordering::Relaxed) {
             return says(0, Some("offline"));
         }
+        if self.fails_keys.load(Ordering::SeqCst) && !path.starts_with(oyip::net::api::INBOX) {
+            return says(503, None);
+        }
         let inbox = method == "GET" && path.starts_with(oyip::net::api::INBOX);
         if inbox {
             self.inbox.fetch_add(1, Ordering::Relaxed);
@@ -1688,7 +1697,12 @@ impl HttpTransport for Return {
                     return says(0, Some("timeout"));
                 }
                 Some("broken") => return says(0, Some("reset")),
-                Some(status) => return says(status.parse().unwrap(), None),
+                Some(status) => {
+                    if status == "410" {
+                        self.gone.lock().unwrap().get_or_insert_with(std::time::Instant::now);
+                    }
+                    return says(status.parse().unwrap(), None);
+                }
                 None => {}
             }
         }
@@ -1703,6 +1717,9 @@ impl HttpTransport for Return {
         }
         std::thread::sleep(trip);
         let answer = self.app.request(method, path, headers, body);
+        if inbox && answer.status == 410 {
+            self.gone.lock().unwrap().get_or_insert_with(std::time::Instant::now);
+        }
         if sends && answer.status < 300 {
             self.went.lock().unwrap().push(self.back.lock().unwrap().elapsed());
         }
@@ -1712,6 +1729,14 @@ impl HttpTransport for Return {
 
 /// `friends` new friends of an account whose way to the hub is a `Return`, then one Yo to each without a network.
 fn back_with_yos(hub: &TestHub, friends: u64, anew: bool) -> (Arc<YoClient>, Arc<Return>, Vec<Arc<YoClient>>) {
+    let (a, way, friends, _) = back_with_yos_on(hub, friends, anew);
+    (a, way, friends)
+}
+
+type Back = (Arc<YoClient>, Arc<Return>, Vec<Arc<YoClient>>, Arc<Disk>);
+
+/// `back_with_yos`, and what the account's phone saves to.
+fn back_with_yos_on(hub: &TestHub, friends: u64, anew: bool) -> Back {
     let n = random_u64() % 1_000_000_000;
     let (way, disk) = (Return::new(hub), Disk::new());
     let register = |to| register_on(to, disk.clone(), vec![7; 32], username(n), None, None, None, 0, String::new());
@@ -1731,9 +1756,9 @@ fn back_with_yos(hub: &TestHub, friends: u64, anew: bool) -> (Arc<YoClient>, Arc
         a.send_yo(one.user_id()).unwrap();
     }
     if anew {
-        a = reopen(way.clone(), disk, vec![7; 32]).unwrap();
+        a = reopen(way.clone(), disk.clone(), vec![7; 32]).unwrap();
     }
-    (a, way, friends)
+    (a, way, friends, disk)
 }
 
 /// Asked before what waited goes, a hub that says nothing, breaks off or has no time holds no Yo back: each goes with
@@ -1807,6 +1832,126 @@ fn no_first_step_takes_along_what_waited_on_a_replaced_device() {
         }
         assert_eq!(a.unsent_yos(), 2, "{step}: some went");
         assert!(friends.iter().all(|one| yos(&drain(one), &a.user_id()) == 0), "{step}");
+    }
+}
+
+/// The turn on a `Disk` that another process has as the hub says "replaced", for longer than a step tries again.
+struct TakenAtGone {
+    process: Arc<Process>,
+    way: Arc<Return>,
+    refused: AtomicBool,
+}
+
+impl yo::StateLock for TakenAtGone {
+    fn front(&self) -> bool {
+        true
+    }
+
+    fn doing(&self, _: String) {}
+
+    fn lock(&self) -> Result<(), yo::YoError> {
+        if self.way.gone.lock().unwrap().is_some_and(|at| at.elapsed().as_millis() < 1500) {
+            self.refused.store(true, Ordering::SeqCst);
+            return Err(yo::YoError::State);
+        }
+        yo::StateLock::lock(self.process.as_ref())
+    }
+
+    fn held(&self) -> bool {
+        yo::StateLock::held(self.process.as_ref())
+    }
+
+    fn unlock(&self, saved: bool) {
+        yo::StateLock::unlock(self.process.as_ref(), saved);
+    }
+}
+
+fn reopen_with(way: Arc<Return>, disk: &Arc<Disk>, lock: Arc<dyn yo::StateLock>) -> Arc<YoClient> {
+    YoClient::open_db(way, disk.db(), vec![7; 32], false, Some(lock)).unwrap()
+}
+
+/// "Replaced" that could not be noted, and then the hub gives out the inbox all the same: sending goes on at once, also
+/// what waited.
+#[test]
+fn replaced_not_noted_ends_with_the_next_inbox() {
+    let hub = TestHub::start();
+    for step in ["deliver", "sync"] {
+        let (a, way, friends, disk) = back_with_yos_on(&hub, 2, true);
+        drop(a);
+        let lock = Arc::new(TakenAtGone { process: Process::new(&disk), way: way.clone(), refused: false.into() });
+        let a = reopen_with(way.clone(), &disk, lock.clone());
+        way.back(Some("410"), 0);
+        a.wait_for_hub(std::time::Duration::from_secs(30));
+        assert!(matches!(a.send_yo(friends[0].user_id()), Err(yo::YoError::Replaced)), "{step}");
+        assert!(lock.refused.load(Ordering::SeqCst), "{step}: it was noted");
+        _ = if step == "deliver" { a.deliver().unwrap() } else { a.sync(0).unwrap() };
+        assert_eq!(a.unsent_yos(), 0, "{step}");
+        a.send_yo(friends[0].user_id()).unwrap();
+        assert_eq!(yos(&drain(&friends[0]), &a.user_id()), 2, "{step}");
+        assert_eq!(yos(&drain(&friends[1]), &a.user_id()), 1, "{step}");
+    }
+}
+
+/// The hub's "replaced" holds with the call that heard it, also where the state could not take it in: nothing goes,
+/// nothing is said to have gone, and the next look at the inbox takes it in.
+#[test]
+fn replaced_holds_also_where_it_could_not_be_noted() {
+    let hub = TestHub::start();
+    for step in ["yo", "once", "photo", "group", "accept", "unblock", "seen", "deliver", "sync", "maintenance"] {
+        let (a, way, friends, disk) = back_with_yos_on(&hub, 2, true);
+        let (name, secret) = (a.username().unwrap(), a.account_secret());
+        drop(a);
+        let lock = Arc::new(TakenAtGone { process: Process::new(&disk), way: way.clone(), refused: false.into() });
+        let a = reopen_with(way.clone(), &disk, lock.clone());
+        way.back(None, 0);
+        a.wait_for_hub(std::time::Duration::from_secs(30));
+        let new: Arc<dyn HttpTransport> = Arc::new(App(Http::new(hub.url())));
+        register_on(new, Disk::new(), vec![7; 32], name, Some(secret), None, None, 0, String::new()).unwrap();
+        let friend = friends[0].user_id();
+        let to = yo::SendTarget::Contact { id: friend.clone() };
+        let said = match step {
+            "yo" => a.send_yo(friend).map(|_| ()),
+            "once" => a.send_once(to, yo::MessageKind::Yo, Arc::new(Always)).map(|_| ()),
+            "photo" => {
+                let sealed = yo::seal_media(vec![1; 100], 1, 1).unwrap();
+                a.upload_media_to(to, sealed.media, sealed.ciphertext).map(|_| ())
+            }
+            "group" => a.create_group("Crowd".into(), friends.iter().map(|f| f.user_id()).collect()).map(|_| ()),
+            "accept" => a.accept(friend).map(|_| ()),
+            "unblock" => a.set_blocked(friend, false),
+            "seen" => a.mark_seen(vec![friend]),
+            "deliver" => a.deliver().map(|_| ()),
+            "sync" => a.sync(0).map(|_| ()),
+            _ => a.maintenance().map(|_| ()),
+        };
+        assert!(friends.iter().all(|one| yos(&drain(one), &a.user_id()) == 0), "{step}: some went");
+        assert_eq!(a.unsent_yos(), 2, "{step}");
+        // The hub starts anew, or there is none: neither takes it back, and nobody is told that it went.
+        for first in ["503", "broken"] {
+            *way.first.lock().unwrap() = Some(first);
+            assert!(
+                step == "seen" || matches!(a.send_yo(friends[1].user_id()), Err(yo::YoError::Replaced)),
+                "{step}, {first}"
+            );
+            assert_eq!(a.unsent_yos(), 2, "{step}, {first}");
+        }
+        // Nor does making a group take it along, its first question unanswered.
+        *way.first.lock().unwrap() = Some("503");
+        way.fails_keys.store(true, Ordering::SeqCst);
+        if step != "seen" {
+            _ = a.create_group("Crowd".into(), friends.iter().map(|f| f.user_id()).collect());
+        }
+        way.fails_keys.store(false, Ordering::SeqCst);
+        *way.first.lock().unwrap() = None;
+        assert_eq!(a.unsent_yos(), 2, "{step}, a group");
+        assert!(step == "seen" || lock.refused.load(Ordering::SeqCst), "{step}: it was noted");
+        if !matches!(step, "accept" | "seen" | "maintenance") {
+            assert!(matches!(said, Err(yo::YoError::Replaced)), "{step}: {said:?}");
+        }
+        assert!(matches!(a.sync(0), Err(yo::YoError::Replaced)), "{step}");
+        assert!(matches!(a.send_yo(friends[1].user_id()), Err(yo::YoError::Replaced)), "{step}: noted by now");
+        assert_eq!(a.unsent_yos(), 2, "{step}: afterwards");
+        assert!(friends.iter().all(|one| yos(&drain(one), &a.user_id()) == 0), "{step}: went afterwards");
     }
 }
 

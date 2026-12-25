@@ -1868,6 +1868,9 @@ struct Met {
     /// How many questions ended, and whether the last one said that another device has the account.
     asked: Mutex<(u64, bool)>,
     asking: Mutex<()>,
+    /// The hub said that another device has the account, and the state could not take it in yet (another process had the
+    /// turn): the core does not refuse by itself. Nothing goes until it is taken in or the hub gives out the inbox.
+    untold: AtomicBool,
     /// One is still out that nobody waits for any more.
     out: Arc<AtomicBool>,
     /// Longer than `PATIENCE`, for a test on a busy machine.
@@ -1883,6 +1886,16 @@ impl Met {
 
     fn now(&self) {
         *locked(&self.hub) = Some(std::time::SystemTime::now());
+    }
+
+    /// The inbox was given out to this device: it is the account's.
+    fn hears(&self) {
+        self.untold.store(false, Ordering::Release);
+        self.now();
+    }
+
+    fn untold(&self) -> bool {
+        self.untold.load(Ordering::Acquire)
     }
 
     /// Also when the clock went back: nobody knows.
@@ -2100,7 +2113,7 @@ impl YoClient {
     /// `send`, its Yo saved with `number` (`YoUndelivered::send_numbered`).
     fn send_as(&self, target: SendTarget, kind: MessageKind, number: Option<&str>) -> Result<Vec<YoEvent>, YoError> {
         self.brake.pass();
-        self.ask_first();
+        self.ask_first()?;
         let content = Content::try_from(kind)?;
         let target = target.into();
         let sending = Sending { number, ..Sending::new(self, &target, false) };
@@ -2180,7 +2193,7 @@ impl YoClient {
     /// takes a Yo of this one all the same; the friend's app drops it. So the inbox is asked first, once for all that
     /// waits, and only its clear "replaced" holds them back (`unsent_yos`). No answer, or any other: they go.
     fn still_here(&self) -> Result<(), YoError> {
-        if !self.waited() {
+        if !self.met.untold() && !self.waited() {
             return Ok(());
         }
         let before = locked(&self.met.asked).0;
@@ -2190,20 +2203,28 @@ impl YoClient {
         if asked != before {
             return if replaced { Err(YoError::Replaced) } else { Ok(()) };
         }
-        let answer = self.ask_inbox();
+        let answer = self.ask_inbox().and_then(|()| self.not_untold());
         *locked(&self.met.asked) = (asked + 1, matches!(answer, Err(YoError::Replaced)));
         answer
     }
 
     /// Before a call that sends or uploads something new: what waited for long would go with it. Replaced: the core has
-    /// it noted and refuses the call itself.
-    fn ask_first(&self) {
+    /// it noted and refuses the call itself, or it is refused here.
+    fn ask_first(&self) -> Result<(), YoError> {
         _ = self.still_here();
+        self.not_untold()
+    }
+
+    fn not_untold(&self) -> Result<(), YoError> {
+        if self.met.untold() {
+            return Err(YoError::Replaced);
+        }
+        Ok(())
     }
 
     /// What a step took to send, once `still_here` had its say. On their way they do not count as waiting: taken anew.
     fn still_to_go(&self, deliveries: yo_core::Deliveries) -> Result<Option<yo_core::Deliveries>, YoError> {
-        if !self.met.long_ago() {
+        if !self.met.untold() && !self.met.long_ago() {
             return Ok(Some(deliveries));
         }
         shared::Locked::forget(self, &deliveries);
@@ -2248,12 +2269,24 @@ impl YoClient {
         }
         match says.recv_timeout(locked(&self.met.patience).unwrap_or(Met::PATIENCE)) {
             Ok(Ok(answer)) if answer.status == 410 => {
-                shared::sync_end(&Asking(self), &look, Ok(answer), false, false)?;
+                let noted = shared::sync_end(&Asking(self), &look, Ok(answer), false, false);
+                // Signed out meanwhile: this client sends nothing more.
+                if let Err(YoError::Closed) = noted {
+                    return Err(YoError::Closed);
+                }
+                self.met.untold.store(!matches!(noted, Err(YoError::Replaced)), Ordering::Release);
                 Err(YoError::Replaced)
             }
-            // The hub is there, whatever it says: not asked again with every try.
+            Ok(Ok(answer)) if (200..300).contains(&answer.status) => {
+                self.met.hears();
+                Ok(())
+            }
+            // The hub is there, whatever it says: not asked again with every try. But a hub that starts anew (`503`) takes
+            // no "replaced" back.
             Ok(Ok(_)) => {
-                self.met.now();
+                if !self.met.untold() {
+                    self.met.now();
+                }
                 Ok(())
             }
             Ok(Err(_)) | Err(_) => Ok(()),
@@ -2288,6 +2321,8 @@ impl YoClient {
         // A fetch that does not wait (a push's pass) sends it beside the inbox's request, not before: the receipt for the
         // last Yo no longer holds up the new one (a round trip, ~150 ms on a phone). A long poll sends it first, so what
         // it delivered is not held for the poll's seconds.
+        // An answer begun before the hub said "replaced" (a long poll) takes nothing back.
+        let untold = self.met.untold();
         let (mut delivered, response) = if wait_s == 0 {
             std::thread::scope(|scope| {
                 let delivering = deliveries.map(|deliveries| scope.spawn(|| shared::deliver(self, deliveries)));
@@ -2304,6 +2339,9 @@ impl YoClient {
         };
         // Before the steps that take it in, each of which may send what waits.
         if matches!(&response, Ok(answer) if (200..300).contains(&answer.status)) {
+            if untold {
+                self.met.hears();
+            }
             self.met.now();
         }
         match shared::sync_end(self, &wait, response, unsaved, parts) {
@@ -2701,7 +2739,7 @@ impl YoClient {
         once: Arc<dyn OneSend>,
     ) -> Result<Option<Vec<YoEvent>>, YoError> {
         self.brake.pass();
-        self.ask_first();
+        self.ask_first()?;
         let content = Content::try_from(kind)?;
         let target = match target.into() {
             shared::Target::User(to) => shared::Target::User(shared::user_for(self, &to)?),
@@ -2756,7 +2794,7 @@ impl YoClient {
         media: YoMedia,
         ciphertext: Vec<u8>,
     ) -> Result<Vec<YoEvent>, YoError> {
-        self.ask_first();
+        self.ask_first()?;
         let media = media.try_into()?;
         // As `shared::upload`, but what opening received needs no save when the upload fails (`given`).
         let (fetches, received) = shared::open(self, &target.into())?;
@@ -2775,7 +2813,7 @@ impl YoClient {
         media: YoMedia,
         ciphertext: Vec<u8>,
     ) -> Result<SharedUpload, YoError> {
-        self.ask_first();
+        self.ask_first()?;
         let media = media.try_into()?;
         let (media, received) =
             shared::upload_shared(self, &self.sharing, &target.into(), &share, &media, &ciphertext)?;
@@ -3207,7 +3245,7 @@ impl YoClient {
 
     /// Blocks (or unblocks) a user by user id or handle: nothing from them is shown, nothing is sent to them.
     pub fn set_blocked(&self, who: String, blocked: bool) -> Result<(), YoError> {
-        self.ask_first();
+        self.ask_first()?;
         shared::set_blocked(self, &who, blocked)
     }
 
@@ -3415,6 +3453,7 @@ impl YoClient {
     /// Makes a group of this account and `members` (with it at most `group_size`) and tells them: its id and what the
     /// inbox brought.
     pub fn create_group(&self, name: String, members: Vec<String>) -> Result<CreatedGroup, YoError> {
+        self.ask_first()?;
         let (id, received) = shared::create_group(self, &name, &members)?;
         Ok(CreatedGroup { id, events: self.hand_after(received) })
     }
