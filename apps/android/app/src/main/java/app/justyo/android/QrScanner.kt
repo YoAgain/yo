@@ -47,8 +47,23 @@ internal fun readQr(image: ImageProxy): com.google.zxing.Result {
     // The luminance plane is packed (a pixel stride of 1), so a row is copied at once.
     if(plane.pixelStride==1) for(row in 0 until height) { buffer.position(row*plane.rowStride);buffer.get(data,row*width,width) }
     else for(row in 0 until height) for(col in 0 until width) data[row*width+col]=buffer.get(row*plane.rowStride+col*plane.pixelStride)
-    val source=PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false)
-    return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)),mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+    return readQr(data,width,height)
+}
+
+/** A large frame that gives no code is read once more at half its size: that evens out the noise of a dark room and the
+ *  reflections on a screen, which the large one trips over; far away, in the sun or moving, the large one reads more. */
+internal fun readQr(data: ByteArray,width: Int,height: Int,halved: Boolean=width*height>640*480): com.google.zxing.Result {
+    fun read(data: ByteArray,width: Int,height: Int): com.google.zxing.Result {
+        val source=PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false)
+        return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)),mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+    }
+    try { return read(data,width,height) } catch(e: ReaderException) { if(!halved) throw e }
+    val w=width/2;val h=height/2;val half=ByteArray(w*h)
+    for(y in 0 until h) for(x in 0 until w) {
+        val i=2*y*width+2*x
+        half[y*w+x]=(((data[i].toInt() and 255)+(data[i+1].toInt() and 255)+(data[i+width].toInt() and 255)+(data[i+width+1].toInt() and 255))/4).toByte()
+    }
+    return read(half,w,h)
 }
 
 /** `title`, `cancel`, `denied`, `unavailable`: Settings' own words (#39); the sign-in's scanner keeps the core's English. */
