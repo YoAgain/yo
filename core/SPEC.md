@@ -260,10 +260,12 @@ are OyIP's (§3.4). In Yo:
 
 - At most as many accounts as the hub's `group_size` says (`[apps.yo.limits]`, OyIP's default 20, at most 50); an app
   asks for it (`/.well-known/yo-hub`) as its sheet to make or grow a group opens. The title is 1–32 bytes.
-- An app from before 1.1 in a group past 20 receives and sends as any member; renaming, removing and leaving fail there
-  ("Something Went Wrong") until it is updated. Invited past 20 by a stranger it sees the request with every member:
+- An app from before 1.1 in a group past 20 receives and sends as any member; renaming (from 21 members on), leaving
+  (from 22 on) and removing (while more than 20 stay) fail there ("Something Went Wrong") until it is updated: the app
+  refuses, not the hub. Leaving, it has sent "X left" by then, and is in the group all the same; a member with 1.1
+  can remove it. Invited past 20 by a stranger it sees the request with every member:
   its yes joins on the device and its Yos arrive, as a contact's or, where a member's app has not answered yet, as a
-  request; the hub keeps it as invited until the update. Its no fails too and the request stays (blocking works).
+  request; the hub keeps it as invited until the update. From 22 members on its no fails too and the request stays (blocking works).
 - Friends who never answered are strangers to the hub: a new group reaches 20 of them at once, the others about one an
   hour (OyIP §4.1). The sheet says so before the group is made, and the group's bar says "Waiting to Send" after a Yo
   or media to it as long as one waits for such a member.

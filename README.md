@@ -180,7 +180,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 - [Sessions: post-quantum, forward secret, self-healing](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#31-sessions)
 - [Photos and videos: a fresh key each; deleted after viewing](core/SPEC.md#32-messages)
 - [One photo picked for several friends: uploaded once, and what the server learns by it](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#43-storage)
-- [Groups up to 20: zkgroup hides who is in them; title and members encrypted](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#34-groups)
+- [Groups: zkgroup hides who is in them; title and members encrypted](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#34-groups)
 
 #### Account
 
