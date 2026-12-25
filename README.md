@@ -63,6 +63,9 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
   came. `yo send NAME --as-request` sends it as a request instead; **Yo's server then sees who it is from**, which it
   never does otherwise. For one person, not for a group. **An agent or script uses it only when the person asked for
   exactly this**, never by itself.
+- **Replaced or removed:** when the hub says that this device is no longer the account's, `yo send` ends with "this device
+  was replaced" and exit code 3 (`yo help exit-codes`).
+- **Nearest node:** requests go to the node the hub names, as the apps' do; photos and videos come from the shared host.
 - **Install:** download `yo-linux-x86_64`, `yo-linux-aarch64` (static) or `yo-macos-arm64` from the
   [latest release](https://github.com/YoAgain/yo/releases/latest), check (`shasum -a 256 -c yo-linux-x86_64.sha256`,
   `gh attestation verify yo-linux-x86_64 -R YoAgain/yo`, offline `--bundle yo.sigstore.json`), then `chmod +x` and move
@@ -79,7 +82,7 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 - Bots (PING, YoGPT) and bridges (IFTTT), one folder each in [yo-services](https://github.com/YoAgain/yo-services).
 - Oy runs each of them itself ([OyIP §4.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#45-services): `oy service-host`, `oy service-script`) with the service's own Yo account; a bridge's calls (catalog, OAuth, `api.justyo.app`) reach it at any node.
 - End to end with the service's account, **not with a person**: the service decrypts what you send it.
-- **On the mesh**: Oy runs every service on every node, each copy a linked device of its account, all of a node in one sandboxed runner; the node a Yo came in at claims it first, none is answered twice, and what a service remembers (connections, reminders) is the mesh's. `yo listen` gives each Yo its claim id and its inbox id; Oy's service host ([`svc-host`](https://github.com/chriopter/Oy/tree/main/svc-host)) claims before it answers. See [yo-services](https://github.com/YoAgain/yo-services#how-services-run-on-the-mesh) and [OyIP §4.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#45-services).
+- **On the mesh**: Oy runs every service on every node, each copy a linked device of its account, all of a node in one sandboxed runner; the node a Yo came in at claims it first, none is answered twice, and what a service remembers (connections, reminders) is the mesh's. `yo listen` gives each Yo, and each round-trip probe, its claim id and its inbox id; Oy's service host ([`svc-host`](https://github.com/chriopter/Oy/tree/main/svc-host)) claims before it answers. See [yo-services](https://github.com/YoAgain/yo-services#how-services-run-on-the-mesh) and [OyIP §4.5](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#45-services).
 
 ```text
 Yo        phone ◄─encrypted─► hub ◄─► oy service-host ◄─► script
@@ -176,6 +179,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 - [libsignal: PQXDH with Kyber-1024, Double Ratchet with SPQR](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#13-definitions)
 - [Sessions: post-quantum, forward secret, self-healing](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#31-sessions)
 - [Photos and videos: a fresh key each; deleted after viewing](core/SPEC.md#32-messages)
+- [One photo picked for several friends: uploaded once, and what the server learns by it](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#43-storage)
 - [Groups up to 20: zkgroup hides who is in them; title and members encrypted](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#34-groups)
 
 #### Account
@@ -193,7 +197,7 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 #### Backup: vault and doors
 
 - [The vault: the account's secrets, sealed; the server can't open it](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
-- [Doors: Recovery Key (64 characters), passkeys, synced keychain](core/SPEC.md#26-vault-and-doors)
+- [Doors: Recovery Key (64 characters), passkeys, a synced keychain door for each device](core/SPEC.md#26-vault-and-doors)
 - [Post-quantum: ML-KEM-1024 per door and device, an ML-DSA-87 identity](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
 - [Coming with Yo 1.1; until then the current backup applies](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#26-vault-and-doors)
 
@@ -204,7 +208,8 @@ In full: [OyIP](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md), the
 
 #### Identity & keys
 
-- [Safety numbers, verified mark, key-change warning](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#23-verification)
+- [Safety numbers by digits or QR code, verified mark, key-change warning](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#23-verification)
+- [Your Code, the QR code to add you, says which key it means](core/SPEC.md#62-invite-links)
 - [A contact's key pinned on first contact](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#21-account-and-devices)
 - [Key answers authenticated by the pinned OHTTP key](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#41-transport)
 

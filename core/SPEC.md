@@ -28,7 +28,7 @@ as in OyIP §1.3.
 | | [1.3 Definitions](#13-definitions) | Adopted |
 | **2. Identity** | [2.1 Account and devices](#21-account-and-devices) | Extended: bots |
 | | [2.2 Username](#22-username) | Configured: name minimums |
-| | [2.3 Verification](#23-verification) | Adopted |
+| | [2.3 Verification](#23-verification) | Adopted: Your Code, safety numbers |
 | | [2.4 Recovery](#24-recovery) | Adopted, until the vault |
 | | [2.5 Linking a device](#25-linking-a-device) | Configured: `link` |
 | | [2.6 Vault and doors](#26-vault-and-doors) | Configured (off in Yo's section), extended: doors, passkeys, migration, backup status |
@@ -76,6 +76,12 @@ encoding, libsignal and the identifiers and keys. The structures below use OyIP'
 - **Bots.** An account MAY declare itself a bot (OyIP §2.1). Apps SHOULD show a bot symbol. Yo's services declare
   themselves bots (§3.5).
 - More than one device per account: §2.5 (`link`).
+- **Signing up and in** goes on by itself for a short while when the hub is away (`503`, a connection that broke off), and
+  after the app was ended in the middle: each try is the whole step again with what the first one saved, so it stays one
+  account and one device. Any other answer is told at once. Cancel ends the tries, and what was saved of them goes.
+- **Another device has the account.** The app says so on its start screen, once, with how many of its Yos were not sent.
+- **The hub no longer takes this device** (`401` to its signed requests, many in a row over a long time): the app says so
+  and names the ways to sign in again. Nothing of the account is deleted by itself.
 
 ### 2.2 Username
 
@@ -97,7 +103,8 @@ it. Short names are meant for people, longer ones for bot and CLI accounts (plan
 ### 2.3 Verification
 
 **Adopted** ([OyIP §2.3](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#23-verification)). The mark of an
-account's own code stands in its QR code's link as `#k=` (§6.2).
+account's own code stands in its QR code's link as `#k=` (§6.2). Both apps show the safety number as digits and as a QR
+code and scan the other's; a contact's page says *matches the code* or *verified*.
 
 ### 2.4 Recovery
 
@@ -218,10 +225,18 @@ learn nothing of it.
   goes with the choice, with a later Yo the hub took, and with the contact removed or blocked. The phone keeps for it
   only what the Yos carried, sealed: of a photo or video the reference and key of the hub's file, 20 a contact, 28 days.
 - **When a wait ends.** For a friend's new key after 24 h, for a group's endorsement after 3 days (OyIP §3.3, §3.4). For
-  a limit, a full inbox or a sender certificate only after 30 days (OyIP §4.1). Known limit: that is past the 28 days
-  the phone keeps for the line, so then the bar does not say "Not Delivered".
+  a limit, a full inbox or a sender certificate only after 30 days (OyIP §4.1). A plain Yo's line is kept 28 days from
+  that end. Known limit: a photo or video that waited so long is gone at the hub, so its bar says nothing.
 - **In a group** the sender is not told that one member did not get a Yo: the event says so, the apps show nothing yet.
-- What the hub has not taken yet says "Waiting to Send" everywhere (list, watches, widgets, Siri), never "Sent".
+- What the hub has not taken yet says "Waiting to Send" everywhere (list, watches, widgets, Siri), never "Sent". A Yo
+  still on its way after half a second says "Sending" in the list.
+- **Yo Not Sent Yet.** One silent notification on this phone, 15 minutes after the app was left, while a Yo, photo or
+  video of the person's own waits for this phone to send it. It names nobody, comes once for each, never while one may be
+  on its way, and goes once all is sent. On the iPhone only for what the app itself keeps, not for what waits in the core's
+  outbox. No push, and the hub learns nothing of it.
+- **After a long wait**, or a new start of the app, the device's inbox is asked before what waited goes, once for all of
+  it. Only the hub's clear answer that another device has the account holds it back.
+- **Some Yos are missing.** A device that was off for long says so once, when the hub noted it (OyIP §3.2, Left out).
 
 ### 3.3 Contacts
 
@@ -263,6 +278,12 @@ are OyIP's (§3.4). In Yo:
 - A Yo the core could not queue without a connection (the first to a friend) is kept by the app, from the tap on, and says the same.
 - Yo ended in the middle of sending a photo or video never makes two of it: its blob's id is saved with the message in the
   outbox.
+- An upload whose bytes still leave goes on, however slowly, within the time the hub gives it. One on which nothing leaves
+  any more, while the hub answers on a new connection, is given up and goes again, or goes a second time beside it, under
+  the same blob id: the hub keeps and counts it once.
+- What is on its way as the app is left goes on for the time the system gives: on Android a worker, also after the app was
+  swiped away; on the iPhone the background time iOS allows, the rest once Yo is open again.
+- A phone whose storage is full keeps the account and every Yo, says so until there is room, and goes on by itself then.
 - A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct
   chat.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.
@@ -341,7 +362,8 @@ Envelopes, padding, signed requests, endpoints and status codes are OyIP's.
   listed request safe twice (a fetch, an acknowledgement, a ticket's download, …); a Yo, a link's bundle or a photo
   upload whose answer was lost is never sent again by it (OyIP §4.1 Relay: nothing lost or taken twice). The hub the app
   talks to stays `hub.justyo.app`: its pins, trust roots, zkgroup parameters and the vault's scope are by that host, and
-  discovery and every direct request go only there. The CLI does not follow it.
+  discovery and every direct request go only there. The CLI follows it for its wrapped requests, keeps the name beside the
+  account (`relay`), and takes photos and videos from the shared host.
 - **Support.** Yo's apps also use the support and crash endpoints (`/v1/help/*`), which are not part of OyIP: messages to
   the team and its answers, reports of users, crash and error reports, by a random install id, never the account. All
   of them go inside OHTTP, on the anonymous line, never direct instead: while OHTTP does not work (no hub reached, a pin
@@ -384,7 +406,8 @@ hub prekeys and several hubs (the split fetch) are OyIP's.
 - **Push** (`[apps.yo.push]`). On. Senders SHOULD mark a Yo, with a photo or video or not, urgent (OyIP §4.2). The push
   carries no content; its text is the server's configuration for Yo: alert "You may have received a Yo", sound `yo.caf`,
   category `yo`, data key `yo`, APNs topic `app.justyo.ios`; the APNs key and FCM service account are the operator's
-  files. UnifiedPush (platform 4, OyIP §4.2) is off by default (`unifiedpush`, not set in Yo's section), on at Yo's hub:
+  files. On the iPhone the notification extension reads the inbox and puts who wrote in the text's place; with nothing new
+  it shows the newest Yo's notification again, quietly, or without one "No new Yos", only when that is certain. UnifiedPush (platform 4, OyIP §4.2) is off by default (`unifiedpush`, not set in Yo's section), on at Yo's hub:
   a hub without it answers its `PUT /v1/push` `400` and the floss build keeps its connection. The hub taking the address is
   no proof that the distributor wakes Yo, and the hub does not tell the app of a push that failed: the floss build lets
   its connection go only once a wake came through the current address, and takes it back when a Yo is there a minute
