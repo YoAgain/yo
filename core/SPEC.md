@@ -235,7 +235,8 @@ learn nothing of it.
   on its way, and goes once all is sent. On the iPhone only for what the app itself keeps, not for what waits in the core's
   outbox. No push, and the hub learns nothing of it.
 - **After a long wait**, or a new start of the app, the device's inbox is asked before what waited goes, once for all of
-  it. Only the hub's clear answer that another device has the account holds it back.
+  it. Only the hub's clear answer that another device has the account holds it back. A new Yo tapped while nothing
+  waits goes at once, without that question.
 - **Some Yos are missing.** A device that was off for long says so once, when the hub noted it (OyIP §3.2, Left out).
 
 ### 3.3 Contacts
