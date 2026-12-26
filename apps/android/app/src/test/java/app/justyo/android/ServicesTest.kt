@@ -3,6 +3,7 @@ package app.justyo.android
 import org.junit.Assert.*
 import org.junit.Test
 import uniffi.yo.YoConnection
+import uniffi.yo.YoException
 
 /** Settings › Services: catalog parsing, filtering, URL safety, and merging with core connections. */
 class ServicesTest {
@@ -131,6 +132,19 @@ class ServicesTest {
         for (good in listOf("/services/ifttt.png?v=1f7f3249", "/services/ping.png")) assertEquals(good, url(good))
         for (bad in listOf(null, "", "//evil.example/a.png", "https://evil.example/a.png", "/services/../a.png", "/a.png",
             "/services/a.svg", "@evil.example/services/a.png", "/services/a.png?u=1", "/services/a.b.png", "/services/a.png\n")) assertNull(bad, url(bad))
+    }
+
+    @Test fun aHubFromBeforeTheCatalogIsNoError() {
+        val none = catalogAnswer(false) { throw YoException.Refused(404u) }
+        assertFalse(none.failed)
+        assertNull(none.entries)
+        for (error in listOf(YoException.Network("offline"), YoException.Refused(429u), YoException.Refused(503u))) {
+            assertTrue("$error", catalogAnswer(false) { throw error }.failed)
+        }
+        assertTrue("not a catalog", catalogAnswer(false) { "<html>".toByteArray() }.failed)
+        val there = catalogAnswer(false) { "[${entry("PING")}]".toByteArray() }
+        assertEquals(listOf("PING"), there.entries!!.map { it.name })
+        assertFalse(there.failed)
     }
 
     @Test fun askedAtMostOnceAnHour() {

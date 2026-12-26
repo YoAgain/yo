@@ -63,6 +63,19 @@ enum ServiceCatalog {
     at.map { (0..<3600).contains(now.timeIntervalSince($0)) } ?? false
   }
 
+  /// What the page makes of the hub's answer.
+  enum Answer: Equatable {
+    case entries([ServiceEntry])
+    /// A hub from before the catalog (404): nothing is wrong, there is no list, or the one from before.
+    case none
+    case failed
+  }
+
+  static func answer(_ data: Data?, refused: UInt16?, includeTests: Bool) -> Answer {
+    if refused == 404 { return .none }
+    return data.flatMap { decode($0, includeTests: includeTests) }.map(Answer.entries) ?? .failed
+  }
+
   /// The entries the app can show; nil for no catalog at all, or one with nothing in it: the one before stays then. An
   /// entry that does not read is left out, the others stay. A bot is only what says so (`"bridge": null`): an entry of a
   /// later kind is never offered as one.

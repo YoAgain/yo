@@ -65,6 +65,15 @@ for bad in [nil, "", "http://ifttt.ai/yo", "https://evil.example/yo", "https://i
   "intent://x#Intent;end", "https://ifttt.ai/yo\n"]
 { check(page(bad) == "https://justyo.co/p/services/ifttt", "justyo.co's own page instead: \(bad ?? "nil")") }
 
+// A hub from before the catalog is no error; what could not be asked, or does not read, is one.
+func answer(_ raw: String?, _ refused: UInt16? = nil) -> ServiceCatalog.Answer {
+  ServiceCatalog.answer(raw.map { Data($0.utf8) }, refused: refused, includeTests: false)
+}
+check(answer(nil, 404) == .none, "a hub without a catalog: no error")
+for status: UInt16? in [nil, 429, 500, 503] { check(answer(nil, status) == .failed, "no answer: \(status ?? 0)") }
+check(answer("<html>") == .failed, "not a catalog")
+check(answer("[" + entry("PING") + "]") == .entries([ServiceEntry(name: "PING", about: "x", bridge: false)]), "the catalog")
+
 let now = Date(timeIntervalSince1970: 1_800_000_000)
 check(ServiceCatalog.fresh(now, now: now) && ServiceCatalog.fresh(now - 3599, now: now), "asked at most once an hour")
 check(!ServiceCatalog.fresh(now - 3600, now: now) && !ServiceCatalog.fresh(nil, now: now), "then again")

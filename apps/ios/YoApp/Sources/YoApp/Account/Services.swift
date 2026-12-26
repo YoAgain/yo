@@ -50,13 +50,19 @@ extension ServiceCatalog {
 
   static var isFresh: Bool { fresh(UserDefaults.standard.object(forKey: timeKey) as? Date) }
 
-  static func fetch(includeTests: Bool = Hub.isDevApp) async -> [ServiceEntry]? {
-    guard let data = await ask({ try servicesCatalog(transport: Hub.transport) }),
-      let entries = decode(data, includeTests: includeTests)
-    else { return nil }
-    UserDefaults.standard.set(data, forKey: cacheKey)
-    UserDefaults.standard.set(Date(), forKey: timeKey)
-    return entries
+  static func fetch(includeTests: Bool = Hub.isDevApp) async -> Answer {
+    var (data, refused): (Data?, UInt16?) = (nil, nil)
+    do {
+      data = try await Hub.run(reportErrors: false) { try servicesCatalog(transport: Hub.transport) }
+    } catch YoError.Refused(let status) {
+      refused = status
+    } catch {}
+    let answer = Self.answer(data, refused: refused, includeTests: includeTests)
+    if case .entries = answer {
+      UserDefaults.standard.set(data, forKey: cacheKey)
+      UserDefaults.standard.set(Date(), forKey: timeKey)
+    }
+    return answer
   }
 
   /// A service's picture, small; kept once it reads as one.
@@ -64,7 +70,7 @@ extension ServiceCatalog {
     let folder = URL.cachesDirectory.appending(path: "service-logos", directoryHint: .isDirectory)
     let file = folder.appending(path: path.replacing("/services/", with: "").replacing("?v=", with: "-"))
     if let kept = try? Data(contentsOf: file), let image = picture(kept) { return image }
-    guard let data = await ask({ try serviceLogo(transport: Hub.transport, path: path) }), let image = picture(data)
+    guard let data = try? await Hub.run(reportErrors: false, { try serviceLogo(transport: Hub.transport, path: path) }), let image = picture(data)
     else { return nil }
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try? data.write(to: file, options: .atomic)
@@ -82,11 +88,6 @@ extension ServiceCatalog {
       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     else { return nil }
     return UIImage(cgImage: image)
-  }
-
-  /// No answer, or none this hub has, is nothing to report: the page says it, or shows what it had.
-  private static func ask(_ work: @escaping @Sendable () throws -> Data) async -> Data? {
-    try? await Hub.run(reportErrors: false, work)
   }
 }
 
@@ -123,6 +124,7 @@ struct ServicesPage: View {
   /// Being disconnected from here (user ids).
   @State private var ending: Set<String> = []
   @State private var loading: Bool
+  @State private var failed = false
   @State private var leaving: ConnectedService?
   /// The page outside Yo a bridge is connected on, asked about first.
   @State private var opening: URL?
@@ -165,7 +167,7 @@ struct ServicesPage: View {
           Text(tr("Bots"))
         }
       }
-      if catalog.isEmpty {
+      if catalog.isEmpty && (loading || failed) {
         Section {
           if loading {
             ProgressView().frame(maxWidth: .infinity)
@@ -282,7 +284,8 @@ struct ServicesPage: View {
     loading = true
     let fetched = await ServiceCatalog.fetch()
     withAnimation {
-      if let fetched { catalog = fetched }  // else the one from before stays
+      if case .entries(let entries) = fetched { catalog = entries }  // else the one from before stays
+      failed = fetched == .failed
       loading = false
     }
   }

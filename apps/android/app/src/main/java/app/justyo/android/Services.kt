@@ -121,6 +121,18 @@ internal fun parseServicesCatalog(raw: String, includeTests: Boolean = BuildConf
     out.takeIf { it.isNotEmpty() }
 }.getOrNull()
 
+/** The hub's answer: its entries, or none. [failed]: it could not be asked, or its answer does not read. A hub from before
+ *  the catalog (404) is neither: nothing is wrong, there is no list, or the one from before. */
+internal class CatalogAnswer(val raw: String?, val entries: List<ServiceEntry>?, val failed: Boolean)
+
+internal fun catalogAnswer(includeTests: Boolean, ask: () -> ByteArray): CatalogAnswer {
+    val raw = try { ask().toString(Charsets.UTF_8) } catch (e: Exception) {
+        return CatalogAnswer(null, null, failed = (e as? YoException.Refused)?.status?.toInt() != 404)
+    }
+    val entries = parseServicesCatalog(raw, includeTests)
+    return CatalogAnswer(raw, entries, failed = entries == null)
+}
+
 /** One short line: no line breaks, control or direction characters. */
 internal fun brief(text: String): String {
     val plain = StringBuilder()
@@ -170,15 +182,16 @@ internal object ServiceCatalog {
     fun isFresh(context: Context) = catalogFresh(
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(TIME_KEY, 0), System.currentTimeMillis())
 
-    fun fetch(context: Context, transport: HttpTransport, includeTests: Boolean = BuildConfig.DEBUG): List<ServiceEntry>? {
-        val raw = runCatching { servicesCatalog(transport) }.getOrNull()?.toString(Charsets.UTF_8) ?: return null
-        val parsed = parseServicesCatalog(raw, includeTests) ?: return null
-        memoryCache = parsed
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
-            putString(CACHE_KEY, raw)
-            putLong(TIME_KEY, System.currentTimeMillis())
+    fun fetch(context: Context, transport: HttpTransport, includeTests: Boolean = BuildConfig.DEBUG): CatalogAnswer {
+        val answer = catalogAnswer(includeTests) { servicesCatalog(transport) }
+        if (answer.entries != null) {
+            memoryCache = answer.entries
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+                putString(CACHE_KEY, answer.raw)
+                putLong(TIME_KEY, System.currentTimeMillis())
+            }
         }
-        return parsed
+        return answer
     }
 
     fun cachedLogo(path: String): ImageBitmap? = logos[path]
@@ -220,6 +233,7 @@ private fun openServiceUrl(context: Context, url: String) {
     val changed by remember { repo.state.map { it.connectionsChanged }.distinctUntilChanged() }.collectAsState(0)
     var catalog by remember { mutableStateOf(ServiceCatalog.cached(context).orEmpty()) }
     var loading by remember { mutableStateOf(catalog.isEmpty()) }
+    var failed by remember { mutableStateOf(false) }
     var retryTick by remember { mutableIntStateOf(0) }
     // null until read: no row says "Connect" for what may be connected.
     var connections by remember { mutableStateOf<List<ConnectedService>?>(null) }
@@ -246,7 +260,9 @@ private fun openServiceUrl(context: Context, url: String) {
     LaunchedEffect(retryTick) {
         if (catalog.isNotEmpty() && ServiceCatalog.isFresh(context)) return@LaunchedEffect
         loading = true
-        withContext(Dispatchers.IO) { ServiceCatalog.fetch(context, repo.transport) }?.let { catalog = it } // else the one from before stays
+        val answer = withContext(Dispatchers.IO) { ServiceCatalog.fetch(context, repo.transport) }
+        answer.entries?.let { catalog = it } // else the one from before stays
+        failed = answer.failed
         loading = false
     }
 
@@ -358,7 +374,7 @@ private fun openServiceUrl(context: Context, url: String) {
         Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
-    } else if (catalog.isEmpty()) {
+    } else if (catalog.isEmpty() && failed) {
         Section(
             null,
             null,
