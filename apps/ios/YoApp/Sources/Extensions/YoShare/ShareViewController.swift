@@ -51,13 +51,20 @@ final class ShareViewController: UIViewController {
     present(controller, animated: true)
   }
 
+  @objc private func hostInactive() { model.inactive() }
+  @objc private func hostActive() { model.active() }
   @objc private func hostInBackground() { model.cancel() }
 
   override func viewDidLoad() {
     super.viewDidLoad()
     overrideUserInterfaceStyle = .dark
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(hostInBackground), name: .NSExtensionHostDidEnterBackground, object: nil)
+    for (name, told) in [
+      (Notification.Name.NSExtensionHostWillResignActive, #selector(hostInactive)),
+      (.NSExtensionHostDidBecomeActive, #selector(hostActive)),
+      (.NSExtensionHostDidEnterBackground, #selector(hostInBackground)),
+    ] {
+      NotificationCenter.default.addObserver(self, selector: told, name: name, object: nil)
+    }
     let host = UIHostingController(rootView: ShareView(model: model))
     addChild(host)
     host.view.frame = view.bounds
@@ -99,9 +106,22 @@ final class ShareModel {
   /// Ends the wait for the one that is coming, to ask for it again.
   private var asking: Task<URL?, Never>?
   private var askAgain = false
+  private struct Pick {
+    let id = UUID()
+    let provider: NSItemProvider
+    let kind: MediaFile.Kind
+  }
+  private var picks: [Pick] = []
   /// What did not come at all: nothing says "Sent" then.
-  private var missing: [MediaFile.Kind] = []
-  private var files: Task<[Shared], Never>?
+  private var missing: [Pick] = []
+  private var files: Task<Void, Never>?
+  /// What is ready, each from the moment it is; `whole`: nothing more comes.
+  private var here: [(media: Shared, pick: UUID)] = []
+  private var whole = false
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private let rest = ShareRest(ShareBridge.container.map { .lost(in: $0) })
+  /// iOS lets the process go on until this is signalled.
+  private var held: DispatchSemaphore?
   private var originals: [URL] = []
   private var cancelled = false
   private let stop = Stop()
@@ -109,11 +129,13 @@ final class ShareModel {
   private let sheet = UUID().uuidString
   private struct Tap {
     let friend: ShareBridge.Friend
-    /// Over once all of it is in the group's outbox, for the app should this end.
+    /// Each is in the group's outbox as soon as it is ready, for the app should this end; over once all of it is.
     let keeping: Task<[(item: Given, note: ShareNote)], Never>
   }
   /// Who was tapped, in that order.
   private var taps: [Tap] = []
+  /// Sends to them, one after the other.
+  private var turns: Task<Void, Never>?
   private var trim: VideoTrim?
   /// Done was tapped while it sends: the sheet closes by itself.
   private var closing = false
@@ -132,42 +154,43 @@ final class ShareModel {
 
   /// Made one after the other while a name is chosen; what has no `room` or fails goes to the app as shared.
   func prepare(_ providers: [NSItemProvider]) {
-    var picked: [(NSItemProvider, MediaFile.Kind)] = []
+    var picked: [Pick] = []
     let limits = productShareLimits()
     for provider in providers {
       if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier), counts.videos < Int(limits.videos) {
         counts.videos += 1
-        picked.append((provider, .video))
+        picked.append(Pick(provider: provider, kind: .video))
       } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier), counts.photos < Int(limits.photos) {
         counts.photos += 1
-        picked.append((provider, .photo))
+        picked.append(Pick(provider: provider, kind: .photo))
       }
     }
-    files = Task {
-      var made: [Shared] = []
+    picks = picked
+    files = Task { [picked] in
       var at = 0
       while at < picked.count, !Task.isCancelled {
-        let (provider, kind) = picked[at]
+        let pick = picked[at]
+        let provider = pick.provider
         at += 1
-        switch kind {
+        switch pick.kind {
         case .photo:
           if let url = await copyFile(provider, type: .image) {
-            guard !Task.isCancelled, Self.room(for: .photo) else { made.append(.original(url, .photo)); continue }
+            guard !Task.isCancelled, Self.room(for: .photo) else { came(.original(url, .photo), pick); continue }
             let file = await Task.detached(priority: .userInitiated) {
               // Mapped, not read in: a large original costs no memory of its own.
               (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap(MediaFile.photo)
             }.value
             try? FileManager.default.removeItem(at: url)
             Self.measure("photo made")
-            if let file { made.append(.ready(file)) } else { missing.append(.photo) }
+            if let file { came(.ready(file), pick) } else { missing.append(pick) }
           } else if Task.isCancelled {
             at -= 1  // asked for once more, with the rest
           } else {
-            missing.append(.photo)
+            missing.append(pick)
           }
         case .video:
           guard var url = await copyFile(provider, type: .movie) else {
-            if Task.isCancelled { at -= 1 } else { missing.append(.video) }
+            if Task.isCancelled { at -= 1 } else { missing.append(pick) }
             continue
           }
           var chosen = false
@@ -178,9 +201,9 @@ final class ShareModel {
           // Nothing the app could make a video of either: said now, not "Will Send When Yo Opens". With the sheet gone
           // the app says it, and what else was tapped still goes.
           if let why = VideoRefusal.of(seconds: seconds, pictures: pictures), !cancelled {
-            for url in Self.originals(of: made) + [url] { try? FileManager.default.removeItem(at: url) }
+            try? FileManager.default.removeItem(at: url)
             refused = why
-            return []
+            return dropAll()
           }
           // Trimmer closed: the share closes; it cannot cut: nothing of this share goes. Cut off, the app asks.
           if let seconds, !MediaFile.fits(seconds), !Task.isCancelled {
@@ -195,17 +218,18 @@ final class ShareModel {
             if case .cut(let cut) = result {
               (url, chosen) = (cut, true)
             } else if case .cancelled = result, asked?.refused == false, sending {
-              continue  // ended with the cut open: never a part they did not choose; what else was tapped still goes
+              // Ended with the cut open: never a part they did not choose; what else was tapped still goes.
+              if cancelled { missing.append(pick) }
+              continue
             } else {
-              for other in Self.originals(of: made) { try? FileManager.default.removeItem(at: other) }
               if case .failed(let why) = result { refused = why } else { cancel() }
-              return []
+              return dropAll()
             }
           }
           // MediaFile deletes what it reads: a clone, so the original stays for the app should it fail.
           let work = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(url.pathExtension)")
           guard !Task.isCancelled, Self.room(for: .video), (try? FileManager.default.copyItem(at: url, to: work)) != nil else {
-            made.append(.original(url, .video, cut: chosen))
+            came(.original(url, .video, cut: chosen), pick)
             continue
           }
           // Cut off, it is not waited for: the original goes to the app.
@@ -220,32 +244,59 @@ final class ShareModel {
           Self.measure("video made")
           if let file {
             try? FileManager.default.removeItem(at: url)
-            made.append(.ready(file))
+            came(.ready(file), pick)
           } else {
-            made.append(.original(url, .video, cut: chosen))
+            came(.original(url, .video, cut: chosen), pick)
           }
         }
       }
       // Cut off: with a name tapped the app gets the rest as shared, whatever of it comes within a moment.
       if Task.isCancelled, sending, at < picked.count {
         let rest = picked[at...]
-        let files = await PickFetch.last(rest.map { Self.source($0.0, $0.1 == .photo ? .image : .movie) })
-        for ((_, kind), url) in zip(rest, files) {
-          if let url { made.append(.original(url, kind)) } else { missing.append(kind) }
+        let files = await PickFetch.last(rest.map { Self.source($0.provider, $0.kind == .photo ? .image : .movie) })
+        for (pick, url) in zip(rest, files) {
+          if let url { came(.original(url, pick.kind), pick) } else { missing.append(pick) }
         }
       }
-      originals = Self.originals(of: made)
       if cancelled, !sending { removeOriginals() }
-      // Tapped, and the sheet is gone: the app says it when it is open.
-      if cancelled, sending, let container = ShareBridge.container {
-        for kind in missing { PickNotes.lost(in: container).add(UUID(), video: kind == .video) }
+      // Tapped, and the sheet is gone: the app says it when it is open. Else the sheet did.
+      for pick in missing {
+        if cancelled, sending { self.rest.lost(pick.id, video: pick.kind == .video) } else { self.rest.forget(pick.id) }
       }
-      return made
+      ended()
     }
   }
 
-  private static func originals(of made: [Shared]) -> [URL] {
-    made.compactMap { if case .original(let url, _, _) = $0 { url } else { nil } }
+  /// Ready: into the group's outbox at once for whoever is tapped already.
+  private func came(_ media: Shared, _ pick: Pick) {
+    here.append((media, pick.id))
+    if case .original(let url, _, _) = media { originals.append(url) }
+    wake()
+  }
+
+  /// Nothing of this share goes; what is in the group's outbox of it leaves that (`give`).
+  private func dropAll() {
+    for pick in picks { rest.forget(pick.id) }
+    here.removeAll()
+    removeOriginals()
+    ended()
+  }
+
+  private func ended() {
+    whole = true
+    wake()
+  }
+
+  private func wake() {
+    let all = waiting
+    waiting.removeAll()
+    for one in all { one.resume() }
+  }
+
+  /// The one at `place` once it is ready; nil: there is none.
+  private func item(_ place: Int) async -> (media: Shared, pick: UUID)? {
+    while place >= here.count, !whole { await withCheckedContinuation { waiting.append($0) } }
+    return place < here.count ? here[place] : nil
   }
 
   /// Peaks: about 50 MB for a photo, 80 MB for a 720p HEVC video. 0 from the system: not limited.
@@ -262,7 +313,7 @@ final class ShareModel {
 
   /// What the wait is for, or what did not come; a tap asks again for what does not move.
   private var waits: PickWords.Said? {
-    if !missing.isEmpty { return .init(text: PickWords.notLoaded(videos: missing.map { $0 == .video }), mark: .warning) }
+    if !missing.isEmpty { return .init(text: PickWords.notLoaded(videos: missing.map { $0.kind == .video }), mark: .warning) }
     return coming.flatMap { PickWords.of([(one: .coming($0, long: long), video: counts.photos == 0)]) }
   }
 
@@ -298,23 +349,35 @@ final class ShareModel {
 
   /// Into the group's outbox now, whoever is still being sent to; from there one friend after the other, as tapped.
   func give(to friend: ShareBridge.Friend) {
-    guard canGive(to: friend), let files, let owner = list?.owner else { return }
+    guard canGive(to: friend), files != nil, let owner = list?.owner else { return }
     feedback[friend.to] = sending ? .next : .sending
-    let before = taps.last?.keeping
-    let keeping = Task { [sheet] in
-      let made = await files.value.enumerated().map { Given(media: $1, share: "\(sheet)/\($0)") }
-      _ = await before?.value  // the app sends them in the order they were written
-      return await Task.detached(priority: .userInitiated) {
-        made.map { (item: $0, note: Self.keep($0, for: friend, of: owner)) }
-      }.value
+    for pick in picks where !missing.contains(where: { $0.id == pick.id }) { rest.expect(pick.id, video: pick.kind == .video) }
+    let keeping = Task { [sheet, rest] in
+      var kept: [(item: Given, note: ShareNote)] = []
+      while let (media, pick) = await item(kept.count) {
+        let given = Given(media: media, share: "\(sheet)/\(kept.count)")
+        let note = await Task.detached(priority: .userInitiated) {
+          let note = Self.keep(given, for: friend, of: owner)
+          if !note.kept { rest.expect(given.id, video: given.isVideo) }
+          rest.kept(pick)
+          return note
+        }.value
+        kept.append((given, note))
+      }
+      guard refused != nil || here.isEmpty else { return kept }
+      for (given, note) in kept {
+        note.drop()
+        rest.forget(given.id)
+      }
+      return []
     }
     taps.append(Tap(friend: friend, keeping: keeping))
     guard !sending else { return }
     sending = true
-    Task {
-      while let tap = taps.first(where: { under($0) }) { await send(tap, owner: owner) }
+    turns = Task {
+      while !cancelled, let tap = taps.first(where: { under($0) }) { await send(tap, owner: owner) }
       sending = false
-      if cancelled { removeOriginals() }
+      if !cancelled { letGo() }
     }
   }
 
@@ -335,27 +398,39 @@ final class ShareModel {
     } else {
       feedback[friend.to] = outcome.waits.map { .waits($0) } ?? (outcome.queued > 0 ? .queued : .sent)
     }
-    if cancelled { tell(outcome.failed) }
+    tell(outcome.failed, of: items)
   }
 
   /// Its turn did not come before the end: the app has it, or there was no room to keep it.
   private func leave(_ tap: Tap, _ items: [(item: Given, note: ShareNote)]) {
     let lost = items.count { !$0.note.kept }
     // One under way says itself how it ended.
-    if cancelled, feedback[tap.friend.to] == .next { tell(lost) }
+    if feedback[tap.friend.to] == .next { tell(lost, of: items) }
     feedback[tap.friend.to] = !items.isEmpty && missing.isEmpty && lost == 0 ? .queued : .failed
   }
 
-  /// Not sent, and nobody sees the bar any more: the app says it at its next start.
-  private func tell(_ lost: Int) {
-    guard let container = ShareBridge.container else { return }
-    for _ in 0..<lost { PickNotes.lost(in: container).add(UUID(), video: counts.photos == 0) }
+  /// How many of a friend's `items` are lost: on the bar, or once nobody sees that any more, the app says it at its next
+  /// start.
+  private func tell(_ lost: Int, of items: [(item: Given, note: ShareNote)]) {
+    // First those that were never in the group's outbox: these may have their mark already.
+    let all = items.filter { !$0.note.kept } + items.filter { $0.note.kept }
+    for (place, (item, _)) in all.enumerated() {
+      if cancelled, place < lost { rest.lost(item.id, video: item.isVideo) } else { rest.forget(item.id) }
+    }
   }
 
   /// What is shared, and what names it.
   private struct Given: Sendable {
+    let id = UUID()
     let media: Shared
     let share: String
+
+    var isVideo: Bool {
+      switch media {
+      case .ready(let file): file.kind == .video
+      case .original(_, let kind, _): kind == .video
+      }
+    }
   }
 
   /// Sealed, uploaded, then its Yo, as the app's outbox. Without the state (locked, another account, no lock within
@@ -442,30 +517,56 @@ final class ShareModel {
     }
   }
 
-  /// The sheet's end. What was tapped is in the group's outbox before the request ends; it is not waited for longer.
+  /// The sheet's end. What was tapped is in the group's outbox, or noted as lost, before the request ends: that tells
+  /// iOS that the process is needed no more.
   func cancel() {
     guard !cancelled else { return }
     cancelled = true
-    halt()
     guard sending else {
+      halt()
       removeOriginals()
       return done()
     }
-    // Swiped away or the host gone, iOS would suspend the process before that. Its time over (or none given), the wait
-    // ends at once; signalled twice, or before the wait, is fine: what is not noted yet goes on if the process does.
-    let over = DispatchSemaphore(value: 0)
-    ProcessInfo.processInfo.performExpiringActivity(withReason: "Yo share") { expired in
-      if expired { over.signal() } else { over.wait() }
-    }
+    let before = held
+    held = nil
+    hold()
+    before?.signal()
+    halt()
     Task {
       for tap in taps {
         let items = await tap.keeping.value
         if feedback[tap.friend.to] == .next { leave(tap, items) }
       }
+      // The one under way: its request is cut off (`halt`), and it says how it ended.
+      await turns?.value
       removeOriginals()
       done()
+      letGo()
+    }
+  }
+
+  /// The other app is about to leave the screen, or something lies over it: the sheet stays, and what was tapped still
+  /// comes and goes. Whether word of the background follows in time is not sure, so iOS is asked for time already now.
+  func inactive() { if sending, !cancelled { hold() } }
+
+  func active() { if !cancelled { letGo() } }
+
+  /// The process goes on until `letGo`. Its time over (or none given), what is not in the group's outbox by then is noted
+  /// for the app's next start before iOS stops the process; should it go on all the same, `rest` takes the note back.
+  private func hold() {
+    guard held == nil else { return }
+    let over = DispatchSemaphore(value: 0)
+    held = over
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "Yo share") { [rest] expired in
+      guard expired else { return over.wait() }
+      rest.timeOver()
       over.signal()
     }
+  }
+
+  private func letGo() {
+    held?.signal()
+    held = nil
   }
 
   /// Nothing more is sent from here: no lock on the shared state is held into a suspension, no video is made or asked

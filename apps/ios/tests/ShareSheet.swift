@@ -55,7 +55,11 @@ struct MediaFile: Sendable {
   static func fits(_: Double) -> Bool { true }
   static func video(_ url: URL) async -> MediaFile? { (try? Data(contentsOf: url)).map { MediaFile(kind: .video, data: $0) } }
 }
-enum VideoRefusal { case tooLong, unreadable; static func of(seconds: Double?, pictures: Bool?) -> VideoRefusal? { nil } }
+enum VideoRefusal {
+  case tooLong, unreadable
+  nonisolated(unsafe) static var next: VideoRefusal?
+  static func of(seconds: Double?, pictures: Bool?) -> VideoRefusal? { next }
+}
 @MainActor final class VideoTrim {
   enum End { case cut(URL), cancelled, failed(VideoRefusal) }
   var refused = false
@@ -168,7 +172,25 @@ struct Logger {
   init(subsystem: String, category: String) {}
   func notice(_: Words) {}
 }
-extension ProcessInfo { func performExpiringActivity(withReason: String, using: @escaping @Sendable (Bool) -> Void) {} }
+/// The time iOS gives, until it says that this is over (`stop`).
+final class Time: @unchecked Sendable {
+  private let lock = NSLock()
+  private var asked: [@Sendable (Bool) -> Void] = []
+  private var going = 0
+  /// How many hold up the suspension now.
+  var held: Int { lock.withLock { going } }
+  func ask(_ block: @escaping @Sendable (Bool) -> Void) {
+    lock.withLock { asked.append(block); going += 1 }
+    Thread.detachNewThread { [self] in
+      block(false)
+      lock.withLock { going -= 1 }
+    }
+  }
+  /// The process may be stopped once this is back.
+  func stop() { for block in lock.withLock({ defer { asked = [] }; return asked }) { block(true) } }
+}
+let time = Time()
+extension ProcessInfo { func performExpiringActivity(withReason: String, using: @escaping @Sendable (Bool) -> Void) { time.ask(using) } }
 struct ShareLimits { let photos: UInt32 = 10, videos: UInt32 = 1 }
 func productShareLimits() -> ShareLimits { ShareLimits() }
 func productMediaSign(kind: MediaFile.Kind) -> String { "" }
@@ -189,7 +211,7 @@ func appHas() -> (sent: [String], told: [Bool]) {
   return (sent.map { $0.components(separatedBy: " ")[1] }, told)
 }
 
-/// The same with whom it is for: "mia 1", as written.
+/// The same with whom it is for: "mia 1", for each friend as written.
 func appHasFor() -> (sent: [String], told: [Bool]) {
   let files = (try? FileManager.default.contentsOfDirectory(at: ShareBridge.outbox!, includingPropertiesForKeys: nil)) ?? []
   let notes = files.compactMap { ShareNote.claim($0) }.map { note -> (String, String) in
@@ -197,8 +219,10 @@ func appHasFor() -> (sent: [String], told: [Bool]) {
     let media = try! Data(contentsOf: ShareBridge.outbox!.appendingPathComponent("\(id).jpg"))
     return (String(decoding: try! Data(contentsOf: note), as: UTF8.self), String(decoding: media, as: UTF8.self))
   }
-  return (notes.sorted { $0.0 < $1.0 }.map { "\($0.0.components(separatedBy: " ")[1]) \($0.1)" }, PickNotes.lost(in: ShareBridge.container!).take())
+  return (byFriend(notes.sorted { $0.0 < $1.0 }.map { "\($0.0.components(separatedBy: " ")[1]) \($0.1)" }), PickNotes.lost(in: ShareBridge.container!).take())
 }
+
+func byFriend(_ all: [String]) -> [String] { ["mia ", "ben ", "zoe "].flatMap { to in all.filter { $0.hasPrefix(to) } } }
 
 enum Ends { case swiped, done, byItself }
 
@@ -225,8 +249,11 @@ enum Ends { case swiped, done, byItself }
   while !finished(), ContinuousClock.now < most { try? await Task.sleep(for: .milliseconds(20)) }
   let took = began.duration(to: .now)
   check(finished(), "the sheet never ends, and what was ready is nowhere: \(appHas().sent)")
-  try? await Task.sleep(for: .milliseconds(100))
+  // Its end lets iOS stop the process: all is said by then.
   let (sent, told) = appHas()
+  try? await Task.sleep(for: .milliseconds(100))
+  let late = appHas()
+  check(!over || late.sent == sent && late.told.isEmpty && time.held == 0, "after the end: \(late), held \(time.held)")
   return (sent, told, took, model.feedback["mia"])
 }
 
@@ -261,10 +288,13 @@ enum Ends { case swiped, done, byItself }
     try? await Task.sleep(for: .milliseconds(20))
   }
   let took = began.duration(to: .now)
-  // What the end cut off goes on until its own step is over.
+  // Its end lets iOS stop the process: nothing is under way by then, and all is said.
+  check(!over || !model.sending, "over, and it still sends")
   while model.sending, ContinuousClock.now < most { try? await Task.sleep(for: .milliseconds(20)) }
-  try? await Task.sleep(for: .milliseconds(100))
   let (app, told) = appHasFor()
+  try? await Task.sleep(for: .milliseconds(100))
+  let late = appHasFor()
+  check(!over || late.sent == app && late.told.isEmpty && time.held == 0, "after the end: \(late), held \(time.held)")
   return (world.arrived, app, told, bars(), atOnce, over, took)
 }
 
@@ -286,7 +316,7 @@ enum Ends { case swiped, done, byItself }
   // Closed while the first is still under way: what is not at a friend is with the app, each once, in its order.
   for ends in [Ends.swiped, .done] {
     let cut = await three(two(), ends, takes: ends == .swiped ? 1 : 3)
-    check((cut.arrived + cut.app) == all && !cut.arrived.isEmpty && cut.app.count >= 2 && cut.told.isEmpty && cut.over, "closed, \(ends): \(cut)")
+    check(byFriend(cut.arrived + cut.app) == all && !cut.arrived.isEmpty && cut.app.count >= 2 && cut.told.isEmpty && cut.over, "closed, \(ends): \(cut)")
     check(cut.took < .seconds(8) && !cut.bars.contains(.next) && !cut.bars.contains(.sending), "closed, \(ends), its bars: \(cut)")
   }
   // Done with time enough: all sent, then it closes.
@@ -297,16 +327,72 @@ enum Ends { case swiped, done, byItself }
   check(read.arrived.count == 4 && !read.over && read.bars == [.sent, .failed, .sent], "Done, one refused: \(read)")
   // A photo that hangs, swiped away: the others are with the app for each friend, it is told.
   let hangs = await three([Item("1", .file), Item("2", .hangs), Item("3", .file)], .swiped)
-  check(hangs.app + hangs.arrived == ["mia 1", "mia 3", "ben 1", "ben 3", "zoe 1", "zoe 3"] && hangs.told == [false], "one hangs: \(hangs)")
+  check(byFriend(hangs.app + hangs.arrived) == ["mia 1", "mia 3", "ben 1", "ben 3", "zoe 1", "zoe 3"] && hangs.told == [false], "one hangs: \(hangs)")
   // No room for one friend's: told, the others' is there.
   let full = await three(two(), .swiped, takes: 1, noRoom: ["ben"])
-  check(full.arrived + full.app == ["mia 1", "mia 2", "zoe 1", "zoe 2"] && full.told == [false, false], "no room: \(full)")
+  check(byFriend(full.arrived + full.app) == ["mia 1", "mia 2", "zoe 1", "zoe 2"] && full.told == [false, false], "no room: \(full)")
+  // The same for the one under way: what did not go by the end is told, also where the state cannot be used.
+  let first = await three(two(), .swiped, takes: 1, noRoom: ["mia"])
+  check(byFriend(first.arrived + first.app) == ["mia 1", "ben 1", "ben 2", "zoe 1", "zoe 2"] && first.told == [false], "no room, the first: \(first)")
+  let shut = await three([Item("1", .file), Item("2", .hangs)], .swiped, noRoom: ["mia", "ben", "zoe"], open: false)
+  check(shut.app.isEmpty && shut.told.count == 4 && shut.over, "no room at all: \(shut)")
   let said = await three(two(), .done, takes: 3, noRoom: ["ben"])
   check(said.bars[1...] == [.failed, .queued] && !said.over && said.told.isEmpty, "no room, Done: \(said)")
 }
 
+/// iOS stops the process while a photo hangs, the sheet still open and nothing said of the background.
+@MainActor func checkStopped() async {
+  typealias Item = NSItemProvider
+  for goesOn in [false, true] {
+    try? FileManager.default.removeItem(at: ShareBridge.container!)
+    world.begin(open: true, takes: 0, refuses: [], noRoom: [])
+    var over = false
+    let model = ShareModel(showTrim: { _ in }, done: { over = true })
+    model.prepare([Item("1", .file), Item("2", .hangs), Item("3", .file)])
+    model.inactive()
+    check(time.held == 0, "nothing tapped, nothing to wait for")
+    for friend in model.friends!.prefix(2) { model.give(to: friend) }
+    try? await Task.sleep(for: .milliseconds(300))
+    // Something lies over the app for a moment: the sheet stays, and iOS is asked for no more time than that.
+    model.inactive()
+    model.inactive()
+    try? await Task.sleep(for: .milliseconds(50))
+    check(time.held == 1, "held once: \(time.held)")
+    model.active()
+    try? await Task.sleep(for: .milliseconds(50))
+    check(time.held == 0 && !over && model.sending, "here again")
+    model.inactive()
+    time.stop()
+    if !goesOn {
+      let (app, told) = appHasFor()
+      check(app == ["mia 1", "ben 1"] && told == [false, false], "stopped: \(app) \(told)")
+    }
+    // Not stopped after all: what still came is with the app, and told is only what did not.
+    model.cancel()
+    while !over { try? await Task.sleep(for: .milliseconds(20)) }
+    let (app, told) = appHasFor()
+    if goesOn { check(app == ["mia 1", "mia 3", "ben 1", "ben 3"] && told == [false], "goes on: \(app) \(told)") }
+  }
+}
+
+/// A video nothing can be made of: nothing of the share goes, also what lay in the group's outbox already.
+@MainActor func checkRefused() async {
+  try? FileManager.default.removeItem(at: ShareBridge.container!)
+  world.begin(open: true, takes: 0, refuses: [], noRoom: [])
+  VideoRefusal.next = .unreadable
+  defer { VideoRefusal.next = nil }
+  let model = ShareModel(showTrim: { _ in }, done: {})
+  model.prepare([NSItemProvider("1", .file), NSItemProvider("2", .file, .movie)])
+  model.give(to: ShareBridge.Friend())
+  while model.sending { try? await Task.sleep(for: .milliseconds(20)) }
+  let (app, told) = appHasFor()
+  check(model.refused == .unreadable && app.isEmpty && told.isEmpty && world.arrived.isEmpty, "refused: \(app) \(told) \(world.arrived)")
+}
+
 @MainActor func checkAll() async {
   await checkThree()
+  await checkStopped()
+  await checkRefused()
   typealias Item = NSItemProvider
   // All here.
   let all = await share([Item("1", .file), Item("2", .memory), Item("3", .file)], .byItself)

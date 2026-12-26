@@ -18,5 +18,5 @@ SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -emit-library -emit-module -module-name YoCore "$here/WaitsCore.swift" -o "$tmp/libYoCore.so"
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
   "$source/YoApp/Shared/Waits.swift" "$source/YoApp/Shared/ShareNote.swift" "$source/YoApp/Shared/PickFetch.swift" \
-  "$source/Extensions/YoShare/ShareSend.swift" "$tmp/Model.swift" "$tmp/main.swift" -o "$tmp/check"
+  "$source/Extensions/YoShare/ShareSend.swift" "$source/Extensions/YoShare/ShareRest.swift" "$tmp/Model.swift" "$tmp/main.swift" -o "$tmp/check"
 TMPDIR="$tmp" LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" timeout 120 "$tmp/check"
