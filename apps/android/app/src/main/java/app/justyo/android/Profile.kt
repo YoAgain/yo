@@ -1009,8 +1009,9 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
 // settings-l10n: on
 
 @Composable private fun KeyCard(key: String, copied: Boolean? = null, onCopy: () -> Unit = {}) {
+    KeyNotInRecents()
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = Color.White.copy(alpha = 0.14f), contentColor = Color.White) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().drawnWithFocus().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Qr(key, Modifier.size(120.dp).clip(RoundedCornerShape(8.dp)))
             SelectionContainer {
                 Column {
