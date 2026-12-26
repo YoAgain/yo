@@ -202,6 +202,13 @@ internal class PublicTransport(private val seconds: Long, private val get: (Stri
     override fun opened(method: String, path: String, status: UShort) {}
 }
 
+/** One `.well-known` answer already fetched, handed to the core (`vaultMode`, `hubGroupSend`) without a second request. */
+internal class AnsweredTransport(private val status: Int, private val text: String) : HttpTransport {
+    override fun request(method: String, path: String, headers: List<Header>, body: ByteArray): HttpResult =
+        HttpResult(status.toUShort(), text.toByteArray(), null, emptyList())
+    override fun opened(method: String, path: String, status: UShort) {}
+}
+
 /** The request as it goes on the wire: the app's own hints (`yo-ohttp-line`, `yo-ohttp-inner`) never sent, and `Yo-App`
  *  ([app]) only where the hub reads it outside: a direct request (discovery, a development hub) names it; a
  *  wrapped one (`/v1/ohttp`) names it only inside (YoIP 4.1), and a ticket transfer carries the one sealed in its

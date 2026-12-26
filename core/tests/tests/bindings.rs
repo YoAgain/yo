@@ -4633,3 +4633,41 @@ fn a_try_that_broke_leaves_nothing_on_its_way() {
     assert!(all_gone(&a), "it goes");
     assert_eq!(yos(&drain(&b), &a.user_id()), 2, "each once");
 }
+
+/// `hub_group_send` reads `/.well-known/yo-hub` direct, and `set_group_send` persists to `StateDb` so extensions and
+/// reopened clients see it immediately and keep it across `catch_up`.
+#[test]
+fn group_send_flag_is_read_and_persisted_for_extensions() {
+    struct Says(u16, &'static str);
+    impl HttpTransport for Says {
+        fn request(&self, _: String, _: String, _: Vec<yo::Header>, _: Vec<u8>) -> HttpResult {
+            HttpResult { status: self.0, body: self.1.as_bytes().to_vec(), error: None, headers: Vec::new() }
+        }
+        fn opened(&self, _: String, _: String, _: u16) {}
+    }
+
+    assert!(yo::hub_group_send(Arc::new(Says(200, r#"{"group_send":true}"#))).unwrap());
+    assert!(!yo::hub_group_send(Arc::new(Says(200, r#"{}"#))).unwrap());
+    assert!(!yo::hub_group_send(Arc::new(Says(404, ""))).unwrap());
+    assert!(yo::hub_group_send(Arc::new(Says(503, ""))).is_err());
+
+    let hub = TestHub::start();
+    assert!(!yo::hub_group_send(Arc::new(App(Http::new(hub.url())))).unwrap());
+    let disk = Disk::new();
+    let a = client(&hub, &username(random_u64() % 1_000_000_000), "ALICE", disk.clone());
+    assert!(!a.group_send().unwrap());
+    a.set_group_send(true).unwrap();
+    assert!(a.group_send().unwrap());
+
+    // An extension opening the shared database reads the persisted flag without its own `/.well-known/yo-hub` call.
+    let guest = YoClient::open_db(Arc::new(App(Http::new(hub.url()))), disk.db(), vec![7; 32], true, None).unwrap();
+    assert!(guest.group_send().unwrap());
+    guest.sync(0).unwrap();
+    drop(guest);
+    assert!(a.group_send().unwrap(), "kept after catch_up");
+
+    a.set_group_send(false).unwrap();
+    drop(a);
+    let reopened = reopen(Arc::new(App(Http::new(hub.url()))), disk, vec![7; 32]).unwrap();
+    assert!(!reopened.group_send().unwrap());
+}

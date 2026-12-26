@@ -1408,6 +1408,13 @@ pub fn hub_group_size(transport: Arc<dyn HttpTransport>) -> Result<u32, YoError>
     Ok(Client::hub_group_size(&Http(transport))? as u32)
 }
 
+/// Whether the hub takes one message for several accounts of a group (`group_send` in `/.well-known/yo-hub`, asked
+/// direct: OHTTP carries only `/v1/`), for `YoClient::set_group_send`. A hub from before (`404`): `false`.
+#[uniffi::export]
+pub fn hub_group_send(transport: Arc<dyn HttpTransport>) -> Result<bool, YoError> {
+    Ok(Client::hub_group_send(&Http(transport))?)
+}
+
 /// Whether a username (NFC) is free, also in other spellings and look-alikes. `Refused` 400: no username; 429:
 /// asked too often.
 #[uniffi::export]
@@ -3491,6 +3498,17 @@ impl YoClient {
     /// The hub's limit as the app read it (`hub_group_size`), before a group is made or grows.
     pub fn set_group_size(&self, size: u32) -> Result<(), YoError> {
         self.with(|c| c.set_group_size(size as usize))
+    }
+
+    /// Whether a group's messages go once for several accounts (`set_group_send`, Oy spec 3.4).
+    pub fn group_send(&self) -> Result<bool, YoError> {
+        self.look(|c| c.group_send())
+    }
+
+    /// Whether the hub takes one message for several accounts of a group (`hub_group_send`), saved in the state so an
+    /// extension or an offline start has it too.
+    pub fn set_group_send(&self, on: bool) -> Result<(), YoError> {
+        Ok(self.with(|c| c.set_group_send(on))??)
     }
 
     /// Whether a group of `members` reaches some only later: more of them than the hub lets a stranger write to at once

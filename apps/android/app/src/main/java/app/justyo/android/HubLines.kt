@@ -119,7 +119,7 @@ internal class HubLines(
         private val READS = listOf("/v1/devices", "/v1/storage", "/v1/vault", "/v1/username/")
         /** What may be asked twice: a delivery (it keeps its number), a lookup, a plain read. */
         private fun again(method: String, path: String) = when (method) {
-            "POST" -> path.startsWith("/v1/inbox/") || path == "/v1/lookup"
+            "POST" -> path.startsWith("/v1/inbox/") || path == "/v1/group-send" || path == "/v1/lookup"
             "GET" -> path.substringBefore('?').let { p -> READS.any(p::startsWith) }
             else -> false
         }

@@ -290,7 +290,7 @@ final class HubTransport: HttpTransport {
   /// What may be asked twice and is answered at once: a delivery (it keeps its number), a lookup, a plain read.
   private static func due(_ method: String, _ path: String, look: Bool) -> Bool {
     switch method {
-    case "POST": path.hasPrefix("/v1/inbox/") || path == "/v1/lookup"
+    case "POST": path.hasPrefix("/v1/inbox/") || path == "/v1/group-send" || path == "/v1/lookup"
     case "GET": look || ["/v1/devices", "/v1/storage", "/v1/vault", "/v1/username/"].contains { path.hasPrefix($0) }
     default: false
     }

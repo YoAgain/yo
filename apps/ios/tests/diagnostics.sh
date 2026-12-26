@@ -62,6 +62,9 @@ precondition(!Noise.status(401, method: "GET", route: "/v1/inbox", signed: false
 precondition(!Noise.reported(401, method: "GET", path: "/v1/storage", anonymous: false))
 precondition(!Noise.reported(401, method: "GET", path: "/v1/inbox?wait=0&split=1", anonymous: false))
 precondition(Noise.reported(401, method: "POST", path: "/v1/inbox/abc", anonymous: true))
+precondition(!Noise.reported(404, method: "POST", path: "/v1/group-send", anonymous: true))
+precondition(!Noise.reported(403, method: "POST", path: "/v1/group-send", anonymous: true))
+precondition(Noise.reported(500, method: "POST", path: "/v1/group-send", anonymous: true))
 precondition(Noise.reported(403, method: "GET", path: "/v1/vault", anonymous: false))
 precondition(Noise.reported(503, method: "GET", path: "/v1/inbox?wait=25", anonymous: false))
 // The mesh's "later" (503 with `Retry-After`: an election, a node just gone): the core tries again. A 503 without it (a

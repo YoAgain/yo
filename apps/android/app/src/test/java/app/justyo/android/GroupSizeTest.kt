@@ -22,4 +22,12 @@ class GroupSizeTest {
             .request("GET", "/.well-known/yo-hub", emptyList(), byteArrayOf())
         assertEquals("no answer: the client keeps its limit", "InterruptedIOException", none.error)
     }
+
+    @Test fun answeredTransportReusesOneWellKnownResponse() {
+        val body = """{"link":true,"group_send":true}"""
+        val answered = AnsweredTransport(200, body).request("GET", "/.well-known/yo-hub", emptyList(), byteArrayOf())
+        assertEquals(200.toUShort(), answered.status)
+        assertEquals(body, answered.body.decodeToString())
+        assertNull(answered.error)
+    }
 }

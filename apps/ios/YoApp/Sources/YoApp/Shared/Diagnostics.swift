@@ -45,6 +45,9 @@ enum Noise {
       // The account was deleted ("Not on Yo") or its device changed (send again to the one named), or the key shown
       // is not the recipient's any more or they take no requests (403: the core sends it again identified).
       if route.hasPrefix("/v1/inbox/"), route != "/v1/inbox/ack" { return [403, 404, 409].contains(status) }
+      // One message for a group (Oy spec 3.4): switched off at the hub (404: sent pairwise at once) or endorsements
+      // expired (403: refreshed and sent again).
+      if route == "/v1/group-send" { return status == 403 || status == 404 }
       // Removed from the group or it ended (403, 404), or another member changed it (apply to that revision).
       return route.hasPrefix("/v1/groups/") && [403, 404, 409].contains(status)
     default: return false

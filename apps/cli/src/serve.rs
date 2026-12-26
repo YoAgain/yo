@@ -69,6 +69,8 @@ struct Table {
     openings: AtomicU64,
     /// When each account's maintenance ran last (spec 3: hourly): a short entry per account, kept across openings.
     maintained: Mutex<HashMap<PathBuf, Instant>>,
+    /// `group_send` per hub URL, cached for a day so hundreds of accounts share one `/.well-known/yo-hub` request.
+    group_send: Mutex<HashMap<String, (Instant, bool)>>,
 }
 
 /// Why an account closed.
@@ -288,6 +290,19 @@ impl Table {
         }
     }
 
+    /// Whether `config`'s hub takes one message for several accounts of a group, cached per hub URL for a day.
+    fn group_send(&self, config: &Config) -> Option<bool> {
+        let hub = config.hub.as_deref()?;
+        if let Some((at, on)) = self.group_send.lock().unwrap_or_else(PoisonError::into_inner).get(hub).copied() {
+            if at.elapsed() < account::FEATURES_REFRESH {
+                return Some(on);
+            }
+        }
+        let on = account::group_send(config)?;
+        self.group_send.lock().unwrap_or_else(PoisonError::into_inner).insert(hub.to_owned(), (Instant::now(), on));
+        Some(on)
+    }
+
     /// An account, open: its jobs until none came for `LINGER`, nobody listens and nothing is held for a listener, or
     /// its device is gone.
     fn run_account(
@@ -311,6 +326,9 @@ impl Table {
         let account::Opened { mut client, _lock } = opened;
         if drain {
             client.forget_media_keys();
+        }
+        if let Some(on) = self.group_send(&config) {
+            let _ = client.set_group_send(on);
         }
         let transport = client.transport();
         let claims = Some(client.account_secret());
@@ -431,7 +449,8 @@ impl Table {
                             let started = spawn_in(scope, move || loop {
                                 let nobody = || out.lock().unwrap_or_else(PoisonError::into_inner).is_none();
                                 let since = *maintained.lock().unwrap_or_else(PoisonError::into_inner);
-                                let (code, at) = listen::receive(listener, &nobody, since);
+                                let (code, at) =
+                                    listen::receive_with(listener, &nobody, since, &|cfg| self.group_send(cfg));
                                 *maintained.lock().unwrap_or_else(PoisonError::into_inner) = at;
                                 if code == GONE {
                                     eprintln!("yo serve: an account's device was removed for good");

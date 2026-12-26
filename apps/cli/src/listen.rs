@@ -426,9 +426,19 @@ pub(crate) const LOST: i32 = -1;
 pub(crate) fn receive(
     listener: &Listener,
     stop: &dyn Fn() -> bool,
+    maintained: Option<Instant>,
+) -> (i32, Option<Instant>) {
+    receive_with(listener, stop, maintained, &crate::account::group_send)
+}
+
+pub(crate) fn receive_with(
+    listener: &Listener,
+    stop: &dyn Fn() -> bool,
     mut maintained: Option<Instant>,
+    ask_group_send: &dyn Fn(&Config) -> Option<bool>,
 ) -> (i32, Option<Instant>) {
     let mut failures = 0u32;
+    let mut features_at: Option<Instant> = None;
     loop {
         if stop() {
             return (0, maintained);
@@ -441,6 +451,12 @@ pub(crate) fn receive(
             Err(error)
         } else if maintained.is_none_or(|at| at.elapsed() >= MAINTENANCE) {
             maintained = Some(Instant::now());
+            if features_at.is_none_or(|at| at.elapsed() >= crate::account::FEATURES_REFRESH) {
+                if let Some(on) = ask_group_send(listener.config) {
+                    let _ = listener.client().set_group_send(on);
+                    features_at = Some(Instant::now());
+                }
+            }
             // A vault let in while listening (a sibling sealed it the key): the recovery key saved here before goes
             // (issue #20).
             if listener.client().has_vault() {

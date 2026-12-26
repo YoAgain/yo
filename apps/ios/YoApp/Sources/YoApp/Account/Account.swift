@@ -900,6 +900,22 @@ final class AccountStore {
     await refreshVault()
   }
 
+  /// Re-asks `/.well-known/yo-hub` once a day while Yo stays running (or after an offline start), so a hub turning
+  /// `group_send` back on (or advancing the vault mode) reaches the core without a cold launch.
+  func refreshFeaturesIfDue() async {
+    guard let client, DeviceLinking.due else { return }
+    let before = DeviceLinking.askedAt
+    _ = await DeviceLinking.check(force: true)
+    guard client === self.client, DeviceLinking.askedAt != before else { return }
+    let groupSend = DeviceLinking.groupSend == true
+    let mode: YoVaultMode = DeviceLinking.enforce == true ? .enforced : (DeviceLinking.vault == true ? .dryRun : .notShown)
+    if mode == .enforced { inVault = true }
+    _ = try? await Hub.run {
+      try client.setGroupSend(on: groupSend)
+      if mode != .notShown { try client.setVaultMode(mode: mode) }
+    }
+  }
+
   /// The vault (Oy spec 2.6): the one-time migration where the hub offers it (`notOffered` elsewhere: nothing
   /// changes), then keeping up with it. The iCloud Keychain item holds the keychain door's secret in place of the
   /// account key only once the core checked the vault at the hub.
@@ -972,6 +988,10 @@ final class AccountStore {
     try still(client)
     let off = mode == .enforced
     if off { inVault = true }
+    if DeviceLinking.heard {
+      let groupSend = DeviceLinking.groupSend == true
+      _ = try await ask(client) { try $0.setGroupSend(on: groupSend) }
+    }
     if mode != .notShown { _ = try await ask(client) { try $0.setVaultMode(mode: off ? .enforced : .dryRun) } }
     return mode
   }

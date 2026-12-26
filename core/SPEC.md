@@ -258,7 +258,7 @@ keys and blocking are OyIP's (§3.3). In Yo:
 **Configured, extended** ([OyIP §3.4](https://github.com/chriopter/Oy/blob/main/protocol/SPEC.md#34-groups)). Groups
 are OyIP's (§3.4). In Yo:
 
-- At most as many accounts as the hub's `group_size` says (`[apps.yo.limits]`, OyIP's default 20, at most 50); an app
+- At most as many accounts as the hub's `group_size` says (`[apps.yo.limits]`, OyIP's default 20, at most 100); an app
   asks for it (`/.well-known/yo-hub`) as its sheet to make or grow a group opens. The title is 1–32 bytes.
 - An app from before 1.1 in a group past 20 receives and sends as any member; renaming (from 21 members on), leaving
   (from 22 on) and removing (while more than 20 stay) fail there ("Something Went Wrong") until it is updated: the app
@@ -287,8 +287,12 @@ are OyIP's (§3.4). In Yo:
 - What is on its way as the app is left goes on for the time the system gives: on Android a worker, also after the app was
   swiped away; on the iPhone the background time iOS allows, the rest once Yo is open again.
 - A phone whose storage is full keeps the account and every Yo, says so until there is room, and goes on by itself then.
-- A group Yo is a type 1 with `With` 6, sent pairwise to each member; one blob serves them all. It creates no direct
-  chat.
+- A group Yo is a type 1 with `With` 6; one blob serves them all. It creates no direct chat. When the hub names
+  `group_send: true` in `/.well-known/yo-hub` (`[apps.yo.group_send]`), groups from 5 members on (4 other accounts whose
+  devices read them) send it encrypted once with a sender key over `POST /v1/group-send` (OyIP §3.4); otherwise, for
+  members without the key, and on a `404` (which turns `group_send` off at once), each account gets a pairwise delivery.
+  Apps and the CLI check `/.well-known/yo-hub` at start, once a day while running, and on a hub change, and save the
+  flag in `state.db` for extensions and offline starts.
 - A group from a stranger is a request, like a Yo: accepted by joining, declined by leaving.
 - Before leaving, an app tells the others with a picture ("LEO left FAMILY"). With nobody else in the group (asked after
   a fresh read of the inbox) it leaves at once and the group ends; what waits for a group left or empty is dropped.
@@ -454,6 +458,7 @@ config (oy-deploy merges both). No secrets in it. Yo's own hub overrides, among 
 | `vault_offer`, `vault_min_build`, `vault_enforce`, `vault_reset` | not set (with the vault: offered, every build, dry run; never reset) | 2.6 |
 | `names` | `min = 3`, `attest = false`, `min_attested = 4`, `min_unattested = 8` | 2.2 |
 | `limits` | `group_size = 20`; rates the server's | 3.4, 4.1 |
+| `group_send` | not set: off | 3.4 |
 | `totals` | not set: no cap | 4.4 |
 | `retention` | `envelope_days = 14`, `blob_days = 14` | 4.1, 4.3 |
 | `push` | on, texts as §4.2; `unifiedpush` not set: off | 4.2 |

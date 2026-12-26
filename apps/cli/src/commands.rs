@@ -891,6 +891,9 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
     if as_request && matches!(target, Target::Group(_)) {
         return Err(Failure::usage(format!("{AS_REQUEST} is for one person: a group's Yo cannot go as a request")));
     }
+    if !context.listening && matches!(target, Target::Group(_)) {
+        crate::account::refresh_group_send_if_due(context.config, context.client);
+    }
     let content = match args {
         [] => Content::Yo,
         ["--photo", path] => {

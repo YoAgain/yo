@@ -452,7 +452,7 @@ class HubLinesTest {
     @Test fun whatIsDueAtOnce() {
         fun due(method: String, path: String, size: Int = 100) = HubLines.due(method, path, size)
         assertFalse(due("GET", "/v1/inbox?wait=25&split=1")); assertTrue(due("GET", "/v1/inbox?wait=0&split=1"))
-        assertTrue(due("POST", "/v1/inbox/a")); assertTrue(due("POST", "/v1/lookup")); assertTrue(due("GET", "/v1/storage/pages/3"))
+        assertTrue(due("POST", "/v1/inbox/a")); assertTrue(due("POST", "/v1/group-send")); assertTrue(due("POST", "/v1/lookup")); assertTrue(due("GET", "/v1/storage/pages/3"))
         assertFalse("large", due("POST", "/v1/inbox/a", 65_537))
         assertFalse(due("PUT", "/v1/blobs/x")); assertFalse(due("PUT", "/v1/blobs/t/x")); assertFalse(due("GET", "/v1/blobs/x"))
         assertFalse("handed out once", due("GET", "/v1/link/x"))

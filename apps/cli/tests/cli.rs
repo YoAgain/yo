@@ -1196,3 +1196,23 @@ fn a_refused_link_is_not_finished_by_a_later_command() {
         let _ = std::fs::remove_dir_all(&yo.state);
     }
 }
+
+/// Sending to a group refreshes `group_send` from `/.well-known/yo-hub`, caches the check per hub in `group-send`, and
+/// `signout` cleans that file up.
+#[test]
+fn group_send_feature_is_cached_for_group_sends_and_cleaned_on_signout() {
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Grps{}", random_u64() % 1_000_000)]);
+    let friend = someone(&hub);
+    let group = yo.ok(&["groups", "create", "Pair", friend.user_id()]);
+    let target = format!("group:{}", group["group"].as_str().unwrap());
+    let cache = yo.state.join("group-send");
+    assert!(!cache.exists());
+    yo.ok(&["send", &target]);
+    let text = std::fs::read_to_string(&cache).expect("cached after group send");
+    assert!(text.contains(&hub.url()), "{text}");
+    yo.ok(&["signout", "--yes", "--local"]);
+    assert!(!cache.exists(), "removed on signout");
+    let _ = std::fs::remove_dir_all(&yo.state);
+}

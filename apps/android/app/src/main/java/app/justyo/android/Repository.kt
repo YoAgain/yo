@@ -132,31 +132,57 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     internal fun clientOf(session: Long) = sessions.now?.takeIf { it.id == session }?.client
     private val changes = Mutex()
     internal val pendingShares=PendingShares(context,vault,changes) { sessionId }
-    private val capabilityLock = Mutex()
+    private data class HubFeatures(val link: Boolean, val vault: YoVaultMode, val groupSend: Boolean)
+    private val featuresLock = Any()
+    @Volatile private var features: HubFeatures? = null
+    @Volatile private var featuresAskedAtMs: Long? = null
     @Volatile private var deviceCapability: Boolean? = null
 
     fun cachedAddsDevices(): Boolean =
         deviceCapability ?: context.getSharedPreferences("devices", Context.MODE_PRIVATE).getBoolean("linking", false)
 
+    private fun featuresDue(): Boolean {
+        val at = featuresAskedAtMs ?: return true
+        return android.os.SystemClock.elapsedRealtime() - at >= FEATURES_REFRESH_MS
+    }
+
+    /**
+     * Reads `/.well-known/yo-hub` once (shared by device linking, vault mode and `group_send`), refreshed at start and
+     * once a day while Yo stays running. Null: no connection or hub error (caller keeps its last known value).
+     */
+    private fun hubFeatures(force: Boolean = false): HubFeatures? = synchronized(featuresLock) {
+        if (!force && !featuresDue()) return features
+        val answer = try {
+            transport.publicGet("/.well-known/yo-hub", 8)
+        } catch (_: Exception) {
+            return null
+        }
+        val (status, text) = answer
+        val parsed = when (status) {
+            200 -> {
+                val answered = AnsweredTransport(status, text)
+                val link = runCatching { JSONObject(text).optBoolean("link", false) }.getOrNull() ?: return null
+                val mode = runCatching { vaultMode(answered) }.getOrNull() ?: return null
+                val sendOnce = runCatching { hubGroupSend(answered) }.getOrNull() ?: return null
+                HubFeatures(link = link, vault = mode, groupSend = sendOnce)
+            }
+            404 -> HubFeatures(link = false, vault = YoVaultMode.NOT_SHOWN, groupSend = false)
+            else -> return null
+        }
+        features = parsed
+        featuresAskedAtMs = android.os.SystemClock.elapsedRealtime()
+        deviceCapability = parsed.link
+        context.getSharedPreferences("devices", Context.MODE_PRIVATE).edit { putBoolean("linking", parsed.link) }
+        parsed
+    }
+
     /**
      * Whether the hub adds devices (`YO_ADD_DEVICES`): `/.well-known/yo-hub` says `"link": true` (a hub from before the
-     * flag answers 404: off). Asked once per run; no answer (no connection) keeps the last one and asks again next time.
+     * flag answers 404: off). Asked once per run (and daily); no answer keeps the last one and asks again next time.
      */
     suspend fun addsDevices(): Boolean = withContext(Dispatchers.IO) {
-        capabilityLock.withLock {
-            val kept = context.getSharedPreferences("devices", Context.MODE_PRIVATE)
-            deviceCapability ?: try {
-                val (status, text) = transport.publicGet("/.well-known/yo-hub", 8)
-                when (status) {
-                    200 -> JSONObject(text).optBoolean("link", false)
-                    404 -> false
-                    else -> null
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }.also { answer ->
-                if (answer != null) kept.edit { putBoolean("linking", answer) }
-                deviceCapability = answer
-            } ?: kept.getBoolean("linking", false)
-        }
+        deviceCapability ?: hubFeatures()?.link
+            ?: context.getSharedPreferences("devices", Context.MODE_PRIVATE).getBoolean("linking", false)
     }
 
     fun disableDeviceLinks() { deviceCapability = false }
@@ -1140,11 +1166,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         c.keychainDoorSaved()
     }
 
-    /** The hub's mode for this build (issue #20): not shown (an older build, or paused), the dry run (the account key
-     *  stays the Google item's), or the old path off. Not answered: the last one stays. Off, but not noted by the core
-     *  now: the account key stays out until it is (`vault-mode-due`). */
-    private fun vaultHeard(c: YoClient) {
-        val mode = runCatching { vaultMode(transport) }.getOrNull() ?: return
+    /** The hub's mode and group-send flag for this build (`/.well-known/yo-hub`): not shown (an older build, or
+     *  paused), the dry run (the account key stays the Google item's), or the old path off. Not answered: the last
+     *  saved values stay. Off, but not noted by the core now: the account key stays out until it is (`vault-mode-due`). */
+    private fun vaultHeard(c: YoClient, force: Boolean = false) {
+        val heard = hubFeatures(force) ?: return
+        if (c !== client) return
+        runCatching { c.setGroupSend(heard.groupSend) }
+        val mode = heard.vault
         // Noted already before a sign-in: not written again, a full disk would end it with the device registered.
         if (mode == YoVaultMode.ENFORCED && !c.inVault() && !vault.has("vault-mode-due")) {
             sessions.ifNow(c) { vault.write("vault-mode-due", byteArrayOf(1)) }
@@ -1600,6 +1629,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             listen()
             client?.let { source ->
                 Push.register(context)
+                if (featuresDue()) scope.launch(Dispatchers.IO) { vaultHeard(source, force = true) }
                 unasked {
                     // In parts: `listen` above goes on with a long inbox.
                     absorb(source.maintenancePart(), source)
@@ -2671,6 +2701,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun emptyGroupSeen() { mutable.update { it.copy(emptyGroup = null) } }
     fun keyChangeSeen() { mutable.update { it.copy(keyChanged = null) } }
     companion object {
+        private const val FEATURES_REFRESH_MS = 24L * 60 * 60 * 1000
         private const val PASSKEY_PENDING = "passkey-pending"
         private const val PASSKEY_BEFORE = "passkey-before"
         private const val PASSKEY_SETTLED = "passkey-settled"

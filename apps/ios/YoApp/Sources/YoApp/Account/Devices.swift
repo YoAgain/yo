@@ -5,19 +5,24 @@ import SwiftUI
 import UIKit
 import YoCore
 
-/// Whether the hub adds devices (`YO_ADD_DEVICES`): `/.well-known/yo-hub` says `"link": true`. Asked once per run;
-/// a failed ask (no connection) keeps the last answer and asks again next time.
+/// Whether the hub adds devices (`YO_ADD_DEVICES`): `/.well-known/yo-hub` says `"link": true`. Asked at start and once
+/// a day while Yo runs; a failed ask (no connection) keeps the last answer and asks again next time.
 @MainActor enum DeviceLinking {
   private static let key = "devices.linking"
   private static let vaultKey = "devices.vault"
   private static let enforceKey = "devices.vault-enforce"
+  private static let groupSendKey = "devices.group-send"
+  private static let refreshInterval: TimeInterval = 24 * 3600
   /// The last answer, kept for when no answer comes (no connection).
   private(set) static var on: Bool? = UserDefaults.standard.object(forKey: key) as? Bool
   /// Whether the hub keeps vaults (`"vault": true`, Oy spec 2.6), from the same answer.
   private(set) static var vault: Bool? = UserDefaults.standard.object(forKey: vaultKey) as? Bool
   /// Whether the hub has the old path off (`"vault_enforce": true`, issue #20); else the vault is a dry run.
   private(set) static var enforce: Bool? = UserDefaults.standard.object(forKey: enforceKey) as? Bool
-  private static var asked = false
+  /// Whether the hub takes one message for several accounts of a group (`"group_send": true`, Oy spec 3.4).
+  private(set) static var groupSend: Bool? = UserDefaults.standard.object(forKey: groupSendKey) as? Bool
+  /// When the hub last answered `/.well-known/yo-hub` in this run; nil until it has.
+  private(set) static var askedAt: Date?
 
   /// Whether the hub offers the vault: only then does the app take the vault's steps at start.
   static func vaultOffered() async -> Bool {
@@ -26,10 +31,13 @@ import YoCore
   }
 
   /// Whether the hub said so this run (`check`), not only the last time.
-  static var heard: Bool { asked }
+  static var heard: Bool { askedAt != nil }
+
+  /// Whether `/.well-known/yo-hub` has not been answered yet in this run, or at least a day ago.
+  static var due: Bool { askedAt.map { Date().timeIntervalSince($0) >= refreshInterval } ?? true }
 
   /// Whether the hub said this run that the old path still holds.
-  static var oldPathHolds: Bool { asked && enforce == false }
+  static var oldPathHolds: Bool { heard && enforce == false }
 
   /// The hub's vault mode for this build: not shown (an older build, a pause, a hub without it), the dry run (the
   /// iCloud Keychain item of before stays the account's), or the old path off.
@@ -48,16 +56,16 @@ import YoCore
     return request
   }
 
-  static func check() async -> Bool {
-    if asked, let on { return on }
+  static func check(force: Bool = false) async -> Bool {
+    if !force, !due, let on { return on }
     if let (data, response) = try? await HubTransport.publicData(for: request),
        let status = (response as? HTTPURLResponse)?.statusCode {
       if status == 200, let features = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
         remember(
           features["link"] as? Bool == true, vault: features["vault"] as? Bool == true,
-          enforce: features["vault_enforce"] as? Bool == true)
+          enforce: features["vault_enforce"] as? Bool == true, groupSend: features["group_send"] as? Bool == true)
       } else if status == 404 {
-        remember(false, vault: false, enforce: false)  // a hub from before the flag
+        remember(false, vault: false, enforce: false, groupSend: false)  // a hub from before the flag
       }
     }
     return on ?? false
@@ -68,14 +76,16 @@ import YoCore
     try? linkOffer(text: text)
   }
 
-  private static func remember(_ value: Bool, vault offered: Bool, enforce enforced: Bool) {
-    asked = true
+  private static func remember(_ value: Bool, vault offered: Bool, enforce enforced: Bool, groupSend sendOnce: Bool) {
+    askedAt = Date()
     on = value
     vault = offered
     enforce = enforced
+    groupSend = sendOnce
     UserDefaults.standard.set(value, forKey: key)
     UserDefaults.standard.set(offered, forKey: vaultKey)
     UserDefaults.standard.set(enforced, forKey: enforceKey)
+    UserDefaults.standard.set(sendOnce, forKey: groupSendKey)
   }
 }
 

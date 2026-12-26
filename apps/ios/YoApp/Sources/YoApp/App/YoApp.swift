@@ -341,6 +341,7 @@ struct YoApp: App {
           Task { await inbox.collectDelivered() }
           Launch.later {
             await accounts.refreshSupport()
+            await accounts.refreshFeaturesIfDue()
             await inbox.maintain(accounts: accounts, friends: friends)
           }
           // The push token the hub has not taken yet (its tries ended: offline, a TLS error) goes again.

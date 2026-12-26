@@ -165,6 +165,10 @@ impl yo_core::Store<yo_core::Content> for Dying {
         yo_core::Store::<yo_core::Content>::backing_id(&self.0)
     }
 
+    fn file(&self) -> Option<String> {
+        yo_core::Store::<yo_core::Content>::file(&self.0)
+    }
+
     fn trail(&self, user: &str) -> Result<Option<yo_core::state::Trail>, String> {
         yo_core::Store::<yo_core::Content>::trail(&self.0, user)
     }

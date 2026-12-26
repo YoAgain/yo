@@ -464,6 +464,9 @@ impl Write for Counted<'_> {
     }
 }
 
+/// How often a long-running process or repeated CLI command re-asks `/.well-known/yo-hub` for `group_send`.
+pub(crate) const FEATURES_REFRESH: Duration = Duration::from_secs(24 * 3600);
+
 /// The hub's vault mode for this build (`/.well-known/yo-hub`, direct: OHTTP carries only `/v1/`): None not shown.
 pub(crate) fn vault_mode(config: &Config) -> Option<bool> {
     let base = config.hub.clone()?;
@@ -474,6 +477,32 @@ pub(crate) fn vault_mode(config: &Config) -> Option<bool> {
 pub(crate) fn group_size(config: &Config) -> Option<usize> {
     let base = config.hub.clone()?;
     yo_core::Client::hub_group_size(&Line::new(base)).ok()
+}
+
+/// Whether the hub takes one message for several accounts of a group (`/.well-known/yo-hub`): None not answered.
+pub(crate) fn group_send(config: &Config) -> Option<bool> {
+    let base = config.hub.clone()?;
+    yo_core::Client::hub_group_send(&Line::new(base)).ok()
+}
+
+/// Refreshes `group_send` for a one-shot CLI group send when not asked in the last 24 hours or after a hub change.
+/// Asks the hub without holding `client`.
+pub(crate) fn refresh_group_send_if_due(config: &Config, client: &Mutex<Client>) {
+    let Some(hub) = config.hub.as_deref() else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let path = config.state.join("group-send");
+    let fresh = std::fs::read_to_string(&path).ok().is_some_and(|text| {
+        let mut parts = text.trim().splitn(2, ' ');
+        let at = parts.next().and_then(|s| s.parse::<u64>().ok());
+        let saved_hub = parts.next();
+        at.is_some_and(|at| now.saturating_sub(at) < FEATURES_REFRESH.as_secs()) && saved_hub == Some(hub)
+    });
+    if fresh {
+        return;
+    }
+    let Some(on) = group_send(config) else { return };
+    let _ = client.lock().unwrap_or_else(std::sync::PoisonError::into_inner).set_group_send(on);
+    let _ = write_private(&path, format!("{now} {hub}\n").as_bytes());
 }
 
 pub(crate) fn transport(config: &Config) -> Result<Arc<dyn Transport>, Failure> {
@@ -653,6 +682,8 @@ pub fn signout(config: &Config) -> Result<(), Failure> {
         "state.old",
         "removed.tmp",
         "removed",
+        "group-send.tmp",
+        "group-send",
         "recovery.tmp",
         "recovery",
         "key.tmp",

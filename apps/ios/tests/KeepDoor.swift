@@ -63,6 +63,7 @@ final class YoClient: @unchecked Sendable {
     return made
   }
   func keychainDoorSaved() throws { turn.withLock { due = nil } }
+  func setGroupSend(on: Bool) throws {}
 }
 
 enum Hub {
@@ -74,6 +75,7 @@ enum SharedStateFile { static func signingIn<T>(_ work: () throws -> T) throws -
 @MainActor enum DeviceLinking {
   static var mode = YoVaultMode.enforced
   static var heard = true
+  static var groupSend: Bool? = false
   static var oldPathHolds: Bool { heard && mode != .enforced }
   static func vaultMode() async -> YoVaultMode { mode }
 }

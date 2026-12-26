@@ -1271,5 +1271,7 @@ fn features_say_whether_devices_link() {
         assert_eq!(code, 200);
         let features: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(features["link"], on);
+        assert_eq!(features["group_size"], 20);
+        assert!(features.get("group_send").is_none(), "no mesh: never advertised");
     }
 }

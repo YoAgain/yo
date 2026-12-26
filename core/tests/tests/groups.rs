@@ -217,7 +217,7 @@ fn a_group_grows_to_the_size_the_hub_names() {
     p[0].add_to_group(&id, &all[22..23]).unwrap();
     let refused = p[0].add_to_group(&id, &all[23..]);
     assert!(matches!(refused, Err(yo_core::Error::GroupFull(23))), "{refused:?}");
-    p[0].set_group_size(50);
+    p[0].set_group_size(100);
     assert!(p[0].add_to_group(&id, &all[23..]).is_err(), "the hub holds its limit by itself");
     p[0].send_group(&id, Content::Yo).unwrap();
     for c in &mut p[1..23] {
@@ -230,6 +230,39 @@ fn a_group_grows_to_the_size_the_hub_names() {
     p[5].leave_group(&id).unwrap();
     take(&mut p[0]);
     assert_eq!((view(&p[0], &id).members.len(), view(&p[0], &id).name.as_str()), (22, "STILL"));
+}
+
+/// With `group_send` enabled on the client against a hub that answers 404 (switched off, or no mesh), the first
+/// `/v1/group-send` attempt turns `group_send` off and delivers the same Yo pairwise to every member at once.
+#[test]
+fn group_send_falls_back_to_pairwise_on_404() {
+    let hub = TestHub::start();
+    assert!(!Client::hub_group_send(&*Http::new(hub.url())).unwrap());
+    let mut p = people(&hub, 5);
+    let others: Vec<String> = p[1..].iter().map(|c| c.user_id().to_owned()).collect();
+    let (id, _) = p[0].create_group("FIVE", &others).unwrap();
+    for c in &mut p[1..] {
+        take(c);
+        c.accept_group(&id).unwrap();
+        // Each member writes once so p[0] sees their `With 257` capability.
+        c.send_group(&id, Content::Yo).unwrap();
+    }
+    take(&mut p[0]);
+    for c in &mut p[1..] {
+        take(c);
+    }
+    p[0].set_group_send(true).unwrap();
+    assert!(p[0].group_send());
+    // First send distributes sender keys pairwise; second attempts `/v1/group-send`, gets 404, turns off and falls back.
+    p[0].send_group(&id, Content::Yo).unwrap();
+    for c in &mut p[1..] {
+        assert_eq!(group_yos(&take(c)).len(), 1);
+    }
+    p[0].send_group(&id, Content::Yo).unwrap();
+    assert!(!p[0].group_send(), "404 on /v1/group-send switches group_send off");
+    for c in &mut p[1..] {
+        assert_eq!(group_yos(&take(c)).len(), 1, "still delivered pairwise on 404");
+    }
 }
 
 /// The last member leaving ends the group at the hub, without an error. Who left before had said yes: the word of it goes

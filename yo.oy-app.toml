@@ -17,7 +17,12 @@ min_attested = 4
 min_unattested = 8
 
 [apps.yo.limits]              # the rates and quotas are the server's defaults
-group_size = 20
+group_size = 20               # 20 to 100
+
+# [apps.yo.group_send]        # one message for a whole group (OyIP 3.4): first build per platform that reads it
+# ios = 202612260000
+# android = 202612260000
+# cli = 1
 
 [apps.yo.retention]           # days: Yos and photos not fetched by then are deleted
 envelope_days = 14
