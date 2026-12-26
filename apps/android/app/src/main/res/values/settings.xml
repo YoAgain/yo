@@ -22,12 +22,6 @@
     <string name="compare_code">Compare Code</string>
     <string name="compare_safety">Compare this safety number with %1$s in person or on a call.</string>
     <string name="contacts_groups">Groups</string>
-    <!-- Adding several friends to a group -->
-    <string name="group_add_count">Add (%1$d)</string>
-    <string name="group_left_full">Group full. Not added: %1$s</string>
-    <string name="group_left_blocked">Blocked. Not added: %1$s</string>
-    <string name="group_left_outdated">App too old. Not added: %1$s</string>
-    <string name="group_left_failed">Try again. Not added: %1$s</string>
     <string name="delete_cant_undo">Can’t be undone.</string>
     <string name="delete_friends_cant_reach">Friends can’t reach you anymore.</string>
     <string name="delete_name_free">Username “%1$s” is free again.</string>

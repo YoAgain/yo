@@ -21,12 +21,6 @@
     <string name="compare_code">Сверить код</string>
     <string name="compare_safety">Сверьте этот код безопасности с %1$s лично или по телефону.</string>
     <string name="contacts_groups">Группы</string>
-    <!-- Adding several friends to a group -->
-    <string name="group_add_count">Добавить (%1$d)</string>
-    <string name="group_left_full">Группа заполнена. Не добавлены: %1$s</string>
-    <string name="group_left_blocked">Контакт заблокирован. Не добавлены: %1$s</string>
-    <string name="group_left_outdated">Приложение устарело. Не добавлены: %1$s</string>
-    <string name="group_left_failed">Попробуйте ещё раз. Не добавлены: %1$s</string>
     <string name="delete_cant_undo">Это нельзя отменить.</string>
     <string name="delete_friends_cant_reach">Друзья больше не смогут с вами связаться.</string>
     <string name="delete_name_free">Имя «%1$s» освободится.</string>

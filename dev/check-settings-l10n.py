@@ -40,8 +40,7 @@ IOS_SCOPE = [p for p in sorted((IOS / "Sources/YoApp/Settings").glob("*.swift"))
     for name in ["AccountPage", "AccountRecovery", "AccountSync", "Blocked", "Contacts", "DeviceLimit", "Devices", "PasskeysPage", "SecureName",
                  "Services"]
 ] + [IOS / "Sources/YoApp/App/NotSentYetNotice.swift",  # a notification, in every language
-     IOS / "Sources/YoApp/Account/ReplacedNote.swift",
-     IOS / "Sources/YoApp/List/GroupAdding.swift"]  # who could not be added to a group
+     IOS / "Sources/YoApp/Account/ReplacedNote.swift"]
 ANDROID_SCOPE = [ANDROID / f"java/app/justyo/android/{name}.kt" for name in ["Profile", "Devices", "PasskeysPage", "Services", "RoundTrip", "SettingsLanguage", "QrScanner"]]
 
 # Kept as they are in every language: "Yo" and the words with it, product and technical names Apple's and Google's

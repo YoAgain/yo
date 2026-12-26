@@ -109,12 +109,6 @@
 "Friends can’t reach you anymore." = "친구가 더 이상 연락할 수 없어요.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "친구는 이 공개 키로 나와 암호화된 채팅을 시작해요. 개인 키는 내 기기에만 있어요.";
 "Groups" = "그룹";
-/* Adding several friends to a group */
-"Add (%lld)" = "추가(%lld)";
-"Group full. Not added: %@" = "그룹이 가득 찼습니다. 추가 안 됨: %@";
-"Blocked. Not added: %@" = "차단한 연락처입니다. 추가 안 됨: %@";
-"App too old. Not added: %@" = "앱이 너무 오래되었습니다. 추가 안 됨: %@";
-"Try again. Not added: %@" = "다시 시도하세요. 추가 안 됨: %@";
 "Hide Key" = "키 숨기기";
 "Hide Recovery Key" = "복구 키 숨기기";
 "How Account Recovery Works" = "계정 복구 방식";

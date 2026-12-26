@@ -109,12 +109,6 @@
 "Friends can’t reach you anymore." = "友達と連絡できなくなります。";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "友達はこれらの公開鍵であなたと暗号化チャットを始めます。秘密鍵はあなたの手元に残ります。";
 "Groups" = "グループ";
-/* Adding several friends to a group */
-"Add (%lld)" = "追加（%lld）";
-"Group full. Not added: %@" = "グループが満員です。未追加：%@";
-"Blocked. Not added: %@" = "ブロック中です。未追加：%@";
-"App too old. Not added: %@" = "アプリが古すぎます。未追加：%@";
-"Try again. Not added: %@" = "もう一度お試しください。未追加：%@";
 "Hide Key" = "キーを隠す";
 "Hide Recovery Key" = "復旧キーを隠す";
 "How Account Recovery Works" = "アカウント復旧の仕組み";

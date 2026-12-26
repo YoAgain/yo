@@ -112,12 +112,6 @@
 "Friends can’t reach you anymore." = "Друзья больше не смогут с вами связаться.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "По этим открытым ключам друзья начинают с вами зашифрованные чаты. Закрытые ключи остаются у вас.";
 "Groups" = "Группы";
-/* Adding several friends to a group */
-"Add (%lld)" = "Добавить (%lld)";
-"Group full. Not added: %@" = "Группа заполнена. Не добавлены: %@";
-"Blocked. Not added: %@" = "Контакт заблокирован. Не добавлены: %@";
-"App too old. Not added: %@" = "Приложение устарело. Не добавлены: %@";
-"Try again. Not added: %@" = "Попробуйте ещё раз. Не добавлены: %@";
 "Hide Key" = "Скрыть";
 "Hide Recovery Key" = "Скрыть ключ восстановления";
 "How Account Recovery Works" = "Как работает восстановление";

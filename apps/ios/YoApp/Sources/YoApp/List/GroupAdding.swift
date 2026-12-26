@@ -1,5 +1,4 @@
-// Several friends into a group at once: the change, and what is said of whoever could not be added. Its words are in
-// every language (dev/check-settings-l10n.py).
+// Several friends into a group at once: the change, and what is said of whoever could not be added.
 import SwiftUI
 import YoCore
 
@@ -17,7 +16,7 @@ enum GroupAdding {
     }
   }
 
-  static func button(_ count: Int) -> String { tr("Add (%lld)", count) }
+  static func button(_ count: Int) -> String { "Add (\(count))" }
 
   /// One short line for each reason: who was not added.
   static func lines(_ leftOut: [LeftOut], name: (String) -> String) -> [String] {
@@ -29,10 +28,10 @@ enum GroupAdding {
 
   private static func line(_ why: NotAdded, _ names: String) -> String {
     switch why {
-    case .full: tr("Group full. Not added: %@", names)
-    case .blocked: tr("Blocked. Not added: %@", names)
-    case .outdated: tr("App too old. Not added: %@", names)
-    case .failed: tr("Try again. Not added: %@", names)
+    case .full: "Group full. Not added: \(names)"
+    case .blocked: "Blocked. Not added: \(names)"
+    case .outdated: "App too old. Not added: \(names)"
+    case .failed: "Try again. Not added: \(names)"
     }
   }
 }

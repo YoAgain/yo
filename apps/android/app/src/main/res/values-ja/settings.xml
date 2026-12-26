@@ -21,12 +21,6 @@
     <string name="compare_code">コードを照合</string>
     <string name="compare_safety">この安全番号を%1$sと直接または通話で照合してください。</string>
     <string name="contacts_groups">グループ</string>
-    <!-- Adding several friends to a group -->
-    <string name="group_add_count">追加（%1$d）</string>
-    <string name="group_left_full">グループが満員です。未追加：%1$s</string>
-    <string name="group_left_blocked">ブロック中です。未追加：%1$s</string>
-    <string name="group_left_outdated">アプリが古すぎます。未追加：%1$s</string>
-    <string name="group_left_failed">もう一度お試しください。未追加：%1$s</string>
     <string name="delete_cant_undo">元に戻せません。</string>
     <string name="delete_friends_cant_reach">友達と連絡できなくなります。</string>
     <string name="delete_name_free">ユーザー名「%1$s」は再び使えるようになります。</string>

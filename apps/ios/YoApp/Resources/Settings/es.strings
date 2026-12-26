@@ -110,12 +110,6 @@
 "Friends can’t reach you anymore." = "Tus amigos ya no podrán contactar contigo.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "Tus amigos usan estas claves públicas para iniciar chats cifrados contigo. Tus claves privadas se quedan contigo.";
 "Groups" = "Grupos";
-/* Adding several friends to a group */
-"Add (%lld)" = "Añadir (%lld)";
-"Group full. Not added: %@" = "Grupo lleno. Sin añadir: %@";
-"Blocked. Not added: %@" = "Contacto bloqueado. Sin añadir: %@";
-"App too old. Not added: %@" = "App demasiado antigua. Sin añadir: %@";
-"Try again. Not added: %@" = "Inténtalo de nuevo. Sin añadir: %@";
 "Hide Key" = "Ocultar";
 "Hide Recovery Key" = "Ocultar clave de recuperación";
 "How Account Recovery Works" = "Cómo funciona la recuperación";
