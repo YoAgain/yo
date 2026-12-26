@@ -1,4 +1,4 @@
-//! Help through the apps' calls: always inside OHTTP to the app's hub, never direct instead.
+//! Help and the services' catalog through the apps' calls: always inside OHTTP to the app's hub, never direct instead.
 use super::*;
 
 /// Fails every request with a 503 outside; notes each path and the request inside.
@@ -16,7 +16,7 @@ impl HttpTransport for Down {
     }
 }
 
-/// Every help call once; each must fail as "no answer" (the app keeps what it was sending).
+/// Every such call once; each must fail as "no answer" (the app keeps what it was sending).
 fn all(transport: &Arc<Down>) {
     let install = yo_core::help::new_install_id();
     let refused = [
@@ -25,12 +25,14 @@ fn all(transport: &Arc<Down>) {
         help_read(transport.clone(), install.clone(), 1).err(),
         help_diagnostic(transport.clone(), install.clone(), true, "{}".into()).err(),
         help_diagnostic(transport.clone(), install, false, "{}".into()).err(),
+        services_catalog(transport.clone()).err(),
+        service_logo(transport.clone(), "/services/ifttt.png?v=1f7f3249".into()).err(),
     ];
     assert!(refused.iter().all(|e| matches!(e, Some(YoError::Network { .. }))), "{refused:?}");
 }
 
 #[test]
-fn help_goes_inside_ohttp_or_not_at_all() {
+fn help_and_the_catalog_go_inside_ohttp_or_not_at_all() {
     let _one = super::attestation_tests::HUB_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let down = Arc::new(Down(Mutex::default()));
     // No hub named yet: nothing goes, least of all direct.
@@ -46,6 +48,8 @@ fn help_goes_inside_ohttp_or_not_at_all() {
         "POST /v1/help/read",
         "POST /v1/help/crash",
         "POST /v1/help/error",
+        "GET /v1/services",
+        "GET /v1/services/ifttt.png?v=1f7f3249",
     ];
     let sent: Vec<_> = inside.iter().map(|inner| ("/v1/ohttp".to_owned(), Some((*inner).to_owned()))).collect();
     assert_eq!(*down.0.lock().unwrap(), sent);
