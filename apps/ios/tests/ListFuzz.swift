@@ -43,7 +43,9 @@ struct Dice: RandomNumberGenerator {
     guard !Hub.ended else { return }
     note("\(friend.name) \(words ?? "sent")")
     let kept = Set(inbox.keptNow.filter { $0.bar == friend.key }.map(\.number))
-    if words == Inbox.requestWaiting { promised.formUnion(kept) } else { promised.subtract(kept) }
+    // "Waiting to Send" of one the core has says nothing of those kept here that ask for a tap.
+    let wait = words == Inbox.requestWaiting && inbox.waitsNow.contains(friend.key)
+    if wait { promised.formUnion(kept) } else { promised.subtract(kept) }
   }
 
   init(_ seed: UInt64) {
@@ -294,7 +296,8 @@ struct Dice: RandomNumberGenerator {
     let runs = set["YO_RUNS"].flatMap(UInt64.init) ?? 400
     print("list-send: random runs, seeds \(first) to \(first + runs - 1)")
     var bad: [String] = []
-    for seed in first..<first + runs {
+    // 133147535: one that asks (no room for it) beside one that waits with the core.
+    for seed in [133_147_535] + Array(first..<first + runs) {
       let fuzz = Fuzz(seed)
       do {
         for _ in 0..<Int.random(in: 5..<40, using: &fuzz.dice) { try await fuzz.step() }

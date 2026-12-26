@@ -47,6 +47,8 @@ part() { sed -n "/^$1/,/^$2/p" "$inbox" | sed '$d'; }
     kept.account = Data("me".utf8).base64EncodedString()
     kept.done(bar, number)
   }
+  /// The bars whose Yos go by themselves.
+  var waitsNow: Set<UUID> { Set(unsent.waiting) }
   var keptNow: [(bar: UUID, number: String, asks: Bool)] {
     unsent.all.map { ($0.bar, $0.number, !unsent.waiting.contains($0.bar) || unsent.tried.contains($0.bar)) }
   }
