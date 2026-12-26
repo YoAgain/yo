@@ -882,7 +882,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             val code = recoveryKeyParse(codeText) ?: recoveryKeyParse(codeText.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.takeLast(64))
                 ?: error(context.getString(R.string.ui_that_doesn_t_match_a_recovery_key_check_it_and_try_again))
             if (restoreThroughDoor(YoDoorSecret.RecoveryKey(code))) return@withLock
-            val opened = openBackup(transport, null, YoDoor.RecoveryKey(code)) ?: error(context.getString(R.string.ui_we_couldn_t_find_your_account_check_your_recovery_key))
+            val opened = openBackup(signInTransport(), null, YoDoor.RecoveryKey(code)) ?: error(context.getString(R.string.ui_we_couldn_t_find_your_account_check_your_recovery_key))
             restoreBackup(opened, code)
         } finally { mutable.update { it.copy(busy = false) } }
     }
@@ -892,7 +892,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.copy(busy = true) }
         try {
             if (restoreThroughDoor(YoDoorSecret.Passkey(answer.prf))) return@withLock
-            val opened = openBackup(transport, answer.user, YoDoor.Passkey(answer.prf))
+            val opened = openBackup(signInTransport(), answer.user, YoDoor.Passkey(answer.prf))
                 ?: error(context.getString(R.string.no_passkey))
             restoreBackup(opened, null)
         } finally { mutable.update { it.copy(busy = false) } }
@@ -924,6 +924,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val key = vault.secret("state-key")
         vault.write("vault-mode-due", byteArrayOf(1))
         var number = replace
+        val transport = signInTransport()
         while (true) {
             try {
                 val db = file.database(key)
@@ -948,6 +949,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** The person cancelled the sign-in under way: what it ends with is not told. */
     @Volatile private var cancelled = false
     val signInCancelled get() = cancelled && client == null
+    /** For one sign-in, and for the client it makes: nothing new goes out once it is cancelled. */
+    private fun signInTransport() = SignInTransport(transport) { signInCancelled }
 
     /** The person's Cancel while Yo signs in: the core tries no more, and what is saved of it goes. An answer already on
      *  its way still counts: then the account is signed in. Nothing under way: nothing. */
@@ -1001,7 +1004,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         check(client == null); cancelled = false
         val key = vault.secret("state-key")
         vault.delete("keychain-door"); vault.write("vault-mode-due", byteArrayOf(1))
-        val c = YoClient.registerLinkedDb(transport, file.database(key), key, null, linked, 0u, "")
+        val c = YoClient.registerLinkedDb(signInTransport(), file.database(key), key, null, linked, 0u, "")
         recordRegistration(c)
         pin(c); sessions.begin(c); vault.delete("left"); replacedNote.over()
         // Gone on with after a lost answer, it has the vault only later: the door is made then (`vaultStepOnline`).
@@ -1054,7 +1057,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // The account key stays out of the Google item until the hub said that the old path still holds (`vaultHeard`).
         vault.write("vault-mode-due", byteArrayOf(1))
         val c = try {
-            YoClient.registerThroughDoorDb(transport, file.database(key), key, null, door, 0u, "")
+            YoClient.registerThroughDoorDb(signInTransport(), file.database(key), key, null, door, 0u, "")
         } catch (_: YoException.NotOnYo) { vault.delete("vault-mode-due"); return false }
         recordRegistration(c)
         pin(c); sessions.begin(c); vault.delete("left"); replacedNote.over()
