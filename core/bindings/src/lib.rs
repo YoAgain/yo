@@ -2572,6 +2572,12 @@ impl YoClient {
         let began = probe.began;
         loop {
             let Some(mut reply) = probe.receive(timeout_ms) else { return Ok(None) };
+            // The listener had the reply and opened it: over now, not once its step has saved and given back the turn
+            // (15 to 19 ms on an iPhone). That step saves what it took in before the hub hears of it, as ever.
+            if reply.answered() {
+                let elapsed = began.elapsed().as_millis() as u64;
+                return Ok((elapsed < timeout_ms).then_some(elapsed));
+            }
             let done = self.with(|c| c.round_trip_probe_poll(&mut reply))??;
             let elapsed = began.elapsed().as_millis() as u64;
             if done || elapsed >= timeout_ms {
