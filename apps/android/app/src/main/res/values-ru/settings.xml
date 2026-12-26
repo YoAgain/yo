@@ -118,9 +118,12 @@
     <string name="services_disconnect_title">Отключить %1$s?</string>
     <string name="services_disconnecting">Отключение…</string>
     <string name="services_footer">Подключённый сервис может отправлять вам Yo и видит Yo, которые вы ему шлёте.</string>
-    <string name="services_footer_none">Здесь появятся подключённые сервисы, например IFTTT.</string>
-    <string name="services_none">Нет подключённых сервисов</string>
     <string name="services_title">Сервисы</string>
+    <string name="services_added">Добавлен</string>
+    <string name="services_bots">Боты</string>
+    <string name="services_bots_footer">Нажмите на бота, чтобы добавить и отправить Yo.</string>
+    <string name="services_connect">Подключить</string>
+    <string name="services_load_failed">Не удалось загрузить сервисы.</string>
     <string name="settings_account_recovery">Восстановление</string>
     <string name="settings_add_friends">Добавить друзей</string>
     <string name="settings_block">Заблокировать</string>

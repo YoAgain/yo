@@ -118,9 +118,12 @@
     <string name="services_disconnect_title">%1$s 연결을 해제할까요?</string>
     <string name="services_disconnecting">연결 해제 중…</string>
     <string name="services_footer">연결된 서비스는 나에게 Yo를 보낼 수 있고, 내가 그 서비스에 보낸 Yo를 볼 수 있어요.</string>
-    <string name="services_footer_none">IFTTT 같은 연결된 서비스가 여기에 표시돼요.</string>
-    <string name="services_none">연결된 서비스 없음</string>
     <string name="services_title">서비스</string>
+    <string name="services_added">추가됨</string>
+    <string name="services_bots">봇</string>
+    <string name="services_bots_footer">봇을 탭해 추가하고 Yo를 보내세요.</string>
+    <string name="services_connect">연결</string>
+    <string name="services_load_failed">서비스를 불러오지 못했어요.</string>
     <string name="settings_account_recovery">계정 복구</string>
     <string name="settings_add_friends">친구 추가</string>
     <string name="settings_block">차단</string>

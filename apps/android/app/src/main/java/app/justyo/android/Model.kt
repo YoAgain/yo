@@ -183,7 +183,7 @@ data class AppState(
     val devicesChanged: Int = 0,
     /** The hub no longer takes this device ([HubRefusals]); [refusedLater]: "Not Now", until Yo comes to the front again. */
     val refused: Boolean = false, val refusedLater: Boolean = false,
-    /** Counts a service's answers (connected, ended): Settings › Devices › Services reads them again. */
+    /** Counts a service's answers (connected, ended): Settings › Services reads them again. */
     val connectionsChanged: Int = 0,
 ) {
     /** A device more: the bar, which may still stand from the one before, and what rests on their number. */

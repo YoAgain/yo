@@ -144,7 +144,6 @@
 "No answer" = "응답 없음";
 "No Blocked Contacts" = "차단한 연락처 없음";
 "No Camera" = "카메라 없음";
-"No Connected Services" = "연결된 서비스 없음";
 "No Contacts" = "연락처 없음";
 "No contacts yet." = "아직 연락처가 없어요.";
 "No Push" = "푸시 없음";
@@ -209,7 +208,6 @@
 "Server" = "서버";
 "Server Ping" = "서버 핑";
 "Services" = "서비스";
-"Services you connect, like IFTTT, show here." = "IFTTT 같은 연결된 서비스가 여기에 표시돼요.";
 "Is Set Up" = "설정됨";
 "Shared Server" = "공유 서버";
 "Show Key" = "키 보기";
@@ -300,3 +298,9 @@
 "Your account is in use on another device." = "계정이 다른 기기에서 사용 중이에요.";
 "This device was removed because it wasn't used for a long time. Link it again from your other device." = "오랫동안 사용하지 않아 이 기기가 제거됐어요. 다른 기기에서 다시 연결하세요.";
 "Yos not sent: %lld." = "전송되지 않은 Yo: %lld개";
+"Added" = "추가됨";
+"Bots" = "봇";
+"Connect" = "연결";
+"Couldn’t load services." = "서비스를 불러오지 못했어요.";
+"Retry" = "다시 시도";
+"Tap a bot to add it and send a Yo." = "봇을 탭해 추가하고 Yo를 보내세요.";

@@ -241,10 +241,12 @@ internal fun fitCheck(text: String): (androidx.compose.ui.text.TextLayoutResult)
     fun hideThen(then: () -> Unit) { scope.launch { sheet.hide() }.invokeOnCompletion { then() } }
     // The way here: a contact's page is reached from Contacts.
     val trail = rememberSaveable { mutableStateOf(if (devices) DeviceTrail else listOf("Profile")) }
+    val currentPage = trail.value.last()
     FittedSheet(onDismissRequest = onClose, state = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainer,
         // On a short screen a half page may not fit (Account's "Delete Your Account" fell below): it grows to what it
-        // needs. The first page alone stays at half, its card filling the room the rows leave.
-        height = if (trail.value.last() in HalfPages) 0.5f else 1f, grows = trail.value.last() !in setOf("Profile", "Scan")) {
+        // needs. The first page alone stays at a fixed share, its card filling the room the rows leave.
+        height = if (currentPage == "Profile") 0.62f else if (currentPage in HalfPages) 0.5f else 1f,
+        grows = currentPage !in setOf("Profile", "Scan")) {
         Settings(model, s, trail, onClose = { hideThen(onClose) }, onAddFriends = { hideThen(onAddFriends) })
     }
 }
@@ -269,6 +271,13 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     var devices by remember { mutableStateOf<List<YoDevice>?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var devicesError by remember { mutableStateOf<String?>(null) }
+    val serviceCount by produceState<Int?>(null, page, s.connectionsChanged) {
+        if (page in setOf("Profile", "Services")) {
+            value = withContext(Dispatchers.IO) {
+                runCatching { repo.connectedServices().count { it.phase == ConnectedService.Phase.CONNECTED } }.getOrNull()
+            }
+        }
+    }
     LaunchedEffect(page, capable, revision, s.devicesChanged) {
         if (capable && page in setOf("Profile", "Devices")) {
             devicesError = null
@@ -399,6 +408,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             "Appearance" -> R.string.md_look
             "Scan" -> R.string.md_scan
             "Devices" -> R.string.md_devices
+            "Services" -> R.string.services_title
             "Blocked" -> R.string.ui_blocked
             "Block Contact" -> R.string.block_contact
             "Contact Us" -> R.string.ui_yo_team
@@ -474,12 +484,12 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                 // gap under the last section is the one at the top. Accessibility font sizes keep the compact card and scroll.
                 shown == "Profile" && androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.5f -> CardOverRows(
                     card = { ProfileCard(s, onOpen = { open("Account") }, onCode = { code = true }, Modifier.fillMaxHeight(), grow = true) },
-                    rows = { Column { ProfileRows(s, ::open, if (capable) devices?.size ?: 0 else null, onAddFriends) } },
+                    rows = { Column { ProfileRows(s, ::open, if (capable) devices?.size ?: 0 else null, serviceCount, onAddFriends) } },
                 )
                 else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp)) { when {
                     shown == "Profile" -> {
                         ProfileCard(s, onOpen = { open("Account") }, onCode = { code = true })
-                        ProfileRows(s, ::open, if (capable) devices?.size ?: 0 else null, onAddFriends)
+                        ProfileRows(s, ::open, if (capable) devices?.size ?: 0 else null, serviceCount, onAddFriends)
                     }
                     // iOS AccountPage: who, then Account Security and leaving; deleting is a link under them (App Review 5.1.1(v)).
                     shown == "Account" -> {
@@ -614,6 +624,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 onChecked = { on -> repo.command { settings(left = on) } }))
                     }
                     shown == "Devices" -> DevicesPage(repo, s.hasVault, ownNumber, devices, devicesError, { revision++ }, { open("Scan") })
+                    shown == "Services" -> ServicesPage(repo, s.friends, onClose)
                     // iOS HelpPage: the tutorial, then Status and About & Licenses with the version.
                     shown == "Help" -> {
                         HelpHero(Modifier.padding(bottom = 20.dp))
@@ -1111,13 +1122,16 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
     }
 }
 
-/** The first page's rows under the profile card, as iOS: Look and Devices (on a hub that adds them), then Add Friends
- *  and About. */
-@Composable private fun ProfileRows(s: AppState, open: (String) -> Unit, devices: Int?, addFriends: () -> Unit) {
+/** The first page's rows under the profile card, as iOS: Look on its own, then Devices (on a hub that adds them)
+ *  and Services, then Add Friends and About. */
+@Composable private fun ProfileRows(s: AppState, open: (String) -> Unit, devices: Int?, services: Int?, addFriends: () -> Unit) {
     Section(null, null,
-        Setting(stringResource(R.string.md_look), Icons.Default.Palette, onClick = { open("Appearance") }),
+        Setting(stringResource(R.string.md_look), Icons.Default.Palette, onClick = { open("Appearance") }))
+    Section(null, null,
         if (devices != null) Setting(stringResource(R.string.md_devices), Icons.Default.Devices,
-            value = devices.takeIf { it > 0 }?.toString(), onClick = { open("Devices") }) else null)
+            value = devices.takeIf { it > 0 }?.toString(), onClick = { open("Devices") }) else null,
+        Setting(stringResource(R.string.services_title), Icons.Default.Extension,
+            value = services?.takeIf { it > 0 }?.toString(), onClick = { open("Services") }))
     Section(null, null,
         Setting(stringResource(R.string.settings_add_friends), Icons.Default.PersonAddAlt, onClick = addFriends),
         Setting(stringResource(R.string.md_about), Icons.AutoMirrored.Filled.Help, dot = s.supportUnread, onClick = { open("Help") }))

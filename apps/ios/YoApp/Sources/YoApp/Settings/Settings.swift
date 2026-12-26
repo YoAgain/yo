@@ -81,11 +81,12 @@ struct SettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(AccountStore.self) private var accounts
+  @Environment(Inbox.self) private var inbox
 
   @State private var hasRecoveryKey = true
   @State private var currentIconName = UIApplication.shared.alternateIconName
   enum Page: Hashable, Identifiable {
-    case account, security, help, status, contacts, code, licenses, appIcon, look, devices, scan
+    case account, security, help, status, contacts, code, licenses, appIcon, look, devices, services, scan
 
     var id: Self { self }
 
@@ -99,6 +100,7 @@ struct SettingsView: View {
   @State private var showingDeleteAccount = false
   @State private var linking = DeviceLinking.on == true
   @State private var deviceCount: Int?
+  @State private var serviceCount: Int?
 
   /// Every push goes through here: a half page joins the path, a full page opens its own sheet instead.
   private func navigate(to new: [Page]) {
@@ -139,12 +141,15 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("settings.account")
           }
-          // Look, and Devices (only on a hub that adds them, `DeviceLinking`; pushed in the sheet).
+          // Look on its own.
           Section {
             NavigationLink(value: Page.look) {
               Label(tr("Look"), systemImage: "paintbrush.fill").labelStyle(Tile(.amethyst))
             }
             .accessibilityIdentifier("settings.look")
+          }
+          // Devices (only on a hub that adds them, `DeviceLinking`; pushed in the sheet) and Services.
+          Section {
             if linking {
               NavigationLink(value: Page.devices) {
                 LabeledContent {
@@ -155,6 +160,20 @@ struct SettingsView: View {
               }
               .accessibilityIdentifier("settings.devices")
             }
+            Button {
+              sheet = .services
+            } label: {
+              ChevronRow {
+                if let serviceCount, serviceCount > 0 {
+                  Text("\(serviceCount)").foregroundStyle(.secondary)
+                }
+                DisclosureChevron()
+              } label: {
+                Label(tr("Services"), systemImage: "puzzlepiece.extension.fill").labelStyle(Tile(.teal))
+              }
+            }
+            .tint(Color(.label))
+            .accessibilityIdentifier("settings.services")
           }
           Section {
             // Opens the list's own "+" field, so one learns where friends are added.
@@ -203,6 +222,10 @@ struct SettingsView: View {
         guard path.isEmpty else { return }
         linking = await DeviceLinking.check()
         if linking { deviceCount = try? await accounts.ownDevices().count }
+      }
+      .task(id: "\(sheet == nil)/\(inbox.connectionsChanged)") {
+        guard sheet == nil else { return }
+        serviceCount = await accounts.connectedServices().filter { $0.phase == .connected }.count
       }
       .onAppear { currentIconName = UIApplication.shared.alternateIconName }
       .navigationDestination(for: Page.self) { destination($0) }
@@ -306,6 +329,7 @@ struct SettingsView: View {
       case .appIcon: AppIconPage()
       case .look: lookPage
       case .devices: DevicesPage()
+      case .services: ServicesPage(onDone: { sheet = nil; dismiss() })
       case .scan: ScanPage(close: nil, done: { sheet = nil; dismiss() })
       case .help: HelpPage()
       case .status: StatusPage()
@@ -324,5 +348,5 @@ struct SettingsView: View {
 
 /// The height of the settings root's groups of rows, as far as the screen allows.
 private struct SettingsDetent: CustomPresentationDetent {
-  static func height(in context: Context) -> CGFloat? { min(context.maxDetentValue, 520) }
+  static func height(in context: Context) -> CGFloat? { min(context.maxDetentValue, 585) }
 }

@@ -118,9 +118,12 @@
     <string name="services_disconnect_title">Scollegare %1$s?</string>
     <string name="services_disconnecting">Scollegamento…</string>
     <string name="services_footer">Un servizio collegato può inviarti Yo e vede gli Yo che gli invii.</string>
-    <string name="services_footer_none">I servizi collegati, come IFTTT, appaiono qui.</string>
-    <string name="services_none">Nessun servizio collegato</string>
     <string name="services_title">Servizi</string>
+    <string name="services_added">Aggiunto</string>
+    <string name="services_bots">Bot</string>
+    <string name="services_bots_footer">Tocca un bot per aggiungerlo e inviare un Yo.</string>
+    <string name="services_connect">Collega</string>
+    <string name="services_load_failed">Impossibile caricare i servizi.</string>
     <string name="settings_account_recovery">Recupero</string>
     <string name="settings_add_friends">Aggiungi amici</string>
     <string name="settings_block">Blocca</string>

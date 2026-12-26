@@ -119,9 +119,12 @@
     <string name="services_disconnect_title">Disconnect %1$s?</string>
     <string name="services_disconnecting">Disconnecting…</string>
     <string name="services_footer">A connected service can Yo you and sees the Yos you send it.</string>
-    <string name="services_footer_none">Services you connect, like IFTTT, show here.</string>
-    <string name="services_none">No Connected Services</string>
     <string name="services_title">Services</string>
+    <string name="services_added">Added</string>
+    <string name="services_bots">Bots</string>
+    <string name="services_bots_footer">Tap a bot to add it and send a Yo.</string>
+    <string name="services_connect">Connect</string>
+    <string name="services_load_failed">Couldn’t load services.</string>
     <string name="settings_account_recovery">Account Recovery</string>
     <string name="settings_add_friends">Add Friends</string>
     <string name="settings_block">Block</string>
