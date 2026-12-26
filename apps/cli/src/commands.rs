@@ -919,9 +919,22 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
     }
     if as_request {
         request_waiting(context, to, &target)?;
-        while_under_way(context, to, &target, || true);
+        return sent_after_its_round(context, to, &target);
     }
     sent(context, to, &target)
+}
+
+/// `sent`, not while the listener's round has it: a round may take it only after `while_under_way` looked, so that is
+/// asked again, for 10 s at most.
+fn sent_after_its_round(context: &Context, to: &str, target: &Target) -> Outcome {
+    let started = std::time::Instant::now();
+    loop {
+        while_under_way(context, to, target, || started.elapsed().as_secs() < 10);
+        let said = sent(context, to, target)?;
+        if said["waiting"] != waiting_reason(OutboxReason::Sending) || started.elapsed().as_secs() >= 10 {
+            return Ok(said);
+        }
+    }
 }
 
 /// The option that lets a Yo go as a request.
