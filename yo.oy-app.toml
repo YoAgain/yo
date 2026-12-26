@@ -22,7 +22,7 @@ group_size = 20               # 20 to 100
 # [apps.yo.group_send]        # one message for a whole group (OyIP 3.4): first build per platform that reads it
 # ios = 202612260000
 # android = 202612260000
-# cli = 1
+# cli = 202612260000
 
 [apps.yo.retention]           # days: Yos and photos not fetched by then are deleted
 envelope_days = 14

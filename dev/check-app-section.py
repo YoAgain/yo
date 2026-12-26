@@ -31,6 +31,8 @@ WANTED = {
              "category": "yo", "data_key": "yo"},
     "attestation": {"play_package": "app.justyo.android"},
 }
+# A build of every app is the time it was made, YYYYMMDDHHMM: a smaller number would name every build there is.
+FIRST_BUILD = 202001010000
 # The most members of a group (OyIP 3.4), named in the section: every app takes 20, OyIP 100 at most.
 GROUP_SIZE = range(20, 101)
 
@@ -73,6 +75,8 @@ def main():
                 if not (platform.isascii() and platform.isalpha() and platform.islower() and len(platform) <= 16) \
                         or type(build) is not int or not (1 <= build < 2**63 - 2):
                     errors.append(f"group_send.{platform}: {build!r} is not a platform and a build")
+                elif not FIRST_BUILD <= build < 10**12:
+                    errors.append(f"group_send.{platform}: {build!r} is no build of Yo's, YYYYMMDDHHMM")
     if app.get("vault_reset") is True:
         errors.append("vault_reset is a test network's setting, never in the section Yo ships")
     push = app.get("push", {})
