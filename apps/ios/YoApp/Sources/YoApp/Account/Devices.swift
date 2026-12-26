@@ -257,7 +257,6 @@ struct DevicesPage: View {
       } header: {
         Text(tr("%lld of 16 Devices", devices.count))
       }
-      ServicesSection()
     }
     .navigationTitle(tr("Devices"))
     .accessibilityIdentifier("devices.page")

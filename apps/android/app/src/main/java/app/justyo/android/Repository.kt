@@ -278,7 +278,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
     fun yosMissingSeen() = mutable.update { it.copy(yosMissing = false) }
     fun dismissDeviceBanner() = mutable.update { it.copy(deviceAdded = false) }
-    /** The account's services (Settings › Devices › Services): connected, connecting or disconnecting. */
+    /** The account's services (Settings › Services): connected, connecting or disconnecting. */
     internal fun connectedServices(): List<ConnectedService> = client?.let { c ->
         c.connections().mapNotNull { connectedService(it, c.connectedSinceMs(it.user)) }
     }.orEmpty()

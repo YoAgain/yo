@@ -118,9 +118,12 @@
     <string name="services_disconnect_title">%1$s trennen?</string>
     <string name="services_disconnecting">Trenne …</string>
     <string name="services_footer">Ein verbundener Dienst kann dir ein Yo senden und sieht die Yos, die du ihm sendest.</string>
-    <string name="services_footer_none">Verbundene Dienste wie IFTTT erscheinen hier.</string>
-    <string name="services_none">Keine verbundenen Dienste</string>
     <string name="services_title">Dienste</string>
+    <string name="services_added">Hinzugefügt</string>
+    <string name="services_bots">Bots</string>
+    <string name="services_bots_footer">Tippe auf einen Bot, um ihm ein Yo zu senden.</string>
+    <string name="services_connect">Verbinden</string>
+    <string name="services_load_failed">Dienste konnten nicht geladen werden.</string>
     <string name="settings_account_recovery">Wiederherstellung</string>
     <string name="settings_add_friends">Freunde hinzufügen</string>
     <string name="settings_block">Blockieren</string>

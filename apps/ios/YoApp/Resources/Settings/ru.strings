@@ -147,7 +147,6 @@
 "No answer" = "Нет ответа";
 "No Blocked Contacts" = "Нет заблокированных";
 "No Camera" = "Нет камеры";
-"No Connected Services" = "Нет подключённых сервисов";
 "No Contacts" = "Нет контактов";
 "No contacts yet." = "Контактов пока нет.";
 "No Push" = "Нет push";
@@ -212,7 +211,6 @@
 "Server" = "Сервер";
 "Server Ping" = "Пинг сервера";
 "Services" = "Сервисы";
-"Services you connect, like IFTTT, show here." = "Здесь появятся подключённые сервисы, например IFTTT.";
 "Is Set Up" = "Настроена";
 "Shared Server" = "Общий сервер";
 "Show Key" = "Показать";
@@ -306,3 +304,9 @@
 "Your account is in use on another device." = "Ваш аккаунт используется на другом устройстве.";
 "This device was removed because it wasn't used for a long time. Link it again from your other device." = "Это устройство удалено, потому что им долго не пользовались. Привяжите его снова с другого своего устройства.";
 "Yos not sent: %lld." = "Не отправлено Yo: %lld.";
+"Added" = "Добавлен";
+"Bots" = "Боты";
+"Connect" = "Подключить";
+"Couldn’t load services." = "Не удалось загрузить сервисы.";
+"Retry" = "Повторить";
+"Tap a bot to add it and send a Yo." = "Нажмите на бота, чтобы добавить и отправить Yo.";

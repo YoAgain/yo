@@ -145,7 +145,6 @@
 "No answer" = "Sin respuesta";
 "No Blocked Contacts" = "Sin contactos bloqueados";
 "No Camera" = "Sin cámara";
-"No Connected Services" = "Sin servicios conectados";
 "No Contacts" = "Sin contactos";
 "No contacts yet." = "Aún no hay contactos.";
 "No Push" = "Sin push";
@@ -210,7 +209,6 @@
 "Server" = "Servidor";
 "Server Ping" = "Ping al servidor";
 "Services" = "Servicios";
-"Services you connect, like IFTTT, show here." = "Los servicios que conectes, como IFTTT, aparecen aquí.";
 "Is Set Up" = "Configurada";
 "Shared Server" = "Servidor compartido";
 "Show Key" = "Mostrar";
@@ -302,3 +300,9 @@
 "Your account is in use on another device." = "Tu cuenta se está usando en otro dispositivo.";
 "This device was removed because it wasn't used for a long time. Link it again from your other device." = "Este dispositivo se quitó porque llevaba mucho tiempo sin usarse. Vincúlalo de nuevo desde tu otro dispositivo.";
 "Yos not sent: %lld." = "Yos no enviados: %lld.";
+"Added" = "Añadido";
+"Bots" = "Bots";
+"Connect" = "Conectar";
+"Couldn’t load services." = "No se pudieron cargar los servicios.";
+"Retry" = "Reintentar";
+"Tap a bot to add it and send a Yo." = "Toca un bot para añadirlo y enviar un Yo.";

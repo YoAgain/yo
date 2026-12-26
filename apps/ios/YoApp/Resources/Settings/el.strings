@@ -145,7 +145,6 @@
 "No answer" = "Καμία απάντηση";
 "No Blocked Contacts" = "Καμία αποκλεισμένη επαφή";
 "No Camera" = "Χωρίς κάμερα";
-"No Connected Services" = "Καμία συνδεδεμένη υπηρεσία";
 "No Contacts" = "Καμία επαφή";
 "No contacts yet." = "Καμία επαφή ακόμη.";
 "No Push" = "Χωρίς push";
@@ -210,7 +209,6 @@
 "Server" = "Διακομιστής";
 "Server Ping" = "Ping διακομιστή";
 "Services" = "Υπηρεσίες";
-"Services you connect, like IFTTT, show here." = "Οι υπηρεσίες που συνδέεις, όπως το IFTTT, εμφανίζονται εδώ.";
 "Is Set Up" = "Ρυθμισμένη";
 "Shared Server" = "Κοινός διακομιστής";
 "Show Key" = "Εμφάνιση κλειδιού";
@@ -302,3 +300,9 @@
 "Your account is in use on another device." = "Ο λογαριασμός σου χρησιμοποιείται σε άλλη συσκευή.";
 "This device was removed because it wasn't used for a long time. Link it again from your other device." = "Αυτή η συσκευή αφαιρέθηκε επειδή δεν χρησιμοποιήθηκε για πολύ καιρό. Σύνδεσέ την ξανά από την άλλη συσκευή σου.";
 "Yos not sent: %lld." = "Yo που δεν στάλθηκαν: %lld.";
+"Added" = "Προστέθηκε";
+"Bots" = "Bots";
+"Connect" = "Σύνδεση";
+"Couldn’t load services." = "Δεν φορτώθηκαν οι υπηρεσίες.";
+"Retry" = "Επανάληψη";
+"Tap a bot to add it and send a Yo." = "Πάτησε ένα bot για προσθήκη και αποστολή Yo.";

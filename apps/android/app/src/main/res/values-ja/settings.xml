@@ -118,9 +118,12 @@
     <string name="services_disconnect_title">%1$sの接続を解除しますか？</string>
     <string name="services_disconnecting">接続解除中…</string>
     <string name="services_footer">接続したサービスはあなたにYoを送ることができ、あなたがそのサービスに送ったYoを見ることができます。</string>
-    <string name="services_footer_none">IFTTTなど接続したサービスがここに表示されます。</string>
-    <string name="services_none">接続中のサービスなし</string>
     <string name="services_title">サービス</string>
+    <string name="services_added">追加済み</string>
+    <string name="services_bots">ボット</string>
+    <string name="services_bots_footer">ボットをタップして追加し、Yoを送れます。</string>
+    <string name="services_connect">接続</string>
+    <string name="services_load_failed">サービスを読み込めませんでした。</string>
     <string name="settings_account_recovery">アカウントの復旧</string>
     <string name="settings_add_friends">友達を追加</string>
     <string name="settings_block">ブロック</string>

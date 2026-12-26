@@ -118,9 +118,12 @@
     <string name="services_disconnect_title">¿Desconectar %1$s?</string>
     <string name="services_disconnecting">Desconectando…</string>
     <string name="services_footer">Un servicio conectado puede enviarte un Yo y ve los Yos que le envías.</string>
-    <string name="services_footer_none">Los servicios que conectes, como IFTTT, aparecen aquí.</string>
-    <string name="services_none">Sin servicios conectados</string>
     <string name="services_title">Servicios</string>
+    <string name="services_added">Añadido</string>
+    <string name="services_bots">Bots</string>
+    <string name="services_bots_footer">Toca un bot para añadirlo y enviar un Yo.</string>
+    <string name="services_connect">Conectar</string>
+    <string name="services_load_failed">No se pudieron cargar los servicios.</string>
     <string name="settings_account_recovery">Recuperación</string>
     <string name="settings_add_friends">Añadir amigos</string>
     <string name="settings_block">Bloquear</string>
