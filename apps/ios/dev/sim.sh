@@ -51,8 +51,8 @@ case ${1:-} in
     if [ "$1" = watch-standalone ]; then
       YO_CORE_TARGET=aarch64-apple-watchos-sim "$here/core.sh"
       scheme=YoWatchStandalone
-      archs=(ARCHS=arm64)  # the core is built for the arm64 Simulator only
     fi
+    [ "$1" = watch-build ] || archs=(ARCHS=arm64)  # the core is built for the arm64 Simulator only
     if [ "$1" = watch-test ]; then
       watch=$(udid "${2:?usage: sim.sh watch-test WATCH}")
       [ -n "$watch" ] || { echo "No watch Simulator named $2" >&2; exit 1; }
