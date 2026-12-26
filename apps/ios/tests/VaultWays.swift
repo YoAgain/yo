@@ -284,6 +284,9 @@ await store.refreshVault()
 check(store.account!.secured && !store.hasWayBack, "the last passkey removed, and nobody is told")
 store.client!.doors = [key("mine", made: 60), keychain]
 await store.refreshVault()
+check(store.vaultHasRecoveryKey && !store.hasWayBack, "a key nobody has: turned off, or never saved")
+store.client!.doors[0].confirmed = true
+await store.refreshVault()
 check(store.hasWayBack, "the recovery key is left")
 store.client!.doors = [YoVaultDoor(kind: 2, id: Data([1]), createdMs: 1, credential: Data([7])), key("mine", made: 60)]
 await store.refreshVault()
@@ -292,6 +295,29 @@ check(store.hasWayBack, "both")
 store = phone(before)
 await store.refreshVault()
 check(store.passkeyToConfirm && store.hasWayBack, "one of before the vault")
+store.inVault = true
+check(store.passkeyToConfirm && !store.hasWayBack, "the backup it opened is gone")
+// One made here and not tried to the end: no door, and gone with the sign-out.
+store = phone()
+await store.refreshVault()
+store.passkeys.cancels = true
+try? await store.addVaultPasskey()
+check(store.pendingPasskey != nil && store.passkeyToConfirm && !store.hasWayBack, "made, not tried")
+store.passkeys.cancels = false
+try await store.confirmVaultPasskey()
+check(store.pendingPasskey == nil && store.hasWayBack, "tried: its door")
+// The rule itself. Without a vault only what this phone knows; in one, never that.
+@MainActor func back(
+  vault: Bool = true, inVault: Bool = false, passkeys: Int = 0, key: Bool = false, before: Bool = false, taken: Bool = false,
+  secured: Bool = false
+) -> Bool {
+  RecoveryRules.hasWayBack(
+    vault: vault, inVault: inVault, passkeys: passkeys, recoveryKey: key, passkeyBefore: before, passkeyTaken: taken, secured: secured)
+}
+check(!back() && !back(secured: true) && !back(vault: false, passkeys: 1, key: true, before: true), "none")
+check(back(vault: false, secured: true) && back(passkeys: 1) && back(key: true) && back(before: true), "each one alone")
+check(back(inVault: true, passkeys: 1) && back(inVault: true, key: true) && !back(inVault: true, before: true), "the old backup gone")
+check(!back(before: true, taken: true), "its place was taken, and that one removed")
 for secured in [true, false] {
   store = phone { $0.hasVault = false; $0.account = Account(byCode: secured) }
   check(store.hasWayBack == secured, "no vault, secured \(secured)")

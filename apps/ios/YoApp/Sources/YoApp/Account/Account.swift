@@ -267,16 +267,16 @@ final class AccountStore {
 
   var passkeyToConfirm: Bool {
     RecoveryRules.passkeyToConfirm(
-      vault: hasVault, doors: vaultPasskeys.count, before: account?.byPasskey == true && account?.passkeyAuth == true,
-      taken: passkeyTaken, pending: pendingPasskey != nil)
+      vault: hasVault, doors: vaultPasskeys.count, before: passkeyBefore, taken: passkeyTaken, pending: pendingPasskey != nil)
   }
+  private var passkeyBefore: Bool { account?.byPasskey == true && account?.passkeyAuth == true }
 
   /// Whether a way back is left once signed out here. In a vault its doors say it: a recovery key made there, or on
   /// another device, is not in `secured`, and that stays true once the last passkey was removed.
   var hasWayBack: Bool {
     RecoveryRules.hasWayBack(
-      vault: hasVault, passkeys: vaultPasskeys.count, recoveryKey: vaultHasRecoveryKey, passkeyToConfirm: passkeyToConfirm,
-      secured: account?.secured == true)
+      vault: hasVault, inVault: inVault, passkeys: vaultPasskeys.count, recoveryKey: vaultRecoveryKeyConfirmed,
+      passkeyBefore: passkeyBefore, passkeyTaken: passkeyTaken, secured: account?.secured == true)
   }
 
   func declinePasskey() { passkeyTurnedOff = true }

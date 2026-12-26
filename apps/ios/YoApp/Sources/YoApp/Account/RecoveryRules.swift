@@ -60,8 +60,14 @@ enum RecoveryRules {
   }
 
   /// Whether anything but this phone brings the account back. `secured`: what this phone knows, for an account without
-  /// a vault. `passkeyToConfirm`: one of before the vault still does.
-  static func hasWayBack(vault: Bool, passkeys: Int, recoveryKey: Bool, passkeyToConfirm: Bool, secured: Bool) -> Bool {
-    vault ? passkeys > 0 || recoveryKey || passkeyToConfirm : secured
+  /// a vault. `recoveryKey`: one the person said they have; the door of a key turned off, or never saved, opens for
+  /// nobody. `passkeyBefore`: one of before the vault still does, as long as its backup is there (`inVault`: gone). One
+  /// made here and not tried to the end is no way back: the hub knows no door of it, and signing out forgets it.
+  static func hasWayBack(
+    vault: Bool, inVault: Bool, passkeys: Int, recoveryKey: Bool, passkeyBefore: Bool, passkeyTaken: Bool, secured: Bool
+  ) -> Bool {
+    guard vault else { return secured }
+    return passkeys > 0 || recoveryKey || !inVault
+      && passkeyToConfirm(vault: true, doors: passkeys, before: passkeyBefore, taken: passkeyTaken, pending: false)
   }
 }
