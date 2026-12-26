@@ -129,7 +129,7 @@
 "Left-Handed" = "左利き";
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "「左利き」ではバーの左右が入れ替わり、設定が右下に移動します。";
 "Link" = "リンク";
-"Link this device?" = "このデバイスをリンクしますか？";
+"Link the new device?" = "新しいデバイスをリンクしますか？";
 "Look" = "外観";
 "Mark %@ as Verified?" = "%@を確認済みにしますか？";
 "Mark as Verified" = "確認済みにする";
@@ -244,7 +244,7 @@
 "You already have a recovery key. A new one replaces it." = "すでに復旧キーがあります。新しいキーに置き換わります。";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除してから、もう一度お試しください。";
 "This Device" = "このデバイス";
-"This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "このデバイスがあなたのアカウント（名前、友達、Yo）にアクセスできるようになります。コードが目の前のデバイスに表示されている場合のみ続けてください。";
+"It gets your account: your name, friends and Yos. Continue only if it is in front of you." = "アカウント（名前、友達、Yo）を使えるようになります。そのデバイスが目の前にある場合のみ続けてください。";
 "This password manager or key already has a passkey for your account." = "このパスワードマネージャーまたはキーには、すでにあなたのアカウントのパスキーがあります。";
 "Too many tries. Try again later." = "試行回数が多すぎます。しばらくしてからお試しください。";
 "Total Yos" = "Yoの合計";

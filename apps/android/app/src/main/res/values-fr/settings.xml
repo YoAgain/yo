@@ -44,8 +44,8 @@
     <string name="md_add_device">Ajouter un appareil</string>
     <string name="md_add_message">%1$s et toi pouvez vous envoyer un Yo.</string>
     <string name="md_add_title">Ajouter %1$s ?</string>
-    <string name="md_confirm_message">Cet appareil aura accès à ton compte : ton nom, tes amis et tes Yos. Continue seulement si le code est sur un appareil devant toi.</string>
-    <string name="md_confirm_title">Associer cet appareil ?</string>
+    <string name="md_confirm_message">Il aura ton compte : nom, amis et Yos. Continue seulement s’il est devant toi.</string>
+    <string name="md_confirm_title">Associer le nouvel appareil ?</string>
     <string name="md_devices">Appareils</string>
     <string name="md_devices_count">Appareils : %1$d/16</string>
     <string name="md_expired_other">Ce code a expiré ou a déjà servi. Crées-en un nouveau sur le nouvel appareil.</string>

@@ -302,11 +302,11 @@ const backbtn = () => `<div class="circ" data-a="back">‹</div>`;
 
 S.linkqr = p => { const l = p.link; return `<div class="shead">${xbtn('cancelLink')}</div><div class="sbody" style="text-align:center">
   <div class="ptitle big" style="margin-top:0">Link This Device</div>
-  <div class="ptext">On your other device open Yo › Settings › Account › Devices › Link a Device and scan this code.</div>
+  <div class="ptext">On your other phone, open Yo, tap the camera and point it at this code.</div>
   <div class="qr">${qrSvg(l.code)}</div>
   <div class="ptext"><span class="spin"></span>&nbsp; Waiting for your other device… · expires in <span data-f="left">${l.left}</span></div>
-  ${p.showCode ? `<div class="mono">${esc(l.code)}</div>` : ''}
-  <button class="pill" data-a="showCode" style="margin-top:20px">${p.showCode ? 'Copy Code' : 'Can’t Scan? Show Code'}</button></div>`; };
+  ${p.showCode ? `<div class="ptext">On a computer where you’re signed in, run “yo link” and paste this code. Never send it to anyone.</div><div class="mono">${esc(l.code)}</div>` : ''}
+  <button class="pill" data-a="showCode" style="margin-top:20px">${p.showCode ? 'Copy Code' : 'Link with a Computer'}</button></div>`; };
 
 S.linkwait = p => `<div class="sbody" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center">
   <div class="spin" style="width:44px;height:44px"></div><div class="ptitle big">Linking…</div><div class="ptext">Getting your account from your other device.</div></div>`;
@@ -451,8 +451,8 @@ function overlay(p) {
   const o = p.overlay; if (!o) return '';
   if (o.type === 'alert') return `<div class="alert"><div><h4>${o.title}</h4><p>${o.text}</p><div class="ab"><button data-a="closeOverlay">Cancel</button><button class="${o.red ? 'red' : ''}" data-a="${o.act}">${o.ok}</button></div></div></div>`;
   if (o.type === 'confirmLink') return `<div class="alert"><div style="text-align:center">
-    <div style="margin:4px 0 6px">${svg('phone', 40, '#9b59b6')}</div><h4>Link this device?</h4>
-    <p><b>This device gets access to your account</b>: your name, friends and Yos. Only continue if the code is on a device in front of you.</p>
+    <div style="margin:4px 0 6px">${svg('phone', 40, '#9b59b6')}</div><h4>Link the new device?</h4>
+    <p><b>It gets your account</b>: your name, friends and Yos. Continue only if it is in front of you.</p>
     ${p.err ? `<p style="color:var(--red)">${esc(p.err)}</p>` : ''}
     <div class="ab"><button data-a="closeOverlay">Cancel</button><button data-a="confirmLink" style="background:var(--amethyst);color:#fff">${p.busy === 'confirm' ? '<span class="spin"></span>' : 'Link'}</button></div></div></div>`;
   return '';

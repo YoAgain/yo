@@ -211,9 +211,10 @@
     <string name="md_link_from">Link from Another Device</string>
     <string name="md_use_key">No other device? Use a Key</string>
     <string name="md_link_this">Link This Device</string>
-    <string name="md_instructions">On your other device, open Yo and scan this code with Yo’s camera.</string>
+    <string name="md_instructions">On your other phone, open Yo, tap the camera and point it at this code.</string>
     <string name="md_waiting">Waiting for your other device… · expires in %1$d:%2$02d</string>
-    <string name="md_show_code">Can’t Scan? Show Code</string>
+    <string name="md_show_code">Link with a Computer</string>
+    <string name="md_computer_code">On a computer where you’re signed in, run “yo link” and paste this code. Never send it to anyone.</string>
     <string name="md_copy_code">Copy Code</string>
     <string name="md_linking">Linking…</string>
     <string name="md_getting_account">Getting your account from your other device.</string>

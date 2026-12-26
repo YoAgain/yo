@@ -768,7 +768,7 @@ private fun LinkWatchScreen(step: LinkStep, onExpire: () -> Unit, onRetry: () ->
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = "Scan with Yo on your phone: Settings › Devices › Add Device",
+                        text = "On your phone, open Yo, tap the camera and point it at this code.",
                         color = Color.LightGray,
                         fontSize = 10.sp,
                         lineHeight = 12.sp,

@@ -44,8 +44,8 @@
     <string name="md_add_device">기기 추가</string>
     <string name="md_add_message">%1$s 님과 서로 Yo를 보낼 수 있어요.</string>
     <string name="md_add_title">%1$s 님을 추가할까요?</string>
-    <string name="md_confirm_message">이 기기가 내 계정(이름, 친구, Yo)에 접근하게 돼요. 코드가 눈앞의 기기에 있을 때만 계속하세요.</string>
-    <string name="md_confirm_title">이 기기를 연결할까요?</string>
+    <string name="md_confirm_message">내 계정(이름, 친구, Yo)을 사용하게 돼요. 그 기기가 눈앞에 있을 때만 계속하세요.</string>
+    <string name="md_confirm_title">새 기기를 연결할까요?</string>
     <string name="md_devices">기기</string>
     <string name="md_devices_count">기기 %1$d/16</string>
     <string name="md_expired_other">코드가 만료됐거나 이미 사용됐어요. 새 기기에서 다시 만드세요.</string>

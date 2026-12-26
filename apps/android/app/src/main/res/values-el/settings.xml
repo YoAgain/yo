@@ -44,8 +44,8 @@
     <string name="md_add_device">Προσθήκη συσκευής</string>
     <string name="md_add_message">Εσύ και η επαφή %1$s θα μπορείτε να στέλνετε Yo μεταξύ σας.</string>
     <string name="md_add_title">Προσθήκη «%1$s»;</string>
-    <string name="md_confirm_message">Αυτή η συσκευή αποκτά πρόσβαση στον λογαριασμό σου: το όνομά σου, τους φίλους και τα Yo σου. Συνέχισε μόνο αν ο κωδικός βρίσκεται σε συσκευή μπροστά σου.</string>
-    <string name="md_confirm_title">Σύνδεση αυτής της συσκευής;</string>
+    <string name="md_confirm_message">Αποκτά τον λογαριασμό σου: όνομα, φίλους και Yo. Συνέχισε μόνο αν την έχεις μπροστά σου.</string>
+    <string name="md_confirm_title">Σύνδεση της νέας συσκευής;</string>
     <string name="md_devices">Συσκευές</string>
     <string name="md_devices_count">%1$d από 16 συσκευές</string>
     <string name="md_expired_other">Ο κωδικός έληξε ή έχει ήδη χρησιμοποιηθεί. Φτιάξε νέο στη νέα συσκευή.</string>

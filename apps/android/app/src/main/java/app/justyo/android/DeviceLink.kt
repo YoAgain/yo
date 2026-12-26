@@ -162,7 +162,10 @@ internal fun joinPauses(): List<Long> = List(20) { 3_000L } + List(36) { 15_000L
                 Qr(page.text, Modifier.fillMaxWidth().aspectRatio(1f))
                 CircularProgressIndicator(color = Color.White)
                 Text(stringResource(R.string.md_waiting, seconds / 60, seconds % 60), textAlign = TextAlign.Center)
-                if (showText) Text(page.text, fontFamily = FontFamily.Monospace)
+                if (showText) {
+                    Text(stringResource(R.string.md_computer_code), textAlign = TextAlign.Center)
+                    Text(page.text, fontFamily = FontFamily.Monospace)
+                }
                 val copyLabel = stringResource(R.string.md_copy_code)
                 Button(onClick = {
                     if (!showText) showText = true else context.getSystemService(ClipboardManager::class.java)

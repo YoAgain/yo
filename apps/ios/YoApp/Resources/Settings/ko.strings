@@ -129,7 +129,7 @@
 "Left-Handed" = "왼손잡이";
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "‘왼손잡이’를 켜면 바의 좌우가 바뀌고 설정이 오른쪽 아래로 옮겨져요.";
 "Link" = "연결";
-"Link this device?" = "이 기기를 연결할까요?";
+"Link the new device?" = "새 기기를 연결할까요?";
 "Look" = "모양";
 "Mark %@ as Verified?" = "%@ 님을 인증됨으로 표시할까요?";
 "Mark as Verified" = "인증됨으로 표시";
@@ -244,7 +244,7 @@
 "You already have a recovery key. A new one replaces it." = "이미 복구 키가 있어요. 새 키가 기존 키를 대체해요.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "계정에 기기가 이미 16대 있어요. 다른 기기의 Yodentity › 기기에서 하나를 제거한 뒤 다시 시도하세요.";
 "This Device" = "이 기기";
-"This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "이 기기가 내 계정(이름, 친구, Yo)에 접근하게 돼요. 코드가 눈앞의 기기에 있을 때만 계속하세요.";
+"It gets your account: your name, friends and Yos. Continue only if it is in front of you." = "내 계정(이름, 친구, Yo)을 사용하게 돼요. 그 기기가 눈앞에 있을 때만 계속하세요.";
 "This password manager or key already has a passkey for your account." = "이 비밀번호 관리자나 키에는 이미 내 계정의 패스키가 있어요.";
 "Too many tries. Try again later." = "시도 횟수가 너무 많아요. 나중에 다시 시도하세요.";
 "Total Yos" = "전체 Yo";

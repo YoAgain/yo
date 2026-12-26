@@ -100,7 +100,7 @@ private struct StandaloneLinkView: View {
             WatchQRCodeView(text: text)
               .frame(width: qrSide, height: qrSide)
             CountdownLabel(deadline: deadline, onExpire: onExpire)
-            Text("On your iPhone: Settings › Devices › Add Device")
+            Text("On your iPhone, open Yo, tap the camera and point it at this code.")
               .font(.caption2)
               .foregroundStyle(.secondary)
               .multilineTextAlignment(.center)

@@ -132,7 +132,7 @@
 "Left-Handed" = "Для левши";
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "«Для левши» меняет стороны панелей и переносит «Настройки» в правый нижний угол.";
 "Link" = "Привязать";
-"Link this device?" = "Привязать устройство?";
+"Link the new device?" = "Привязать новое устройство?";
 "Look" = "Оформление";
 "Mark %@ as Verified?" = "Отметить %@ проверенным?";
 "Mark as Verified" = "Отметить проверенным";
@@ -247,7 +247,7 @@
 "You already have a recovery key. A new one replaces it." = "У вас уже есть ключ восстановления. Новый его заменит.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства и попробуйте снова.";
 "This Device" = "Это устройство";
-"This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Это устройство получит доступ к аккаунту: имени, друзьям и Yo. Продолжайте, только если код на устройстве перед вами.";
+"It gets your account: your name, friends and Yos. Continue only if it is in front of you." = "Оно получит ваш аккаунт: имя, друзей и Yo. Продолжайте, только если оно перед вами.";
 "This password manager or key already has a passkey for your account." = "В этом менеджере паролей или на этом ключе уже есть ключ доступа для вашего аккаунта.";
 "Too many tries. Try again later." = "Слишком много попыток. Попробуйте позже.";
 "Total Yos" = "Всего Yo";

@@ -44,8 +44,8 @@
     <string name="md_add_device">Aggiungi dispositivo</string>
     <string name="md_add_message">Tu e %1$s potrete scambiarvi Yo.</string>
     <string name="md_add_title">Aggiungere %1$s?</string>
-    <string name="md_confirm_message">Questo dispositivo avrà accesso al tuo account: nome, amici e Yo. Continua solo se il codice è su un dispositivo davanti a te.</string>
-    <string name="md_confirm_title">Collegare questo dispositivo?</string>
+    <string name="md_confirm_message">Avrà il tuo account: nome, amici e Yo. Continua solo se ce l’hai davanti.</string>
+    <string name="md_confirm_title">Collegare il nuovo dispositivo?</string>
     <string name="md_devices">Dispositivi</string>
     <string name="md_devices_count">Dispositivi: %1$d su 16</string>
     <string name="md_expired_other">Il codice è scaduto o è già stato usato. Creane uno nuovo sul nuovo dispositivo.</string>

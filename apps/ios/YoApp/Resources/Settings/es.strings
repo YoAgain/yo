@@ -130,7 +130,7 @@
 "Left-Handed" = "Modo zurdo";
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "El modo zurdo invierte los lados de las barras y mueve Ajustes abajo a la derecha.";
 "Link" = "Vincular";
-"Link this device?" = "¿Vincular este dispositivo?";
+"Link the new device?" = "¿Vincular el dispositivo nuevo?";
 "Look" = "Apariencia";
 "Mark %@ as Verified?" = "¿Marcar a %@ como verificado?";
 "Mark as Verified" = "Marcar como verificado";
@@ -245,7 +245,7 @@
 "You already have a recovery key. A new one replaces it." = "Ya tienes una clave de recuperación. Una nueva la reemplaza.";
 "Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Tu cuenta tiene 16 dispositivos. Quita uno en tu otro dispositivo, en Yodentity › Dispositivos, e inténtalo de nuevo.";
 "This Device" = "Este dispositivo";
-"This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you." = "Este dispositivo tendrá acceso a tu cuenta: tu nombre, amigos y Yos. Continúa solo si el código está en un dispositivo delante de ti.";
+"It gets your account: your name, friends and Yos. Continue only if it is in front of you." = "Tendrá tu cuenta: nombre, amigos y Yos. Continúa solo si lo tienes delante.";
 "This password manager or key already has a passkey for your account." = "Este gestor de contraseñas o esta llave ya tiene una llave de acceso de tu cuenta.";
 "Too many tries. Try again later." = "Demasiados intentos. Inténtalo más tarde.";
 "Total Yos" = "Yos totales";

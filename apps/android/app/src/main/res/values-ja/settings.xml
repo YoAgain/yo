@@ -44,8 +44,8 @@
     <string name="md_add_device">デバイスを追加</string>
     <string name="md_add_message">%1$sとあなたはお互いにYoを送れます。</string>
     <string name="md_add_title">%1$sを追加しますか？</string>
-    <string name="md_confirm_message">このデバイスがあなたのアカウント（名前、友達、Yo）にアクセスできるようになります。コードが目の前のデバイスに表示されている場合のみ続けてください。</string>
-    <string name="md_confirm_title">このデバイスをリンクしますか？</string>
+    <string name="md_confirm_message">アカウント（名前、友達、Yo）を使えるようになります。そのデバイスが目の前にある場合のみ続けてください。</string>
+    <string name="md_confirm_title">新しいデバイスをリンクしますか？</string>
     <string name="md_devices">デバイス</string>
     <string name="md_devices_count">デバイス %1$d/16</string>
     <string name="md_expired_other">このコードは期限切れか使用済みです。新しいデバイスで作り直してください。</string>

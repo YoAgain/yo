@@ -448,12 +448,10 @@ struct LinkConfirmSheet: View {
         .font(.system(size: 44))
         .foregroundStyle(Color.amethyst)
         .padding(.top, 28)
-      Text(tr("Link this device?")).font(.title2.bold())
-      Text(
-        tr("This device gets access to your account: your name, friends and Yos. Only continue if the code is on a device in front of you.")
-      )
-      .multilineTextAlignment(.center)
-      .foregroundStyle(.secondary)
+      Text(tr("Link the new device?")).font(.title2.bold())
+      Text(tr("It gets your account: your name, friends and Yos. Continue only if it is in front of you."))
+        .multilineTextAlignment(.center)
+        .foregroundStyle(.secondary)
       if let problem { Text(problem).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
       Spacer(minLength: 0)
       HStack(spacing: 12) {
@@ -614,7 +612,7 @@ struct LinkThisDevicePage: View {
       ProgressView().padding(.top, 80)
     case .showing:
       Text("Link This Device").font(.yo(28)).multilineTextAlignment(.center)
-      Text("On your other device, open Yo and scan this code with Yo’s camera.")
+      Text("On your other phone, open Yo, tap the camera and point it at this code.")
         .font(.subheadline)
         .multilineTextAlignment(.center)
         .opacity(0.85)
@@ -628,6 +626,10 @@ struct LinkThisDevicePage: View {
         .font(.footnote.weight(.semibold))
         .opacity(0.85)
         if showCode {
+          Text("On a computer where you’re signed in, run “yo link” and paste this code. Never send it to anyone.")
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            .opacity(0.85)
           Text(request.text)
             .font(.caption.monospaced())
             .textSelection(.enabled)
@@ -635,7 +637,7 @@ struct LinkThisDevicePage: View {
             .background(.white.opacity(0.2), in: .rect(cornerRadius: 14))
             .accessibilityIdentifier("link.code")
         }
-        PrimaryButton(showCode ? "Copy Code" : "Can’t Scan? Show Code") {
+        PrimaryButton(showCode ? "Copy Code" : "Link with a Computer") {
           if showCode { UIPasteboard.general.string = request.text } else { showCode = true }
         }
         .accessibilityIdentifier("link.showCode")
