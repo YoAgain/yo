@@ -1,5 +1,6 @@
 See when a Yo is waiting or was not delivered. Without a connection, Yos and photos go by themselves later.
 Pick one photo for several friends: it is uploaded once.
+New Services page. Add several friends to a group at once.
 "Offline" goes within seconds of the connection's return.
 Link a new device by scanning a code.
 Add passkeys to your account. Saved a recovery key before? Type it once under Security.

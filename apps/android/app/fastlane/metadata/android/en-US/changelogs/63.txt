@@ -1,0 +1,8 @@
+Yo 1.1, fourth release candidate
+
+• Settings has a new Services page, with bots you can add.
+• Round Trip is much faster.
+• Groups: add several friends at once.
+• Already 16 devices? When you link a new one, you choose which one it replaces.
+
+Please test: run Round Trip a few times, link a second phone, and add two friends to a group at once.
