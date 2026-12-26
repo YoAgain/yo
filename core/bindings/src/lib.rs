@@ -21,6 +21,7 @@ use yo_core::{Client, ContactInfo, Content, Event, SessionInfo};
 
 uniffi::setup_scaffolding!();
 
+mod adding;
 mod android;
 #[cfg(test)]
 mod attestation_tests;
@@ -40,6 +41,7 @@ mod qr;
 mod relay_tests;
 mod undelivered;
 mod vault;
+pub use adding::*;
 pub use keychain::*;
 pub use list::*;
 pub use product::*;

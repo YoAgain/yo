@@ -144,6 +144,8 @@ enum Dialog {
         cursor: usize,
         /// What it says with nobody to pick.
         empty: &'static str,
+        /// The most members of the group, and how many are in it: none to pick beyond (not when removing).
+        size: Option<(usize, usize)>,
     },
     Confirm {
         title: &'static str,
@@ -561,7 +563,7 @@ impl App {
                     Ok(Value::Null)
                 }
                 (Job::LinkApprove(text), _) => signin::approve_link(&config, text),
-                (Job::Members { group, .. }, _) => (|| {
+                (Job::Members { group, remove, .. }, _) => (|| {
                     let members = match group {
                         Some(id) => crate::execute(&config, &command(&["groups", "list"]))?
                             .as_array()
@@ -572,7 +574,8 @@ impl App {
                         None => json!([]),
                     };
                     let contacts = crate::execute(&config, &command(&["contacts"]))?;
-                    Ok(json!({ "members": members, "contacts": contacts }))
+                    let size = if *remove { None } else { crate::account::group_size(&config) };
+                    Ok(json!({ "members": members, "contacts": contacts, "size": size }))
                 })(),
                 (Job::Probe, _) => Ok(probe_and_checks(&config)),
                 (Job::NameMin(name), _) => Ok(crate::name_min(&config, name).map_or(Value::Null, |min| json!(min))),
@@ -729,14 +732,17 @@ impl App {
                         self.job(Job::Blocked);
                         self.job(Job::Refresh);
                     }
-                    (Job::Change(args), Ok(_)) => {
+                    (Job::Change(args), Ok(done)) => {
                         let n = args.len().saturating_sub(3);
                         let people = |n: usize| if n == 1 { "1 member".to_owned() } else { format!("{n} members") };
                         self.status = match (args[0].as_str(), args.get(1).map(String::as_str)) {
                             ("connect", _) => "Connecting: waiting for the service".into(),
                             ("decline", _) => "Declined".into(),
                             ("disconnect", _) => "Disconnected".into(),
-                            ("groups", Some("add")) => format!("Added {}", people(n)),
+                            ("groups", Some("add")) => {
+                                let added = people(done["added"].as_array().map_or(n, Vec::len));
+                                self.not_added(&format!("Added {added}"), &done)
+                            }
                             ("groups", Some("remove")) => format!("Removed {}", people(n)),
                             ("groups", Some("create")) => "Group created".into(),
                             ("groups", Some("rename")) => "Renamed".into(),
@@ -1091,9 +1097,38 @@ impl App {
 
     /// The member picker: adding lists the friends not in the group yet, removing the group's members.
     fn members(&mut self, title: &'static str, words: Vec<String>, group: Option<&str>, remove: bool) {
-        self.dialog =
-            Some(Dialog::Members { title, words: words.clone(), friends: Vec::new(), cursor: 0, empty: "Loading…" });
+        self.dialog = Some(Dialog::Members {
+            title,
+            words: words.clone(),
+            friends: Vec::new(),
+            cursor: 0,
+            empty: "Loading…",
+            size: None,
+        });
         self.job(Job::Members { title, words, group: group.map(str::to_owned), remove });
+    }
+
+    /// `added`, and who was not and why, by the names of the list ("yo groups add" has their ids only).
+    fn not_added(&self, added: &str, done: &Value) -> String {
+        let left_out = done["not_added"].as_array().cloned().unwrap_or_default();
+        let mut out = added.to_owned();
+        for (reason, said) in [
+            ("group_full", "group full"),
+            ("blocked", "blocked"),
+            ("outdated", "must update Yo"),
+            ("failed", "try again"),
+        ] {
+            let names: Vec<String> = left_out
+                .iter()
+                .filter(|l| l["reason"] == reason)
+                .filter_map(|l| self.items.get(l["user"].as_str()?))
+                .map(|item| upper(&item["name"]))
+                .collect();
+            if !names.is_empty() {
+                out += &format!(" · not {}: {said}", names.join(", "));
+            }
+        }
+        out
     }
 
     fn members_loaded(&mut self, title: &'static str, words: Vec<String>, remove: bool, v: &Value) {
@@ -1133,7 +1168,9 @@ impl App {
                 .collect();
             (list, if words[1] == "add" { "Every friend is in it already" } else { "No friends yet" })
         };
-        self.dialog = Some(Dialog::Members { title, words, friends, cursor: 0, empty });
+        // Itself among them, also in one to be made.
+        let size = v["size"].as_u64().map(|size| (size as usize, members.len().max(1)));
+        self.dialog = Some(Dialog::Members { title, words, friends, cursor: 0, empty, size });
     }
 
     fn open_report(&mut self, title: &'static str, target: &str) {
@@ -1239,12 +1276,19 @@ impl App {
                 }
                 _ => {}
             },
-            Dialog::Members { cursor, friends, words, .. } => match key {
+            Dialog::Members { cursor, friends, words, size, .. } => match key {
                 KeyCode::Up | KeyCode::Char('k') => *cursor = cursor.saturating_sub(1),
                 KeyCode::Down | KeyCode::Char('j') => *cursor = (*cursor + 1).min(friends.len().saturating_sub(1)),
                 KeyCode::Char(' ') => {
+                    let chosen = friends.iter().filter(|f| f.2).count();
+                    let full = size.filter(|(most, now)| now + chosen >= *most);
                     if let Some((_, _, picked)) = friends.get_mut(*cursor) {
-                        *picked = !*picked;
+                        match full {
+                            Some((most, _)) if !*picked => {
+                                self.status = format!("A group has {most} members at most");
+                            }
+                            _ => *picked = !*picked,
+                        }
                     }
                 }
                 KeyCode::Enter => {
@@ -1304,7 +1348,7 @@ impl App {
                 vec![self.field("", &tail(&self.input, usize::from(area.width.min(72).saturating_sub(9))))],
             ),
             Dialog::Confirm { title, text, .. } => ((*title).to_owned(), wrap_card(text, area.width)),
-            Dialog::Members { title, friends, cursor, empty, .. } => {
+            Dialog::Members { title, friends, cursor, empty, size, .. } => {
                 let first = (cursor + 1).saturating_sub(room);
                 let mut lines: Vec<_> = friends
                     .iter()
@@ -1318,7 +1362,13 @@ impl App {
                 if lines.is_empty() {
                     lines.push(Line::from(*empty).style(self.dim()));
                 }
-                ((*title).to_owned(), lines)
+                // The limit, once it is near.
+                let count = size.map(|(most, now)| (most, now + friends.iter().filter(|f| f.2).count()));
+                let title = match count.filter(|(most, count)| count + 5 >= *most) {
+                    Some((most, count)) => format!("{title} · {count} of {}", most.max(count)),
+                    None => (*title).to_owned(),
+                };
+                (title, lines)
             }
             Dialog::Report { title, lines, scroll, .. } => {
                 ((*title).to_owned(), lines.iter().skip(*scroll).flat_map(|s| wrap_card(s, area.width)).collect())
@@ -3009,8 +3059,14 @@ mod tests {
         assert!(matches!(row_text(&row, 40, None), BarText::Center(t) if t.starts_with("Sent")), "{row:?}");
         assert!(matches!(row_text(&row, 40, Some(Kind::Photo)), BarText::Center(t) if t == "Sent 📷!"));
         // Members: adding offers friends not in the group (never blocked ones), removing only its members.
-        app.dialog =
-            Some(Dialog::Members { title: "Add Members", words: vec![], friends: vec![], cursor: 0, empty: "" });
+        app.dialog = Some(Dialog::Members {
+            title: "Add Members",
+            words: vec![],
+            friends: vec![],
+            cursor: 0,
+            empty: "",
+            size: None,
+        });
         app.members_loaded("Add Members", words(&["groups", "add", "g"]), false, &json!({"members": ["me"]}));
         let Some(Dialog::Members { friends, .. }) = &app.dialog else { panic!() };
         assert_eq!(friends.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["f1"]);
@@ -3025,6 +3081,10 @@ mod tests {
         );
         let Some(Dialog::Members { friends, .. }) = &app.dialog else { panic!() };
         assert_eq!(friends, &[("x9".to_owned(), "DORA".to_owned(), false)]);
+        // Who did not come in is named with the reason; nobody left out: nothing more is said.
+        let left_out = json!({"not_added": [{"user": "f1", "reason": "group_full"}]});
+        assert_eq!(app.not_added("Added 2 members", &left_out), "Added 2 members · not BRAVO: group full");
+        assert_eq!(app.not_added("Added 1 member", &json!({})), "Added 1 member");
     }
 
     #[test]

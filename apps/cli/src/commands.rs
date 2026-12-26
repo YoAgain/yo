@@ -3,6 +3,7 @@
 use crate::{jpeg, Failure};
 use serde_json::{json, Value};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use yo_core::adding::{AddToGroup, NotAdded};
 use yo_core::connect::ConnectRequest;
 use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 use yo_core::media::{self, Media};
@@ -248,9 +249,8 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         ["groups", "accept", id] => done(context, |c| c.accept_group(id)),
         ["groups", "rename", id, name] => done(context, |c| c.rename_group(id, name)),
         ["groups", "add", id, members @ ..] if !members.is_empty() => {
-            let members = users(context, members)?;
-            let events = growing(context, |c| c.add_to_group(id, &members))?;
-            done(context, |_| Ok(events))
+            let asked: Vec<&str> = members.iter().map(|name| name.trim_start_matches('@')).collect();
+            add_members(context, id, &asked, &users(context, members)?)
         }
         ["groups", "remove", id, members @ ..] if !members.is_empty() => {
             let members = users(context, members)?;
@@ -658,6 +658,75 @@ fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result
         }
         _ => Ok(first?),
     }
+}
+
+/// `users`, named `names`, into a group: whoever can go in, and of the others why not. Nobody at all: an error.
+fn add_members(context: &Context, id: &str, names: &[&str], users: &[String]) -> Outcome {
+    if context.client().stored_groups().iter().any(|stored| stored == id) {
+        let events = context.client().fetch_stored_group(id)?;
+        (context.emit)(events);
+    }
+    // More than fit by the limit known here: the hub's own first, so they go in one change.
+    let (now, known) = {
+        let client = context.client();
+        (client.groups().iter().find(|g| g.id == id).map_or(0, |g| g.members.len()), client.group_size())
+    };
+    if now + users.len() > known {
+        if let Some(size) = crate::account::group_size(context.config) {
+            context.client().set_group_size(size);
+        }
+    }
+    let done = growing(context, |c| c.add_each(id, users))?;
+    (context.emit)(done.events);
+    // As it was typed; a user id (the TUI's) by its name, if that is known.
+    let name = |user: &String| {
+        let at = users.iter().position(|u| u.eq_ignore_ascii_case(user));
+        let typed = at.and_then(|at| names.get(at)).filter(|name| !name.eq_ignore_ascii_case(user));
+        let known = || context.client().contact_info(user).and_then(|c| c.handles.into_iter().next());
+        typed.map(|name| (*name).to_owned()).or_else(known).unwrap_or_else(|| user.clone())
+    };
+    let left_out: Vec<(String, String, NotAdded)> =
+        done.left_out.iter().map(|(user, why)| (user.clone(), name(user), *why)).collect();
+    let note = not_added(&left_out, context.client().group_size());
+    if done.added.is_empty() && !left_out.is_empty() {
+        return Err(Failure::new(format!("not added: {note}")));
+    }
+    let mut out = json!({ "done": true, "added": done.added });
+    if !left_out.is_empty() {
+        out["not_added"] = left_out
+            .iter()
+            .map(|(user, name, why)| json!({ "user": user, "name": name, "reason": not_added_word(*why) }))
+            .collect();
+        out["note"] = json!(format!("Not added: {note}"));
+    }
+    Ok(out)
+}
+
+fn not_added_word(why: NotAdded) -> &'static str {
+    match why {
+        NotAdded::Full => "group_full",
+        NotAdded::Blocked => "blocked",
+        NotAdded::Outdated => "outdated",
+        NotAdded::Failed => "failed",
+    }
+}
+
+/// Who was not added, by reason: "MIA (blocked), LEO, ZOE (a group has 20 members at most)".
+fn not_added(left_out: &[(String, String, NotAdded)], size: usize) -> String {
+    [NotAdded::Full, NotAdded::Blocked, NotAdded::Outdated, NotAdded::Failed]
+        .into_iter()
+        .filter_map(|why| {
+            let names: Vec<&str> = left_out.iter().filter(|l| l.2 == why).map(|l| l.1.as_str()).collect();
+            let said = match why {
+                NotAdded::Full => format!("a group has {size} members at most"),
+                NotAdded::Blocked => "blocked".into(),
+                NotAdded::Outdated => "must update Yo".into(),
+                NotAdded::Failed => "try again".into(),
+            };
+            (!names.is_empty()).then(|| format!("{} ({said})", names.join(", ")))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn groups(client: &Client) -> Value {

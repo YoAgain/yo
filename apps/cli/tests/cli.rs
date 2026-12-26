@@ -178,6 +178,14 @@ fn a_group_too_large_is_refused_with_the_hubs_number() {
     let group = yo.ok(&["groups", "create", "Trio", ids[0], ids[1]]);
     let (_, said) = yo.run(&["groups", "add", group["group"].as_str().unwrap(), ids[2]]);
     assert!(said["error"].as_str().unwrap().contains("a group has 3 members at most"), "{said}");
+    // Room for one of two: that one goes in, the other is named with the reason.
+    let pair = yo.ok(&["groups", "create", "Pair", ids[0]]);
+    let said = yo.ok(&["groups", "add", pair["group"].as_str().unwrap(), ids[1], ids[2]]);
+    assert_eq!(said["added"], serde_json::json!([ids[1]]), "{said}");
+    assert_eq!(
+        (&said["not_added"][0]["user"], &said["not_added"][0]["reason"]),
+        (&ids[2].into(), &"group_full".into())
+    );
     let _ = std::fs::remove_dir_all(&yo.state);
 }
 

@@ -2,6 +2,7 @@
 //! members change it one revision on (the hub's compare and swap settles two at once), Yos go over the members'
 //! sessions, sealed with group send endorsements where the sender lacks a member's profile key.
 
+use yo_core::adding::{AddToGroup, NotAdded};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
 use yo_tests::{random_u64, register, username, Http, TestHub};
@@ -230,6 +231,29 @@ fn a_group_grows_to_the_size_the_hub_names() {
     p[5].leave_group(&id).unwrap();
     take(&mut p[0]);
     assert_eq!((view(&p[0], &id).members.len(), view(&p[0], &id).name.as_str()), (22, "STILL"));
+}
+
+/// Several at once at a real hub: whoever fits goes in, in one change; a blocked one and who is past the limit are named,
+/// and every one that came in gets the group's Yos.
+#[test]
+fn several_are_added_at_once_and_one_left_out_holds_nobody() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().group_size = 4;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let mut p = people(&hub, 6);
+    let all: Vec<String> = p.iter().map(|c| c.user_id().to_owned()).collect();
+    p[0].set_group_size(4);
+    let id = p[0].create_group("SOME", &all[1..2]).unwrap().0;
+    p[0].set_blocked(&all[2], true).unwrap();
+    let done = p[0].add_each(&id, &all[1..]).unwrap();
+    assert_eq!(done.added, all[3..5]);
+    assert_eq!(done.left_out, [(all[2].clone(), NotAdded::Blocked), (all[5].clone(), NotAdded::Full)]);
+    let group = view(&p[0], &id);
+    assert_eq!((group.members.len(), group.revision), (4, 2), "one change");
+    p[0].send_group(&id, Content::Yo).unwrap();
+    for (i, yos) in [(1, 1), (2, 0), (3, 1), (4, 1), (5, 0)] {
+        assert_eq!(group_yos(&take(&mut p[i])).len(), yos, "{i}");
+    }
 }
 
 /// With `group_send` enabled on the client against a hub that answers 404 (switched off, or no mesh), the first

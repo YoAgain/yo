@@ -158,7 +158,9 @@ fn usage(name: &str) -> Option<&'static str> {
         "friends" => "yo friends [list]\nyo friends add|remove NAME",
         "groups" => {
             "yo groups [list]\nyo groups create NAME MEMBER…\nyo groups rename ID NAME\n\
-             yo groups add|remove ID MEMBER…\nyo groups leave|accept ID"
+             yo groups add|remove ID MEMBER…\nyo groups leave|accept ID\n\n\
+             A group takes as many members as the hub says. add: whoever can go in does; the others are named\n\
+             with the reason (JSON: \"not_added\": group_full, blocked, outdated, failed). Nobody added: an error."
         }
         "requests" => "yo requests [list]\nyo requests accept|decline|block NAME\nyo requests on|off",
         "block" | "unblock" => "yo block NAME\nyo unblock NAME",

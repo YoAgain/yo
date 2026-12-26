@@ -142,6 +142,14 @@ pub fn render(kind: &str, value: &Value) -> String {
             format!("Allow Yo Requests: {}", if value["requests_open"] == true { "on" } else { "off" })
         }
         "groups" if value["group"].is_string() => format!("Group created  group:{}", s(&value["group"])),
+        "groups" if value["added"].is_array() => {
+            let added = match list(&value["added"]).len() {
+                0 => "In the group already".into(),
+                1 => "Added 1 member".into(),
+                n => format!("Added {n} members"),
+            };
+            value["note"].as_str().map_or(added.clone(), |note| format!("{added}\n{note}"))
+        }
         "devices" if value["removed"].is_u64() => format!("Removed device {}", value["removed"]),
         "safety" => format!("Safety number  {}", s(&value["safety_number"])),
         "groups" if value.as_array().is_some_and(|all| all.iter().all(|g| g["left"] == true)) => {
