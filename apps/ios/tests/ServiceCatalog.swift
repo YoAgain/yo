@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 func check(_ ok: Bool, _ what: String) { guard ok else { fatalError(what) } }
 func read(_ raw: String, tests: Bool = false) -> [ServiceEntry]? { ServiceCatalog.decode(Data(raw.utf8), includeTests: tests) }
@@ -43,4 +46,21 @@ let items = ServiceCatalog.bridgeItems(catalog: catalog, connections: all)
 check(items.compactMap(\.connection?.user) == ["1", "2", "3", "4"], "every connection is shown")
 check(Set(items.map(\.id)).count == items.count, "each row its own id")
 check(ServiceCatalog.bridgeItems(catalog: [], connections: [connected("1", "IFTTT")]).count == 1, "without a catalog")
+
+func picture(_ logo: String?) -> String? { ServiceEntry(name: "A", bridge: true, logo: logo).logoURL?.absoluteString }
+check(picture("/services/ifttt.png?v=1f7f3249") == "https://api.justyo.app/services/ifttt.png?v=1f7f3249", "its picture")
+check(picture("/services/ping.png") == "https://api.justyo.app/services/ping.png", "without a mark")
+for bad in [nil, "", "//evil.example/a.png", "https://evil.example/a.png", "/services/../a.png", "/a.png", "/services/a.svg",
+  "@evil.example/services/a.png", "/services/a.png?u=1", "/services/a.png\n"]
+{ check(picture(bad) == nil, "no picture: \(bad ?? "nil")") }
+
+// Outside OHTTP: no account, app version or language on the wire.
+let request = ServiceCatalog.request(URL(string: ServiceCatalog.base + "/services")!)
+check(request.allHTTPHeaderFields == ["User-Agent": "Yo", "Accept-Language": "en"], "the request says nothing of who asks")
+check(!request.httpShouldHandleCookies && request.httpMethod == "GET", "no cookies")
+
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+check(ServiceCatalog.fresh(now, now: now) && ServiceCatalog.fresh(now - 3599, now: now), "asked at most once an hour")
+check(!ServiceCatalog.fresh(now - 3600, now: now) && !ServiceCatalog.fresh(nil, now: now), "then again")
+check(!ServiceCatalog.fresh(now + 5, now: now), "the clock set back")
 print("service catalog: ok")

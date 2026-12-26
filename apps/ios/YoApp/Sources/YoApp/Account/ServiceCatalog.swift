@@ -1,6 +1,9 @@
 // The Yo Services catalog as the app reads it: words from outside, so only what the app knows is taken, and briefly. No
 // SwiftUI and no core here: apps/ios/tests/service-catalog.sh runs it on Linux. As Android's Services.kt.
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A bridge the account is connected with, or on the way there or out.
 struct ConnectedService: Sendable, Identifiable, Equatable {
@@ -24,6 +27,12 @@ struct ServiceEntry: Sendable, Identifiable, Equatable {
 
   var id: String { name.lowercased() }
   var isTest: Bool { id == "pingtest" || about.lowercased().contains("(for tests)") }
+
+  /// Its picture: only one of the catalog's own host, by the path the server gives.
+  var logoURL: URL? {
+    guard let logo, logo.wholeMatch(of: /\/services\/[A-Za-z0-9._-]{1,64}\.png(\?v=[A-Za-z0-9]{1,64})?/) != nil else { return nil }
+    return URL(string: ServiceCatalog.base + logo)
+  }
 }
 
 /// A bridge's row: of the catalog, of the account's connections, or both.
@@ -34,9 +43,25 @@ struct BridgeServiceItem: Sendable, Identifiable, Equatable {
 }
 
 enum ServiceCatalog {
+  static let base = "https://api.justyo.app"
   static let maxBytes = 256 * 1024
   static let maxEntries = 40
   static let maxAbout = 80
+
+  /// Direct, outside OHTTP (YoIP 4.1): so it says nothing of who asks. The same for everybody: no account, no cookie, and
+  /// not the app's version or the phone's languages, which URLSession names by itself.
+  static func request(_ url: URL) -> URLRequest {
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+    request.httpShouldHandleCookies = false
+    request.setValue("Yo", forHTTPHeaderField: "User-Agent")
+    request.setValue("en", forHTTPHeaderField: "Accept-Language")
+    return request
+  }
+
+  /// As long as the server says it holds (an hour), it is not asked for again, however often the page opens.
+  static func fresh(_ at: Date?, now: Date = Date()) -> Bool {
+    at.map { (0..<3600).contains(now.timeIntervalSince($0)) } ?? false
+  }
 
   /// The entries the app can show; nil for no catalog at all, or one with nothing in it: the one before stays then. An
   /// entry that does not read is left out, the others stay. A bot is only what says so (`"bridge": null`): an entry of a

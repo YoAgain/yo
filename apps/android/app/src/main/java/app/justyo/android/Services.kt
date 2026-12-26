@@ -77,17 +77,8 @@ internal data class ServiceEntry(
     val isTest: Boolean
         get() = name.lowercase() == "pingtest" || about.lowercase().contains("(for tests)")
 
-    /** Logo image URL on api.justyo.app, only when relative ("/…") and safe. */
-    val logoUrl: String?
-        get() {
-            val path = logo?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: return null
-            val full = ServiceCatalog.API_BASE + path
-            val uri = runCatching { URI(full) }.getOrNull() ?: return null
-            return full.takeIf {
-                uri.scheme?.equals("https", ignoreCase = true) == true &&
-                    uri.host?.equals("api.justyo.app", ignoreCase = true) == true
-            }
-        }
+    /** Its picture: only one of the catalog's own host, by the path the server gives. */
+    val logoUrl: String? get() = logo?.takeIf(LogoPath::matches)?.let { ServiceCatalog.API_BASE + it }
 
     /** Where connecting this bridge begins: its `help_url` if safe HTTPS, else justyo.co's page for it. */
     val connectUrl: String
@@ -108,6 +99,7 @@ internal fun safeHttpsUrl(raw: String?): String? {
 
 internal const val MAX_SERVICES = 40
 internal const val MAX_ABOUT = 80
+private val LogoPath = Regex("/services/[A-Za-z0-9._-]{1,64}\\.png(\\?v=[A-Za-z0-9]{1,64})?")
 private val ServiceName = Regex("[A-Za-z0-9._]{1,32}")
 
 /**
@@ -158,12 +150,21 @@ internal fun bridgeItems(catalog: List<ServiceEntry>, connections: List<Connecte
     return items + left.map { BridgeServiceItem(ServiceEntry(it.name, bridge = true), it) }
 }
 
-/** Fetches and caches `https://api.justyo.app/services` without cookies or account credentials. */
+/** Direct, outside OHTTP (YoIP 4.1): so it says nothing of who asks. The same for everybody: no account, no cookie, and
+ *  no version or language; the same as iOS sends. */
+internal fun serviceRequest(url: String): Request =
+    Request.Builder().url(url).header("User-Agent", "Yo").header("Accept-Language", "en").build()
+
+/** As long as the server says it holds (an hour), the catalog is not asked for again, however often the page opens. */
+internal fun catalogFresh(at: Long, now: Long) = now - at in 0 until 3_600_000
+
+/** Asked only while Settings › Services is open, at most once an hour; the catalog and its pictures stay on the phone. */
 internal object ServiceCatalog {
     const val API_BASE = "https://api.justyo.app"
     private const val ENDPOINT = "$API_BASE/services"
     private const val PREFS = "services_catalog"
     private const val CACHE_KEY = "catalog_v1"
+    private const val TIME_KEY = "catalog_at"
     private const val MAX_CATALOG_BYTES = 256 * 1024
     private const val MAX_LOGO_BYTES = 512 * 1024
 
@@ -187,6 +188,9 @@ internal object ServiceCatalog {
         return parseServicesCatalog(raw, includeTests)?.also { memoryCache = it }
     }
 
+    fun isFresh(context: Context) = catalogFresh(
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(TIME_KEY, 0), System.currentTimeMillis())
+
     fun fetch(context: Context, includeTests: Boolean = BuildConfig.DEBUG): List<ServiceEntry>? {
         val bytes = fetchBytes(ENDPOINT, MAX_CATALOG_BYTES) ?: return null
         val raw = bytes.toString(Charsets.UTF_8)
@@ -194,33 +198,38 @@ internal object ServiceCatalog {
         memoryCache = parsed
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
             putString(CACHE_KEY, raw)
+            putLong(TIME_KEY, System.currentTimeMillis())
         }
         return parsed
     }
 
     fun cachedLogo(url: String): ImageBitmap? = logos[url]
 
+    /** A service's picture, small; kept once it reads as one. */
     fun loadLogo(context: Context, url: String): ImageBitmap? {
         logos[url]?.let { return it }
-        val uri = runCatching { URI(url) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("https", ignoreCase = true) || !uri.host.equals("api.justyo.app", ignoreCase = true)) return null
         val dir = File(context.applicationContext.cacheDir, "service-logos")
         val file = File(dir, sha256Hex(url))
-        val diskBytes = if (file.isFile && file.length() in 1..MAX_LOGO_BYTES) runCatching { file.readBytes() }.getOrNull() else null
-        val bytes = diskBytes ?: fetchBytes(url, MAX_LOGO_BYTES)?.also { fresh ->
-            runCatching {
-                dir.mkdirs()
-                file.writeBytes(fresh)
-            }
+        val kept = if (file.isFile && file.length() in 1..MAX_LOGO_BYTES) runCatching { picture(file.readBytes()) }.getOrNull() else null
+        val bitmap = kept ?: fetchBytes(url, MAX_LOGO_BYTES)?.let { bytes ->
+            picture(bytes)?.also { runCatching { dir.mkdirs(); file.writeBytes(bytes) } }
         } ?: return null
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() ?: return null
         logos[url] = bitmap
         return bitmap
     }
 
+    private fun picture(bytes: ByteArray): ImageBitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val side = maxOf(options.outWidth, options.outHeight)
+        if (side !in 1..2048) return null
+        options.inJustDecodeBounds = false
+        options.inSampleSize = Integer.highestOneBit(maxOf(1, side / 144))
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+    }
+
     private fun fetchBytes(url: String, maxBytes: Int): ByteArray? = runCatching {
-        val request = Request.Builder().url(url).get().build()
-        client.newCall(request).execute().use { response ->
+        client.newCall(serviceRequest(url)).execute().use { response ->
             if (response.code != 200) return@use null
             val body = response.body
             if (body.contentLength() > maxBytes) return@use null
@@ -270,6 +279,7 @@ private fun openServiceUrl(context: Context, url: String) {
     LaunchedEffect(changed) { loadConnections() }
     LaunchedEffect(retryTick) {
         if (retryTick > 0) loadConnections()
+        else if (catalog.isNotEmpty() && ServiceCatalog.isFresh(context)) return@LaunchedEffect
         if (catalog.isEmpty()) loading = true
         val fetched = withContext(Dispatchers.IO) { ServiceCatalog.fetch(context) }
         if (fetched != null) {

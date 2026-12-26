@@ -97,7 +97,7 @@ final class Inbox {
       }
     }
   }
-  /// Counts a service's answers (connected, ended): Settings › Devices › Services reads them again.
+  /// Counts a service's answers (connected, ended): Settings › Services reads them again.
   var connectionsChanged = 0
   /// Sustained floods alone suppress list motion: more than twelve arrivals in one second.
   private(set) var busy = false

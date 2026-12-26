@@ -3,6 +3,7 @@
 // The core keeps the connections (synced, the same on every device); Disconnect is its disconnect: the service is told,
 // end-to-end encrypted, and forgets this account.
 import Foundation
+import ImageIO
 import SwiftUI
 import YoCore
 
@@ -37,16 +38,6 @@ extension ConnectedService {
 }
 
 extension ServiceEntry {
-  /// Logo image URL on api.justyo.app, only when relative ("/…") and safe.
-  var logoURL: URL? {
-    guard let logo, logo.hasPrefix("/"), !logo.hasPrefix("//"),
-      let url = URL(string: ServiceCatalog.apiBase + logo),
-      url.scheme?.lowercased() == "https",
-      url.host()?.lowercased() == "api.justyo.app"
-    else { return nil }
-    return url
-  }
-
   /// Where connecting this bridge begins: its `help_url` if safe HTTPS, else justyo.co's page for it.
   var connectURL: URL {
     if let help = help, let url = URL(string: help),
@@ -61,17 +52,19 @@ extension ServiceEntry {
   }
 }
 
-/// Fetches and caches `https://api.justyo.app/services` without cookies or account credentials.
+/// Asked only while Settings › Services is open, at most once an hour; the catalog and its pictures stay on the phone.
 extension ServiceCatalog {
-  static let apiBase = "https://api.justyo.app"
-  private static let endpoint = URL(string: apiBase + "/services")!
+  private static let endpoint = URL(string: base + "/services")!
   private static let cacheKey = "services.catalog.v1"
+  private static let timeKey = "services.catalog.at"
+  private static let maxLogoBytes = 512 * 1024
 
   private static let session: URLSession = {
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
+    config.urlCache = nil
     config.timeoutIntervalForRequest = 12
     config.timeoutIntervalForResource = 15
     return URLSession(configuration: config)
@@ -82,15 +75,63 @@ extension ServiceCatalog {
     return decode(data, includeTests: includeTests)
   }
 
+  static var isFresh: Bool { fresh(UserDefaults.standard.object(forKey: timeKey) as? Date) }
+
   static func fetch(includeTests: Bool = Hub.isDevApp) async -> [ServiceEntry]? {
-    var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
-    request.httpShouldHandleCookies = false
-    guard let (data, response) = try? await session.data(for: request),
-      let http = response as? HTTPURLResponse, http.statusCode == 200,
-      let entries = decode(data, includeTests: includeTests)
+    guard let data = await load(endpoint, most: maxBytes), let entries = decode(data, includeTests: includeTests)
     else { return nil }
     UserDefaults.standard.set(data, forKey: cacheKey)
+    UserDefaults.standard.set(Date(), forKey: timeKey)
     return entries
+  }
+
+  /// A service's picture, small; kept once it reads as one.
+  static func logo(_ url: URL) async -> UIImage? {
+    let folder = URL.cachesDirectory.appending(path: "service-logos", directoryHint: .isDirectory)
+    let file = folder.appending(path: "\(url.lastPathComponent)-\(url.query() ?? "")")
+    if let kept = try? Data(contentsOf: file), let image = picture(kept) { return image }
+    guard let data = await load(url, most: maxLogoBytes), let image = picture(data) else { return nil }
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try? data.write(to: file, options: .atomic)
+    return image
+  }
+
+  private static func picture(_ data: Data) -> UIImage? {
+    let options = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 144,
+    ] as [CFString: Any]
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = size[kCGImagePropertyPixelWidth] as? Int, let height = size[kCGImagePropertyPixelHeight] as? Int,
+      max(width, height) <= 2048,
+      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    else { return nil }
+    return UIImage(cgImage: image)
+  }
+
+  /// Never more than `most` bytes, and never from anywhere else.
+  private static func load(_ url: URL, most: Int) async -> Data? {
+    guard let (bytes, response) = try? await session.bytes(for: request(url), delegate: NoRedirects()),
+      (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= Int64(most)
+    else { return nil }
+    var data = Data()
+    do {
+      for try await byte in bytes {
+        data.append(byte)
+        if data.count > most {
+          bytes.task.cancel()
+          return nil
+        }
+      }
+    } catch { return nil }
+    return data
+  }
+
+  private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+      _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest
+    ) async -> URLRequest? { nil }
   }
 }
 
@@ -291,7 +332,7 @@ struct ServicesPage: View {
   }
 
   private func loadCatalog() async {
-    if catalog.isEmpty { loading = true }
+    if !catalog.isEmpty && ServiceCatalog.isFresh { return }
     let fetched = await ServiceCatalog.fetch()
     withAnimation {
       if let fetched {
@@ -323,23 +364,24 @@ private struct ServiceIcon: View {
   let name: String
   let logoURL: URL?
   var size: CGFloat = 36
+  @State private var logo: UIImage?
 
   var body: some View {
-    if let logoURL {
-      AsyncImage(url: logoURL) { phase in
-        switch phase {
-        case .success(let image):
-          image
-            .resizable()
-            .scaledToFill()
-            .frame(width: size, height: size)
-            .clipShape(.rect(cornerRadius: size * 0.24))
-        default:
-          Avatar(name: name, size: size)
-        }
+    Group {
+      if let logo {
+        Image(uiImage: logo)
+          .resizable()
+          .scaledToFill()
+          .frame(width: size, height: size)
+          .clipShape(.rect(cornerRadius: size * 0.24))
+          .accessibilityHidden(true)
+      } else {
+        Avatar(name: name, size: size)
       }
-    } else {
-      Avatar(name: name, size: size)
+    }
+    .task(id: logoURL) {
+      guard let logoURL else { return logo = nil }
+      logo = await ServiceCatalog.logo(logoURL)
     }
   }
 }

@@ -115,4 +115,25 @@ class ServicesTest {
         val all = listOf(connected("1", "ifttt"), connected("2", "IFTTT"), connected("3", "GONE"), connected("4", "PING"))
         assertEquals(listOf("1", "2", "3", "4"), bridgeItems(catalog, all).map { it.connection?.user })
     }
+
+    @Test fun picturesOnlyFromTheCatalogsHost() {
+        fun url(logo: String?) = ServiceEntry("A", bridge = true, logo = logo).logoUrl
+        assertEquals("https://api.justyo.app/services/ifttt.png?v=1f7f3249", url("/services/ifttt.png?v=1f7f3249"))
+        assertEquals("https://api.justyo.app/services/ping.png", url("/services/ping.png"))
+        for (bad in listOf(null, "", "//evil.example/a.png", "https://evil.example/a.png", "/services/../a.png", "/a.png",
+            "/services/a.svg", "@evil.example/services/a.png", "/services/a.png?u=1", "/services/a.png\n")) assertNull(bad, url(bad))
+    }
+
+    /** No account, app version or language: what goes on the wire of a request outside OHTTP. */
+    @Test fun theRequestSaysNothingOfWhoAsks() {
+        val request = serviceRequest("https://api.justyo.app/services")
+        assertEquals(mapOf("User-Agent" to "Yo", "Accept-Language" to "en"), request.headers.toMap())
+        assertEquals("GET", request.method)
+    }
+
+    @Test fun askedAtMostOnceAnHour() {
+        assertTrue(catalogFresh(at = 1_000, now = 1_000)); assertTrue(catalogFresh(at = 0, now = 3_599_999))
+        assertFalse(catalogFresh(at = 0, now = 3_600_000))
+        assertFalse("the clock set back", catalogFresh(at = 5_000, now = 1_000))
+    }
 }
