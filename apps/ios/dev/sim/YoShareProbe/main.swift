@@ -95,6 +95,12 @@ final class ProbeScene: UIResponder, UIWindowSceneDelegate {
   private let context = ShareContext()
   private let state = UILabel()
 
+  // What iOS tells an extension of the app it lies over: here the sheet is that app's own.
+  func sceneWillResignActive(_ scene: UIScene) { tell(.NSExtensionHostWillResignActive) }
+  func sceneDidBecomeActive(_ scene: UIScene) { tell(.NSExtensionHostDidBecomeActive) }
+  func sceneDidEnterBackground(_ scene: UIScene) { tell(.NSExtensionHostDidEnterBackground) }
+  private func tell(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: context) }
+
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
     let root = UIViewController()
