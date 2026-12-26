@@ -3176,7 +3176,7 @@ dependencies = [
 [[package]]
 name = "oy-client"
 version = "0.9.2"
-source = "git+https://github.com/chriopter/Oy?rev=40190ce5d370b1ddb5573810fc8412173665a92b#40190ce5d370b1ddb5573810fc8412173665a92b"
+source = "git+https://github.com/chriopter/Oy?rev=b0d0f4d64b00ea1016f23e2a94119a45a2c0571b#b0d0f4d64b00ea1016f23e2a94119a45a2c0571b"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3205,7 +3205,7 @@ dependencies = [
 [[package]]
 name = "oy-hub"
 version = "0.9.2"
-source = "git+https://github.com/chriopter/Oy?rev=40190ce5d370b1ddb5573810fc8412173665a92b#40190ce5d370b1ddb5573810fc8412173665a92b"
+source = "git+https://github.com/chriopter/Oy?rev=b0d0f4d64b00ea1016f23e2a94119a45a2c0571b#b0d0f4d64b00ea1016f23e2a94119a45a2c0571b"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3257,7 +3257,7 @@ dependencies = [
 [[package]]
 name = "oy-svc-host"
 version = "0.1.0"
-source = "git+https://github.com/chriopter/Oy?rev=40190ce5d370b1ddb5573810fc8412173665a92b#40190ce5d370b1ddb5573810fc8412173665a92b"
+source = "git+https://github.com/chriopter/Oy?rev=b0d0f4d64b00ea1016f23e2a94119a45a2c0571b#b0d0f4d64b00ea1016f23e2a94119a45a2c0571b"
 dependencies = [
  "ab_glyph",
  "base64 0.23.1",
@@ -3277,7 +3277,7 @@ dependencies = [
 [[package]]
 name = "oyip"
 version = "0.9.2"
-source = "git+https://github.com/chriopter/Oy?rev=40190ce5d370b1ddb5573810fc8412173665a92b#40190ce5d370b1ddb5573810fc8412173665a92b"
+source = "git+https://github.com/chriopter/Oy?rev=b0d0f4d64b00ea1016f23e2a94119a45a2c0571b#b0d0f4d64b00ea1016f23e2a94119a45a2c0571b"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
