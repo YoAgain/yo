@@ -58,6 +58,7 @@
 "Code" = "Κωδικός";
 "Code %@" = "Κωδικός %@";
 "Compare Code" = "Σύγκριση κωδικού";
+"No code yet. Check your connection." = "Δεν υπάρχει κωδικός ακόμη. Έλεγξε τη σύνδεσή σου.";
 "Computer" = "Υπολογιστής";
 "Confirm" = "Επιβεβαίωση";
 "Confirm it once so it keeps bringing your account back." = "Επιβεβαίωσέ το μία φορά, ώστε να συνεχίσει να επαναφέρει τον λογαριασμό σου.";

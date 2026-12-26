@@ -20,6 +20,7 @@
     <string name="blocked_contacts">Blocked Contacts</string>
     <string name="clear_verification">Clear Verification</string>
     <string name="compare_code">Compare Code</string>
+    <string name="no_code_yet">No code yet. Check your connection.</string>
     <string name="compare_safety">Compare this safety number with %1$s in person or on a call.</string>
     <string name="contacts_groups">Groups</string>
     <string name="delete_cant_undo">Can’t be undone.</string>

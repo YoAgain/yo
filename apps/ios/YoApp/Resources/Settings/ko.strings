@@ -57,6 +57,7 @@
 "Code" = "코드";
 "Code %@" = "코드 %@";
 "Compare Code" = "코드 비교";
+"No code yet. Check your connection." = "아직 코드가 없어요. 연결을 확인하세요.";
 "Computer" = "컴퓨터";
 "Confirm" = "확인";
 "Confirm it once so it keeps bringing your account back." = "한 번 확인하면 앞으로도 계정을 되찾을 수 있어요.";

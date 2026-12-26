@@ -19,6 +19,7 @@
     <string name="blocked_contacts">Αποκλεισμένες επαφές</string>
     <string name="clear_verification">Αφαίρεση επαλήθευσης</string>
     <string name="compare_code">Σύγκριση κωδικού</string>
+    <string name="no_code_yet">Δεν υπάρχει κωδικός ακόμη. Έλεγξε τη σύνδεσή σου.</string>
     <string name="compare_safety">Σύγκρινε αυτόν τον αριθμό ασφαλείας με την επαφή %1$s από κοντά ή σε κλήση.</string>
     <string name="contacts_groups">Ομάδες</string>
     <string name="delete_cant_undo">Δεν αναιρείται.</string>

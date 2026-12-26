@@ -19,6 +19,7 @@
     <string name="blocked_contacts">Contatos bloqueados</string>
     <string name="clear_verification">Remover verificação</string>
     <string name="compare_code">Comparar código</string>
+    <string name="no_code_yet">Ainda sem código. Verifique sua conexão.</string>
     <string name="compare_safety">Compare este número de segurança com %1$s pessoalmente ou numa ligação.</string>
     <string name="contacts_groups">Grupos</string>
     <string name="delete_cant_undo">Não pode ser desfeito.</string>

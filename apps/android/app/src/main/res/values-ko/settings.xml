@@ -19,6 +19,7 @@
     <string name="blocked_contacts">차단한 연락처</string>
     <string name="clear_verification">인증 해제</string>
     <string name="compare_code">코드 비교</string>
+    <string name="no_code_yet">아직 코드가 없어요. 연결을 확인하세요.</string>
     <string name="compare_safety">이 안전 번호를 %1$s 님과 직접 또는 통화로 비교하세요.</string>
     <string name="contacts_groups">그룹</string>
     <string name="delete_cant_undo">되돌릴 수 없어요.</string>

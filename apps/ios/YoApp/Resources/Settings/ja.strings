@@ -57,6 +57,7 @@
 "Code" = "コード";
 "Code %@" = "コード %@";
 "Compare Code" = "コードを照合";
+"No code yet. Check your connection." = "コードはまだありません。接続を確認してください。";
 "Computer" = "コンピューター";
 "Confirm" = "確認";
 "Confirm it once so it keeps bringing your account back." = "一度確認すると、これからもアカウントを復旧できます。";

@@ -29,8 +29,9 @@ struct ContactState: Sendable {
     var state = try load(client, user: user)
     // No contact yet: no safety number (the core would answer `NotOnYo`).
     if state.contact != nil {
-      state.safetyNumber = Diagnostics.attempt({ try client.safetyNumber(who: user) })
-      state.safetyCode = Diagnostics.attempt({ try client.safetyCode(who: user) })
+      // None until the contact's key is here: the page says so, and it is asked for again soon.
+      state.safetyNumber = try? client.safetyNumber(who: user)
+      if state.safetyNumber != nil { state.safetyCode = try? client.safetyCode(who: user) }
     }
     return state
   }

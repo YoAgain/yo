@@ -2621,9 +2621,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val c=began.client
         return try {
             val contact = friend.user?.let { c.contact(it) }
+            val number = friend.user?.takeIf { contact!=null }?.let { codeOrNone { c.safetyNumber(it) } }
             ContactDetails(contact,friend.user?.let { c.accountKeyOf(it) },
-                friend.user?.takeIf { contact!=null }?.let { c.safetyNumber(it) },friend.user?.let { c.sessionsWith(it) }.orEmpty(),
-                friend.user?.takeIf { contact!=null }?.let { c.safetyCode(it) })
+                number,friend.user?.let { c.sessionsWith(it) }.orEmpty(),
+                friend.user?.takeIf { number!=null }?.let { codeOrNone { c.safetyCode(it) } })
         } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, began.id); null }
     }
     /** Verified only when the code scanned off the contact's screen matches (spec 2.3). */
@@ -2760,6 +2761,12 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         fun encode(data: ByteArray): String = Base64.encodeToString(data, Base64.NO_WRAP)
         fun decode(text: String): ByteArray = Base64.decode(text, Base64.DEFAULT)
     }
+}
+/** The code to compare, or none until the contact's key is here. The page says so
+ *  and keeps all else; a client that is over is still told of. */
+internal fun <T> codeOrNone(ask: () -> T): T? = try { ask() } catch (e: YoException) {
+    if (e is YoException.Replaced || e is YoException.Closed) throw e
+    null
 }
 class ContactDetails(val contact: YoContact?, val accountKey: String?, val safetyNumber: String?, val sessions: List<YoSession>,
     /** The safety number's QR code payload (Signal's scannable form). */

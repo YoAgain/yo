@@ -278,6 +278,8 @@ private struct ContactDetail: View {
   @State private var confirmingVerify = false
   @State private var scanning = false
   @State private var safetyNumber = ""
+  /// The number was asked for: without one the page says so.
+  @State private var asked = false
   /// Handed to the list so its mark follows at once.
   let updated: (String, ContactState) -> Void
 
@@ -300,7 +302,7 @@ private struct ContactDetail: View {
         {
           Section { attention(state) }
         }
-        if let user = friend.user, state.safetyNumber != nil {
+        if let user = friend.user, state.safetyNumber != nil || (asked && state.contact != nil) {
           Section {
             // Their texts are centered: the lines between the rows would each begin at one, not at the edge.
             verification(state, user: user).alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
@@ -355,11 +357,15 @@ private struct ContactDetail: View {
     let verified = state.contact?.verified == true
     VStack(spacing: 8) {
       Text(tr("Compare Code")).font(.subheadline).foregroundStyle(.secondary)
-      Text(safetyNumber)
-        .font(.system(.body, design: .monospaced))
-        .multilineTextAlignment(.center)
-        .textSelection(.enabled)
-        .accessibilityLabel(tr("Code %@", safetyNumber))
+      if state.safetyNumber != nil {
+        Text(safetyNumber)
+          .font(.system(.body, design: .monospaced))
+          .multilineTextAlignment(.center)
+          .textSelection(.enabled)
+          .accessibilityLabel(tr("Code %@", safetyNumber))
+      } else {
+        Text(tr("No code yet. Check your connection.")).multilineTextAlignment(.center)
+      }
       // Or scan each other's code: verified only when it matches (compared by the core).
       if let image = state.safetyCode.flatMap(RecoveryQR.image(bytes:)) {
         Image(uiImage: image)
@@ -403,7 +409,7 @@ private struct ContactDetail: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
-      } else {
+      } else if state.safetyNumber != nil {
         Button(tr("Mark as Verified")) { confirmingVerify = true }
           .foregroundStyle(.tint)
           .frame(maxWidth: .infinity, minHeight: 44)
@@ -477,6 +483,7 @@ private struct ContactDetail: View {
     if client === accounts.client, !Task.isCancelled, let loaded {
       safetyNumber = loaded.safetyNumber.map(Self.grouped) ?? ""
       state = loaded
+      asked = true
       updated(user, loaded)
     }
   }

@@ -58,6 +58,7 @@
 "Code" = "Code";
 "Code %@" = "Code %@";
 "Compare Code" = "Code vergleichen";
+"No code yet. Check your connection." = "Noch kein Code. Prüfe deine Verbindung.";
 "Computer" = "Computer";
 "Confirm" = "Bestätigen";
 "Confirm it once so it keeps bringing your account back." = "Bestätige ihn einmal, damit er deinen Account weiter zurückholt.";

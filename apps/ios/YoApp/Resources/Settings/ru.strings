@@ -60,6 +60,7 @@
 "Code" = "Код";
 "Code %@" = "Код %@";
 "Compare Code" = "Сверить код";
+"No code yet. Check your connection." = "Кода пока нет. Проверьте соединение.";
 "Computer" = "Компьютер";
 "Confirm" = "Подтвердить";
 "Confirm it once so it keeps bringing your account back." = "Подтвердите его один раз, чтобы он и дальше возвращал аккаунт.";

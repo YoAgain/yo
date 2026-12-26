@@ -1514,7 +1514,14 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     var scanning by remember { mutableStateOf(false) }
     var confirmingVerify by remember { mutableStateOf(false) }
     var verifiedMenu by remember { mutableStateOf(false) }
-    val details by produceState<ContactDetails?>(null, friend.user, revision) { value = withContext(Dispatchers.IO) { repo.contact(friend) } }
+    val details by produceState<ContactDetails?>(null, friend.user, revision) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { repo.contact(friend) }
+            // No code yet: asked for again.
+            if (value?.let { it.contact != null && it.safetyNumber == null } != true) break
+            delay(15_000)
+        }
+    }
     val state by repo.state.collectAsStateWithLifecycle()
     val current = state.friends.firstOrNull { it.key == friend.key } ?: friend
     val contact = details?.contact
@@ -1524,23 +1531,25 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
         if (contact?.unconfirmed == true) Setting(stringResource(R.string.ui_confirm_new_key), Icons.Default.Key, danger = true,
             onClick = { repo.command { confirm(friend); revision++ } }) else null,
     )
-    details?.safetyNumber?.let { number ->
+    details?.takeIf { it.contact != null }?.let { shown ->
+        val number = shown.safetyNumber
         val verified = contact?.verified == true
         Card(Modifier.fillMaxWidth().padding(bottom = 20.dp), shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.compare_code), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                SelectionContainer {
+                if (number == null) Text(stringResource(R.string.no_code_yet), textAlign = TextAlign.Center)
+                else SelectionContainer {
                     Text(number.filter(Char::isDigit).chunked(5).chunked(3).joinToString("\n") { it.joinToString(" ") },
                         fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
                 }
                 // Or scan each other's code: verified only when it matches (the QR code's own bytes, compared by the core).
-                details?.safetyCode?.let { Qr(it.toString(Charsets.ISO_8859_1), Modifier.size(150.dp)) }
+                shown.safetyCode?.let { Qr(it.toString(Charsets.ISO_8859_1), Modifier.size(150.dp)) }
                 // Their own code named this key: less than verified, so said quietly.
                 if (contact?.code == true) Text(stringResource(R.string.matches_code), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { scanning = true }) { Text(stringResource(R.string.settings_scan_qr)) }
+                    if (number != null) TextButton(onClick = { scanning = true }) { Text(stringResource(R.string.settings_scan_qr)) }
                     // iOS: Verified opens a menu with Clear Verification; marking asks first.
                     if (verified) Box {
                         TextButton(onClick = { verifiedMenu = true }) {
@@ -1553,7 +1562,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
                                 onClick = { verifiedMenu = false; repo.command { verify(friend, false); revision++ } })
                         }
                     }
-                    else Button(onClick = { confirmingVerify = true }) { Text(stringResource(R.string.ui_mark_as_verified)) }
+                    else if (number != null) Button(onClick = { confirmingVerify = true }) { Text(stringResource(R.string.ui_mark_as_verified)) }
                 }
             }
         }

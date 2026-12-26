@@ -82,6 +82,16 @@ class AccountRulesTest {
     }
 
     /** A safety code is binary: the scanner hands over the QR code's own bytes, not its text. */
+    /** Just signed in and offline there is no code to compare: no error, and the rest of the contact's page stays. */
+    @Test fun noCodeToCompareIsNoError() {
+        assertEquals("12345", codeOrNone { "12345" })
+        for (error in listOf(YoException.Network("offline"), YoException.Protocol("no identity yet"), YoException.Refused(503u))) {
+            assertNull("$error", codeOrNone<String> { throw error })
+        }
+        assertThrows(YoException.Replaced::class.java) { codeOrNone<String> { throw YoException.Replaced() } }
+        assertThrows(YoException.Closed::class.java) { codeOrNone<String> { throw YoException.Closed() } }
+    }
+
     @Test fun aScannedSafetyCodeKeepsItsBytes() {
         val bytes = byteArrayOf(0x0a, 0x80.toByte(), 0xff.toByte(), 0)
         val result = com.google.zxing.Result("ignored", null, null, BarcodeFormat.QR_CODE)

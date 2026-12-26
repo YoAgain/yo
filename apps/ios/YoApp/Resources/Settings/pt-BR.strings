@@ -58,6 +58,7 @@
 "Code" = "Código";
 "Code %@" = "Código %@";
 "Compare Code" = "Comparar código";
+"No code yet. Check your connection." = "Ainda sem código. Verifique sua conexão.";
 "Computer" = "Computador";
 "Confirm" = "Confirmar";
 "Confirm it once so it keeps bringing your account back." = "Confirme uma vez para que ela continue recuperando sua conta.";

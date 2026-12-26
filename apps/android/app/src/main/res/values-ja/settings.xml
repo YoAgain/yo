@@ -19,6 +19,7 @@
     <string name="blocked_contacts">ブロック中の連絡先</string>
     <string name="clear_verification">確認済みを解除</string>
     <string name="compare_code">コードを照合</string>
+    <string name="no_code_yet">コードはまだありません。接続を確認してください。</string>
     <string name="compare_safety">この安全番号を%1$sと直接または通話で照合してください。</string>
     <string name="contacts_groups">グループ</string>
     <string name="delete_cant_undo">元に戻せません。</string>
