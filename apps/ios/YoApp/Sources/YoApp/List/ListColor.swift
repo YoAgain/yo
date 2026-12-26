@@ -49,7 +49,88 @@ struct ListColor: ViewModifier {
   }
 }
 
-/// Only the shared preview is clipped; the row colours and foreground never have wipe masks.
+/// Amethyst and the rows' colours over it.
+struct ListColorPlane: View {
+  let entries: [ListColorEntry]
+  let place: (ListColorEntry) -> CGRect
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      Color.amethyst
+      ForEach(entries, id: \.id) { entry in
+        entry.color.opacity(entry.opacity)
+          .animation(nil, value: entry.opacity)  // at once, in one frame
+          .modifier(Placed(bounds: place(entry)))
+          .transition(.opacity)
+      }
+    }
+  }
+}
+
+/// How much of the camera shows through the colours: see-through bars, a pressed bar clearer still (its flash).
+struct ListColorHoles: View {
+  let entries: [ListColorEntry]
+  let place: (ListColorEntry) -> CGRect
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      Color.black.opacity(0.55)
+      ForEach(entries, id: \.id) { entry in
+        Color.black.opacity(entry.pressed ? 0.85 : 0)
+          .animation(nil, value: entry.pressed)  // see-through at once and back at once, no fade
+          .modifier(Placed(bounds: place(entry)))
+      }
+    }
+  }
+}
+
+private struct Placed: ViewModifier {
+  let bounds: CGRect
+  func body(content: Content) -> some View {
+    content
+      .frame(width: max(0, bounds.width), height: max(0, bounds.height))
+      .offset(x: bounds.isNull ? 0 : bounds.minX, y: bounds.isNull ? 0 : bounds.minY)
+  }
+}
+
+/// The list's colours, and in camera mode the live picture or the picked photo through them.
+///
+/// The camera lies under the colours, not over them behind a mask: a mask as large as the screen was composed anew with
+/// every frame of the camera. The colours with their holes are one picture instead, drawn only when they change
+/// themselves. Under the camera they lie once more: until its first frame it is clear.
+struct CameraPlane<Colors: View, Clear: View, Live: View>: View, Animatable {
+  /// How far the camera is open, 0 to 1. Animated here, so the picture over the camera is there as long as the wipe runs.
+  var progress: Double
+  let left: Bool
+  let colors: Colors
+  let clear: Clear
+  let camera: Live
+
+  nonisolated var animatableData: Double {
+    get { progress }
+    set { progress = newValue }
+  }
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      colors
+      camera.opacity(progress > 0 ? 1 : 0).animation(nil, value: progress > 0)
+      if progress > 0 {
+        ZStack(alignment: .topLeading) {
+          colors
+          clear
+            .compositingGroup()
+            .clipShape(CameraWipeShape(progress: progress, left: left))
+            .blendMode(.destinationOut)
+        }
+        .drawingGroup()
+        .transition(.identity)
+      }
+    }
+  }
+}
+
+/// How far the camera is open: outside of it the colours have no holes.
 struct CameraWipeShape: Shape {
   var progress: Double
   var left: Bool

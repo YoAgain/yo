@@ -651,38 +651,17 @@ struct FriendList: View {
       // Amethyst behind everything; in camera mode the live picture or the picked photo.
       .backgroundPreferenceValue(ListColorKey.self) { colors in
         GeometryReader { geometry in
-          ZStack(alignment: .topLeading) {
-            Color.amethyst
-            ForEach(colors, id: \.id) { entry in
-              let bounds = planeRect(
-                entry.clips.reduce(geometry[entry.bounds]) { $0.intersection(geometry[$1]) },
-                origin: geometry.frame(in: .global).minX, width: geometry.size.width, wide: wide)
-              entry.color.opacity(entry.opacity)
-                .animation(nil, value: entry.opacity)  // at once, in one frame
-                .frame(width: max(0, bounds.width), height: max(0, bounds.height))
-                .offset(x: bounds.isNull ? 0 : bounds.minX, y: bounds.isNull ? 0 : bounds.minY)
-                .transition(.opacity)
-            }
-            cameraBackdrop
-              .frame(width: geometry.size.width, height: geometry.size.height)
-              .clipped()
-              // See-through bars over the colours; a pressed bar clearer still (its flash), never coloured.
-              .mask {
-                ZStack(alignment: .topLeading) {
-                  Color.black.opacity(0.55)
-                  ForEach(colors, id: \.id) { entry in
-                    let bounds = planeRect(
-                      entry.clips.reduce(geometry[entry.bounds]) { $0.intersection(geometry[$1]) },
-                      origin: geometry.frame(in: .global).minX, width: geometry.size.width, wide: wide)
-                    Color.black.opacity(entry.pressed ? 0.85 : 0)
-                      .animation(nil, value: entry.pressed)  // see-through at once and back at once, no fade
-                      .frame(width: max(0, bounds.width), height: max(0, bounds.height))
-                      .offset(x: bounds.isNull ? 0 : bounds.minX, y: bounds.isNull ? 0 : bounds.minY)
-                  }
-                }
-              }
-              .clipShape(CameraWipeShape(progress: cameraLook, left: leftHanded))
+          let place = { (entry: ListColorEntry) in
+            planeRect(
+              entry.clips.reduce(geometry[entry.bounds]) { $0.intersection(geometry[$1]) },
+              origin: geometry.frame(in: .global).minX, width: geometry.size.width, wide: wide)
           }
+          CameraPlane(
+            progress: cameraLook, left: leftHanded,
+            colors: ListColorPlane(entries: colors, place: place),
+            clear: ListColorHoles(entries: colors, place: place),
+            camera: cameraBackdrop.frame(width: geometry.size.width, height: geometry.size.height).clipped()
+          )
           .allowsHitTesting(false)
         }
         .ignoresSafeArea()

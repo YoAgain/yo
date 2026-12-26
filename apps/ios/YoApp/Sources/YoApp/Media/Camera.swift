@@ -36,14 +36,20 @@ final class Camera: NSObject, @unchecked Sendable {
   private lazy var photoOutput = AVCapturePhotoOutput()
   private lazy var previewOutput = AVCaptureVideoDataOutput()
   private let previewQueue = DispatchQueue(label: "yo.camera-preview", qos: .userInitiated)
-  private lazy var previewContext = CIContext()
+  /// Made once, by whoever is first: the preview queue as the camera is prepared, else the first picture taken.
+  private static let thumbnails = CIContext()
   private let previewLock = NSLock()
-  // Only the preview worker writes; the main actor reads under the same lock.
-  private var latestPreview: UIImage?
-  private var previewTime = -Double.infinity
+  /// The frame on the screen, which the display layer holds as well. Written by the preview queue alone, under the lock.
+  private var latestFrame: CVPixelBuffer?
 
+  /// What the camera shows now, small. Drawn only as a picture is sent: made ten times a second on the preview queue, it
+  /// held up the live frames behind it.
   func previewThumbnail() -> UIImage? {
-    previewLock.withLock { latestPreview }
+    guard let buffer = previewLock.withLock({ latestFrame }) else { return nil }
+    let frame = CIImage(cvPixelBuffer: buffer)
+    let scale = 360 / max(frame.extent.width, frame.extent.height)
+    let small = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    return Self.thumbnails.createCGImage(small, from: small.extent).map { UIImage(cgImage: $0) }
   }
 
   private lazy var movieOutput = AVCaptureMovieFileOutput()
@@ -127,7 +133,7 @@ final class Camera: NSObject, @unchecked Sendable {
         guard Self.authorized else { return continuation.resume() }
         if !configured { Perf.timed("camera.configure.prepare") { configure() } }
         previewQueue.async { [self] in
-          _ = previewContext  // Core Image/Metal setup before the first frame
+          _ = Self.thumbnails  // Core Image/Metal setup before the first picture
           continuation.resume()
         }
       }
@@ -161,6 +167,7 @@ final class Camera: NSObject, @unchecked Sendable {
     if !session.isRunning {
       previewQueue.async { [self] in
         revealed = false
+        previewLock.withLock { latestFrame = nil }
         display?.value.flush()
         reveal?(false)
       }
@@ -182,6 +189,7 @@ final class Camera: NSObject, @unchecked Sendable {
     // A kept last frame flickered on the next open; each open fades in from its first new frame only.
     previewQueue.async { [self] in
       revealed = false
+      previewLock.withLock { latestFrame = nil }
       display?.value.flush()
       reveal?(false)
     }
@@ -466,18 +474,10 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate {
       if display.status == .failed { display.flush() }
       if display.isReadyForMoreMediaData {
         display.enqueue(sampleBuffer)
+        previewLock.withLock { latestFrame = buffer }
         if !revealed { revealed = true; reveal?(true) }
       }
     }
-    let now = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-    guard now - previewTime >= 0.1 else { return }
-    previewTime = now
-    let frame = CIImage(cvPixelBuffer: buffer)
-    let scale = 360 / max(frame.extent.width, frame.extent.height)
-    let small = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-    guard let pixels = previewContext.createCGImage(small, from: small.extent) else { return }
-    let image = UIImage(cgImage: pixels)
-    previewLock.withLock { latestPreview = image }
   }
 }
 
