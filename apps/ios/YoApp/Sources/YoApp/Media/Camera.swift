@@ -203,6 +203,7 @@ final class Camera: NSObject, @unchecked Sendable {
       guard let device, let new = Diagnostics.attempt({ try AVCaptureDeviceInput(device: device) })
       else { return }
       session.beginConfiguration()
+      session.sessionPreset = .high  // the other camera may have no 4K, and would not be taken
       if let input { session.removeInput(input) }
       if session.canAddInput(new) {
         session.addInput(new)
@@ -210,9 +211,11 @@ final class Camera: NSObject, @unchecked Sendable {
       } else if let input {
         session.addInput(input)
       }
+      sharpPreset()
       compensateNot()
       coordinate()  // inside the configuration, so the new camera's rotation comes with it
       session.commitConfiguration()
+      maxPhoto()
       readZooms()
     }
   }
@@ -286,12 +289,36 @@ final class Camera: NSObject, @unchecked Sendable {
         continue
       }
       orient()
-      let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-      settings.photoQualityPrioritization = .speed
+      let settings = photoSettings()
       photos[settings.uniqueID] = continuation
       capturing = settings.uniqueID
       photoOutput.capturePhoto(with: settings, delegate: self)
     }
+  }
+
+  private func photoSettings() -> AVCapturePhotoSettings {
+    let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+    settings.photoQualityPrioritization = .speed
+    settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
+    return settings
+  }
+
+  /// Inside a configuration, inputs and outputs in it. 4K where all of them take it, else `.high` stays: a zoom cuts
+  /// into these pixels, and 1080p has fewer than the screen. What is sent keeps its size (`MediaFile`).
+  private func sharpPreset() {
+    if session.canSetSessionPreset(.hd4K3840x2160) { session.sessionPreset = .hd4K3840x2160 }
+  }
+
+  /// The largest photo the camera's format gives, so a zoomed one is cut from more pixels. After the configuration: only
+  /// then the format is the preset's. Prepared ahead (same settings as `photo()`) so the first shot is as quick as the
+  /// next.
+  private func maxPhoto() {
+    guard photoOutput.connection(with: .video) != nil else { return }
+    let sizes = input?.device.activeFormat.supportedMaxPhotoDimensions ?? []
+    if let best = sizes.max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) {
+      photoOutput.maxPhotoDimensions = best
+    }
+    photoOutput.setPreparedPhotoSettingsArray([photoSettings()], completionHandler: nil)
   }
 
   func startVideo() {
@@ -390,13 +417,11 @@ final class Camera: NSObject, @unchecked Sendable {
     previewOutput.alwaysDiscardsLateVideoFrames = true
     previewOutput.setSampleBufferDelegate(self, queue: previewQueue)
     if session.canAddOutput(previewOutput) { session.addOutput(previewOutput) }
+    sharpPreset()
     movieOutput.maxRecordedDuration = CMTime(seconds: MediaFile.longestVideo, preferredTimescale: 600)
     coordinate()  // before the first run: a data output rotating its frames is slow to set up later
     session.commitConfiguration()
-    // Prepared ahead (same settings as `photo()`) so the first shot is as quick as the next.
-    let ready = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-    ready.photoQualityPrioritization = .speed
-    photoOutput.setPreparedPhotoSettingsArray([ready], completionHandler: nil)
+    maxPhoto()
     readZooms()
   }
 
