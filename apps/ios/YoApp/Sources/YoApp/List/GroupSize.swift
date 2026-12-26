@@ -6,12 +6,13 @@ enum GroupSize {
   /// How many of `chosen` others are too many for a group of `size` with this account in it.
   static func over(chosen: Int, size: Int) -> Int { max(0, chosen + 1 - size) }
 
-  /// Under the friends to choose: how many fit, and, past it (the hub's limit came lower than the one chosen by), how
-  /// many have to go before the group can be made.
-  static func line(size: Int, over: Int) -> String {
-    let line = "You can add up to \(size - 1) \(size == 2 ? "friend" : "friends"), plus yourself."
-    return over > 0 ? "\(line) Remove \(over) to create the group." : line
+  /// A title with how many there are, and of how many only once that is near.
+  static func title(_ title: String, count: Int, size: Int) -> String {
+    count + 5 >= size ? "\(title) · \(count) of \(size)" : "\(title) · \(count)"
   }
+
+  /// Chosen past the limit (the hub's came lower than the one chosen by): how many have to go before the group is made.
+  static func line(over: Int) -> String? { over > 0 ? "Remove \(over) to create the group." : nil }
 
   /// Whether some of `chosen` get the group only later; nil once they are no longer the ones chosen (the task
   /// cancelled): nothing to show then, the next one's answer counts.

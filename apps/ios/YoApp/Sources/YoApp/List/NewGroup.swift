@@ -18,6 +18,8 @@ struct NewGroupSheet: View {
   @State private var failed = false
   /// The most members, this account among them.
   @State private var size = GroupSize.usual
+  /// The friends the search finds, worked out beside the main thread.
+  @State private var choices: [GroupPerson] = []
   /// Some of those chosen get the group only later (`groupWaits`).
   @State private var waits = false
   /// The most others.
@@ -25,16 +27,13 @@ struct NewGroupSheet: View {
   /// Chosen past the limit the hub named meanwhile.
   private var over: Int { GroupSize.over(chosen: members.count, size: size) }
 
-  private var choices: [Friend] {
-    friends.all.filter { $0.user != nil && $0.group == nil && !$0.blocked && !$0.gone }
-  }
-
   private var canCreate: Bool {
     !creating && !members.isEmpty && over == 0 && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  private var filteredChoices: [Friend] {
-    choices.filter { search.isEmpty || $0.name.localizedStandardContains(search) }
+  private struct Wanted: Equatable {
+    let friends: [GroupPerson]
+    let search: String
   }
 
   var body: some View {
@@ -74,8 +73,8 @@ struct NewGroupSheet: View {
       }
       Section {
         GroupMemberRow(name: ownName, selected: true).disabled(true)
-        ForEach(filteredChoices) { friend in
-          let user = friend.user ?? ""
+        ForEach(choices) { friend in
+          let user = friend.user
           let chosen = members.contains(user)
           let unavailable = !chosen && members.count >= most
           Button {
@@ -90,11 +89,11 @@ struct NewGroupSheet: View {
           .opacity(unavailable ? 0.4 : 1)
         }
       } header: {
-        Text("Members · \(members.count + 1) of \(size)")
-      } footer: {
+        // Above the friends, however many there are: under 1,000 of them nobody would read it.
         VStack(alignment: .leading, spacing: 8) {
-          Text(GroupSize.line(size: size, over: over))
-          if waits { Text("More than 20 of them haven’t answered you yet. 20 get the group now, the others about one an hour.") }
+          Text(GroupSize.title("Members", count: members.count + 1, size: size))
+          if let line = GroupSize.line(over: over) { Text(line) }
+          if waits { Text(GroupSize.waiting) }
         }
       }
       if failed {
@@ -106,6 +105,11 @@ struct NewGroupSheet: View {
     }
     .formStyle(.grouped)
     .disabled(creating)
+    .task(id: Wanted(friends: friends.addable, search: search)) {
+      let (people, search) = (friends.addable, search)
+      let found = await Task.detached(priority: .userInitiated) { GroupRows.found(people, search) }.value
+      if !Task.isCancelled { choices = found }
+    }
     .task(id: members) {
       let client = accounts.client
       let answer = await GroupSize.waits(Array(members)) { chosen in
@@ -156,8 +160,20 @@ private final class Answered: HttpTransport {
   func opened(method: String, path: String, status: UInt16) {}
 }
 
+extension Friends {
+  /// Who can be in a group: known by user id, not blocked, not gone.
+  var addable: [GroupPerson] {
+    all.compactMap { friend in
+      guard let user = friend.user, friend.group == nil, !friend.blocked, !friend.gone else { return nil }
+      return GroupPerson(user: user, name: friend.name)
+    }
+  }
+}
+
 /// The hub's limit (GroupSize), asked as a sheet that adds some opens.
 extension GroupSize {
+  static let waiting = "More than 20 of them haven’t answered you yet. 20 get the group now, the others about one an hour."
+
   /// The one the client has, from the hub's last answer: what a sheet begins with.
   static func known(_ client: YoClient?) async -> Int {
     guard let client else { return usual }

@@ -110,6 +110,12 @@
 "Friends can’t reach you anymore." = "Οι φίλοι σου δεν θα σε βρίσκουν πια.";
 "Friends use these public keys to start encrypted chats with you. Your private keys stay with you." = "Με αυτά τα δημόσια κλειδιά οι φίλοι σου ξεκινούν κρυπτογραφημένες συνομιλίες μαζί σου. Τα ιδιωτικά σου κλειδιά μένουν σε εσένα.";
 "Groups" = "Ομάδες";
+/* Adding several friends to a group */
+"Add (%lld)" = "Προσθήκη (%lld)";
+"Group full. Not added: %@" = "Πλήρης ομάδα. Δεν προστέθηκαν: %@";
+"Blocked. Not added: %@" = "Σε αποκλεισμό. Δεν προστέθηκαν: %@";
+"App too old. Not added: %@" = "Παλιά εφαρμογή. Δεν προστέθηκαν: %@";
+"Try again. Not added: %@" = "Δοκίμασε ξανά. Δεν προστέθηκαν: %@";
 "Hide Key" = "Απόκρυψη κλειδιού";
 "Hide Recovery Key" = "Απόκρυψη κλειδιού ανάκτησης";
 "How Account Recovery Works" = "Πώς λειτουργεί η ανάκτηση";
