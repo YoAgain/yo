@@ -132,6 +132,7 @@
 "Link" = "Σύνδεση";
 "Link the new device?" = "Σύνδεση της νέας συσκευής;";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "Ο λογαριασμός σου έχει 16 συσκευές. Διάλεξε μία για αφαίρεση· θα αποσυνδεθεί.";
+"Code Expired" = "Ο κωδικός έληξε";
 "Remove and Link" = "Αφαίρεση και σύνδεση";
 "Look" = "Εμφάνιση";
 "Mark %@ as Verified?" = "Να σημανθεί η επαφή %@ ως επαληθευμένη;";

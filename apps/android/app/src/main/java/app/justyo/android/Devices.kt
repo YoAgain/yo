@@ -199,25 +199,12 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     var full by remember { mutableStateOf<List<YoDevice>?>(null) }
     var picked by remember { mutableStateOf<UByte?>(null) }
     suspend fun ask() = withContext(Dispatchers.IO) { devicesToChoose(repo.ownDevices(), repo.deviceNumber()) }
-    /** Whether the new device has a place now: the picked one gone if the account was full. False: one is to be picked. */
-    suspend fun madeRoom(): Boolean {
-        if (!counted) {
-            full = ask()
-            counted = true
-            if (full != null) return false
+    suspend fun remove(number: UByte) = withContext(Dispatchers.IO) {
+        try { repo.removeDevice(number) }
+        catch (e: YoException.Refused) {
+            // Gone already (its removal's answer lost, or removed elsewhere), and only then as good as removed.
+            if (e.status.toInt() != 404 || repo.ownDevices().any { it.number == number }) throw e
         }
-        if (full == null) return true
-        val number = picked ?: return false
-        withContext(Dispatchers.IO) {
-            try { repo.removeDevice(number) }
-            catch (e: YoException.Refused) {
-                // Gone already (its removal's answer lost, or removed elsewhere), and only then as good as removed.
-                if (e.status.toInt() != 404 || repo.ownDevices().any { it.number == number }) throw e
-            }
-        }
-        full = null
-        picked = null
-        return true
     }
     LaunchedEffect(Unit) {
         // Not known (no connection): asked again by Link.
@@ -227,8 +214,8 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     FittedSheet(onDismissRequest = { if (!busy) onCancel() }) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Default.Smartphone, null)
-            Text(stringResource(R.string.md_confirm_title), style = MaterialTheme.typography.headlineSmall)
-            Text(stringResource(R.string.md_confirm_message))
+            Text(stringResource(if (dead) R.string.md_code_expired else R.string.md_confirm_title), style = MaterialTheme.typography.headlineSmall)
+            if (!dead) Text(stringResource(R.string.md_confirm_message))
             full?.takeIf { !dead }?.let { devices ->
                 Text(stringResource(R.string.md_limit_choose), style = MaterialTheme.typography.titleSmall)
                 DeviceChoices(devices, picked, Modifier.weight(1f, fill = false), enabled = !busy) { picked = it }
@@ -244,21 +231,20 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                         error = null
                         scope.launch {
                             val origin = repo.sessions.origin
-                            var room = false
                             try {
-                                room = madeRoom()
-                                if (!room) return@launch
-                                withContext(Dispatchers.IO) { repo.approveDevice(offer) }
-                                onLinked()
+                                if (!counted) { full = ask(); counted = true }
+                                if (full != null && picked == null) return@launch // one is to be picked first
+                                val linked = linkedMakingRoom(picked,
+                                    check = { withContext(Dispatchers.IO) { repo.checkLink(offer) } },
+                                    remove = { remove(it) },
+                                    freed = { full = null; picked = null },
+                                    approve = { withContext(Dispatchers.IO) { repo.approveDevice(offer) } })
+                                if (linked) onLinked()
+                                else { error = res.getString(R.string.md_expired_other); dead = true }
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) {
                                 repo.ifReplaced(e, origin)
-                                when ((e as? YoException.Refused)?.status?.toInt().takeIf { room }) {
-                                    // The hub forgets a used code once the new device took its answer: a 404 from
-                                    // then on, as an expired one.
-                                    404, 409 -> { error = res.getString(R.string.md_expired_other); dead = true }
-                                    else -> error = friendlyError(context, e)
-                                }
+                                error = friendlyError(context, e)
                             } finally { busy = false }
                         }
                     }, enabled = !busy && (full == null || picked != null)) {

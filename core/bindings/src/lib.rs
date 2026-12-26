@@ -3433,6 +3433,22 @@ impl YoClient {
         Ok(self.with(|c| c.delete_account())??)
     }
 
+    /// Old device, before another one is taken out for the new one's place: whether the code still takes an answer.
+    /// `Refused` 404: it is over (expired, taken, or a v1 code, which a vault's account cannot answer); 409: answered.
+    /// The code names no time of its own: the hub says. Only for a code about to be approved.
+    pub fn link_check(&self, offer: YoLinkOffer) -> Result<(), YoError> {
+        if !offer.pq && self.has_vault() && self.vault_enforced() {
+            return Err(YoError::Refused { status: 404 });
+        }
+        let path = format!("{}?wait=0", oyip::net::api::link_path(&offer.id));
+        let answer = self.transport.request("GET", &path, &[], &[]).map_err(yo_core::Error::Network)?;
+        match answer.status {
+            204 => Ok(()),
+            200 => Err(YoError::Refused { status: 409 }),
+            status => Err(YoError::Refused { status }),
+        }
+    }
+
     /// Old device, after the owner's tap (spec 2.5): seals this account to the new device and leaves it at the link.
     /// The new device is no device of the account yet: it may still be refused (`device_joined`).
     pub fn link_approve(&self, offer: YoLinkOffer) -> Result<(), YoError> {

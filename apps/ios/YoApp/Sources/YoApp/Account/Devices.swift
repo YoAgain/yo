@@ -195,6 +195,12 @@ extension AccountStore {
     return (try? await Hub.run { door.map { client.keychainDoorCurrent(secret: $0) } ?? !client.vaultEnforced() }) ?? false
   }
 
+  /// Whether the code still takes an answer; `Refused` 404 or 409: no.
+  func checkLink(_ offer: YoLinkOffer) async throws {
+    guard let client else { throw AccountError.hub(.State) }
+    try await Hub.run { try client.linkCheck(offer: offer) }
+  }
+
   func approveLink(_ offer: YoLinkOffer) async throws -> YoClient {
     guard let client else { throw AccountError.hub(.State) }
     try await Hub.run { try client.linkApprove(offer: offer) }
@@ -453,10 +459,12 @@ struct LinkConfirmSheet: View {
         .font(.system(size: 44))
         .foregroundStyle(Color.amethyst)
         .padding(.top, 28)
-      Text(tr("Link the new device?")).font(.title2.bold())
-      Text(tr("It gets your account: your name, friends and Yos. Continue only if it is in front of you."))
-        .multilineTextAlignment(.center)
-        .foregroundStyle(.secondary)
+      Text(dead ? tr("Code Expired") : tr("Link the new device?")).font(.title2.bold())
+      if !dead {
+        Text(tr("It gets your account: your name, friends and Yos. Continue only if it is in front of you."))
+          .multilineTextAlignment(.center)
+          .foregroundStyle(.secondary)
+      }
       if let full, !dead {
         Text(tr("Your account has 16 devices. Choose one to remove; it gets signed out."))
           .font(.subheadline.weight(.medium))
@@ -530,39 +538,29 @@ struct LinkConfirmSheet: View {
     withAnimation { full = DeviceLimit.toChoose(found.devices, mine: found.mine, number: \.number, lastSeen: \.lastSeen) }
   }
 
-  /// Whether the new device has a place now: the chosen one gone if the account was full. False: one is to be chosen.
-  private func madeRoom() async throws -> Bool {
-    if !counted {
-      count(try await accounts.ownDevicesAndMine())
-      if full != nil { return false }
-    }
-    guard full != nil else { return true }
-    guard let pick else { return false }
-    _ = try await deviceRemoved(
-      pick, remove: { try await accounts.removeDevice(pick) },
-      reload: { try await accounts.ownDevicesAndMine() }, numbers: { $0.devices.map(\.number) })
-    (full, self.pick) = (nil, nil)
-    return true
-  }
-
   private func approve() async {
     busy = true
     problem = nil
     defer { busy = false }
     do {
-      guard try await madeRoom() else { return }
-    } catch {
-      problem = Problems.words(for: error)
-      return
-    }
-    do {
-      let client = try await accounts.approveLink(offer)
-      inbox.deviceApproved(client, accounts: accounts)
-      linked()
-    } catch YoError.Refused(let status) where status == 404 || status == 409 {
-      // The hub forgets a used code once the new device took its answer: a 404 from then on, as an expired one.
-      problem = tr("This code expired or was already used. Make a new one on the new device.")
-      dead = true
+      if !counted { count(try await accounts.ownDevicesAndMine()) }
+      guard full == nil || pick != nil else { return }  // one is to be chosen first
+      let linkedNow = try await linkedMakingRoom(
+        replacing: pick,
+        check: { try await accounts.checkLink(offer) },
+        remove: { number in
+          _ = try await deviceRemoved(
+            number, remove: { try await accounts.removeDevice(number) },
+            reload: { try await accounts.ownDevicesAndMine() }, numbers: { $0.devices.map(\.number) })
+        },
+        freed: { (full, pick) = (nil, nil) },
+        approve: { inbox.deviceApproved(try await accounts.approveLink(offer), accounts: accounts) })
+      if linkedNow {
+        linked()
+      } else {
+        problem = tr("This code expired or was already used. Make a new one on the new device.")
+        dead = true
+      }
     } catch {
       problem = Problems.words(for: error)
     }

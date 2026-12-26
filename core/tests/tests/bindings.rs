@@ -3316,6 +3316,44 @@ fn a_device_removed_before_the_link_makes_room_at_once() {
     assert!(matches!(others[0].sync(0), Err(yo::YoError::Replaced)));
 }
 
+/// Before a device goes for a new one's place the code is asked about: an open one stays open, one answered, taken or
+/// unknown to the hub is told, on a hub with the vault and one without.
+#[test]
+fn a_code_is_checked_before_a_device_goes_for_it() {
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    for vault in [false, true] {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        (c.yo_mut().vault, c.yo_mut().vault_enforce) = (vault, vault);
+        let hub = TestHub::start_with(c, "127.0.0.1:0");
+        let app = || Arc::new(App(Http::new(hub.url())));
+        let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+        if vault {
+            old.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+            old.migrate_to_vault(None).unwrap();
+        }
+        let check = |text: &str| old.link_check(yo::link_offer(text.into()).unwrap());
+        let approve = |text: &str| old.link_approve(yo::link_offer(text.into()).unwrap()).unwrap();
+
+        let request = yo::link_start(app()).unwrap();
+        let text = request.text.clone();
+        assert_eq!(request.pq, vault);
+        check(&text).unwrap();
+        check(&text).unwrap();
+        approve(&text);
+        yo::link_wait(app(), request, 5).unwrap().expect("the bundle, the checks took nothing");
+        assert!(matches!(check(&text), Err(yo::YoError::Refused { status: 404 })), "taken");
+
+        let answered = yo::link_start(app()).unwrap().text;
+        approve(&answered);
+        assert!(matches!(check(&answered), Err(yo::YoError::Refused { status: 409 })), "answered");
+
+        let mut unknown = yo::link_offer(text).unwrap();
+        unknown.id = "A".repeat(22);
+        assert!(matches!(old.link_check(unknown), Err(yo::YoError::Refused { status: 404 })), "none such");
+    }
+}
+
 /// What a device knows by itself of its account's vault, for the synced keychain item: linked into one, also with the
 /// answer lost, the app started again and no hub in reach. An account without a vault, and one in the dry run, never.
 #[test]

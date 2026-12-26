@@ -136,6 +136,23 @@ internal const val MOST_DEVICES = 16
 internal fun devicesToChoose(devices: List<YoDevice>, mine: UByte): List<YoDevice>? =
     if (devices.size < MOST_DEVICES) null else devices.filter { it.number != mine }.sortedBy { it.lastSeenMs }
 
+/** Lets the new device in, on a full account in place of [replacing]. That one goes only once the hub said the code still
+ *  takes an answer ([check]), and [freed] notes it at once: whatever happens then, the next try takes no second one.
+ *  False: the code is over (expired or used). */
+internal suspend fun linkedMakingRoom(replacing: UByte?, check: suspend () -> Unit, remove: suspend (UByte) -> Unit,
+    freed: () -> Unit, approve: suspend () -> Unit): Boolean {
+    if (replacing != null) {
+        if (!codeTaken(check)) return false
+        remove(replacing)
+        freed()
+    }
+    return codeTaken(approve)
+}
+
+/** False where the hub says the code is over (404 or 409). */
+private suspend fun codeTaken(ask: suspend () -> Unit): Boolean = try { ask(); true }
+    catch (e: YoException.Refused) { if (e.status.toInt() == 404 || e.status.toInt() == 409) false else throw e }
+
 /** Full with fewer than 16 devices: the hub gives the place of a removed one again only after ten minutes. */
 internal fun deviceLimitText(devices: Int) = if (devices < MOST_DEVICES) R.string.md_limit_wait else R.string.md_limit_remove_other
 

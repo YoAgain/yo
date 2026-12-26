@@ -131,6 +131,7 @@
 "Link" = "연결";
 "Link the new device?" = "새 기기를 연결할까요?";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "계정에 기기가 16대 있어요. 제거할 기기를 고르세요. 로그아웃돼요.";
+"Code Expired" = "코드 만료됨";
 "Remove and Link" = "제거하고 연결";
 "Look" = "모양";
 "Mark %@ as Verified?" = "%@ 님을 인증됨으로 표시할까요?";

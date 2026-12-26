@@ -249,6 +249,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         mutable.update { it.copy(recoveryPasskey = hasPasskey).showing(vaultHeld, c.vaultDoors()) }
         changes.withLock { persist() }
     }
+    /** Whether the code still takes an answer; `Refused` 404 or 409: no. */
+    fun checkLink(offer: YoLinkOffer) = checkNotNull(client).linkCheck(offer)
     /** After it the hub is asked for a while whether the device is there: it may still be refused, or never come. */
     fun approveDevice(offer: YoLinkOffer) {
         val c = checkNotNull(client)

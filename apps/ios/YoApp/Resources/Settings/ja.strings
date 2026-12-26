@@ -131,6 +131,7 @@
 "Link" = "リンク";
 "Link the new device?" = "新しいデバイスをリンクしますか？";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "アカウントには16台のデバイスがあります。削除する1台を選んでください。サインアウトされます。";
+"Code Expired" = "コードの期限切れ";
 "Remove and Link" = "削除してリンク";
 "Look" = "外観";
 "Mark %@ as Verified?" = "%@を確認済みにしますか？";

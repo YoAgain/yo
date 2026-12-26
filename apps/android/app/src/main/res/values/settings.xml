@@ -45,6 +45,7 @@
     <string name="md_add_device">Add Device</string>
     <string name="md_add_message">%1$s can Yo you and you can Yo %1$s.</string>
     <string name="md_add_title">Add %1$s?</string>
+    <string name="md_code_expired">Code Expired</string>
     <string name="md_confirm_message">It gets your account: your name, friends and Yos. Continue only if it is in front of you.</string>
     <string name="md_confirm_title">Link the new device?</string>
     <string name="md_devices">Devices</string>

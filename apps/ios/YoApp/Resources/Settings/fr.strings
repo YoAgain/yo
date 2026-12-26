@@ -132,6 +132,7 @@
 "Link" = "Associer";
 "Link the new device?" = "Associer le nouvel appareil ?";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "Ton compte a 16 appareils. Choisis-en un à retirer ; il sera déconnecté.";
+"Code Expired" = "Code expiré";
 "Remove and Link" = "Retirer et associer";
 "Look" = "Apparence";
 "Mark %@ as Verified?" = "Marquer %@ comme vérifié ?";

@@ -44,6 +44,7 @@
     <string name="md_add_device">Gerät hinzufügen</string>
     <string name="md_add_message">%1$s und du könnt euch ein Yo senden.</string>
     <string name="md_add_title">%1$s hinzufügen?</string>
+    <string name="md_code_expired">Code abgelaufen</string>
     <string name="md_confirm_message">Es bekommt deinen Account: Name, Freunde und Yos. Mach nur weiter, wenn es vor dir liegt.</string>
     <string name="md_confirm_title">Neues Gerät verknüpfen?</string>
     <string name="md_devices">Geräte</string>

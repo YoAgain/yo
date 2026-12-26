@@ -44,6 +44,7 @@
     <string name="md_add_device">Adicionar dispositivo</string>
     <string name="md_add_message">Você e %1$s podem se enviar um Yo.</string>
     <string name="md_add_title">Adicionar %1$s?</string>
+    <string name="md_code_expired">Código expirado</string>
     <string name="md_confirm_message">Ele terá sua conta: nome, amigos e Yos. Só continue se ele estiver na sua frente.</string>
     <string name="md_confirm_title">Vincular o novo dispositivo?</string>
     <string name="md_devices">Dispositivos</string>
