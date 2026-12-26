@@ -305,6 +305,8 @@
 "Connect" = "Σύνδεση";
 "Couldn’t load services." = "Δεν φορτώθηκαν οι υπηρεσίες.";
 "Retry" = "Επανάληψη";
-"Tap a bot to add it and send a Yo." = "Πάτησε ένα bot για προσθήκη και αποστολή Yo.";
 "Open" = "Άνοιγμα";
 "Open %@?" = "Άνοιγμα %@;";
+"Connects Yo with IFTTT." = "Συνδέει το Yo με το IFTTT.";
+"Sends back what you send." = "Στέλνει πίσω ό,τι στέλνεις.";
+"Thinks for a moment, then answers with a picture." = "Σκέφτεται λίγο και απαντά με μια εικόνα.";

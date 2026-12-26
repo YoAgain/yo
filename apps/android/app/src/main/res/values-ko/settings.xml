@@ -121,11 +121,13 @@
     <string name="services_title">서비스</string>
     <string name="services_added">추가됨</string>
     <string name="services_bots">봇</string>
-    <string name="services_bots_footer">봇을 탭해 추가하고 Yo를 보내세요.</string>
     <string name="services_connect">연결</string>
     <string name="services_load_failed">서비스를 불러오지 못했어요.</string>
     <string name="services_open">열기</string>
     <string name="services_open_title">%1$s 열까요?</string>
+    <string name="services_about_ifttt">Yo를 IFTTT와 연결해요.</string>
+    <string name="services_about_ping">보낸 것을 그대로 돌려보내요.</string>
+    <string name="services_about_yogpt">잠시 생각한 뒤 그림으로 답해요.</string>
     <string name="settings_account_recovery">계정 복구</string>
     <string name="settings_add_friends">친구 추가</string>
     <string name="settings_block">차단</string>

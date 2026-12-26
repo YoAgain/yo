@@ -23,6 +23,7 @@ PAGES = {
     "look": ["md_look"],
     "language": ["md_look", "settings_language"],
     "devices": ["md_devices"],
+    "services": ["services_title"],
     "add-device": ["md_devices", "md_add_device"],
     "account": ["card"],
     "security": ["card", "md_security"],

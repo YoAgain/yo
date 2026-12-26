@@ -121,11 +121,13 @@
     <string name="services_title">Servicios</string>
     <string name="services_added">Añadido</string>
     <string name="services_bots">Bots</string>
-    <string name="services_bots_footer">Toca un bot para añadirlo y enviar un Yo.</string>
     <string name="services_connect">Conectar</string>
     <string name="services_load_failed">No se pudieron cargar los servicios.</string>
     <string name="services_open">Abrir</string>
     <string name="services_open_title">¿Abrir %1$s?</string>
+    <string name="services_about_ifttt">Conecta Yo con IFTTT.</string>
+    <string name="services_about_ping">Te devuelve lo que envías.</string>
+    <string name="services_about_yogpt">Piensa un momento y responde con una imagen.</string>
     <string name="settings_account_recovery">Recuperación</string>
     <string name="settings_add_friends">Añadir amigos</string>
     <string name="settings_block">Bloquear</string>

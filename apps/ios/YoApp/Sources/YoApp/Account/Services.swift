@@ -1,5 +1,5 @@
 // Settings › Services: the Yo Services catalog (api.justyo.app/services) and the services this account is connected
-// with (IFTTT…), since when, and Disconnect. Bots (bridge == nil) can be tapped to add and Yo right away.
+// with (IFTTT…), since when, and Disconnect. A bot tapped is asked about on the list ("Add & Yo").
 // The core keeps the connections (synced, the same on every device); Disconnect is its disconnect: the service is told,
 // end-to-end encrypted, and forgets this account.
 import Foundation
@@ -145,6 +145,7 @@ struct ServicesPage: View {
   @Environment(Inbox.self) private var inbox
   @Environment(Friends.self) private var friends
   @Environment(\.openURL) private var openURL
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   @State private var catalog: [ServiceEntry]
   /// nil until read: no row says "Connect" for what may be connected.
@@ -192,8 +193,6 @@ struct ServicesPage: View {
           }
         } header: {
           Text(tr("Bots"))
-        } footer: {
-          Text(tr("Tap a bot to add it and send a Yo."))
         }
       }
       if catalog.isEmpty {
@@ -227,74 +226,69 @@ struct ServicesPage: View {
     .settingsProblemAlert($problem)
   }
 
+  /// A picture, the name with one line under it, and what a tap does; with accessibility sizes that goes below.
+  private func row(_ entry: ServiceEntry, line: String, @ViewBuilder action: () -> some View) -> some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+    return layout {
+      HStack(spacing: 12) {
+        if entry.bridge {
+          ServiceIcon(name: entry.name, logoURL: entry.logoURL)
+        } else {
+          BotServiceIcon(name: entry.name, logoURL: entry.logoURL)
+        }
+        VStack(alignment: .leading, spacing: 2) {
+          Text(entry.name)
+          if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(.secondary) }
+        }
+        Spacer(minLength: 0)
+      }
+      action()
+    }
+  }
+
   @ViewBuilder
   private func bridgeRow(_ item: BridgeServiceItem) -> some View {
     if let connection = item.connection {
-      HStack(spacing: 12) {
-        ServiceIcon(name: item.entry.name, logoURL: item.entry.logoURL, size: 36)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(item.entry.name)
-          if !item.entry.about.isEmpty {
-            Text(item.entry.about).font(.footnote).foregroundStyle(.secondary)
-          }
-          Text(ending.contains(connection.user) ? tr("Disconnecting…") : connection.detail).font(.footnote).foregroundStyle(.secondary)
-        }
-        Spacer(minLength: 8)
-        if connection.phase == .connected && !ending.contains(connection.user) {
+      let leaves = ending.contains(connection.user)
+      row(item.entry, line: leaves ? tr("Disconnecting…") : connection.detail) {
+        if connection.phase == .connected && !leaves {
           Button(tr("Disconnect"), role: .destructive) { leaving = connection }
             .buttonStyle(.borderless)
+            .accessibilityLabel([tr("Disconnect"), item.entry.name].joined(separator: ", "))
             .accessibilityIdentifier("services.disconnect")
         }
       }
       .accessibilityIdentifier("services.row")
     } else {
       Button {
-        opening = item.entry.connectURL
+        if connections != nil { opening = item.entry.connectURL }
       } label: {
-        HStack(spacing: 12) {
-          ServiceIcon(name: item.entry.name, logoURL: item.entry.logoURL, size: 36)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(item.entry.name)
-            if !item.entry.about.isEmpty {
-              Text(item.entry.about).font(.footnote).foregroundStyle(.secondary)
-            }
-          }
-          Spacer(minLength: 8)
+        row(item.entry, line: about(item.entry)) {
           if connections != nil {
             HStack(spacing: 4) {
               Text(tr("Connect"))
-              Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold))
+              Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).accessibilityHidden(true)
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(Color.amethyst)
           }
         }
       }
-      .disabled(connections == nil)
       .tint(Color(.label))
       .accessibilityIdentifier("services.connect")
     }
   }
 
+  /// Opens the list, which asks "Add … & Yo" (or "Yo" for a friend): the tap here sends nothing.
   private func botRow(_ bot: ServiceEntry, added: Bool) -> some View {
     Button {
       Invite.shared.pending = bot.name
       onDone()
     } label: {
-      HStack(spacing: 12) {
-        BotServiceIcon(name: bot.name, logoURL: bot.logoURL, size: 36)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(bot.name)
-          if !bot.about.isEmpty {
-            Text(bot.about).font(.footnote).foregroundStyle(.secondary)
-          }
-        }
-        Spacer(minLength: 8)
+      row(bot, line: about(bot)) {
         if added {
-          HStack(spacing: 4) {
-            Text(tr("Added")).font(.footnote).foregroundStyle(.secondary)
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-          }
+          Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(tr("Added"))
         } else {
           Text(tr("Add"))
             .font(.subheadline.weight(.medium))
@@ -305,6 +299,13 @@ struct ServicesPage: View {
     .tint(Color(.label))
     .accessibilityIdentifier("services.bot")
   }
+
+  /// The catalog is in English: the texts known here in Settings' language, another as it came.
+  private static let abouts = [
+    trKey("Connects Yo with IFTTT."), trKey("Sends back what you send."),
+    trKey("Thinks for a moment, then answers with a picture."),
+  ]
+  private func about(_ entry: ServiceEntry) -> String { Self.abouts.contains(entry.about) ? tr(entry.about) : entry.about }
 
   private func loadCatalog(again: Bool = false) async {
     if !again && !catalog.isEmpty && ServiceCatalog.isFresh { return }

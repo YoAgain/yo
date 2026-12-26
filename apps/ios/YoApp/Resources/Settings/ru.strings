@@ -309,6 +309,8 @@
 "Connect" = "Подключить";
 "Couldn’t load services." = "Не удалось загрузить сервисы.";
 "Retry" = "Повторить";
-"Tap a bot to add it and send a Yo." = "Нажмите на бота, чтобы добавить и отправить Yo.";
 "Open" = "Открыть";
 "Open %@?" = "Открыть %@?";
+"Connects Yo with IFTTT." = "Связывает Yo с IFTTT.";
+"Sends back what you send." = "Отправляет обратно то, что вы прислали.";
+"Thinks for a moment, then answers with a picture." = "Немного думает и отвечает картинкой.";

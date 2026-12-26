@@ -303,6 +303,8 @@
 "Connect" = "接続";
 "Couldn’t load services." = "サービスを読み込めませんでした。";
 "Retry" = "再試行";
-"Tap a bot to add it and send a Yo." = "ボットをタップして追加し、Yoを送れます。";
 "Open" = "開く";
 "Open %@?" = "%@を開きますか？";
+"Connects Yo with IFTTT." = "YoとIFTTTをつなぎます。";
+"Sends back what you send." = "送ったものをそのまま返します。";
+"Thinks for a moment, then answers with a picture." = "少し考えてから画像で答えます。";

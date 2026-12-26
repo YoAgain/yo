@@ -32,6 +32,7 @@ PAGES = {
     "look": LOOK,
     "language": LOOK + ["#look.language"],
     "devices": DEVICES,
+    "services": OPEN + ["#settings.services"],
     "add-device": DEVICES + ["#devices.add"],
     "account": ACCOUNT,
     "security": SECURITY,

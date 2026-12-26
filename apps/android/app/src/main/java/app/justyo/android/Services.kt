@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +23,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +47,7 @@ import uniffi.yo.*
 
 /**
  * Settings › Services: the Yo Services catalog (api.justyo.app/services) and the services this account is connected
- * with (IFTTT…), since when, and Disconnect. Bots (bridge == null) can be tapped to add and Yo right away.
+ * with (IFTTT…), since when, and Disconnect. A bot tapped is asked about on the list ("Add & Yo").
  * The core keeps the connections (synced, the same on every device); Disconnect is its disconnect: the service is told,
  * end-to-end encrypted, and forgets this account.
  */
@@ -317,15 +320,17 @@ private fun openServiceUrl(context: Context, url: String) {
                         } ?: stringResource(R.string.services_connected)
                     }
                 }
-                val supporting = listOfNotNull(item.entry.about.takeIf { it.isNotEmpty() }, status).joinToString("\n").ifEmpty { null }
+                val supporting = status ?: aboutText(item.entry)
                 if (connection != null) {
+                    val leave = "${stringResource(R.string.services_disconnect)}, ${item.entry.name}"
                     Setting(
                         item.entry.name,
                         leading = { ServiceLogo(item.entry.name, item.entry.logoUrl, 36) },
                         supporting = supporting,
                         trailing = when (connection.phase) {
                             ConnectedService.Phase.CONNECTED -> { {
-                                TextButton(onClick = { error = null; leaving = connection }) {
+                                TextButton(onClick = { error = null; leaving = connection },
+                                    modifier = Modifier.semantics { contentDescription = leave }) {
                                     Text(stringResource(R.string.services_disconnect), color = MaterialTheme.colorScheme.error)
                                 }
                             } }
@@ -352,8 +357,7 @@ private fun openServiceUrl(context: Context, url: String) {
                                 )
                             }
                         } },
-                        enabled = connections != null,
-                        onClick = { opening = item.entry.connectUrl },
+                        onClick = { if (connections != null) opening = item.entry.connectUrl },
                     )
                 }
             }.toTypedArray(),
@@ -363,22 +367,23 @@ private fun openServiceUrl(context: Context, url: String) {
     if (bots.isNotEmpty()) {
         Section(
             stringResource(R.string.services_bots),
-            stringResource(R.string.services_bots_footer),
+            null,
             *bots.map { bot ->
                 val added = usernameSkeleton(bot.name) in addedSkeletons
                 Setting(
                     bot.name,
                     leading = { BotServiceIcon(bot.name, bot.logoUrl, 36) },
-                    supporting = bot.about.takeIf { it.isNotEmpty() },
-                    value = if (added) stringResource(R.string.services_added) else null,
-                    good = if (added) true else null,
-                    trailing = if (added) null else { {
+                    supporting = aboutText(bot),
+                    trailing = if (added) { {
+                        Icon(Icons.Default.CheckCircle, stringResource(R.string.services_added), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    } } else { {
                         Text(
                             stringResource(R.string.md_add),
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelLarge,
                         )
                     } },
+                    // The list asks "Add & Yo" (or "Yo" for a friend): the tap here sends nothing.
                     onClick = {
                         if (!picked) {
                             picked = true
@@ -461,6 +466,15 @@ private fun openServiceUrl(context: Context, url: String) {
             },
         )
     }
+}
+
+/** The catalog is in English: the texts known here in Settings' language, another as it came. */
+@Composable private fun aboutText(entry: ServiceEntry): String? = when (entry.about) {
+    "" -> null
+    "Connects Yo with IFTTT." -> stringResource(R.string.services_about_ifttt)
+    "Sends back what you send." -> stringResource(R.string.services_about_ping)
+    "Thinks for a moment, then answers with a picture." -> stringResource(R.string.services_about_yogpt)
+    else -> entry.about
 }
 
 @Composable private fun ServiceLogo(name: String, logoUrl: String?, diameter: Int) {

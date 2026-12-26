@@ -305,6 +305,8 @@
 "Connect" = "Conectar";
 "Couldn’t load services." = "No se pudieron cargar los servicios.";
 "Retry" = "Reintentar";
-"Tap a bot to add it and send a Yo." = "Toca un bot para añadirlo y enviar un Yo.";
 "Open" = "Abrir";
 "Open %@?" = "¿Abrir %@?";
+"Connects Yo with IFTTT." = "Conecta Yo con IFTTT.";
+"Sends back what you send." = "Te devuelve lo que envías.";
+"Thinks for a moment, then answers with a picture." = "Piensa un momento y responde con una imagen.";

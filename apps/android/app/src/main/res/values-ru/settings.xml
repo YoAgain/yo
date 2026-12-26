@@ -121,11 +121,13 @@
     <string name="services_title">Сервисы</string>
     <string name="services_added">Добавлен</string>
     <string name="services_bots">Боты</string>
-    <string name="services_bots_footer">Нажмите на бота, чтобы добавить и отправить Yo.</string>
     <string name="services_connect">Подключить</string>
     <string name="services_load_failed">Не удалось загрузить сервисы.</string>
     <string name="services_open">Открыть</string>
     <string name="services_open_title">Открыть %1$s?</string>
+    <string name="services_about_ifttt">Связывает Yo с IFTTT.</string>
+    <string name="services_about_ping">Отправляет обратно то, что вы прислали.</string>
+    <string name="services_about_yogpt">Немного думает и отвечает картинкой.</string>
     <string name="settings_account_recovery">Восстановление</string>
     <string name="settings_add_friends">Добавить друзей</string>
     <string name="settings_block">Заблокировать</string>
