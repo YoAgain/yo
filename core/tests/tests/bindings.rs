@@ -1493,6 +1493,106 @@ fn roundtrip_answers_while_the_app_listens() {
     assert!(took.iter().all(|(ms, elapsed)| ms.is_some() && *elapsed < Duration::from_secs(3)), "{took:?}");
 }
 
+/// The app's transport, on which a probe's own fetch (three seconds) comes back long after the listener's.
+struct ListenerFirst(App);
+
+impl HttpTransport for ListenerFirst {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        let own = path.contains("wait=3");
+        let answer = self.0.request(method, path, headers, body);
+        if own {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
+        answer
+    }
+}
+
+/// A turn whose step on the listener's thread ends slowly, as a save on a phone's disk does.
+struct SlowSave(Arc<Process>);
+
+impl yo::StateLock for SlowSave {
+    fn front(&self) -> bool {
+        true
+    }
+
+    fn doing(&self, _: String) {}
+
+    fn lock(&self) -> Result<(), yo::YoError> {
+        yo::StateLock::lock(self.0.as_ref())
+    }
+
+    fn held(&self) -> bool {
+        yo::StateLock::held(self.0.as_ref())
+    }
+
+    fn unlock(&self, saved: bool) {
+        if saved && std::thread::current().name() == Some("listening") {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+        yo::StateLock::unlock(self.0.as_ref(), saved);
+    }
+}
+
+/// The listener's fetch had the probe's reply and opened it: the round trip is over then, not once that step has
+/// saved and given its turn back.
+#[test]
+fn roundtrip_ends_as_the_reply_is_opened_not_after_the_listener_s_save() {
+    use std::time::{Duration, Instant};
+    let hub = TestHub::start();
+    let disk = Disk::new();
+    let a = YoClient::register_username_db(
+        Arc::new(ListenerFirst(App(Http::new(hub.url())))),
+        disk.db(),
+        vec![7; 32],
+        Some(Arc::new(SlowSave(Process::new(&disk)))),
+        username(random_u64() % 1_000_000_000),
+        None,
+        None,
+        None,
+        None,
+        0,
+        String::new(),
+        None,
+    )
+    .unwrap();
+    a.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    let mut ping = yo_tests::register(Http::new(hub.url()), "PING", None);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (listening, stopped) = (a.clone(), stop.clone());
+    let listener = std::thread::Builder::new()
+        .name("listening".into())
+        .spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                listening.sync(5).unwrap();
+            }
+        })
+        .unwrap();
+    let answering = stop.clone();
+    let responder = std::thread::spawn(move || {
+        while !answering.load(Ordering::Relaxed) {
+            ping.sync(1).unwrap();
+            for (user, token) in ping.take_probe_requests() {
+                ping.echo_probe(&user, token).unwrap();
+            }
+        }
+    });
+    let mut took = Vec::new();
+    // The first makes the session; the later ones are a reply each.
+    for _ in 0..4 {
+        std::thread::sleep(Duration::from_millis(1500));
+        let began = Instant::now();
+        assert!(a.round_trip_probe("PING".into(), 3000).unwrap().is_some());
+        took.push(began.elapsed());
+    }
+    stop.store(true, Ordering::Relaxed);
+    listener.join().unwrap();
+    responder.join().unwrap();
+    eprintln!("probes beside a slow save: {took:?}");
+    assert!(took[1..].iter().all(|took| *took < Duration::from_millis(500)), "{took:?}");
+}
+
 #[test]
 fn the_app_layer_reads_and_marks_support_replies() {
     let config =
