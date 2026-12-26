@@ -1,5 +1,5 @@
-// Settings › Services: the Yo Services catalog (api.justyo.app/services) and the services this account is connected
-// with (IFTTT…), since when, and Disconnect. A bot tapped is asked about on the list ("Add & Yo").
+// Settings › Services: the hub's catalog of services and the ones this account is connected with (IFTTT…), since when,
+// and Disconnect. A bot tapped is asked about on the list ("Add & Yo").
 // The core keeps the connections (synced, the same on every device); Disconnect is its disconnect: the service is told,
 // end-to-end encrypted, and forgets this account.
 import Foundation
@@ -37,23 +37,11 @@ extension ConnectedService {
   }
 }
 
-/// Asked only while Settings › Services is open, at most once an hour; the catalog and its pictures stay on the phone.
+/// Asked only while Settings › Services is open, at most once an hour, and like all else inside OHTTP, naming no account;
+/// the catalog and its pictures stay on the phone. A hub that has none (from before it) leaves what is here.
 extension ServiceCatalog {
-  private static let endpoint = URL(string: base + "/services")!
   private static let cacheKey = "services.catalog.v1"
   private static let timeKey = "services.catalog.at"
-  private static let maxLogoBytes = 512 * 1024
-
-  private static let session: URLSession = {
-    let config = URLSessionConfiguration.ephemeral
-    config.httpCookieStorage = nil
-    config.httpShouldSetCookies = false
-    config.urlCredentialStorage = nil
-    config.urlCache = nil
-    config.timeoutIntervalForRequest = 12
-    config.timeoutIntervalForResource = 15
-    return URLSession(configuration: config)
-  }()
 
   static func cached(includeTests: Bool = Hub.isDevApp) -> [ServiceEntry]? {
     guard let data = UserDefaults.standard.data(forKey: cacheKey) else { return nil }
@@ -63,7 +51,8 @@ extension ServiceCatalog {
   static var isFresh: Bool { fresh(UserDefaults.standard.object(forKey: timeKey) as? Date) }
 
   static func fetch(includeTests: Bool = Hub.isDevApp) async -> [ServiceEntry]? {
-    guard let data = await load(endpoint, most: maxBytes), let entries = decode(data, includeTests: includeTests)
+    guard let data = await ask({ try servicesCatalog(transport: Hub.transport) }),
+      let entries = decode(data, includeTests: includeTests)
     else { return nil }
     UserDefaults.standard.set(data, forKey: cacheKey)
     UserDefaults.standard.set(Date(), forKey: timeKey)
@@ -71,11 +60,12 @@ extension ServiceCatalog {
   }
 
   /// A service's picture, small; kept once it reads as one.
-  static func logo(_ url: URL) async -> UIImage? {
+  static func logo(_ path: String) async -> UIImage? {
     let folder = URL.cachesDirectory.appending(path: "service-logos", directoryHint: .isDirectory)
-    let file = folder.appending(path: "\(url.lastPathComponent)-\(url.query() ?? "")")
+    let file = folder.appending(path: path.replacing("/services/", with: "").replacing("?v=", with: "-"))
     if let kept = try? Data(contentsOf: file), let image = picture(kept) { return image }
-    guard let data = await load(url, most: maxLogoBytes), let image = picture(data) else { return nil }
+    guard let data = await ask({ try serviceLogo(transport: Hub.transport, path: path) }), let image = picture(data)
+    else { return nil }
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try? data.write(to: file, options: .atomic)
     return image
@@ -94,29 +84,9 @@ extension ServiceCatalog {
     return UIImage(cgImage: image)
   }
 
-  /// Never more than `most` bytes, and never from anywhere else.
-  private static func load(_ url: URL, most: Int) async -> Data? {
-    guard let (bytes, response) = try? await session.bytes(for: request(url), delegate: NoRedirects()),
-      (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= Int64(most)
-    else { return nil }
-    var data = Data()
-    do {
-      for try await byte in bytes {
-        data.append(byte)
-        if data.count > most {
-          bytes.task.cancel()
-          return nil
-        }
-      }
-    } catch { return nil }
-    return data
-  }
-
-  private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(
-      _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-      newRequest request: URLRequest
-    ) async -> URLRequest? { nil }
+  /// No answer, or none this hub has, is nothing to report: the page says it, or shows what it had.
+  private static func ask(_ work: @escaping @Sendable () throws -> Data) async -> Data? {
+    try? await Hub.run(reportErrors: false, work)
   }
 }
 
@@ -233,9 +203,9 @@ struct ServicesPage: View {
     return layout {
       HStack(spacing: 12) {
         if entry.bridge {
-          ServiceIcon(name: entry.name, logoURL: entry.logoURL)
+          ServiceIcon(name: entry.name, logoPath: entry.logoPath)
         } else {
-          BotServiceIcon(name: entry.name, logoURL: entry.logoURL)
+          BotServiceIcon(name: entry.name, logoPath: entry.logoPath)
         }
         VStack(alignment: .leading, spacing: 2) {
           Text(entry.name)
@@ -351,7 +321,7 @@ struct ServicesPage: View {
 
 private struct ServiceIcon: View {
   let name: String
-  let logoURL: URL?
+  let logoPath: String?
   var size: CGFloat = 36
   @State private var logo: UIImage?
 
@@ -368,20 +338,20 @@ private struct ServiceIcon: View {
         Avatar(name: name, size: size)
       }
     }
-    .task(id: logoURL) {
-      guard let logoURL else { return logo = nil }
-      logo = await ServiceCatalog.logo(logoURL)
+    .task(id: logoPath) {
+      guard let logoPath else { return logo = nil }
+      logo = await ServiceCatalog.logo(logoPath)
     }
   }
 }
 
 private struct BotServiceIcon: View {
   let name: String
-  let logoURL: URL?
+  let logoPath: String?
   var size: CGFloat = 36
 
   var body: some View {
-    ServiceIcon(name: name, logoURL: logoURL, size: size)
+    ServiceIcon(name: name, logoPath: logoPath, size: size)
       .overlay(alignment: .bottomTrailing) {
         Text("/")
           .font(.yo(9))

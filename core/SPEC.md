@@ -324,7 +324,12 @@ Bridge    other service ──► Oy: /v1/svc/NAME/hook/… ──► executor �
   to fetch: at most 50 a fetch, of the last 7 days; an older one goes.
 - A connection travels as type 14 Connect (§3.2) between the user and the service. Its state, and since when it is
   connected, are in the storage (§4.3), the same on every device: Settings › Services lists the connected
-  services, since when, and Disconnect (an end by fresh code), beside the catalog's others (§4.1 Outside OHTTP).
+  services, since when, and Disconnect (an end by fresh code), beside the others of the catalog.
+- The catalog comes from the hub inside OHTTP (`/v1/services`, OyIP §4.5), never from `api.justyo.app`, which is for the
+  web. An app asks only while Settings › Services is open, at most once an hour, for a logo once, and keeps both; a hub
+  without it changes nothing. The catalog is not
+  trusted: an app takes only plain names, short texts, logos by the catalog's own paths and links to hosts it knows,
+  and asks before it opens one.
 - The connection is Yo's alone (the client takes type 14 itself, OyIP §3.2, and `s` is an app field, OyIP §4.3). A
   service's answer counts only with the code it was asked by (`w` for connected or refused, `e` for ended); connected
   sets `s` (since) unless already connected, an end clears it. A changed connection's time is set past the stored one;
@@ -391,12 +396,6 @@ Envelopes, padding, signed requests, endpoints and status codes are OyIP's.
     see the IP, time and the call); the executor's calls to the other side leave from the node (the other side sees the
     node's IP, time and what the call carries, which is what the person connected it for); so does a picture it fetches
     from a public address that side names (that host sees the node's IP, time and the address).
-  - The services' catalog: `GET https://api.justyo.app/services` and the logos it names (`/services/NAME.png`), direct,
-    through Cloudflare. Only while Settings › Services is open, at most once an hour, a logo once. Cloudflare and the hub
-    see the IP, time and that the catalog was asked for: no account, no `Yo-App`, no cookie, and one `User-Agent` (`Yo`)
-    and `Accept-Language` (`en`) for everybody. Nothing of it names a connected service: the answer and the logos are
-    the same for all. It is not trusted: an app takes only plain names, short texts, logos of that host and links to
-    hosts it knows, and asks before it opens one.
   - Links the app opens or shares (invite links, justyo.co pages, the store pages, a partner's own pages after
     connecting) open in the browser or the store, not through the hub: that site or store, and a proxy in front of
     it, sees the IP, time and the address opened (an invite link names a username; a fragment after `#` stays in the

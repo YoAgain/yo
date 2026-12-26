@@ -45,9 +45,9 @@ class ServicesTest {
 
         val release = parseServicesCatalog(raw, includeTests = false)!!
         assertEquals(listOf("IFTTT", "PING", "YoGPT"), release.map { it.name })
-        assertEquals("https://api.justyo.app/services/ifttt.png?v=1f7f3249", release[0].logoUrl)
+        assertEquals("/services/ifttt.png?v=1f7f3249", release[0].logoPath)
         assertEquals("https://ifttt.ai/yo", release[0].connectUrl)
-        assertNull(release[1].logoUrl)
+        assertNull(release[1].logoPath)
 
         val dev = parseServicesCatalog(raw, includeTests = true)!!
         assertEquals(listOf("IFTTT", "PING", "PINGTEST", "YoGPT"), dev.map { it.name })
@@ -90,7 +90,8 @@ class ServicesTest {
     }
 
     @Test fun nothingInItIsNoCatalog() {
-        for (raw in listOf("", "[]", "{}", """{"services":[]}""", "<html>", "[", "[".repeat(100_000))) {
+        for (raw in listOf("", "[]", "{}", """{"services":[]}""", "<html>", "[", "[".repeat(100_000),
+            "[" + entry("PING") + " ".repeat(MAX_CATALOG) + "]")) {
             assertNull(raw.take(20), parseServicesCatalog(raw, includeTests = true))
         }
     }
@@ -115,19 +116,11 @@ class ServicesTest {
         assertEquals(listOf("1", "2", "3", "4"), bridgeItems(catalog, all).map { it.connection?.user })
     }
 
-    @Test fun picturesOnlyFromTheCatalogsHost() {
-        fun url(logo: String?) = ServiceEntry("A", bridge = true, logo = logo).logoUrl
-        assertEquals("https://api.justyo.app/services/ifttt.png?v=1f7f3249", url("/services/ifttt.png?v=1f7f3249"))
-        assertEquals("https://api.justyo.app/services/ping.png", url("/services/ping.png"))
+    @Test fun picturesOnlyByTheCatalogsPaths() {
+        fun url(logo: String?) = ServiceEntry("A", bridge = true, logo = logo).logoPath
+        for (good in listOf("/services/ifttt.png?v=1f7f3249", "/services/ping.png")) assertEquals(good, url(good))
         for (bad in listOf(null, "", "//evil.example/a.png", "https://evil.example/a.png", "/services/../a.png", "/a.png",
-            "/services/a.svg", "@evil.example/services/a.png", "/services/a.png?u=1", "/services/a.png\n")) assertNull(bad, url(bad))
-    }
-
-    /** No account, app version or language: what goes on the wire of a request outside OHTTP. */
-    @Test fun theRequestSaysNothingOfWhoAsks() {
-        val request = serviceRequest("https://api.justyo.app/services")
-        assertEquals(mapOf("User-Agent" to "Yo", "Accept-Language" to "en"), request.headers.toMap())
-        assertEquals("GET", request.method)
+            "/services/a.svg", "@evil.example/services/a.png", "/services/a.png?u=1", "/services/a.b.png", "/services/a.png\n")) assertNull(bad, url(bad))
     }
 
     @Test fun askedAtMostOnceAnHour() {

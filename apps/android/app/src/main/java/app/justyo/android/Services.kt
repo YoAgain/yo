@@ -30,24 +30,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.core.net.toUri
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.oy.HttpTransport
 import uniffi.yo.*
 
 /**
- * Settings › Services: the Yo Services catalog (api.justyo.app/services) and the services this account is connected
- * with (IFTTT…), since when, and Disconnect. A bot tapped is asked about on the list ("Add & Yo").
+ * Settings › Services: the hub's catalog of services and the ones this account is connected with (IFTTT…), since when,
+ * and Disconnect. A bot tapped is asked about on the list ("Add & Yo").
  * The core keeps the connections (synced, the same on every device); Disconnect is its disconnect: the service is told,
  * end-to-end encrypted, and forgets this account.
  */
@@ -78,8 +73,8 @@ internal data class ServiceEntry(
     val isTest: Boolean
         get() = name.lowercase() == "pingtest" || about.lowercase().contains("(for tests)")
 
-    /** Its picture: only one of the catalog's own host, by the path the server gives. */
-    val logoUrl: String? get() = logo?.takeIf(LogoPath::matches)?.let { ServiceCatalog.API_BASE + it }
+    /** Its picture, by the path the hub has it at; null for any other path. */
+    val logoPath: String? get() = logo?.takeIf(LogoPath::matches)
 
     /** Where connecting it begins, in the browser: the catalog's address if it is one of a partner's known here, else
      *  justyo.co's own page for the service. */
@@ -96,7 +91,8 @@ private val Partners = setOf("justyo.co", "ifttt.com", "ifttt.ai")
 private val PartnerPage = Regex("https://([a-z0-9.-]+)/[A-Za-z0-9._/-]*")
 internal const val MAX_SERVICES = 40
 internal const val MAX_ABOUT = 80
-private val LogoPath = Regex("/services/[A-Za-z0-9._-]{1,64}\\.png(\\?v=[A-Za-z0-9]{1,64})?")
+internal const val MAX_CATALOG = 256 * 1024
+private val LogoPath = Regex("/services/[A-Za-z0-9_-]{1,64}\\.png(\\?v=[A-Za-z0-9]{1,64})?")
 private val ServiceName = Regex("[A-Za-z0-9._]{1,32}")
 
 /**
@@ -105,6 +101,7 @@ private val ServiceName = Regex("[A-Za-z0-9._]{1,32}")
  * later kind is never offered as one. As iOS's ServiceCatalog.swift.
  */
 internal fun parseServicesCatalog(raw: String, includeTests: Boolean = BuildConfig.DEBUG): List<ServiceEntry>? = runCatching {
+    require(raw.length <= MAX_CATALOG)
     val array = JSONArray(raw)
     val seen = HashSet<String>()
     val out = ArrayList<ServiceEntry>()
@@ -136,8 +133,8 @@ internal fun brief(text: String): String {
     return line.substring(0, line.offsetByCodePoints(0, MAX_ABOUT - 1)) + "…"
 }
 
-/** The catalog's bridges, each with its connection, then every connection the catalog does not name (no catalog here
- *  yet, or a service taken out of it): what is connected can always be disconnected. */
+/** The catalog's bridges each with its connection, then every connection the catalog does
+ *  not name (no catalog here yet, or a service taken out of it): what is connected can always be disconnected. */
 internal fun bridgeItems(catalog: List<ServiceEntry>, connections: List<ConnectedService>): List<BridgeServiceItem> {
     val left = connections.toMutableList()
     val items = catalog.filter { it.bridge }.map { entry ->
@@ -147,33 +144,15 @@ internal fun bridgeItems(catalog: List<ServiceEntry>, connections: List<Connecte
     return items + left.map { BridgeServiceItem(ServiceEntry(it.name, bridge = true), it) }
 }
 
-/** Direct, outside OHTTP (YoIP 4.1): so it says nothing of who asks. The same for everybody: no account, no cookie, and
- *  no version or language; the same as iOS sends. */
-internal fun serviceRequest(url: String): Request =
-    Request.Builder().url(url).header("User-Agent", "Yo").header("Accept-Language", "en").build()
-
-/** As long as the server says it holds (an hour), the catalog is not asked for again, however often the page opens. */
+/** Within an hour the catalog is not asked for again, however often the page opens. */
 internal fun catalogFresh(at: Long, now: Long) = now - at in 0 until 3_600_000
 
-/** Asked only while Settings › Services is open, at most once an hour; the catalog and its pictures stay on the phone. */
+/** Asked only while Settings › Services is open, at most once an hour, and like all else inside OHTTP, naming no account;
+ *  the catalog and its pictures stay on the phone. A hub that has none (from before it) leaves what is here. */
 internal object ServiceCatalog {
-    const val API_BASE = "https://api.justyo.app"
-    private const val ENDPOINT = "$API_BASE/services"
     private const val PREFS = "services_catalog"
     private const val CACHE_KEY = "catalog_v1"
     private const val TIME_KEY = "catalog_at"
-    private const val MAX_CATALOG_BYTES = 256 * 1024
-    private const val MAX_LOGO_BYTES = 512 * 1024
-
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .callTimeout(12, TimeUnit.SECONDS)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-    }
 
     @Volatile private var memoryCache: List<ServiceEntry>? = null
     private val logos = ConcurrentHashMap<String, ImageBitmap>()
@@ -188,9 +167,8 @@ internal object ServiceCatalog {
     fun isFresh(context: Context) = catalogFresh(
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(TIME_KEY, 0), System.currentTimeMillis())
 
-    fun fetch(context: Context, includeTests: Boolean = BuildConfig.DEBUG): List<ServiceEntry>? {
-        val bytes = fetchBytes(ENDPOINT, MAX_CATALOG_BYTES) ?: return null
-        val raw = bytes.toString(Charsets.UTF_8)
+    fun fetch(context: Context, transport: HttpTransport, includeTests: Boolean = BuildConfig.DEBUG): List<ServiceEntry>? {
+        val raw = runCatching { servicesCatalog(transport) }.getOrNull()?.toString(Charsets.UTF_8) ?: return null
         val parsed = parseServicesCatalog(raw, includeTests) ?: return null
         memoryCache = parsed
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
@@ -200,18 +178,18 @@ internal object ServiceCatalog {
         return parsed
     }
 
-    fun cachedLogo(url: String): ImageBitmap? = logos[url]
+    fun cachedLogo(path: String): ImageBitmap? = logos[path]
 
     /** A service's picture, small; kept once it reads as one. */
-    fun loadLogo(context: Context, url: String): ImageBitmap? {
-        logos[url]?.let { return it }
+    fun loadLogo(context: Context, transport: HttpTransport, path: String): ImageBitmap? {
+        logos[path]?.let { return it }
         val dir = File(context.applicationContext.cacheDir, "service-logos")
-        val file = File(dir, sha256Hex(url))
-        val kept = if (file.isFile && file.length() in 1..MAX_LOGO_BYTES) runCatching { picture(file.readBytes()) }.getOrNull() else null
-        val bitmap = kept ?: fetchBytes(url, MAX_LOGO_BYTES)?.let { bytes ->
+        val file = File(dir, path.removePrefix("/services/").replace("?v=", "-"))
+        val kept = if (file.isFile) runCatching { picture(file.readBytes()) }.getOrNull() else null
+        val bitmap = kept ?: runCatching { serviceLogo(transport, path) }.getOrNull()?.let { bytes ->
             picture(bytes)?.also { runCatching { dir.mkdirs(); file.writeBytes(bytes) } }
         } ?: return null
-        logos[url] = bitmap
+        logos[path] = bitmap
         return bitmap
     }
 
@@ -224,29 +202,6 @@ internal object ServiceCatalog {
         options.inSampleSize = Integer.highestOneBit(maxOf(1, side / 144))
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
     }
-
-    private fun fetchBytes(url: String, maxBytes: Int): ByteArray? = runCatching {
-        client.newCall(serviceRequest(url)).execute().use { response ->
-            if (response.code != 200) return@use null
-            val body = response.body
-            if (body.contentLength() > maxBytes) return@use null
-            body.byteStream().use { stream ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(4096)
-                while (true) {
-                    val n = stream.read(buf)
-                    if (n < 0) break
-                    if (out.size() + n > maxBytes) return@use null
-                    out.write(buf, 0, n)
-                }
-                out.toByteArray()
-            }
-        }
-    }.getOrNull()
-
-    private fun sha256Hex(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(Locale.ROOT, it) }
 }
 
 private fun openServiceUrl(context: Context, url: String) {
@@ -288,7 +243,7 @@ private fun openServiceUrl(context: Context, url: String) {
     LaunchedEffect(retryTick) {
         if (catalog.isNotEmpty() && ServiceCatalog.isFresh(context)) return@LaunchedEffect
         loading = true
-        withContext(Dispatchers.IO) { ServiceCatalog.fetch(context) }?.let { catalog = it } // else the one from before stays
+        withContext(Dispatchers.IO) { ServiceCatalog.fetch(context, repo.transport) }?.let { catalog = it } // else the one from before stays
         loading = false
     }
 
@@ -325,7 +280,7 @@ private fun openServiceUrl(context: Context, url: String) {
                     val leave = "${stringResource(R.string.services_disconnect)}, ${item.entry.name}"
                     Setting(
                         item.entry.name,
-                        leading = { ServiceLogo(item.entry.name, item.entry.logoUrl, 36) },
+                        leading = { ServiceLogo(repo.transport, item.entry.name, item.entry.logoPath, 36) },
                         supporting = supporting,
                         trailing = when (connection.phase) {
                             ConnectedService.Phase.CONNECTED -> { {
@@ -340,7 +295,7 @@ private fun openServiceUrl(context: Context, url: String) {
                 } else {
                     Setting(
                         item.entry.name,
-                        leading = { ServiceLogo(item.entry.name, item.entry.logoUrl, 36) },
+                        leading = { ServiceLogo(repo.transport, item.entry.name, item.entry.logoPath, 36) },
                         supporting = supporting,
                         trailing = if (connections == null) null else { {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -372,7 +327,7 @@ private fun openServiceUrl(context: Context, url: String) {
                 val added = usernameSkeleton(bot.name) in addedSkeletons
                 Setting(
                     bot.name,
-                    leading = { BotServiceIcon(bot.name, bot.logoUrl, 36) },
+                    leading = { BotServiceIcon(repo.transport, bot.name, bot.logoPath, 36) },
                     supporting = aboutText(bot),
                     trailing = if (added) { {
                         Icon(Icons.Default.CheckCircle, stringResource(R.string.services_added), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
@@ -477,11 +432,11 @@ private fun openServiceUrl(context: Context, url: String) {
     else -> entry.about
 }
 
-@Composable private fun ServiceLogo(name: String, logoUrl: String?, diameter: Int) {
+@Composable private fun ServiceLogo(transport: HttpTransport, name: String, logoPath: String?, diameter: Int) {
     val context = LocalContext.current
-    val bitmap by produceState(logoUrl?.let(ServiceCatalog::cachedLogo), logoUrl) {
-        if (logoUrl != null && value == null) {
-            value = withContext(Dispatchers.IO) { ServiceCatalog.loadLogo(context, logoUrl) }
+    val bitmap by produceState(logoPath?.let(ServiceCatalog::cachedLogo), logoPath) {
+        if (logoPath != null && value == null) {
+            value = withContext(Dispatchers.IO) { ServiceCatalog.loadLogo(context, transport, logoPath) }
         }
     }
     val image = bitmap
@@ -497,9 +452,9 @@ private fun openServiceUrl(context: Context, url: String) {
     }
 }
 
-@Composable private fun BotServiceIcon(name: String, logoUrl: String?, diameter: Int) {
+@Composable private fun BotServiceIcon(transport: HttpTransport, name: String, logoPath: String?, diameter: Int) {
     Box(Modifier.size(diameter.dp)) {
-        ServiceLogo(name, logoUrl, diameter)
+        ServiceLogo(transport, name, logoPath, diameter)
         Box(
             Modifier
                 .align(Alignment.BottomEnd)

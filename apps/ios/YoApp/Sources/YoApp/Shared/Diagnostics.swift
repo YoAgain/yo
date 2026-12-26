@@ -30,6 +30,8 @@ enum Noise {
       // A username checked while typed, no storage yet, or no backup behind the chosen passkey or key.
       if route.hasPrefix("/v1/username/") { return status == 400 || status == 409 }
       if route == "/v1/storage" || route.hasPrefix("/v1/backup/") { return status == 404 }
+      // The services' catalog of a hub from before it, or a logo not there (any more).
+      if route == "/v1/services" || route.hasPrefix("/v1/services/") { return status == 404 }
       fallthrough
     case "DELETE":
       // A photo or video no longer there: the core says unavailable.
