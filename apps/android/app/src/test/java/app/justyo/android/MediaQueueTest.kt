@@ -113,7 +113,9 @@ class MediaQueueTest {
     /** It waited until the upload it shares was closed: its own, under another id, and nothing said of it. */
     @Test fun oneTooLateIsUploadedForItself() = runBlocking {
         val uploads = CopyOnWriteArrayList<Int>()
-        val core = Core("A", upload = { uploads += it }) { if (it == 9) throw YoException.MediaClosed() }
+        // Only the first: its own gets a random id, which may begin with the same byte.
+        val late = java.util.concurrent.atomic.AtomicBoolean(true)
+        val core = Core("A", upload = { uploads += it }) { if (late.getAndSet(false)) throw YoException.MediaClosed() }
         core.shares["pick"] = YoMedia(ByteArray(16) { 9 }, ByteArray(32), ByteArray(32), 1u, 8u, 8u)
         sessions.begin(core)
         picked("A", "one")
