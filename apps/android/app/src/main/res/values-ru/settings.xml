@@ -127,6 +127,7 @@
     <string name="services_bots">Боты</string>
     <string name="services_connect">Подключить</string>
     <string name="services_load_failed">Не удалось загрузить сервисы.</string>
+    <string name="services_none">Сервисов пока нет.</string>
     <string name="services_open">Открыть</string>
     <string name="services_open_title">Открыть %1$s?</string>
     <string name="services_about_ifttt">Связывает Yo с IFTTT.</string>

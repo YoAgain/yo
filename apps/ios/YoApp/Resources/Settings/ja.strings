@@ -306,6 +306,7 @@
 "Bots" = "ボット";
 "Connect" = "接続";
 "Couldn’t load services." = "サービスを読み込めませんでした。";
+"No services yet." = "サービスはまだありません。";
 "Retry" = "再試行";
 "Open" = "開く";
 "Open %@?" = "%@を開きますか？";

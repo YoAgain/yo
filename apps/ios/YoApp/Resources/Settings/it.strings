@@ -308,6 +308,7 @@
 "Bots" = "Bot";
 "Connect" = "Collega";
 "Couldn’t load services." = "Impossibile caricare i servizi.";
+"No services yet." = "Ancora nessun servizio.";
 "Retry" = "Riprova";
 "Open" = "Apri";
 "Open %@?" = "Aprire %@?";

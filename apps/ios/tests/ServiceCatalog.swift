@@ -70,6 +70,7 @@ func answer(_ raw: String?, _ refused: UInt16? = nil) -> ServiceCatalog.Answer {
   ServiceCatalog.answer(raw.map { Data($0.utf8) }, refused: refused, includeTests: false)
 }
 check(answer(nil, 404) == .none, "a hub without a catalog: no error")
+check(answer("[]") == .none, "a hub without services: no error")
 for status: UInt16? in [nil, 429, 500, 503] { check(answer(nil, status) == .failed, "no answer: \(status ?? 0)") }
 check(answer("<html>") == .failed, "not a catalog")
 check(answer("[" + entry("PING") + "]") == .entries([ServiceEntry(name: "PING", about: "x", bridge: false)]), "the catalog")

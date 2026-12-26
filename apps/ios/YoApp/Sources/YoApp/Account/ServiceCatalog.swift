@@ -66,13 +66,14 @@ enum ServiceCatalog {
   /// What the page makes of the hub's answer.
   enum Answer: Equatable {
     case entries([ServiceEntry])
-    /// A hub from before the catalog (404): nothing is wrong, there is no list, or the one from before.
+    /// A hub from before the catalog (404), or with an empty one: nothing is wrong, there is no list, or the one from before.
     case none
     case failed
   }
 
   static func answer(_ data: Data?, refused: UInt16?, includeTests: Bool) -> Answer {
     if refused == 404 { return .none }
+    if let data, let list = try? JSONSerialization.jsonObject(with: data) as? [Any], list.isEmpty { return .none }
     return data.flatMap { decode($0, includeTests: includeTests) }.map(Answer.entries) ?? .failed
   }
 

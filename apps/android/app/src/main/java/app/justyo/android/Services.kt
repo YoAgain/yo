@@ -122,7 +122,7 @@ internal fun parseServicesCatalog(raw: String, includeTests: Boolean = BuildConf
 }.getOrNull()
 
 /** The hub's answer: its entries, or none. [failed]: it could not be asked, or its answer does not read. A hub from before
- *  the catalog (404) is neither: nothing is wrong, there is no list, or the one from before. */
+ *  the catalog (404), or with an empty one, is neither: nothing is wrong, there is no list, or the one from before. */
 internal class CatalogAnswer(val raw: String?, val entries: List<ServiceEntry>?, val failed: Boolean)
 
 internal fun catalogAnswer(includeTests: Boolean, ask: () -> ByteArray): CatalogAnswer {
@@ -130,7 +130,8 @@ internal fun catalogAnswer(includeTests: Boolean, ask: () -> ByteArray): Catalog
         return CatalogAnswer(null, null, failed = (e as? YoException.Refused)?.status?.toInt() != 404)
     }
     val entries = parseServicesCatalog(raw, includeTests)
-    return CatalogAnswer(raw, entries, failed = entries == null)
+    val none = entries == null && runCatching { JSONArray(raw).length() == 0 }.getOrDefault(false)
+    return CatalogAnswer(raw, entries, failed = entries == null && !none)
 }
 
 /** One short line: no line breaks, control or direction characters. */
@@ -387,7 +388,7 @@ private fun openServiceUrl(context: Context, url: String) {
                 onClick = { retryTick++ },
             ),
         )
-    }
+    } else if (!loading && connections != null && bridges.isEmpty() && bots.isEmpty()) Note(stringResource(R.string.services_none))
 
     opening?.let { url ->
         AlertDialog(

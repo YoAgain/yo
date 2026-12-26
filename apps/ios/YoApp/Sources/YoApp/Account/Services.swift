@@ -176,6 +176,11 @@ struct ServicesPage: View {
             Button(tr("Retry")) { Task { await loadCatalog() } }
           }
         }
+      } else if connections != nil && bridges.isEmpty && bots.isEmpty {
+        Section {
+          Text(tr("No services yet.")).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+        }
       }
     }
     .navigationTitle(tr("Services"))

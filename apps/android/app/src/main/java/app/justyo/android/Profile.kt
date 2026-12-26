@@ -196,7 +196,7 @@ internal fun fitCheck(text: String): (androidx.compose.ui.text.TextLayoutResult)
     Box(modifier.size(12.dp).background(Color.White, CircleShape).padding(1.5.dp).background(Color(0xFFFF3B30), CircleShape))
 }
 
-@Composable private fun Note(text: String) {
+@Composable internal fun Note(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

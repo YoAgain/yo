@@ -127,6 +127,7 @@
     <string name="services_bots">Bots</string>
     <string name="services_connect">Σύνδεση</string>
     <string name="services_load_failed">Δεν φορτώθηκαν οι υπηρεσίες.</string>
+    <string name="services_none">Δεν υπάρχουν υπηρεσίες ακόμη.</string>
     <string name="services_open">Άνοιγμα</string>
     <string name="services_open_title">Άνοιγμα %1$s;</string>
     <string name="services_about_ifttt">Συνδέει το Yo με το IFTTT.</string>

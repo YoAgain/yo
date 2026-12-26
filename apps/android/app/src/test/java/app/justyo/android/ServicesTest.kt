@@ -141,6 +141,7 @@ class ServicesTest {
         for (error in listOf(YoException.Network("offline"), YoException.Refused(429u), YoException.Refused(503u))) {
             assertTrue("$error", catalogAnswer(false) { throw error }.failed)
         }
+        catalogAnswer(false) { "[]".toByteArray() }.let { assertFalse("a hub without services", it.failed); assertNull(it.entries) }
         assertTrue("not a catalog", catalogAnswer(false) { "<html>".toByteArray() }.failed)
         val there = catalogAnswer(false) { "[${entry("PING")}]".toByteArray() }
         assertEquals(listOf("PING"), there.entries!!.map { it.name })

@@ -127,6 +127,7 @@
     <string name="services_bots">Bots</string>
     <string name="services_connect">Verbinden</string>
     <string name="services_load_failed">Dienste konnten nicht geladen werden.</string>
+    <string name="services_none">Noch keine Dienste.</string>
     <string name="services_open">Öffnen</string>
     <string name="services_open_title">%1$s öffnen?</string>
     <string name="services_about_ifttt">Verbindet Yo mit IFTTT.</string>
