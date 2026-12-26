@@ -54,6 +54,13 @@ internal interface YoWays<C : Any> {
     fun nobodyIn(group: Friend)
 }
 
+/** A friend added: [kept] on this phone, then their first Yo begins, and only then the list goes to the hub, which may take
+ *  as long as the line does. The other way round Yo ended meanwhile left the friend on the list and the Yo never sent. */
+internal suspend fun <F> friendAdded(kept: suspend () -> F, yo: (F) -> Unit, stored: () -> Unit) {
+    yo(kept())
+    stored()
+}
+
 /** The core can give no number now: the account signed out, or what it keeps does not read. */
 internal class NotNow : Exception()
 
@@ -83,24 +90,29 @@ internal class YoSends<C : Any>(
     private fun clientOf(began: Session<C>) = sessions.now?.takeIf { it.id == began.id }?.client
 
     /** What its bar said of it ("Sent Yo", "Waiting to Send", why it did not go), for the widget; null: nothing.
-     *  [tap]: the widget's, its number too. [kept]: no new one, the next of those kept for [target]. */
-    suspend fun send(friend: Friend, began: Session<C>, tap: String? = null, kept: Kept? = null, target: String = friend.target): String? {
+     *  [tap]: the widget's, its number too. [kept]: no new one, the next of those kept for [target]. [number]: on disk already ([hold]). */
+    suspend fun send(friend: Friend, began: Session<C>, tap: String? = null, kept: Kept? = null, target: String = friend.target, number: String? = null): String? {
         underway.incrementAndGet()
-        try { return sendCounted(friend, began, tap, kept, target) } finally { underway.decrementAndGet() }
+        try { return sendCounted(friend, began, tap, kept, target, number) } finally { underway.decrementAndGet() }
     }
-    private suspend fun sendCounted(friend: Friend, began: Session<C>, tap: String?, kept: Kept?, target: String): String? {
+    /** The first Yo to a friend about to be added, on disk as this returns: Yo ended at any moment after, it goes by itself.
+     *  Its number, for [send]. Without the friend it goes nowhere. */
+    fun hold(friend: Friend, began: Session<C>): String = UUID.randomUUID().toString().also { number ->
+        sessions.during(began.id) { unsent.hold(friend.target, number, null) }
+    }
+    private suspend fun sendCounted(friend: Friend, began: Session<C>, tap: String?, kept: Kept?, target: String, before: String?): String? {
         if (kept != null) return turn(friend).withLock {
             val c = clientOf(began) ?: return null
             settle(c)
             send(c, friend, target, unsent.begin(target, kept == Kept.TAPPED) ?: return null, began, null, kept) {}
         }
-        val number = tap ?: UUID.randomUUID().toString()
+        val number = before ?: tap ?: UUID.randomUUID().toString()
         // The first to somebody, or slow (no answer, a dead connection, one before it): Yo may end before it does.
         val under = Any()
         var ended = false
-        var held = false
+        var held = before != null
         val hold = scope.launch(on) {
-            val first = ways.first(friend)
+            val first = before != null || ways.first(friend)
             if (!first) delay(HOLD_MS)
             val waits = synchronized(under) {
                 if (ended) null else sessions.during(began.id) { held = true; unsent.hold(target, number, tap) }

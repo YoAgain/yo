@@ -368,6 +368,25 @@ class YoSendsTest {
         }
     }
 
+    /** A friend added, also one removed before (their last Yo is still noted): the Yo is on disk before they are. Yo ended
+     *  right then, or at any moment of the send, it goes once. */
+    @Test fun aYoHeldForAFriendJustAddedGoesOnce() {
+        for (seed in 1..60) for (cut in listOf(null, 0L, 1L, 20L, 200L, 499L, 2_000L, 200_000L)) for (network in listOf(true, false)) {
+            val run = Run(seed)
+            run.app.known += "anna"
+            run.world.network = network
+            val app = run.app; val friend = app.friend("anna")!!; val began = app.sessions.now!!
+            val number = app.sends.hold(friend, began); run.tapped++
+            assertTrue("on disk", UnsentYos(run.world, clock = { 0 }) {}.also { it.load() }.has(friend.target, number))
+            if (cut != null) { app.scope.launch(run.time) { app.sends.send(friend, began, number = number) }; run.time.pass(cut) { false } }
+            run.end(); run.start()
+            run.world.network = true; run.app.sends.repeater.now()
+            run.time.pass(200_000) { false }
+            assertEquals("seed $seed, ended after $cut ms, network $network", listOf(number), run.world.arrived.map { it.third })
+            assertEquals(0, run.app.all())
+        }
+    }
+
     /** "Sending" from half a second on, once, and nothing of it after the end; not for a quick one nor a widget's. */
     @Test fun aSlowOneSaysSending() {
         val seen = HashSet<List<String>>()

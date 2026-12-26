@@ -1899,10 +1899,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val known = known(found.username ?: name, found.user)
         if (known != null && mark != null) matched(c, known.user, found.accountKey)
         if (known != null) { showSent(known, copy(ProductText.ALREADY_ADDED)); return }
-        addFriend(c, found.username ?: name, found.user, found.bot)
+        addFriend(c, found.username ?: name, found.user, found.bot, yo)
         if (mark != null) matched(c, found.user, found.accountKey)
-        // Its Yo goes on its own, the field free meanwhile; a failure says so on the bar, as any tap's.
-        if (yo) known(found.username ?: name, found.user)?.let { friend -> command { send(friend) } }
     }
     /** Their code named the key the hub names: noted for a friend on the list, on all of this account's devices. */
     private suspend fun matched(c: YoClient, user: String?, key: ByteArray) {
@@ -1914,16 +1912,25 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun codeMark(): String? = withContext(Dispatchers.IO) { runCatching { client?.codeMark() }.getOrNull() }
     private fun known(spelled: String, user: String?) = state.value.friends.firstOrNull { it.group == null && !it.gone &&
         ((user != null && it.user == user) || usernameSkeleton(it.name) == usernameSkeleton(spelled)) }
-    private suspend fun addFriend(c: YoClient, spelled: String, user: String?, bot: Boolean = false) {
-        changes.withLock {
-            if (known(spelled, user) != null) return@withLock
-            user?.let { removedUsers.remove(it) }
-            // The lookup said whether it is a bot: "/" at once, not first with the next refresh.
-            val friend = Friend(name = spelled, color = nextColor(state.value.friends), user = user, bot = bot)
-            if (friend.user != null) c.setFriend(friend.user, friend.name, friend.color.toUByte())
-            mutable.update { it.copy(friends = it.friends + friend) }; listFriends(); persist()
-        }
-        store(c)
+    /** [yo]: their first Yo goes on its own, the field free meanwhile; a failure says so on the bar, as any tap's. */
+    private suspend fun addFriend(c: YoClient, spelled: String, user: String?, bot: Boolean = false, yo: Boolean) {
+        var number: String? = null
+        friendAdded(
+            kept = { changes.withLock {
+                known(spelled, user)?.let { return@withLock it }
+                user?.let { removedUsers.remove(it) }
+                // The lookup said whether it is a bot: "/" at once, not first with the next refresh.
+                val friend = Friend(name = spelled, color = nextColor(state.value.friends), user = user, bot = bot)
+                // Before the friend: with them on the list and Yo ended here, nobody would send it.
+                if (yo) number = sessions.now?.takeIf { it.client === c }?.let { sends.hold(friend, it) }
+                try { if (friend.user != null) c.setFriend(friend.user, friend.name, friend.color.toUByte()) }
+                catch (e: Exception) { number?.let { unsentYos.done(friend.target, it) }; throw e } // not added: no Yo waits for it
+                mutable.update { it.copy(friends = it.friends + friend) }; listFriends(); persist()
+                friend
+            } },
+            yo = { friend -> if (yo) command { send(friend, number) } },
+            stored = { store(c) },
+        )
     }
     /**
      * Once per install: the invite Google Play kept for it (installed from justyo.co/NAME's Play link) becomes the
@@ -1971,11 +1978,9 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     suspend fun acceptInvite(invitation: Invitation) {
         mutable.update { it.copy(invitation = null) }
         val c = client ?: return
-        if (!invitation.known) {
-            addFriend(c, invitation.name, invitation.user)
-            invitation.key?.let { matched(c, invitation.user, it) }
-        }
-        known(invitation.name, invitation.user)?.let { send(it) }
+        if (invitation.known) { known(invitation.name, invitation.user)?.let { send(it) }; return }
+        addFriend(c, invitation.name, invitation.user, yo = true)
+        invitation.key?.let { matched(c, invitation.user, it) }
     }
     fun askToConnect(request: ConnectRequest?) { mutable.update { it.copy(connecting = request) } }
     /** The connect link opened last, while its service is looked up: an older lookup's answer counts no more. */
@@ -2000,13 +2005,14 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         refreshLocal() // on the list at once, and kept with its name
     }
     fun dismissInvite() { mutable.update { it.copy(invitation = null) } }
-    suspend fun send(friend: Friend) {
+    /** [number]: on disk already (`YoSends.hold`). */
+    suspend fun send(friend: Friend, number: String? = null) {
         val began = sessions.now ?: return
         if (friend.gone) { showSent(friend, copy(ProductText.NOT_ON_YO)); return }
         click()
         scope.launch(Dispatchers.IO) { doneBy(friend.target) }
         if (friend.undo) { media.holdYo(friend); return }
-        sends.send(friend, began)
+        sends.send(friend, began, number = number)
     }
     /** It is with the core: what its bar says, and what followed. */
     private suspend fun sent(friend: Friend, events: List<YoEvent>, began: Session<YoClient>, c: YoClient, said: (String) -> Unit) {
