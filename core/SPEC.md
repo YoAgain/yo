@@ -261,7 +261,8 @@ are OyIP's (§3.4). In Yo:
 - At most as many accounts as the hub's `group_size` says (`[apps.yo.limits]`, OyIP's default 20, at most 100); an app
   asks for it (`/.well-known/yo-hub`) as its sheet to make or grow a group opens. The title is 1–32 bytes.
 - Several friends are added in one change, told in one picture. Whoever cannot be added (the group is full, blocked here,
-  an app too old for sessions) is left out and named with the reason; the others are added all the same.
+  an app too old for sessions) is left out and named with the reason; the others are added all the same. While the hub
+  is asked about them, Yos go out and come in; the change is made on the group as it is then.
 - An app from before 1.1 in a group past 20 receives and sends as any member; renaming (from 21 members on), leaving
   (from 22 on) and removing (while more than 20 stay) fail there ("Something Went Wrong") until it is updated: the app
   refuses, not the hub. Leaving, it has sent "X left" by then, and is in the group all the same; a member with 1.1 can

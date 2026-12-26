@@ -3128,6 +3128,150 @@ fn a_changed_contact_and_a_new_group_hold_no_turn_for_more_than_one_request() {
     one_at_most(&a, "unblocked");
 }
 
+/// The line of an app that does something else as the hub is asked about the first who is to come into a group.
+struct AsAsked(Line, Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl HttpTransport for AsAsked {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        // Out of its place first: it may ask the hub itself.
+        let does = self.1.lock().unwrap().take_if(|_| path.ends_with("/group-credential"));
+        if let Some(does) = does {
+            does();
+        }
+        self.0.request(method, path, headers, body)
+    }
+}
+
+/// A's app over such a line; B, in a group of A's; three more friends of A's.
+struct Growing {
+    a: Watched,
+    line: Arc<AsAsked>,
+    app: Arc<YoClient>,
+    b: Watched,
+    more: Vec<Watched>,
+    group: String,
+}
+
+impl Growing {
+    fn new(hub: &TestHub) -> Growing {
+        let (a, b) = friends(hub);
+        let more: Vec<Watched> = (0..3).map(|_| watched(hub)).collect();
+        more.iter().for_each(|other| yo_to(other, &a));
+        a.client.sync(0).unwrap();
+        more.iter().for_each(|other| _ = a.client.accept(other.client.user_id()).unwrap());
+        let group = a.client.create_group("G".into(), vec![b.client.user_id()]).unwrap().id;
+        for _ in 0..3 {
+            a.client.maintenance().unwrap();
+            [&b].into_iter().chain(&more).for_each(|other| _ = other.client.maintenance().unwrap());
+        }
+        a.client.acknowledge_events();
+        let line = Arc::new(AsAsked(Line(a.http.clone(), a.turns.clone()), Mutex::default()));
+        let app = Growing::open(&a, line.clone());
+        app.maintenance().unwrap();
+        a.turns.since();
+        Growing { a, line, app, b, more, group }
+    }
+
+    fn open(a: &Watched, line: Arc<dyn HttpTransport>) -> Arc<YoClient> {
+        let lock: Arc<dyn yo::StateLock> = Arc::new(Turn(Process::new(&a.disk), a.turns.clone()));
+        let app = YoClient::open_db(line, a.disk.db(), vec![7; 32], false, Some(lock)).unwrap();
+        app.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+        app.set_zk_params(yo_tests::zk_params()).unwrap();
+        app
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.more.iter().map(|other| other.client.user_id()).collect()
+    }
+
+    /// Adds the three, `does` done meanwhile.
+    fn adds(&self, does: impl FnOnce() + Send + 'static) -> Result<yo::GroupAdded, yo::YoError> {
+        *self.line.1.lock().unwrap() = Some(Box::new(does));
+        let done = self.app.add_each_to_group(self.group.clone(), self.ids());
+        assert!(self.line.1.lock().unwrap().is_none(), "nobody was asked about");
+        done
+    }
+
+    /// The group as `client` has it: how many members, and its revision.
+    fn seen(&self, client: &YoClient) -> (usize, u32) {
+        let groups = client.groups().unwrap();
+        groups.iter().find(|g| g.id == self.group).map_or((0, 0), |g| (g.members.len(), g.revision))
+    }
+}
+
+/// While the hub is asked about who is to come into a group, a Yo goes out and one comes in; then all come in with one
+/// change, and each is told.
+#[test]
+fn a_yo_goes_out_and_comes_in_while_several_are_added() {
+    in_time(|at| {
+        let hub = TestHub::start();
+        let g = Growing::new(&hub);
+        *at.lock().unwrap() = "a Yo while the add waits".into();
+        let (app, b, me) = (g.app.clone(), g.b.client.clone(), g.a.client.user_id());
+        let done = g.adds(move || {
+            app.send(SendTarget::Contact { id: b.user_id() }, MessageKind::Yo).unwrap();
+            assert_eq!(yos(&b.sync(0).unwrap()), 1, "it went out");
+            b.send(SendTarget::Contact { id: me }, MessageKind::Yo).unwrap();
+            assert_eq!(yos(&app.sync(0).unwrap()), 1, "one came in");
+        });
+        let done = done.unwrap();
+        assert_eq!((done.added, done.left_out.len()), (g.ids(), 0));
+        assert_eq!(g.seen(&g.app), (5, 2), "one change");
+        one_at_most(&g.a, "several added");
+        for other in &g.more {
+            other.client.maintenance().unwrap();
+            assert_eq!(g.seen(&other.client).0, 5, "told");
+        }
+    });
+}
+
+/// What may happen to the group, or to the app, while the hub is asked about who is to come in.
+#[test]
+fn whatever_happens_while_several_are_added_the_group_is_right() {
+    in_time(|at| {
+        let hub = TestHub::start();
+        let here = |what: &str| *at.lock().unwrap() = what.to_owned();
+
+        here("another member renames it");
+        let g = Growing::new(&hub);
+        let (b, group) = (g.b.client.clone(), g.group.clone());
+        let done = g.adds(move || _ = b.rename_group(group, "H".into()).unwrap()).unwrap();
+        assert_eq!((done.added, g.seen(&g.app)), (g.ids(), (5, 3)));
+        assert_eq!(g.app.groups().unwrap()[0].name, "H", "theirs holds");
+
+        here("another member adds one of them");
+        let g = Growing::new(&hub);
+        let (b, group, first) = (g.b.client.clone(), g.group.clone(), g.ids()[..1].to_vec());
+        g.adds(move || _ = b.add_to_group(group, first).unwrap()).unwrap();
+        assert_eq!(g.seen(&g.app), (5, 3), "nobody twice");
+
+        here("added once more meanwhile");
+        let g = Growing::new(&hub);
+        let (app, group, two) = (g.app.clone(), g.group.clone(), g.ids()[..2].to_vec());
+        g.adds(move || assert_eq!(app.add_each_to_group(group, two.clone()).unwrap().added, two)).unwrap();
+        assert_eq!(g.seen(&g.app), (5, 3), "nobody twice");
+
+        here("left meanwhile");
+        let g = Growing::new(&hub);
+        let (app, group) = (g.app.clone(), g.group.clone());
+        assert!(g.adds(move || _ = app.leave_group(group).unwrap()).is_err());
+        g.b.client.maintenance().unwrap();
+        assert_eq!(g.seen(&g.b.client).0, 1, "nobody came in");
+
+        here("closed meanwhile");
+        let g = Growing::new(&hub);
+        let app = g.app.clone();
+        assert!(matches!(g.adds(move || app.close()), Err(yo::YoError::Closed)));
+        let again = Growing::open(&g.a, Arc::new(Line(g.a.http.clone(), g.a.turns.clone())));
+        again.maintenance().unwrap();
+        assert_eq!(g.seen(&again), (2, 1), "nobody came in");
+        assert_eq!(again.add_each_to_group(g.group.clone(), g.ids()).unwrap().added, g.ids(), "asked again they do");
+        assert_eq!(g.seen(&again), (5, 2));
+    });
+}
+
 /// Whichever answer is lost while a group is made or a contact changed: asked again there is one group, and the change
 /// holds.
 #[test]

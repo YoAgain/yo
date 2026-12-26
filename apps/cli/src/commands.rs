@@ -3,7 +3,7 @@
 use crate::{jpeg, Failure};
 use serde_json::{json, Value};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use yo_core::adding::{AddToGroup, NotAdded};
+use yo_core::adding::{self, NotAdded};
 use yo_core::connect::ConnectRequest;
 use yo_core::content::{CONNECT, CONNECTED, CONNECT_DECLINED, CONNECT_ENDED, CONNECT_REFUSED};
 use yo_core::media::{self, Media};
@@ -236,7 +236,10 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         ["groups", "create", name, members @ ..] if !members.is_empty() => {
             let members = users(context, members)?;
             let waits = context.client().strangers(&members) > yo_core::group_size::NEW_RECIPIENTS;
-            let (id, events) = growing(context, |c| c.create_group(name, &members))?;
+            let (id, events) = growing(context, || {
+                let mut client = context.client();
+                client.for_command(context.id, |c| c.create_group(name, &members))
+            })?;
             (context.emit)(events);
             let mut made = json!({ "group": id });
             if waits {
@@ -645,8 +648,8 @@ fn fetch_stored_groups(context: &Context) {
 
 /// A group made or grown: past the limit known here, or refused by the hub (its limit may be the lower one), the hub is
 /// asked for its own (Oy spec 3.4), then once more by it.
-fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result<T>) -> Result<T, Failure> {
-    let first = context.client().for_command(context.id, &change);
+fn growing<T>(context: &Context, change: impl Fn() -> yo_core::Result<T>) -> Result<T, Failure> {
+    let first = change();
     if !matches!(first, Err(yo_core::Error::GroupFull(_) | yo_core::Error::Refused(400))) {
         return Ok(first?);
     }
@@ -654,7 +657,7 @@ fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result
     match crate::account::group_size(context.config) {
         Some(size) if size != known => {
             context.client().set_group_size(size);
-            Ok(context.client().for_command(context.id, &change)?)
+            Ok(change()?)
         }
         _ => Ok(first?),
     }
@@ -663,7 +666,7 @@ fn growing<T>(context: &Context, change: impl Fn(&mut Client) -> yo_core::Result
 /// `users`, named `names`, into a group: whoever can go in, and of the others why not. Nobody at all: an error.
 fn add_members(context: &Context, id: &str, names: &[&str], users: &[String]) -> Outcome {
     if context.client().stored_groups().iter().any(|stored| stored == id) {
-        let events = context.client().fetch_stored_group(id)?;
+        let events = shared::fetch_stored_group(context, id)?;
         (context.emit)(events);
     }
     // More than fit by the limit known here: the hub's own first, so they go in one change.
@@ -676,7 +679,7 @@ fn add_members(context: &Context, id: &str, names: &[&str], users: &[String]) ->
             context.client().set_group_size(size);
         }
     }
-    let done = growing(context, |c| c.add_each(id, users))?;
+    let done = growing(context, || adding::add_each(&Sending(context), id, users))?;
     (context.emit)(done.events);
     // As it was typed; a user id (the TUI's) by its name, if that is known.
     let name = |user: &String| {

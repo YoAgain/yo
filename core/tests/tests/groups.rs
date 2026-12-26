@@ -2,7 +2,8 @@
 //! members change it one revision on (the hub's compare and swap settles two at once), Yos go over the members'
 //! sessions, sealed with group send endorsements where the sender lacks a member's profile key.
 
-use yo_core::adding::{AddToGroup, NotAdded};
+use yo_core::adding::{add_each, NotAdded};
+use yo_core::shared::Locked;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
 use yo_tests::{random_u64, register, username, Http, TestHub};
@@ -233,6 +234,18 @@ fn a_group_grows_to_the_size_the_hub_names() {
     assert_eq!((view(&p[0], &id).members.len(), view(&p[0], &id).name.as_str()), (22, "STILL"));
 }
 
+/// A client nobody shares, as the steps that give it back want one.
+struct Alone<'a>(std::cell::RefCell<&'a mut Client>);
+
+impl Locked for Alone<'_> {
+    type Content = Content;
+    type Error = yo_core::Error;
+
+    fn step<T>(&self, step: impl FnOnce(&mut Client) -> T) -> yo_core::Result<T> {
+        Ok(step(&mut self.0.borrow_mut()))
+    }
+}
+
 /// Several at once at a real hub: whoever fits goes in, in one change; a blocked one and who is past the limit are named,
 /// and every one that came in gets the group's Yos.
 #[test]
@@ -245,7 +258,7 @@ fn several_are_added_at_once_and_one_left_out_holds_nobody() {
     p[0].set_group_size(4);
     let id = p[0].create_group("SOME", &all[1..2]).unwrap().0;
     p[0].set_blocked(&all[2], true).unwrap();
-    let done = p[0].add_each(&id, &all[1..]).unwrap();
+    let done = add_each(&Alone((&mut p[0]).into()), &id, &all[1..]).unwrap();
     assert_eq!(done.added, all[3..5]);
     assert_eq!(done.left_out, [(all[2].clone(), NotAdded::Blocked), (all[5].clone(), NotAdded::Full)]);
     let group = view(&p[0], &id);
