@@ -1,0 +1,10 @@
+Yo 1.1, third release candidate
+
+• One photo for several friends is uploaded once.
+• iPhone share sheet: tap several friends in a row.
+• Android: unsent Yos still go out after you leave Yo.
+• Sign-in continues after a short connection break.
+• Your account and Yos stay when storage is full.
+• Clearer Settings in nine languages.
+
+iPhone testers: send an old iCloud photo and leave Yo at once.
