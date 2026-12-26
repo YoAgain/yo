@@ -54,10 +54,10 @@ class ServicesTest {
     }
 
     @Test fun unsafeBridgeUrlsFallBackToServicePage() {
-        val noHelp = ServiceEntry("IFTTT", "partner", "desc", ServiceBridge(null, null), null)
+        val noHelp = ServiceEntry("IFTTT", bridge = true)
         assertEquals("https://justyo.co/p/services/ifttt", noHelp.connectUrl)
 
-        val unsafe = ServiceEntry("IFTTT", "partner", "desc", ServiceBridge("http://ifttt.ai/yo", null), "//evil.example/a.png")
+        val unsafe = ServiceEntry("IFTTT", bridge = true, help = "http://ifttt.ai/yo", logo = "//evil.example/a.png")
         assertEquals("https://justyo.co/p/services/ifttt", unsafe.connectUrl)
         assertNull(unsafe.logoUrl)
     }
@@ -69,10 +69,50 @@ class ServicesTest {
         assertEquals("IFTTT", offline[0].entry.name)
         assertEquals(conn, offline[0].connection)
 
-        val catalogEntry = ServiceEntry("IFTTT", "partner", "Connects Yo with IFTTT.", ServiceBridge("https://ifttt.ai/yo", null), "/services/ifttt.png")
+        val catalogEntry = ServiceEntry("IFTTT", "Connects Yo with IFTTT.", bridge = true)
         val merged = bridgeItems(listOf(catalogEntry), listOf(conn))
         assertEquals(1, merged.size)
         assertEquals("Connects Yo with IFTTT.", merged[0].entry.about)
         assertEquals(conn, merged[0].connection)
+    }
+
+    private fun entry(name: String, bridge: String = "null", about: String = "x") =
+        """{"name":"$name","about":"$about","bridge":$bridge,"logo":null}"""
+    private fun parsed(vararg entries: String) = parseServicesCatalog(entries.joinToString(",", "[", "]"), includeTests = false)
+
+    @Test fun oneBadEntryNeverTakesTheOthers() {
+        assertEquals(listOf(ServiceEntry("PING", bridge = false)),
+            parsed("7", "null", """{"about":"no name","bridge":null}""", """{"name":7,"bridge":null}""",
+                """{"name":"PING","about":7,"bridge":null,"new":{"a":[1]}}"""))
+    }
+
+    @Test fun aLaterKindIsNoBot() {
+        assertNull(parsed(entry("A", bridge = "true"), entry("B", bridge = "\"x\""), """{"name":"C","about":"x"}"""))
+    }
+
+    @Test fun nothingInItIsNoCatalog() {
+        for (raw in listOf("", "[]", "{}", """{"services":[]}""", "<html>", "[", "[".repeat(100_000))) {
+            assertNull(raw.take(20), parseServicesCatalog(raw, includeTests = true))
+        }
+    }
+
+    @Test fun onlyPlainNamesOnceAndNotTooMany() {
+        // The third is with a Cyrillic letter.
+        val odd = parsed(entry("PING"), entry("ping"), entry("РING"), entry("P ING"), entry(""), entry("A".repeat(33)))
+        assertEquals(listOf("PING"), odd!!.map { it.name })
+        assertEquals(MAX_SERVICES, parsed(*Array(500) { entry("BOT$it") })!!.size)
+    }
+
+    @Test fun aboutIsOneShortLine() {
+        assertEquals("a b c", brief(" a\n\n b\u202E\u0000c "))
+        assertEquals(MAX_ABOUT, brief("😀".repeat(5000)).let { it.codePointCount(0, it.length) })
+    }
+
+    @Test fun everyConnectionIsShown() {
+        fun connected(user: String, name: String) = ConnectedService(user, name, ConnectedService.Phase.CONNECTED, null)
+        val catalog = listOf(ServiceEntry("IFTTT", bridge = true), ServiceEntry("PING", bridge = false))
+        // Two of one name (the service's account made anew), one taken out of the catalog, one a bot there now.
+        val all = listOf(connected("1", "ifttt"), connected("2", "IFTTT"), connected("3", "GONE"), connected("4", "PING"))
+        assertEquals(listOf("1", "2", "3", "4"), bridgeItems(catalog, all).map { it.connection?.user })
     }
 }

@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import uniffi.yo.*
 
 /**
@@ -65,17 +66,14 @@ internal fun connectedService(c: YoConnection, sinceMs: ULong): ConnectedService
     return ConnectedService(c.user, c.name, phase, since)
 }
 
-internal data class ServiceBridge(val helpUrl: String?, val returnUrl: String?)
-
 internal data class ServiceEntry(
     val name: String,
-    val group: String?,
-    val about: String,
-    val bridge: ServiceBridge?,
-    val logo: String?,
+    val about: String = "",
+    /** Connects Yo with another service; else a bot to Yo. */
+    val bridge: Boolean,
+    val help: String? = null,
+    val logo: String? = null,
 ) {
-    val isBridge: Boolean get() = bridge != null
-
     val isTest: Boolean
         get() = name.lowercase() == "pingtest" || about.lowercase().contains("(for tests)")
 
@@ -93,12 +91,13 @@ internal data class ServiceEntry(
 
     /** Where connecting this bridge begins: its `help_url` if safe HTTPS, else justyo.co's page for it. */
     val connectUrl: String
-        get() = safeHttpsUrl(bridge?.helpUrl) ?: run {
+        get() = safeHttpsUrl(help) ?: run {
             val slug = URLEncoder.encode(name.lowercase(), "UTF-8").replace("+", "%20")
             "https://justyo.co/p/services/$slug"
         }
 }
 
+/** A bridge's row: of the catalog, of the account's connections, or both. */
 internal data class BridgeServiceItem(val entry: ServiceEntry, val connection: ConnectedService?)
 
 internal fun safeHttpsUrl(raw: String?): String? {
@@ -107,52 +106,57 @@ internal fun safeHttpsUrl(raw: String?): String? {
     return raw.takeIf { uri.scheme?.equals("https", ignoreCase = true) == true && !uri.host.isNullOrBlank() }
 }
 
-internal fun parseServicesCatalog(raw: String, includeTests: Boolean = BuildConfig.DEBUG): List<ServiceEntry>? =
-    runCatching {
-        val array = JSONArray(raw)
-        val out = ArrayList<ServiceEntry>(array.length())
-        for (i in 0 until array.length()) {
-            val obj = array.getJSONObject(i)
-            val name = obj.stringOrNull("name") ?: continue
-            val group = obj.stringOrNull("group")
-            val about = obj.stringOrNull("about").orEmpty()
-            val logo = obj.stringOrNull("logo")
-            val bridge = obj.optJSONObject("bridge")?.let { b ->
-                ServiceBridge(b.stringOrNull("help_url"), b.stringOrNull("return_url"))
-            }
-            val entry = ServiceEntry(name = name, group = group, about = about, bridge = bridge, logo = logo)
-            if (includeTests || !entry.isTest) out.add(entry)
-        }
-        out
-    }.getOrNull()
+internal const val MAX_SERVICES = 40
+internal const val MAX_ABOUT = 80
+private val ServiceName = Regex("[A-Za-z0-9._]{1,32}")
 
-/** Connectable services from the catalog paired with live connections, plus any connected service missing from
- *  the catalog (offline without cache, or a removed service). */
-internal fun bridgeItems(catalog: List<ServiceEntry>, connections: List<ConnectedService>): List<BridgeServiceItem> {
-    val byName = LinkedHashMap<String, ConnectedService>(connections.size)
-    for (c in connections) byName.putIfAbsent(c.name.lowercase(), c)
+/**
+ * The entries the app can show; null for no catalog at all, or one with nothing in it: the one before stays then. An
+ * entry that does not read is left out, the others stay. A bot is only what says so (`"bridge": null`): an entry of a
+ * later kind is never offered as one. As iOS's ServiceCatalog.swift.
+ */
+internal fun parseServicesCatalog(raw: String, includeTests: Boolean = BuildConfig.DEBUG): List<ServiceEntry>? = runCatching {
+    val array = JSONArray(raw)
     val seen = HashSet<String>()
-    val items = ArrayList<BridgeServiceItem>()
-    for (entry in catalog) {
-        if (!entry.isBridge) continue
-        val key = entry.name.lowercase()
-        seen.add(key)
-        items.add(BridgeServiceItem(entry, byName[key]))
+    val out = ArrayList<ServiceEntry>()
+    for (i in 0 until array.length()) {
+        if (out.size == MAX_SERVICES) break
+        val obj = array.optJSONObject(i) ?: continue
+        val name = (obj.opt("name") as? String)?.takeIf(ServiceName::matches) ?: continue
+        val bridge = obj.optJSONObject("bridge")
+        if (bridge == null && obj.opt("bridge") != JSONObject.NULL) continue
+        val entry = ServiceEntry(name, brief(obj.opt("about") as? String ?: ""), bridge != null,
+            help = bridge?.opt("help_url") as? String, logo = obj.opt("logo") as? String)
+        if ((includeTests || !entry.isTest) && seen.add(name.lowercase())) out.add(entry)
     }
-    for (connection in connections) {
-        val key = connection.name.lowercase()
-        if (!seen.add(key)) continue
-        items.add(
-            BridgeServiceItem(
-                entry = ServiceEntry(connection.name, group = null, about = "", bridge = ServiceBridge(null, null), logo = null),
-                connection = connection,
-            ),
-        )
+    out.takeIf { it.isNotEmpty() }
+}.getOrNull()
+
+/** One short line: no line breaks, control or direction characters. */
+internal fun brief(text: String): String {
+    val plain = StringBuilder()
+    text.codePoints().forEachOrdered { point ->
+        when (Character.getType(point).toByte()) {
+            Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
+            Character.PRIVATE_USE, Character.UNASSIGNED, Character.SURROGATE -> plain.append(' ')
+            else -> plain.appendCodePoint(point)
+        }
     }
-    return items
+    val line = plain.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+    if (line.codePointCount(0, line.length) <= MAX_ABOUT) return line
+    return line.substring(0, line.offsetByCodePoints(0, MAX_ABOUT - 1)) + "…"
 }
 
-internal fun botItems(catalog: List<ServiceEntry>): List<ServiceEntry> = catalog.filter { !it.isBridge }
+/** The catalog's bridges, each with its connection, then every connection the catalog does not name (no catalog here
+ *  yet, or a service taken out of it): what is connected can always be disconnected. */
+internal fun bridgeItems(catalog: List<ServiceEntry>, connections: List<ConnectedService>): List<BridgeServiceItem> {
+    val left = connections.toMutableList()
+    val items = catalog.filter { it.bridge }.map { entry ->
+        val at = left.indexOfFirst { it.name.equals(entry.name, ignoreCase = true) }
+        BridgeServiceItem(entry, if (at < 0) null else left.removeAt(at))
+    }
+    return items + left.map { BridgeServiceItem(ServiceEntry(it.name, bridge = true), it) }
+}
 
 /** Fetches and caches `https://api.justyo.app/services` without cookies or account credentials. */
 internal object ServiceCatalog {
@@ -278,10 +282,11 @@ private fun openServiceUrl(context: Context, url: String) {
     }
 
     val bridges = remember(catalog, connections) { bridgeItems(catalog, connections) }
-    val bots = remember(catalog) { botItems(catalog) }
+    val bots = remember(catalog) { catalog.filter { !it.bridge } }
+    // Only a friend who is a bot counts, never a person with a name like it.
     val addedSkeletons = remember(friends) {
         friends.asSequence()
-            .filter { it.group == null && !it.gone && !it.blocked }
+            .filter { it.bot && it.group == null && !it.gone && !it.blocked && !it.request }
             .map { usernameSkeleton(it.name) }
             .toSet()
     }

@@ -6,18 +6,10 @@ import Foundation
 import SwiftUI
 import YoCore
 
-/// A connected (or connecting/disconnecting) bridge service from the core.
-struct ConnectedService: Sendable, Identifiable, Equatable {
-  enum Phase: Sendable { case connected, connecting, disconnecting }
-  let user: String
-  let name: String
-  let phase: Phase
-  /// Since when it is connected; nil when not (yet), or the core does not say.
-  let since: Date?
-  var id: String { user }
-
+extension ConnectedService {
   /// Connected, on the way there, or on the way out; refused or ended ones are not shown.
   init?(_ connection: YoConnection, sinceMs: UInt64) {
+    let phase: Phase
     if connection.ending {
       phase = .disconnecting
     } else if connection.connected {
@@ -27,9 +19,8 @@ struct ConnectedService: Sendable, Identifiable, Equatable {
     } else {
       return nil
     }
-    user = connection.user
-    name = connection.name
-    since = phase == .connected && sinceMs > 0 ? Date(timeIntervalSince1970: Double(sinceMs) / 1000) : nil
+    let since = phase == .connected && sinceMs > 0 ? Date(timeIntervalSince1970: Double(sinceMs) / 1000) : nil
+    self.init(user: connection.user, name: connection.name, phase: phase, since: since)
   }
 
   /// The line under its name, in Settings' language.
@@ -45,35 +36,7 @@ struct ConnectedService: Sendable, Identifiable, Equatable {
   }
 }
 
-/// One entry of the Yo Services catalog (`GET https://api.justyo.app/services`).
-struct ServiceEntry: Sendable, Codable, Identifiable, Equatable {
-  struct Bridge: Sendable, Codable, Equatable {
-    let helpUrl: String?
-    let returnUrl: String?
-
-    enum CodingKeys: String, CodingKey {
-      case helpUrl = "help_url"
-      case returnUrl = "return_url"
-    }
-  }
-
-  let name: String
-  let group: String?
-  let about: String
-  let bridge: Bridge?
-  let logo: String?
-
-  enum CodingKeys: String, CodingKey {
-    case name, group, about, bridge, logo
-  }
-
-  var id: String { name.lowercased() }
-  var isBridge: Bool { bridge != nil }
-
-  var isTest: Bool {
-    name.lowercased() == "pingtest" || about.lowercased().contains("(for tests)")
-  }
-
+extension ServiceEntry {
   /// Logo image URL on api.justyo.app, only when relative ("/…") and safe.
   var logoURL: URL? {
     guard let logo, logo.hasPrefix("/"), !logo.hasPrefix("//"),
@@ -86,7 +49,7 @@ struct ServiceEntry: Sendable, Codable, Identifiable, Equatable {
 
   /// Where connecting this bridge begins: its `help_url` if safe HTTPS, else justyo.co's page for it.
   var connectURL: URL {
-    if let help = bridge?.helpUrl, let url = URL(string: help),
+    if let help = help, let url = URL(string: help),
       url.scheme?.lowercased() == "https",
       let host = url.host(), !host.isEmpty
     {
@@ -98,30 +61,11 @@ struct ServiceEntry: Sendable, Codable, Identifiable, Equatable {
   }
 }
 
-extension ServiceEntry {
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    name = try c.decode(String.self, forKey: .name)
-    group = try c.decodeIfPresent(String.self, forKey: .group)
-    about = try c.decodeIfPresent(String.self, forKey: .about) ?? ""
-    bridge = try c.decodeIfPresent(Bridge.self, forKey: .bridge)
-    logo = try c.decodeIfPresent(String.self, forKey: .logo)
-  }
-}
-
-/// A connectable service entry combined with this account's live connection state, if any.
-struct BridgeServiceItem: Sendable, Identifiable, Equatable {
-  let entry: ServiceEntry
-  let connection: ConnectedService?
-  var id: String { entry.id }
-}
-
 /// Fetches and caches `https://api.justyo.app/services` without cookies or account credentials.
-enum ServiceCatalog {
+extension ServiceCatalog {
   static let apiBase = "https://api.justyo.app"
   private static let endpoint = URL(string: apiBase + "/services")!
   private static let cacheKey = "services.catalog.v1"
-  private static let maxBytes = 256 * 1024
 
   private static let session: URLSession = {
     let config = URLSessionConfiguration.ephemeral
@@ -132,13 +76,6 @@ enum ServiceCatalog {
     config.timeoutIntervalForResource = 15
     return URLSession(configuration: config)
   }()
-
-  static func decode(_ data: Data, includeTests: Bool = Hub.isDevApp) -> [ServiceEntry]? {
-    guard data.count <= maxBytes,
-      let decoded = try? JSONDecoder().decode([ServiceEntry].self, from: data)
-    else { return nil }
-    return includeTests ? decoded : decoded.filter { !$0.isTest }
-  }
 
   static func cached(includeTests: Bool = Hub.isDevApp) -> [ServiceEntry]? {
     guard let data = UserDefaults.standard.data(forKey: cacheKey) else { return nil }
@@ -154,33 +91,6 @@ enum ServiceCatalog {
     else { return nil }
     UserDefaults.standard.set(data, forKey: cacheKey)
     return entries
-  }
-
-  /// Connectable services from the catalog paired with live connections, plus any connected service missing from
-  /// the catalog (offline without cache, or a removed service).
-  static func bridgeItems(catalog: [ServiceEntry], connections: [ConnectedService]) -> [BridgeServiceItem] {
-    let byName = Dictionary(connections.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-    var seen: Set<String> = []
-    var items: [BridgeServiceItem] = []
-    for entry in catalog where entry.isBridge {
-      let key = entry.name.lowercased()
-      seen.insert(key)
-      items.append(BridgeServiceItem(entry: entry, connection: byName[key]))
-    }
-    for connection in connections {
-      let key = connection.name.lowercased()
-      guard seen.insert(key).inserted else { continue }
-      items.append(
-        BridgeServiceItem(
-          entry: ServiceEntry(name: connection.name, group: nil, about: "", bridge: .init(helpUrl: nil, returnUrl: nil), logo: nil),
-          connection: connection
-        ))
-    }
-    return items
-  }
-
-  static func botItems(catalog: [ServiceEntry]) -> [ServiceEntry] {
-    catalog.filter { !$0.isBridge }
   }
 }
 
@@ -225,9 +135,10 @@ struct ServicesPage: View {
   }
 
   private var bridges: [BridgeServiceItem] { ServiceCatalog.bridgeItems(catalog: catalog, connections: connections) }
-  private var bots: [ServiceEntry] { ServiceCatalog.botItems(catalog: catalog) }
+  private var bots: [ServiceEntry] { catalog.filter { !$0.bridge } }
+  /// Only a friend who is a bot counts, never a person with a name like it.
   private var addedSkeletons: Set<String> {
-    Set(friends.all.filter { !$0.blocked && !$0.gone && $0.group == nil }.map { Username.skeleton($0.name) })
+    Set(friends.all.filter { $0.bot && !$0.blocked && !$0.gone && !$0.request && $0.group == nil }.map { Username.skeleton($0.name) })
   }
 
   var body: some View {
