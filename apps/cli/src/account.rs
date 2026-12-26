@@ -684,6 +684,8 @@ pub fn signout(config: &Config) -> Result<(), Failure> {
         "removed",
         "group-send.tmp",
         "group-send",
+        "replaced.tmp",
+        crate::commands::REPLACED,
         "recovery.tmp",
         "recovery",
         "key.tmp",
@@ -1026,7 +1028,8 @@ mod tests {
         let mut config = Config::parse(&[]).unwrap().0;
         config.state = std::env::temp_dir().join(format!("yo-signout-{}", yo_tests::random_u64()));
         std::fs::create_dir(&config.state).unwrap();
-        let names = ["account", "key", "state.sqlite", "state.sqlite-wal", "recovery.tmp", "removed", "notes"];
+        let names =
+            ["account", "key", "state.sqlite", "state.sqlite-wal", "recovery.tmp", "removed", "replaced", "notes"];
         for name in names {
             std::fs::write(config.state.join(name), b"example").unwrap();
         }

@@ -102,7 +102,7 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
 
 /// There once the hub said that this device was replaced, to a command or a listener: a Yo sent sealed is taken all the
 /// same, and dropped by who gets it. The hub is asked before the next one (`known`).
-const REPLACED: &str = "replaced";
+pub const REPLACED: &str = "replaced";
 
 const MAYBE_ARRIVED: &str = "this device was replaced: this may not have arrived";
 
