@@ -40,6 +40,9 @@ enum Noise {
       // The core merges newer storage, or takes a blob stored by a try whose answer was lost as stored.
       return (route == "/v1/storage" || route.hasPrefix("/v1/blobs/")) && status == 409
     case "POST":
+      // An open upload's number of fetches (Oy spec 4.3): gone already (404), or named before (409). The core also asks
+      // with an id of no blob whether the hub knows such uploads: 404 is its yes.
+      if route.hasPrefix("/v1/blobs/") { return status == 404 || status == 409 }
       // No such name or no commitment told: invited instead.
       if route == "/v1/lookup" || route == "/v1/group-credential" { return status == 404 }
       // A name too short or taken at sign-up: the person picks another.
