@@ -259,35 +259,37 @@ private fun openServiceUrl(context: Context, url: String) {
     val changed by remember { repo.state.map { it.connectionsChanged }.distinctUntilChanged() }.collectAsState(0)
     var catalog by remember { mutableStateOf(ServiceCatalog.cached(context).orEmpty()) }
     var loading by remember { mutableStateOf(catalog.isEmpty()) }
-    var loadFailed by remember { mutableStateOf(false) }
     var retryTick by remember { mutableIntStateOf(0) }
-    var connections by remember { mutableStateOf<List<ConnectedService>>(emptyList()) }
+    // null until read: no row says "Connect" for what may be connected.
+    var connections by remember { mutableStateOf<List<ConnectedService>?>(null) }
     var leaving by remember { mutableStateOf<ConnectedService?>(null) }
     // The page outside Yo a bridge is connected on, asked about first.
     var opening by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // A bot tapped: a second tap while the page closes asks nothing more.
+    var picked by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     suspend fun loadConnections() {
-        connections = withContext(Dispatchers.IO) { runCatching { repo.connectedServices() }.getOrDefault(emptyList()) }
+        withContext(Dispatchers.IO) { runCatching { repo.connectedServices() }.getOrNull() }?.let { connections = it }
     }
 
-    LaunchedEffect(changed) { loadConnections() }
-    LaunchedEffect(retryTick) {
-        if (retryTick > 0) loadConnections()
-        else if (catalog.isNotEmpty() && ServiceCatalog.isFresh(context)) return@LaunchedEffect
-        if (catalog.isEmpty()) loading = true
-        val fetched = withContext(Dispatchers.IO) { ServiceCatalog.fetch(context) }
-        if (fetched != null) {
-            catalog = fetched
-            loadFailed = false
-        } else {
-            loadFailed = catalog.isEmpty()
+    // Again while one is connecting: a connect nobody answers runs out by itself, without an event.
+    LaunchedEffect(changed) {
+        loadConnections()
+        while (connections?.any { it.phase == ConnectedService.Phase.CONNECTING } ?: true) {
+            delay(if (connections == null) 2_000L else 30_000L)
+            loadConnections()
         }
+    }
+    LaunchedEffect(retryTick) {
+        if (catalog.isNotEmpty() && ServiceCatalog.isFresh(context)) return@LaunchedEffect
+        loading = true
+        withContext(Dispatchers.IO) { ServiceCatalog.fetch(context) }?.let { catalog = it } // else the one from before stays
         loading = false
     }
 
-    val bridges = remember(catalog, connections) { bridgeItems(catalog, connections) }
+    val bridges = remember(catalog, connections) { bridgeItems(catalog, connections.orEmpty()) }
     val bots = remember(catalog) { catalog.filter { !it.bridge } }
     // Only a friend who is a bot counts, never a person with a name like it.
     val addedSkeletons = remember(friends) {
@@ -327,9 +329,7 @@ private fun openServiceUrl(context: Context, url: String) {
                                     Text(stringResource(R.string.services_disconnect), color = MaterialTheme.colorScheme.error)
                                 }
                             } }
-                            ConnectedService.Phase.CONNECTING, ConnectedService.Phase.DISCONNECTING -> { {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } }
+                            ConnectedService.Phase.CONNECTING, ConnectedService.Phase.DISCONNECTING -> null
                         },
                     )
                 } else {
@@ -337,7 +337,7 @@ private fun openServiceUrl(context: Context, url: String) {
                         item.entry.name,
                         leading = { ServiceLogo(item.entry.name, item.entry.logoUrl, 36) },
                         supporting = supporting,
-                        trailing = {
+                        trailing = if (connections == null) null else { {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     stringResource(R.string.services_connect),
@@ -351,7 +351,8 @@ private fun openServiceUrl(context: Context, url: String) {
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                        },
+                        } },
+                        enabled = connections != null,
                         onClick = { opening = item.entry.connectUrl },
                     )
                 }
@@ -379,19 +380,22 @@ private fun openServiceUrl(context: Context, url: String) {
                         )
                     } },
                     onClick = {
-                        onClose()
-                        repo.command { invite(bot.name) }
+                        if (!picked) {
+                            picked = true
+                            onClose()
+                            repo.command { invite(bot.name) }
+                        }
                     },
                 )
             }.toTypedArray(),
         )
     }
 
-    if (loading && bridges.isEmpty() && bots.isEmpty()) {
+    if (catalog.isEmpty() && loading) {
         Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
-    } else if (loadFailed && catalog.isEmpty()) {
+    } else if (catalog.isEmpty()) {
         Section(
             null,
             null,
@@ -439,7 +443,10 @@ private fun openServiceUrl(context: Context, url: String) {
                                 throw e
                             } catch (e: Exception) {
                                 repo.ifReplaced(e, origin)
-                                error = friendlyError(context, e)
+                                loadConnections()
+                                // Ended meanwhile, by another device or although the answer was lost: nothing to say.
+                                if (connections?.none { it.user == service.user && it.phase == ConnectedService.Phase.CONNECTED } == true) leaving = null
+                                else error = friendlyError(context, e)
                             } finally {
                                 busy = false
                             }

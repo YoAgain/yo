@@ -223,9 +223,9 @@ struct SettingsView: View {
         linking = await DeviceLinking.check()
         if linking { deviceCount = try? await accounts.ownDevices().count }
       }
-      .task(id: "\(sheet == nil)/\(inbox.connectionsChanged)") {
+      .task(id: "\(sheet == nil)/\(accounts.client != nil)/\(inbox.connectionsChanged)") {
         guard sheet == nil else { return }
-        serviceCount = await accounts.connectedServices().filter { $0.phase == .connected }.count
+        serviceCount = await accounts.connectedServices()?.filter { $0.phase == .connected }.count
       }
       .onAppear { currentIconName = UIApplication.shared.alternateIconName }
       .navigationDestination(for: Page.self) { destination($0) }

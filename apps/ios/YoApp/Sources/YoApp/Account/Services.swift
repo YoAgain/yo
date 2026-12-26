@@ -121,13 +121,13 @@ extension ServiceCatalog {
 }
 
 extension AccountStore {
-  /// The account's services, off the main actor.
-  func connectedServices() async -> [ConnectedService] {
-    guard let client else { return [] }
+  /// The account's services, off the main actor; nil when they could not be read, or are another account's by now.
+  func connectedServices() async -> [ConnectedService]? {
+    guard let client else { return nil }
     let found = try? await Hub.run(reportErrors: false) {
       client.connections().compactMap { ConnectedService($0, sinceMs: client.connectedSinceMs(user: $0.user)) }
     }
-    return found ?? []
+    return client === self.client ? found : nil
   }
 
   func disconnectService(_ user: String) async throws {
@@ -147,9 +147,11 @@ struct ServicesPage: View {
   @Environment(\.openURL) private var openURL
 
   @State private var catalog: [ServiceEntry]
-  @State private var connections: [ConnectedService] = []
+  /// nil until read: no row says "Connect" for what may be connected.
+  @State private var connections: [ConnectedService]?
+  /// Being disconnected from here (user ids).
+  @State private var ending: Set<String> = []
   @State private var loading: Bool
-  @State private var loadFailed = false
   @State private var leaving: ConnectedService?
   /// The page outside Yo a bridge is connected on, asked about first.
   @State private var opening: URL?
@@ -162,7 +164,7 @@ struct ServicesPage: View {
     _loading = State(initialValue: cached == nil)
   }
 
-  private var bridges: [BridgeServiceItem] { ServiceCatalog.bridgeItems(catalog: catalog, connections: connections) }
+  private var bridges: [BridgeServiceItem] { ServiceCatalog.bridgeItems(catalog: catalog, connections: connections ?? []) }
   private var bots: [ServiceEntry] { catalog.filter { !$0.bridge } }
   /// Only a friend who is a bot counts, never a person with a name like it.
   private var addedSkeletons: Set<String> {
@@ -194,27 +196,24 @@ struct ServicesPage: View {
           Text(tr("Tap a bot to add it and send a Yo."))
         }
       }
-      if loading && bridges.isEmpty && bots.isEmpty {
+      if catalog.isEmpty {
         Section {
-          HStack {
-            Spacer()
-            ProgressView()
-            Spacer()
+          if loading {
+            ProgressView().frame(maxWidth: .infinity)
+          } else {
+            Text(tr("Couldn’t load services.")).foregroundStyle(.secondary)
+            Button(tr("Retry")) { Task { await loadCatalog() } }
           }
-        }
-      } else if loadFailed && catalog.isEmpty {
-        Section {
-          Text(tr("Couldn’t load services.")).foregroundStyle(.secondary)
-          Button(tr("Retry")) { Task { await refresh() } }
         }
       }
     }
     .navigationTitle(tr("Services"))
     .accessibilityIdentifier("services.page")
-    .refreshable { await refresh() }
+    .refreshable { await loadCatalog(again: true) }
     .task { await loadCatalog() }
     // Again when a service answered (connected, ended), or another device of the account changed one.
-    .task(id: inbox.connectionsChanged) { await loadConnections() }
+    .task(id: "\(accounts.account?.username ?? "")/\(accounts.client != nil)/\(inbox.connectionsChanged)") { await followConnections() }
+    .onChange(of: accounts.account?.username) { (connections, leaving, ending) = (nil, nil, []) }
     .alert(tr("Disconnect %@?", leaving?.name ?? ""), isPresented: $leaving.isPresent, presenting: leaving) { service in
       Button(tr("Disconnect"), role: .destructive) { Task { await disconnect(service) } }
       Button(tr("Cancel"), role: .cancel) {}
@@ -238,15 +237,13 @@ struct ServicesPage: View {
           if !item.entry.about.isEmpty {
             Text(item.entry.about).font(.footnote).foregroundStyle(.secondary)
           }
-          Text(connection.detail).font(.footnote).foregroundStyle(.secondary)
+          Text(ending.contains(connection.user) ? tr("Disconnecting…") : connection.detail).font(.footnote).foregroundStyle(.secondary)
         }
         Spacer(minLength: 8)
-        if connection.phase == .connected {
+        if connection.phase == .connected && !ending.contains(connection.user) {
           Button(tr("Disconnect"), role: .destructive) { leaving = connection }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("services.disconnect")
-        } else {
-          ProgressView()
         }
       }
       .accessibilityIdentifier("services.row")
@@ -263,14 +260,17 @@ struct ServicesPage: View {
             }
           }
           Spacer(minLength: 8)
-          HStack(spacing: 4) {
-            Text(tr("Connect"))
-            Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold))
+          if connections != nil {
+            HStack(spacing: 4) {
+              Text(tr("Connect"))
+              Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold))
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.amethyst)
           }
-          .font(.subheadline.weight(.medium))
-          .foregroundStyle(Color.amethyst)
         }
       }
+      .disabled(connections == nil)
       .tint(Color(.label))
       .accessibilityIdentifier("services.connect")
     }
@@ -306,48 +306,45 @@ struct ServicesPage: View {
     .accessibilityIdentifier("services.bot")
   }
 
-  private func refresh() async {
-    async let freshCatalog = ServiceCatalog.fetch()
-    async let freshConnections = accounts.connectedServices()
-    let (fetched, found) = await (freshCatalog, freshConnections)
-    withAnimation {
-      connections = found
-      if let fetched {
-        catalog = fetched
-        loadFailed = false
-      } else {
-        loadFailed = catalog.isEmpty
-      }
-      loading = false
-    }
-  }
-
-  private func loadCatalog() async {
-    if !catalog.isEmpty && ServiceCatalog.isFresh { return }
+  private func loadCatalog(again: Bool = false) async {
+    if !again && !catalog.isEmpty && ServiceCatalog.isFresh { return }
+    loading = true
     let fetched = await ServiceCatalog.fetch()
     withAnimation {
-      if let fetched {
-        catalog = fetched
-        loadFailed = false
-      } else {
-        loadFailed = catalog.isEmpty
-      }
+      if let fetched { catalog = fetched }  // else the one from before stays
       loading = false
     }
   }
 
   private func loadConnections() async {
-    let found = await accounts.connectedServices()
+    guard let found = await accounts.connectedServices() else { return }
     withAnimation { connections = found }
   }
 
+  /// Read now, and again while one is connecting: a connect nobody answers runs out by itself, without an event.
+  private func followConnections() async {
+    await loadConnections()
+    while !Task.isCancelled, connections?.contains(where: { $0.phase == .connecting }) ?? true {
+      try? await Task.sleep(for: .seconds(connections == nil ? 2 : 30))
+      guard !Task.isCancelled else { return }
+      await loadConnections()
+    }
+  }
+
   private func disconnect(_ service: ConnectedService) async {
+    guard ending.insert(service.user).inserted else { return }
+    let client = accounts.client
+    var failed: String?
     do {
       try await accounts.disconnectService(service.user)
     } catch {
-      problem = Problems.words(for: error)
+      failed = Problems.words(for: error)
     }
-    await loadConnections()
+    if client === accounts.client { await loadConnections() }
+    ending.remove(service.user)
+    guard client === accounts.client else { return }
+    // Ended meanwhile, by another device or although the answer was lost: nothing to say.
+    if connections?.contains(where: { $0.user == service.user && $0.phase == .connected }) ?? true { problem = failed }
   }
 }
 

@@ -274,7 +274,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     val serviceCount by produceState<Int?>(null, page, s.connectionsChanged) {
         if (page in setOf("Profile", "Services")) {
             value = withContext(Dispatchers.IO) {
-                runCatching { repo.connectedServices().count { it.phase == ConnectedService.Phase.CONNECTED } }.getOrNull()
+                runCatching { repo.connectedServices()?.count { it.phase == ConnectedService.Phase.CONNECTED } }.getOrNull()
             }
         }
     }
@@ -624,7 +624,8 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 onChecked = { on -> repo.command { settings(left = on) } }))
                     }
                     shown == "Devices" -> DevicesPage(repo, s.hasVault, ownNumber, devices, devicesError, { revision++ }, { open("Scan") })
-                    shown == "Services" -> ServicesPage(repo, s.friends, onClose)
+                    // Another account: nothing of the one before stays on it.
+                    shown == "Services" -> key(s.username) { ServicesPage(repo, s.friends, onClose) }
                     // iOS HelpPage: the tutorial, then Status and About & Licenses with the version.
                     shown == "Help" -> {
                         HelpHero(Modifier.padding(bottom = 20.dp))
