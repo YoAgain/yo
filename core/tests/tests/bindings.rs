@@ -3288,6 +3288,34 @@ fn a_sign_in_cut_off_at_any_request_stays_one_device() {
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// A full account with a vault: the old phone removes a device before it lets the new one in, which then joins at once
+/// with its code. Let in without that, it is refused and its code is used up.
+#[test]
+fn a_device_removed_before_the_link_makes_room_at_once() {
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    let mut c = oy_hub::config::Config::for_tests();
+    c.yo_mut().add_devices = true;
+    (c.yo_mut().vault, c.yo_mut().vault_enforce) = (true, true);
+    let hub = TestHub::start_with(c, "127.0.0.1:0");
+    let app = || Arc::new(App(Http::new(hub.url())));
+    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    old.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
+    old.migrate_to_vault(None).unwrap();
+    let link = || {
+        let request = yo::link_start(app()).unwrap();
+        old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
+        let linked = yo::link_wait(app(), request, 5).unwrap().expect("the bundle");
+        YoClient::register_linked_db(app(), Disk::new().db(), vec![7; 32], None, linked, 0, String::new())
+    };
+    let others: Vec<_> = (2..=16).map(|_| link().unwrap()).collect();
+    assert!(matches!(link(), Err(yo::YoError::DeviceLimit { .. })), "full: refused at the end");
+    old.remove_device(others[0].device_number()).unwrap();
+    let new = link().unwrap();
+    assert_eq!(new.user_id(), old.user_id());
+    assert_eq!(old.own_devices().unwrap().len(), 16);
+    assert!(matches!(others[0].sync(0), Err(yo::YoError::Replaced)));
+}
+
 /// What a device knows by itself of its account's vault, for the synced keychain item: linked into one, also with the
 /// answer lost, the app started again and no hub in reach. An account without a vault, and one in the dry run, never.
 #[test]
