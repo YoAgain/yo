@@ -116,6 +116,16 @@ class ServicesTest {
         assertEquals(listOf("1", "2", "3", "4"), bridgeItems(catalog, all).map { it.connection?.user })
     }
 
+    @Test fun aBridgeInReviewIsNotOfferedButShownWhileConnected() {
+        fun open(said: String) = parsed(entry("IFTTT", bridge = "{$said}"), entry("PING"))!![0].open
+        for (said in listOf("", "\"open\":true")) assertTrue(said, open(said))
+        for (said in listOf("\"open\":false", "\"open\":null", "\"open\":\"later\"")) assertFalse(said, open(said))
+        val catalog = listOf(ServiceEntry("IFTTT", bridge = true, open = false), ServiceEntry("PING", bridge = false))
+        assertEquals("no Connect that leads nowhere", emptyList<BridgeServiceItem>(), bridgeItems(catalog, emptyList()))
+        val connected = ConnectedService("1", "IFTTT", ConnectedService.Phase.CONNECTED, null)
+        assertEquals(listOf(BridgeServiceItem(catalog[0], connected)), bridgeItems(catalog, listOf(connected)))
+    }
+
     @Test fun picturesOnlyByTheCatalogsPaths() {
         fun url(logo: String?) = ServiceEntry("A", bridge = true, logo = logo).logoPath
         for (good in listOf("/services/ifttt.png?v=1f7f3249", "/services/ping.png")) assertEquals(good, url(good))

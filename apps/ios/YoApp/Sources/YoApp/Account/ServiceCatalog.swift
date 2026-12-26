@@ -19,6 +19,8 @@ struct ServiceEntry: Sendable, Identifiable, Equatable {
   var about = ""
   /// Connects Yo with another service; else a bot to Yo.
   let bridge: Bool
+  /// Not open to everyone yet (the other side still reviews it): shown only while connected, never offered.
+  var open = true
   var help: String?
   var logo: String?
 
@@ -75,7 +77,7 @@ enum ServiceCatalog {
       guard bridge != nil || kind is NSNull else { continue }
       let entry = ServiceEntry(
         name: name, about: brief(raw["about"] as? String ?? ""), bridge: bridge != nil,
-        help: bridge?["help_url"] as? String,
+        open: (bridge?["open"] ?? true) as? Bool ?? false, help: bridge?["help_url"] as? String,
         logo: raw["logo"] as? String)
       guard includeTests || !entry.isTest, seen.insert(entry.id).inserted else { continue }
       entries.append(entry)
@@ -96,13 +98,14 @@ enum ServiceCatalog {
     return line.count <= maxAbout ? line : String(line.prefix(maxAbout - 1)) + "…"
   }
 
-  /// The catalog's bridges each with its connection, then every connection the catalog does
+  /// The catalog's bridges that are open or connected, each with its connection, then every connection the catalog does
   /// not name (no catalog here yet, or a service taken out of it): what is connected can always be disconnected.
   static func bridgeItems(catalog: [ServiceEntry], connections: [ConnectedService]) -> [BridgeServiceItem] {
     var left = connections
     var items: [BridgeServiceItem] = []
     for entry in catalog where entry.bridge {
       let index = left.firstIndex { $0.name.lowercased() == entry.id }
+      guard entry.open || index != nil else { continue }
       items.append(BridgeServiceItem(entry: entry, connection: index.map { left.remove(at: $0) }, id: entry.id))
     }
     return items + left.map {

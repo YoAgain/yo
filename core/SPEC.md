@@ -327,7 +327,7 @@ Bridge    other service ──► Oy: /v1/svc/NAME/hook/… ──► executor �
   services, since when, and Disconnect (an end by fresh code), beside the others of the catalog.
 - The catalog comes from the hub inside OHTTP (`/v1/services`, OyIP §4.5), never from `api.justyo.app`, which is for the
   web. An app asks only while Settings › Services is open, at most once an hour, for a logo once, and keeps both; a hub
-  without it changes nothing. The catalog is not
+  without it changes nothing. A bridge with `open` false is not offered, only shown while connected. The catalog is not
   trusted: an app takes only plain names, short texts, logos by the catalog's own paths and links to hosts it knows,
   and asks before it opens one.
 - The connection is Yo's alone (the client takes type 14 itself, OyIP §3.2, and `s` is an app field, OyIP §4.3). A

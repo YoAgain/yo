@@ -67,6 +67,8 @@ internal data class ServiceEntry(
     val about: String = "",
     /** Connects Yo with another service; else a bot to Yo. */
     val bridge: Boolean,
+    /** Not open to everyone yet (the other side still reviews it): shown only while connected, never offered. */
+    val open: Boolean = true,
     val help: String? = null,
     val logo: String? = null,
 ) {
@@ -112,6 +114,7 @@ internal fun parseServicesCatalog(raw: String, includeTests: Boolean = BuildConf
         val bridge = obj.optJSONObject("bridge")
         if (bridge == null && obj.opt("bridge") != JSONObject.NULL) continue
         val entry = ServiceEntry(name, brief(obj.opt("about") as? String ?: ""), bridge != null,
+            open = bridge == null || !bridge.has("open") || bridge.opt("open") == true,
             help = bridge?.opt("help_url") as? String, logo = obj.opt("logo") as? String)
         if ((includeTests || !entry.isTest) && seen.add(name.lowercase())) out.add(entry)
     }
@@ -133,13 +136,13 @@ internal fun brief(text: String): String {
     return line.substring(0, line.offsetByCodePoints(0, MAX_ABOUT - 1)) + "…"
 }
 
-/** The catalog's bridges each with its connection, then every connection the catalog does
+/** The catalog's bridges that are open or connected, each with its connection, then every connection the catalog does
  *  not name (no catalog here yet, or a service taken out of it): what is connected can always be disconnected. */
 internal fun bridgeItems(catalog: List<ServiceEntry>, connections: List<ConnectedService>): List<BridgeServiceItem> {
     val left = connections.toMutableList()
-    val items = catalog.filter { it.bridge }.map { entry ->
+    val items = catalog.filter { it.bridge }.mapNotNull { entry ->
         val at = left.indexOfFirst { it.name.equals(entry.name, ignoreCase = true) }
-        BridgeServiceItem(entry, if (at < 0) null else left.removeAt(at))
+        if (at < 0 && !entry.open) null else BridgeServiceItem(entry, if (at < 0) null else left.removeAt(at))
     }
     return items + left.map { BridgeServiceItem(ServiceEntry(it.name, bridge = true), it) }
 }

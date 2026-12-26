@@ -44,6 +44,14 @@ check(items.compactMap(\.connection?.user) == ["1", "2", "3", "4"], "every conne
 check(Set(items.map(\.id)).count == items.count, "each row its own id")
 check(ServiceCatalog.bridgeItems(catalog: [], connections: [connected("1", "IFTTT")]).count == 1, "without a catalog")
 
+// A bridge still in review: not offered, but there for who is connected; without the word it is open.
+func bridge(_ open: String) -> ServiceEntry? { list(entry("IFTTT", bridge: "{" + open + "}"), entry("PING"))?.first }
+check(["", #""open":true"#].allSatisfy { bridge($0)?.open == true }, "open")
+check([#""open":false"#, #""open":null"#, #""open":"later""#].allSatisfy { bridge($0)?.open == false }, "not open yet")
+let closed = [ServiceEntry(name: "IFTTT", bridge: true, open: false), ServiceEntry(name: "PING", bridge: false)]
+check(ServiceCatalog.bridgeItems(catalog: closed, connections: []).isEmpty, "no Connect that leads nowhere")
+check(ServiceCatalog.bridgeItems(catalog: closed, connections: [connected("1", "IFTTT")]).map(\.id) == ["ifttt"], "connected: shown")
+
 func picture(_ logo: String?) -> String? { ServiceEntry(name: "A", bridge: true, logo: logo).logoPath }
 for good in ["/services/ifttt.png?v=1f7f3249", "/services/ping.png"] { check(picture(good) == good, "its picture: \(good)") }
 for bad in [nil, "", "//evil.example/a.png", "https://evil.example/a.png", "/services/../a.png", "/a.png", "/services/a.svg",
