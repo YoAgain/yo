@@ -110,6 +110,8 @@ internal data class Setting(
     val action: Pair<ImageVector, String>? = null,
     val onAction: (() -> Unit)? = null,
     val trailing: (@Composable () -> Unit)? = null,
+    /** What is beside the text in the middle of the row, however many lines the text has. */
+    val centered: Boolean = false,
     val onChecked: ((Boolean) -> Unit)? = null,
     val onClick: (() -> Unit)? = null,
 )
@@ -158,6 +160,7 @@ internal fun SettingRow(row: Setting, shapes: ListItemShapes) {
     val supporting: (@Composable () -> Unit)? = row.supporting?.let { { Text(it) } }
     val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright,
         selectedContainerColor = MaterialTheme.colorScheme.surfaceBright)
+    val alignment = if (row.centered) Alignment.CenterVertically else ListItemDefaults.verticalAlignment()
     val content: @Composable () -> Unit = {
         Text(row.title, color = if (row.danger) MaterialTheme.colorScheme.error else Color.Unspecified,
             onTextLayout = fitCheck(row.title))
@@ -165,11 +168,11 @@ internal fun SettingRow(row: Setting, shapes: ListItemShapes) {
     when {
         row.checked != null -> SegmentedListItem(checked = row.checked, onCheckedChange = { row.onChecked?.invoke(it) },
             shapes = shapes, enabled = row.enabled, leadingContent = leading, trailingContent = trailing,
-            supportingContent = supporting, colors = colors, content = content)
+            supportingContent = supporting, verticalAlignment = alignment, colors = colors, content = content)
         row.onClick != null -> SegmentedListItem(onClick = row.onClick, shapes = shapes, enabled = row.enabled,
-            leadingContent = leading, trailingContent = trailing, supportingContent = supporting, colors = colors, content = content)
+            leadingContent = leading, trailingContent = trailing, supportingContent = supporting, verticalAlignment = alignment, colors = colors, content = content)
         else -> SegmentedListItem(shapes = shapes, leadingContent = leading, trailingContent = trailing,
-            supportingContent = supporting, colors = colors, content = content)
+            supportingContent = supporting, verticalAlignment = alignment, colors = colors, content = content)
     }
 }
 

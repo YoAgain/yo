@@ -301,6 +301,7 @@ private fun openServiceUrl(context: Context, url: String) {
                         item.entry.name,
                         leading = { ServiceLogo(repo.transport, item.entry.name, item.entry.logoPath, 36) },
                         supporting = supporting,
+                        centered = true,
                         trailing = when (connection.phase) {
                             ConnectedService.Phase.CONNECTED -> { {
                                 TextButton(onClick = { error = null; leaving = connection },
@@ -316,6 +317,7 @@ private fun openServiceUrl(context: Context, url: String) {
                         item.entry.name,
                         leading = { ServiceLogo(repo.transport, item.entry.name, item.entry.logoPath, 36) },
                         supporting = supporting,
+                        centered = true,
                         trailing = if (connections == null) null else { {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
@@ -348,6 +350,7 @@ private fun openServiceUrl(context: Context, url: String) {
                     bot.name,
                     leading = { BotServiceIcon(repo.transport, bot.name, bot.logoPath, 36) },
                     supporting = aboutText(bot),
+                    centered = true,
                     trailing = if (added) { {
                         Icon(Icons.Default.CheckCircle, stringResource(R.string.services_added), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                     } } else { {
