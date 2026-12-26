@@ -54,6 +54,13 @@ for bad in [nil, "", "//evil.example/a.png", "https://evil.example/a.png", "/ser
   "@evil.example/services/a.png", "/services/a.png?u=1", "/services/a.png\n"]
 { check(picture(bad) == nil, "no picture: \(bad ?? "nil")") }
 
+func page(_ help: String?) -> String { ServiceEntry(name: "IFTTT", bridge: true, help: help).connectURL.absoluteString }
+for good in ["https://ifttt.ai/yo", "https://ifttt.com/yo", "https://justyo.co/p/how-to"] { check(page(good) == good, "a partner's page: \(good)") }
+for bad in [nil, "", "http://ifttt.ai/yo", "https://evil.example/yo", "https://ifttt.ai.evil.example/yo", "https://ifttt.ai@evil.example/yo",
+  "https://evil.example\\@ifttt.ai/yo", "https://ifttt.ai:8443/yo", "https://ifttt.ai/yo?to=evil", "javascript:alert(1)", "yo://services/x/connect",
+  "intent://x#Intent;end", "https://ifttt.ai/yo\n"]
+{ check(page(bad) == "https://justyo.co/p/services/ifttt", "justyo.co's own page instead: \(bad ?? "nil")") }
+
 // Outside OHTTP: no account, app version or language on the wire.
 let request = ServiceCatalog.request(URL(string: ServiceCatalog.base + "/services")!)
 check(request.allHTTPHeaderFields == ["User-Agent": "Yo", "Accept-Language": "en"], "the request says nothing of who asks")

@@ -37,21 +37,6 @@ extension ConnectedService {
   }
 }
 
-extension ServiceEntry {
-  /// Where connecting this bridge begins: its `help_url` if safe HTTPS, else justyo.co's page for it.
-  var connectURL: URL {
-    if let help = help, let url = URL(string: help),
-      url.scheme?.lowercased() == "https",
-      let host = url.host(), !host.isEmpty
-    {
-      return url
-    }
-    let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-    let slug = name.lowercased().addingPercentEncoding(withAllowedCharacters: allowed) ?? name.lowercased()
-    return URL(string: "https://justyo.co/p/services/\(slug)") ?? URL(string: "https://justyo.co/p/services")!
-  }
-}
-
 /// Asked only while Settings › Services is open, at most once an hour; the catalog and its pictures stay on the phone.
 extension ServiceCatalog {
   private static let endpoint = URL(string: base + "/services")!
@@ -166,6 +151,8 @@ struct ServicesPage: View {
   @State private var loading: Bool
   @State private var loadFailed = false
   @State private var leaving: ConnectedService?
+  /// The page outside Yo a bridge is connected on, asked about first.
+  @State private var opening: URL?
   @State private var problem: String?
 
   init(onDone: @escaping () -> Void = {}) {
@@ -234,6 +221,10 @@ struct ServicesPage: View {
     } message: { service in
       Text(tr("%@ can’t Yo you any more and forgets your account. You can connect it again later.", service.name))
     }
+    .alert(tr("Open %@?", opening?.host() ?? ""), isPresented: $opening.isPresent, presenting: opening) { url in
+      Button(tr("Open")) { openURL(url) }
+      Button(tr("Cancel"), role: .cancel) {}
+    }
     .settingsProblemAlert($problem)
   }
 
@@ -261,7 +252,7 @@ struct ServicesPage: View {
       .accessibilityIdentifier("services.row")
     } else {
       Button {
-        openURL(item.entry.connectURL)
+        opening = item.entry.connectURL
       } label: {
         HStack(spacing: 12) {
           ServiceIcon(name: item.entry.name, logoURL: item.entry.logoURL, size: 36)

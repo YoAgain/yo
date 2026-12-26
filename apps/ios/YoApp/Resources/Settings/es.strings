@@ -306,3 +306,5 @@
 "Couldn’t load services." = "No se pudieron cargar los servicios.";
 "Retry" = "Reintentar";
 "Tap a bot to add it and send a Yo." = "Toca un bot para añadirlo y enviar un Yo.";
+"Open" = "Abrir";
+"Open %@?" = "¿Abrir %@?";

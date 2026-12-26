@@ -304,3 +304,5 @@
 "Couldn’t load services." = "서비스를 불러오지 못했어요.";
 "Retry" = "다시 시도";
 "Tap a bot to add it and send a Yo." = "봇을 탭해 추가하고 Yo를 보내세요.";
+"Open" = "열기";
+"Open %@?" = "%@ 열까요?";

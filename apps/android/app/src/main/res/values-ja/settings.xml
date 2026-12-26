@@ -124,6 +124,8 @@
     <string name="services_bots_footer">ボットをタップして追加し、Yoを送れます。</string>
     <string name="services_connect">接続</string>
     <string name="services_load_failed">サービスを読み込めませんでした。</string>
+    <string name="services_open">開く</string>
+    <string name="services_open_title">%1$sを開きますか？</string>
     <string name="settings_account_recovery">アカウントの復旧</string>
     <string name="settings_add_friends">友達を追加</string>
     <string name="settings_block">ブロック</string>

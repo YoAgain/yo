@@ -124,6 +124,8 @@
     <string name="services_bots_footer">Πάτησε ένα bot για προσθήκη και αποστολή Yo.</string>
     <string name="services_connect">Σύνδεση</string>
     <string name="services_load_failed">Δεν φορτώθηκαν οι υπηρεσίες.</string>
+    <string name="services_open">Άνοιγμα</string>
+    <string name="services_open_title">Άνοιγμα %1$s;</string>
     <string name="settings_account_recovery">Ανάκτηση λογαριασμού</string>
     <string name="settings_add_friends">Προσθήκη φίλων</string>
     <string name="settings_block">Αποκλεισμός</string>

@@ -125,6 +125,8 @@
     <string name="services_bots_footer">Tap a bot to add it and send a Yo.</string>
     <string name="services_connect">Connect</string>
     <string name="services_load_failed">Couldn’t load services.</string>
+    <string name="services_open">Open</string>
+    <string name="services_open_title">Open %1$s?</string>
     <string name="settings_account_recovery">Account Recovery</string>
     <string name="settings_add_friends">Add Friends</string>
     <string name="settings_block">Block</string>

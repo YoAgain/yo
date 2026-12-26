@@ -29,8 +29,6 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URI
-import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -80,23 +78,19 @@ internal data class ServiceEntry(
     /** Its picture: only one of the catalog's own host, by the path the server gives. */
     val logoUrl: String? get() = logo?.takeIf(LogoPath::matches)?.let { ServiceCatalog.API_BASE + it }
 
-    /** Where connecting this bridge begins: its `help_url` if safe HTTPS, else justyo.co's page for it. */
+    /** Where connecting it begins, in the browser: the catalog's address if it is one of a partner's known here, else
+     *  justyo.co's own page for the service. */
     val connectUrl: String
-        get() = safeHttpsUrl(help) ?: run {
-            val slug = URLEncoder.encode(name.lowercase(), "UTF-8").replace("+", "%20")
-            "https://justyo.co/p/services/$slug"
-        }
+        get() = help?.takeIf { PartnerPage.matchEntire(it)?.groupValues?.get(1) in Partners }
+            ?: "https://justyo.co/p/services/${name.lowercase()}"
 }
 
 /** A bridge's row: of the catalog, of the account's connections, or both. */
 internal data class BridgeServiceItem(val entry: ServiceEntry, val connection: ConnectedService?)
 
-internal fun safeHttpsUrl(raw: String?): String? {
-    if (raw.isNullOrBlank()) return null
-    val uri = runCatching { URI(raw) }.getOrNull() ?: return null
-    return raw.takeIf { uri.scheme?.equals("https", ignoreCase = true) == true && !uri.host.isNullOrBlank() }
-}
-
+/** Whose pages the app opens from the catalog; a new partner's until then by way of justyo.co. */
+private val Partners = setOf("justyo.co", "ifttt.com", "ifttt.ai")
+private val PartnerPage = Regex("https://([a-z0-9.-]+)/[A-Za-z0-9._/-]*")
 internal const val MAX_SERVICES = 40
 internal const val MAX_ABOUT = 80
 private val LogoPath = Regex("/services/[A-Za-z0-9._-]{1,64}\\.png(\\?v=[A-Za-z0-9]{1,64})?")
@@ -269,6 +263,8 @@ private fun openServiceUrl(context: Context, url: String) {
     var retryTick by remember { mutableIntStateOf(0) }
     var connections by remember { mutableStateOf<List<ConnectedService>>(emptyList()) }
     var leaving by remember { mutableStateOf<ConnectedService?>(null) }
+    // The page outside Yo a bridge is connected on, asked about first.
+    var opening by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -356,7 +352,7 @@ private fun openServiceUrl(context: Context, url: String) {
                                 )
                             }
                         },
-                        onClick = { openServiceUrl(context, item.entry.connectUrl) },
+                        onClick = { opening = item.entry.connectUrl },
                     )
                 }
             }.toTypedArray(),
@@ -404,6 +400,17 @@ private fun openServiceUrl(context: Context, url: String) {
                 supporting = stringResource(R.string.services_load_failed),
                 onClick = { retryTick++ },
             ),
+        )
+    }
+
+    opening?.let { url ->
+        AlertDialog(
+            onDismissRequest = { opening = null },
+            title = { Text(stringResource(R.string.services_open_title, url.toUri().host.orEmpty())) },
+            confirmButton = {
+                TextButton(onClick = { opening = null; openServiceUrl(context, url) }) { Text(stringResource(R.string.services_open)) }
+            },
+            dismissButton = { TextButton(onClick = { opening = null }) { Text(stringResource(R.string.settings_cancel)) } },
         )
     }
 

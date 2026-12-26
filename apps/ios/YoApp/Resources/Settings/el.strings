@@ -306,3 +306,5 @@
 "Couldn’t load services." = "Δεν φορτώθηκαν οι υπηρεσίες.";
 "Retry" = "Επανάληψη";
 "Tap a bot to add it and send a Yo." = "Πάτησε ένα bot για προσθήκη και αποστολή Yo.";
+"Open" = "Άνοιγμα";
+"Open %@?" = "Άνοιγμα %@;";

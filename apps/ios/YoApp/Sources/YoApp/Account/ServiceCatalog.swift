@@ -33,6 +33,17 @@ struct ServiceEntry: Sendable, Identifiable, Equatable {
     guard let logo, logo.wholeMatch(of: /\/services\/[A-Za-z0-9._-]{1,64}\.png(\?v=[A-Za-z0-9]{1,64})?/) != nil else { return nil }
     return URL(string: ServiceCatalog.base + logo)
   }
+
+  /// Where connecting it begins, in the browser: the catalog's address if it is one of a partner's known here, else
+  /// justyo.co's own page for the service.
+  var connectURL: URL {
+    if let help, let match = help.wholeMatch(of: /https:\/\/([a-z0-9.-]+)\/[A-Za-z0-9._\/-]*/),
+      ServiceCatalog.partners.contains(String(match.1)), let url = URL(string: help)
+    {
+      return url
+    }
+    return URL(string: "https://justyo.co/p/services/\(id)") ?? URL(string: "https://justyo.co")!
+  }
 }
 
 /// A bridge's row: of the catalog, of the account's connections, or both.
@@ -44,6 +55,8 @@ struct BridgeServiceItem: Sendable, Identifiable, Equatable {
 
 enum ServiceCatalog {
   static let base = "https://api.justyo.app"
+  /// Whose pages the app opens from the catalog; a new partner's until then by way of justyo.co.
+  static let partners: Set<String> = ["justyo.co", "ifttt.com", "ifttt.ai"]
   static let maxBytes = 256 * 1024
   static let maxEntries = 40
   static let maxAbout = 80

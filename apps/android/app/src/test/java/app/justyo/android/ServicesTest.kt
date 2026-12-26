@@ -53,13 +53,12 @@ class ServicesTest {
         assertEquals(listOf("IFTTT", "PING", "PINGTEST", "YoGPT"), dev.map { it.name })
     }
 
-    @Test fun unsafeBridgeUrlsFallBackToServicePage() {
-        val noHelp = ServiceEntry("IFTTT", bridge = true)
-        assertEquals("https://justyo.co/p/services/ifttt", noHelp.connectUrl)
-
-        val unsafe = ServiceEntry("IFTTT", bridge = true, help = "http://ifttt.ai/yo", logo = "//evil.example/a.png")
-        assertEquals("https://justyo.co/p/services/ifttt", unsafe.connectUrl)
-        assertNull(unsafe.logoUrl)
+    @Test fun onlyPagesOfKnownPartnersElseJustyosOwn() {
+        fun url(help: String?) = ServiceEntry("IFTTT", bridge = true, help = help).connectUrl
+        for (good in listOf("https://ifttt.ai/yo", "https://ifttt.com/yo", "https://justyo.co/p/how-to")) assertEquals(good, url(good))
+        for (bad in listOf(null, "", "http://ifttt.ai/yo", "https://evil.example/yo", "https://ifttt.ai.evil.example/yo", "https://ifttt.ai@evil.example/yo",
+            "https://evil.example\\@ifttt.ai/yo", "https://ifttt.ai:8443/yo", "https://ifttt.ai/yo?to=evil", "javascript:alert(1)", "yo://services/x/connect",
+            "intent://x#Intent;end", "https://ifttt.ai/yo\n")) assertEquals(bad, "https://justyo.co/p/services/ifttt", url(bad))
     }
 
     @Test fun offlineConnectionsStillAppearWhenCatalogIsEmpty() {

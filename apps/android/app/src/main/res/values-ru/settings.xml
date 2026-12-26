@@ -124,6 +124,8 @@
     <string name="services_bots_footer">Нажмите на бота, чтобы добавить и отправить Yo.</string>
     <string name="services_connect">Подключить</string>
     <string name="services_load_failed">Не удалось загрузить сервисы.</string>
+    <string name="services_open">Открыть</string>
+    <string name="services_open_title">Открыть %1$s?</string>
     <string name="settings_account_recovery">Восстановление</string>
     <string name="settings_add_friends">Добавить друзей</string>
     <string name="settings_block">Заблокировать</string>
