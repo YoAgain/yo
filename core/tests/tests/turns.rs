@@ -3272,6 +3272,46 @@ fn whatever_happens_while_several_are_added_the_group_is_right() {
     });
 }
 
+/// The line of an app whose first lookup gets no answer; the app does something else while it waits for one.
+struct NoLookup(Line, Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl HttpTransport for NoLookup {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        // Out of its place first: it may ask the hub itself.
+        let does = self.1.lock().unwrap().take_if(|_| path.starts_with("/v1/lookup"));
+        if let Some(does) = does {
+            does();
+            return HttpResult { status: 0, body: Vec::new(), error: Some("no answer".into()), headers: Vec::new() };
+        }
+        self.0.request(method, path, headers, body)
+    }
+}
+
+/// A page with the safety code open asks the hub again and again, also one that does not answer: a Yo goes out
+/// meanwhile, and the code is the one known here.
+#[test]
+fn a_yo_goes_out_while_a_safety_code_is_looked_up() {
+    in_time(|at| {
+        let hub = TestHub::start();
+        let (a, b) = friends(&hub);
+        let known = a.client.safety_number(b.client.user_id()).unwrap();
+        a.client.acknowledge_events();
+        let line = Arc::new(NoLookup(Line(a.http.clone(), a.turns.clone()), Mutex::default()));
+        let app = Growing::open(&a, line.clone());
+        app.maintenance().unwrap();
+        *at.lock().unwrap() = "a Yo while the lookup waits".into();
+        let (sends, to) = (app.clone(), b.client.clone());
+        *line.1.lock().unwrap() = Some(Box::new(move || {
+            sends.send(SendTarget::Contact { id: to.user_id() }, MessageKind::Yo).unwrap();
+            assert_eq!(yos(&to.sync(0).unwrap()), 1, "it went out");
+        }));
+        assert_eq!(app.safety_number(b.client.user_id()).unwrap(), known);
+        assert!(line.1.lock().unwrap().is_none(), "nothing was looked up");
+    });
+}
+
 /// Whichever answer is lost while a group is made or a contact changed: asked again there is one group, and the change
 /// holds.
 #[test]
