@@ -3,6 +3,17 @@ import Foundation
 /// The account is full. With fewer than 16 devices listed, the hub gives the place of a removed one again only after ten
 /// minutes. Said the same wherever a device comes in.
 enum DeviceLimit {
+  static let most = 16
+
+  /// Before a new device is let in: the devices one of which has to go for it, the longest unused first, never this one
+  /// (`mine`); nil while there is room.
+  static func toChoose<Device>(
+    _ devices: [Device], mine: UInt8, number: (Device) -> UInt8, lastSeen: (Device) -> Date
+  ) -> [Device]? {
+    guard devices.count >= most else { return nil }
+    return devices.filter { number($0) != mine }.sorted { lastSeen($0) < lastSeen($1) }
+  }
+
   /// The English; `tr` has it in Settings' language.
   static func text(_ devices: Int) -> String {
     devices < 16

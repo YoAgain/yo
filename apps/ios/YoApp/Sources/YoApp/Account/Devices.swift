@@ -430,7 +430,8 @@ struct OfferBox: Identifiable {
   var id: String { offer.id }
 }
 
-/// One confirming tap before this account goes to the device that showed the code.
+/// One confirming tap before this account goes to the device that showed the code. With the account full, the device that
+/// goes for it is chosen here first: the new one could only fail, its code used up.
 @MainActor
 struct LinkConfirmSheet: View {
   let offer: YoLinkOffer
@@ -441,6 +442,10 @@ struct LinkConfirmSheet: View {
   @State private var busy = false
   @State private var problem: String?
   @State private var dead = false
+  @State private var counted = false
+  /// The account is full: those one of which goes; nil: there is room, or not known yet.
+  @State private var full: [OwnDevice]?
+  @State private var pick: UInt8?
 
   var body: some View {
     VStack(spacing: 16) {
@@ -452,6 +457,12 @@ struct LinkConfirmSheet: View {
       Text(tr("It gets your account: your name, friends and Yos. Continue only if it is in front of you."))
         .multilineTextAlignment(.center)
         .foregroundStyle(.secondary)
+      if let full, !dead {
+        Text(tr("Your account has 16 devices. Choose one to remove; it gets signed out."))
+          .font(.subheadline.weight(.medium))
+          .multilineTextAlignment(.center)
+        choices(full)
+      }
       if let problem { Text(problem).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
       Spacer(minLength: 0)
       HStack(spacing: 12) {
@@ -463,26 +474,87 @@ struct LinkConfirmSheet: View {
           Button { cancel() } label: { Text(tr("Cancel")).frame(maxWidth: .infinity, minHeight: 40) }
             .buttonStyle(.glass)
           Button { Task { await approve() } } label: {
-            Group { if busy { ProgressView() } else { Text(tr("Link")) } }.frame(maxWidth: .infinity, minHeight: 40)
+            Group { if busy { ProgressView() } else { Text(full == nil ? tr("Link") : tr("Remove and Link")) } }
+              .frame(maxWidth: .infinity, minHeight: 40)
           }
           .buttonStyle(.glassProminent)
           .tint(.amethyst)
-          .disabled(busy)
+          .disabled(busy || (full != nil && pick == nil))
           .accessibilityIdentifier("link.confirm")
         }
       }
     }
     .padding(.horizontal, 24)
     .padding(.bottom, 16)
-    .sheetDetents([.medium])
+    .sheetDetents([full == nil ? .medium : .large])
     .presentationDragIndicator(.visible)
     .interactiveDismissDisabled(busy)
+    .task {
+      // Not known (no connection): asked again by Link.
+      if let found = try? await accounts.ownDevicesAndMine(), !busy, !counted { count(found) }
+    }
+  }
+
+  private func choices(_ devices: [OwnDevice]) -> some View {
+    ScrollView {
+      VStack(spacing: 0) {
+        ForEach(devices) { device in
+          Button { pick = device.number } label: {
+            HStack {
+              Label {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(device.settingsName)
+                  Text(device.settingsLastSeen).font(.footnote).foregroundStyle(.secondary)
+                }
+              } icon: {
+                Image(systemName: device.symbol)
+              }
+              .labelStyle(Tile(device.color))
+              Spacer(minLength: 0)
+              if pick == device.number { Image(systemName: "checkmark").foregroundStyle(Color.amethyst) }
+            }
+            .frame(minHeight: 52)
+            .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(pick == device.number ? .isSelected : [])
+          .accessibilityIdentifier("link.remove")
+        }
+      }
+    }
+    .disabled(busy)
+  }
+
+  private func count(_ found: (devices: [OwnDevice], mine: UInt8)) {
+    counted = true
+    withAnimation { full = DeviceLimit.toChoose(found.devices, mine: found.mine, number: \.number, lastSeen: \.lastSeen) }
+  }
+
+  /// Whether the new device has a place now: the chosen one gone if the account was full. False: one is to be chosen.
+  private func madeRoom() async throws -> Bool {
+    if !counted {
+      count(try await accounts.ownDevicesAndMine())
+      if full != nil { return false }
+    }
+    guard full != nil else { return true }
+    guard let pick else { return false }
+    _ = try await deviceRemoved(
+      pick, remove: { try await accounts.removeDevice(pick) },
+      reload: { try await accounts.ownDevicesAndMine() }, numbers: { $0.devices.map(\.number) })
+    (full, self.pick) = (nil, nil)
+    return true
   }
 
   private func approve() async {
     busy = true
     problem = nil
     defer { busy = false }
+    do {
+      guard try await madeRoom() else { return }
+    } catch {
+      problem = Problems.words(for: error)
+      return
+    }
     do {
       let client = try await accounts.approveLink(offer)
       inbox.deviceApproved(client, accounts: accounts)

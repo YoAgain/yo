@@ -173,7 +173,20 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     }
 }
 
-/** One confirming tap before this account goes to the device that showed the code. */
+/** The devices one of which goes, one picked. */
+@Composable private fun DeviceChoices(devices: List<YoDevice>, picked: UByte?, modifier: Modifier, enabled: Boolean = true, pick: (UByte) -> Unit) {
+    Column(modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+        devices.forEach { device ->
+            val selected = picked == device.number
+            ListItem(selected = selected, onClick = { pick(device.number) }, enabled = enabled,
+                supportingContent = { Text(lastSeen(device)) }, leadingContent = { DeviceIcon(device) },
+                trailingContent = { RadioButton(selected, onClick = null) }) { Text(device.title(stringResource(device.platform()))) }
+        }
+    }
+}
+
+/** One confirming tap before this account goes to the device that showed the code. With the account full, the device
+ *  that goes for it is chosen here first: the new one could only fail, its code used up. */
 @Composable internal fun LinkConfirmSheet(repo: Repository, offer: YoLinkOffer, onLinked: () -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     val res = LocalResources.current
@@ -181,11 +194,45 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var dead by remember { mutableStateOf(false) }
+    var counted by remember { mutableStateOf(false) }
+    // The account is full: those one of which goes; null: there is room, or not known yet.
+    var full by remember { mutableStateOf<List<YoDevice>?>(null) }
+    var picked by remember { mutableStateOf<UByte?>(null) }
+    suspend fun ask() = withContext(Dispatchers.IO) { devicesToChoose(repo.ownDevices(), repo.deviceNumber()) }
+    /** Whether the new device has a place now: the picked one gone if the account was full. False: one is to be picked. */
+    suspend fun madeRoom(): Boolean {
+        if (!counted) {
+            full = ask()
+            counted = true
+            if (full != null) return false
+        }
+        if (full == null) return true
+        val number = picked ?: return false
+        withContext(Dispatchers.IO) {
+            try { repo.removeDevice(number) }
+            catch (e: YoException.Refused) {
+                // Gone already (its removal's answer lost, or removed elsewhere), and only then as good as removed.
+                if (e.status.toInt() != 404 || repo.ownDevices().any { it.number == number }) throw e
+            }
+        }
+        full = null
+        picked = null
+        return true
+    }
+    LaunchedEffect(Unit) {
+        // Not known (no connection): asked again by Link.
+        val found = try { ask() } catch (e: CancellationException) { throw e } catch (_: Exception) { return@LaunchedEffect }
+        if (!busy && !counted) { full = found; counted = true }
+    }
     FittedSheet(onDismissRequest = { if (!busy) onCancel() }) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Default.Smartphone, null)
             Text(stringResource(R.string.md_confirm_title), style = MaterialTheme.typography.headlineSmall)
             Text(stringResource(R.string.md_confirm_message))
+            full?.takeIf { !dead }?.let { devices ->
+                Text(stringResource(R.string.md_limit_choose), style = MaterialTheme.typography.titleSmall)
+                DeviceChoices(devices, picked, Modifier.weight(1f, fill = false), enabled = !busy) { picked = it }
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 if (dead) {
@@ -197,13 +244,16 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                         error = null
                         scope.launch {
                             val origin = repo.sessions.origin
+                            var room = false
                             try {
+                                room = madeRoom()
+                                if (!room) return@launch
                                 withContext(Dispatchers.IO) { repo.approveDevice(offer) }
                                 onLinked()
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) {
                                 repo.ifReplaced(e, origin)
-                                when ((e as? YoException.Refused)?.status?.toInt()) {
+                                when ((e as? YoException.Refused)?.status?.toInt().takeIf { room }) {
                                     // The hub forgets a used code once the new device took its answer: a 404 from
                                     // then on, as an expired one.
                                     404, 409 -> { error = res.getString(R.string.md_expired_other); dead = true }
@@ -211,7 +261,9 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
                                 }
                             } finally { busy = false }
                         }
-                    }, enabled = !busy) { Text(stringResource(R.string.settings_link)) }
+                    }, enabled = !busy && (full == null || picked != null)) {
+                        Text(stringResource(if (full == null) R.string.settings_link else R.string.md_remove_link))
+                    }
                 }
             }
         }
@@ -290,14 +342,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(pluralStringResource(R.plurals.md_limit, request.devices.size, request.devices.size), style = MaterialTheme.typography.headlineMedium)
                 Text(stringResource(replaceDeviceText(request.devices.size)))
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).selectableGroup()) {
-                    request.devices.forEach { device ->
-                        val selected = picked == device.number
-                        ListItem(selected = selected, onClick = { picked = device.number },
-                            supportingContent = { Text(lastSeen(device)) }, leadingContent = { DeviceIcon(device) },
-                            trailingContent = { RadioButton(selected, onClick = null) }) { Text(device.title(stringResource(device.platform()))) }
-                    }
-                }
+                DeviceChoices(request.devices, picked, Modifier.weight(1f)) { picked = it }
                 Button(onClick = { picked?.let { request.choice.complete(it) } }, enabled = picked != null,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                     Text(stringResource(R.string.md_replace))

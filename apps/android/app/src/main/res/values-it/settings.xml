@@ -50,6 +50,8 @@
     <string name="md_devices_count">Dispositivi: %1$d su 16</string>
     <string name="md_expired_other">Il codice è scaduto o è già stato usato. Creane uno nuovo sul nuovo dispositivo.</string>
     <string name="md_limit_remove_other">Il tuo account ha 16 dispositivi. Rimuovine uno sull’altro dispositivo in Yodentity › Dispositivi, poi riprova.</string>
+    <string name="md_limit_choose">Il tuo account ha 16 dispositivi. Scegline uno da rimuovere; verrà disconnesso.</string>
+    <string name="md_remove_link">Rimuovi e collega</string>
     <string name="md_limit_wait">Il posto di un dispositivo rimosso si libera dopo 10 minuti. Riprova più tardi.</string>
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Non è un codice di collegamento Yo valido.</string>

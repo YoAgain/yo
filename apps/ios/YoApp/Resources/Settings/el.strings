@@ -131,6 +131,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "Το «Αριστερόχειρας» αλλάζει πλευρά στις μπάρες και μεταφέρει τις Ρυθμίσεις κάτω δεξιά.";
 "Link" = "Σύνδεση";
 "Link the new device?" = "Σύνδεση της νέας συσκευής;";
+"Your account has 16 devices. Choose one to remove; it gets signed out." = "Ο λογαριασμός σου έχει 16 συσκευές. Διάλεξε μία για αφαίρεση· θα αποσυνδεθεί.";
+"Remove and Link" = "Αφαίρεση και σύνδεση";
 "Look" = "Εμφάνιση";
 "Mark %@ as Verified?" = "Να σημανθεί η επαφή %@ ως επαληθευμένη;";
 "Mark as Verified" = "Σήμανση ως επαληθευμένη";

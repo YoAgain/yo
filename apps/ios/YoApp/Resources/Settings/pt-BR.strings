@@ -131,6 +131,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "Canhoto inverte os lados das barras e move os Ajustes para baixo à direita.";
 "Link" = "Vincular";
 "Link the new device?" = "Vincular o novo dispositivo?";
+"Your account has 16 devices. Choose one to remove; it gets signed out." = "Sua conta tem 16 dispositivos. Escolha um para remover; ele será desconectado.";
+"Remove and Link" = "Remover e vincular";
 "Look" = "Aparência";
 "Mark %@ as Verified?" = "Marcar %@ como verificado?";
 "Mark as Verified" = "Marcar como verificado";

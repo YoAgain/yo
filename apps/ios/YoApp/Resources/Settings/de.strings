@@ -131,6 +131,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "„Linkshänder“ tauscht die Seiten der Leisten und legt die Einstellungen nach unten rechts.";
 "Link" = "Verknüpfen";
 "Link the new device?" = "Neues Gerät verknüpfen?";
+"Your account has 16 devices. Choose one to remove; it gets signed out." = "Dein Account hat 16 Geräte. Wähle eines zum Entfernen; es wird abgemeldet.";
+"Remove and Link" = "Entfernen und verknüpfen";
 "Look" = "Darstellung";
 "Mark %@ as Verified?" = "%@ als verifiziert markieren?";
 "Mark as Verified" = "Als verifiziert markieren";

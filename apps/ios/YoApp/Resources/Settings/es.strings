@@ -131,6 +131,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "El modo zurdo invierte los lados de las barras y mueve Ajustes abajo a la derecha.";
 "Link" = "Vincular";
 "Link the new device?" = "¿Vincular el dispositivo nuevo?";
+"Your account has 16 devices. Choose one to remove; it gets signed out." = "Tu cuenta tiene 16 dispositivos. Elige uno para quitar; se cerrará su sesión.";
+"Remove and Link" = "Quitar y vincular";
 "Look" = "Apariencia";
 "Mark %@ as Verified?" = "¿Marcar a %@ como verificado?";
 "Mark as Verified" = "Marcar como verificado";

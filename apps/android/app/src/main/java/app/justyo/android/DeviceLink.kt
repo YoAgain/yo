@@ -129,11 +129,18 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
     }
 }
 
+internal const val MOST_DEVICES = 16
+
+/** Before a new device is let in: the devices one of which has to go for it, the longest unused first, never this one
+ *  ([mine]); null while there is room. */
+internal fun devicesToChoose(devices: List<YoDevice>, mine: UByte): List<YoDevice>? =
+    if (devices.size < MOST_DEVICES) null else devices.filter { it.number != mine }.sortedBy { it.lastSeenMs }
+
 /** Full with fewer than 16 devices: the hub gives the place of a removed one again only after ten minutes. */
-internal fun deviceLimitText(devices: Int) = if (devices < 16) R.string.md_limit_wait else R.string.md_limit_remove_other
+internal fun deviceLimitText(devices: Int) = if (devices < MOST_DEVICES) R.string.md_limit_wait else R.string.md_limit_remove_other
 
 /** The same on the page where one can be chosen to go. */
-internal fun replaceDeviceText(devices: Int) = if (devices < 16) R.string.md_limit_wait_or_choose else R.string.md_limit_message
+internal fun replaceDeviceText(devices: Int) = if (devices < MOST_DEVICES) R.string.md_limit_wait_or_choose else R.string.md_limit_message
 
 /** When the hub is asked whether the approved device joined (ms between): soon at first, then as long as a code is good. */
 internal fun joinPauses(): List<Long> = List(20) { 3_000L } + List(36) { 15_000L }

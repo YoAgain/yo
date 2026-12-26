@@ -133,6 +133,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "«Для левши» меняет стороны панелей и переносит «Настройки» в правый нижний угол.";
 "Link" = "Привязать";
 "Link the new device?" = "Привязать новое устройство?";
+"Your account has 16 devices. Choose one to remove; it gets signed out." = "В вашем аккаунте 16 устройств. Выберите, какое удалить; оно выйдет из аккаунта.";
+"Remove and Link" = "Удалить и привязать";
 "Look" = "Оформление";
 "Mark %@ as Verified?" = "Отметить %@ проверенным?";
 "Mark as Verified" = "Отметить проверенным";

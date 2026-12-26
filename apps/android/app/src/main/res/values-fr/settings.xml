@@ -50,6 +50,8 @@
     <string name="md_devices_count">Appareils : %1$d/16</string>
     <string name="md_expired_other">Ce code a expiré ou a déjà servi. Crées-en un nouveau sur le nouvel appareil.</string>
     <string name="md_limit_remove_other">Ton compte a 16 appareils. Retires-en un sur ton autre appareil dans Yodentity › Appareils, puis réessaie.</string>
+    <string name="md_limit_choose">Ton compte a 16 appareils. Choisis-en un à retirer ; il sera déconnecté.</string>
+    <string name="md_remove_link">Retirer et associer</string>
     <string name="md_limit_wait">La place d’un appareil retiré se libère au bout de 10 minutes. Réessaie à ce moment-là.</string>
     <string name="md_feedback">Commentaires</string>
     <string name="md_invalid_code">Ce n’est pas un code d’association Yo valide.</string>
