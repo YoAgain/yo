@@ -16,19 +16,22 @@ fn on_a_small_disk(test: &str) -> bool {
     }
     let dir = std::env::temp_dir().join(format!("yo-full-disk-{}", random_u64()));
     std::fs::create_dir_all(&dir).unwrap();
-    let ways: [&[&str]; 2] = [&["unshare", "-Urm"], &["sudo", "-n", "-E", "unshare", "-m"]];
-    let way = ways.into_iter().find(|way| {
+    // `sudo` only for the mount: the test itself is this user again, and its environment is given by name.
+    let ways: [(&[&str], &str); 2] =
+        [(&["unshare", "-Urm"], "exec env"), (&["sudo", "-n", "unshare", "-m"], "exec sudo -n -u \"$4\" env")];
+    let way = ways.into_iter().find(|(way, _)| {
         let mut tried = std::process::Command::new(way[0]);
         tried.args(&way[1..]).args(["mount", "-t", "tmpfs", "tmpfs"]).arg(&dir).stderr(std::process::Stdio::null());
         tried.status().is_ok_and(|status| status.success())
     });
-    let way = way.expect("a mount namespace: unprivileged user namespaces, or sudo without a password");
+    let (way, exec) = way.expect("a mount namespace: unprivileged user namespaces, or sudo without a password");
+    let mount = "mount -t tmpfs -o size=8m,mode=1777 tmpfs \"$1\"";
+    let user = std::process::Command::new("id").arg("-un").output().unwrap().stdout;
     let run = std::process::Command::new(way[0])
         .args(&way[1..])
-        .args(["sh", "-ec", "mount -t tmpfs -o size=8m tmpfs \"$1\"; exec \"$2\" --exact \"$3\" --nocapture", "sh"])
+        .args(["sh", "-ec", &format!("{mount}; {exec} YO_SMALL_DISK=\"$1\" \"$2\" --exact \"$3\" --nocapture"), "sh"])
         .args([dir.as_os_str(), std::env::current_exe().unwrap().as_os_str()])
-        .arg(test)
-        .env("YO_SMALL_DISK", &dir)
+        .args([test, String::from_utf8(user).unwrap().trim()])
         .status()
         .unwrap();
     let _ = std::fs::remove_dir_all(&dir);

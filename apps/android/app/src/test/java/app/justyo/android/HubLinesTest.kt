@@ -406,9 +406,10 @@ class HubLinesTest {
         var given = 0L
         val r = raced(sent = { sent.get() + (race?.handed?.get() ?: 0) }) { way ->
             race = way.race
-            beside(way, way.race.Trial(ByteArray(900_000), null, 3_000).also { sent.addAndGet(2 * UploadRace.AGAIN) })
+            beside(way, way.race.Trial(ByteArray(900_000), null, 3_000))
         }
-        until("begun") { r.race.tried }
+        until("its first piece", 6_000) { r.race.handed.get() == UploadRace.TRIAL.toLong() }
+        sent.addAndGet(2 * UploadRace.AGAIN)
         until("left alone", 6_000) { !r.race.under }
         given = r.race.handed.get()
         assertEquals("its first piece only", UploadRace.TRIAL.toLong(), given)
