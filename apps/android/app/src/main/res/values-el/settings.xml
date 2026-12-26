@@ -21,6 +21,12 @@
     <string name="compare_code">Σύγκριση κωδικού</string>
     <string name="compare_safety">Σύγκρινε αυτόν τον αριθμό ασφαλείας με την επαφή %1$s από κοντά ή σε κλήση.</string>
     <string name="contacts_groups">Ομάδες</string>
+    <!-- Adding several friends to a group -->
+    <string name="group_add_count">Προσθήκη (%1$d)</string>
+    <string name="group_left_full">Πλήρης ομάδα. Δεν προστέθηκαν: %1$s</string>
+    <string name="group_left_blocked">Σε αποκλεισμό. Δεν προστέθηκαν: %1$s</string>
+    <string name="group_left_outdated">Παλιά εφαρμογή. Δεν προστέθηκαν: %1$s</string>
+    <string name="group_left_failed">Δοκίμασε ξανά. Δεν προστέθηκαν: %1$s</string>
     <string name="delete_cant_undo">Δεν αναιρείται.</string>
     <string name="delete_friends_cant_reach">Οι φίλοι σου δεν θα σε βρίσκουν πια.</string>
     <string name="delete_name_free">Το όνομα «%1$s» είναι ξανά ελεύθερο.</string>

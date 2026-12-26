@@ -135,7 +135,7 @@ internal data class Setting(
 private val LeadingSide = 32.dp
 
 @Composable
-private fun SettingRow(row: Setting, shapes: ListItemShapes) {
+internal fun SettingRow(row: Setting, shapes: ListItemShapes) {
     val leading: (@Composable () -> Unit)? = row.leading ?: row.icon?.let { icon -> {
         Box(Modifier.size(LeadingSide), contentAlignment = Alignment.Center) { Icon(icon, null) }
     } }

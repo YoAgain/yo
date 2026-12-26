@@ -2506,11 +2506,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // Its first Yo goes to the members: "Sent Yo", then the bar rises. Made empty: no Yo, it waits at the bottom.
         if (members.isNotEmpty()) state.value.friends.firstOrNull { it.group == made.id }?.let { bar -> command { send(bar) } }
         val names=members.mapNotNull { id -> state.value.friends.firstOrNull { it.user==id }?.name }
-        val shown=if(names.size>4) names.take(3) else names
-        val listed=shown+if(shown.size<names.size) listOf(context.resources.getQuantityString(R.plurals.more_members,names.size-shown.size,names.size-shown.size)) else emptyList()
         val line=context.getString(R.string.ui_made,state.value.username.orEmpty(),name.trim())
-        val sentence=if(listed.isEmpty()) line else context.getString(R.string.with_members,line,android.icu.text.ListFormatter.getInstance().format(listed))
+        val sentence=if(names.isEmpty()) line else context.getString(R.string.with_members,line,listed(names))
         groupNotice(c,made.id,sentence,names,listOf(name.trim()))
+    }
+    /** "MIA, NOAH and ZOE": at most four by name, then "and 3 more". */
+    private fun listed(names: List<String>): String {
+        val shown = if (names.size > 4) names.take(3) else names
+        val more = names.size - shown.size
+        val rest = if (more > 0) listOf(context.resources.getQuantityString(R.plurals.more_members, more, more)) else emptyList()
+        return android.icu.text.ListFormatter.getInstance().format(shown + rest)
     }
     /** The most members of a group: the hub's limit, asked now and given to the client; not answered: the one it has. */
     fun groupSize(): Int {
@@ -2524,19 +2529,36 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun groupWaits(members: List<String>): Boolean =
         members.size > GROUP_SIZE && runCatching { client?.groupWaits(members) }.getOrNull() == true
     suspend fun groupMembers(friend: Friend) = client?.groups()?.firstOrNull { it.id == friend.group }?.members.orEmpty()
-    suspend fun groupChange(friend: Friend, rename: String? = null, add: List<String> = emptyList(), remove: List<String> = emptyList()) {
+    /** Adds whoever of [users] can go in, in one change told in one picture; who could not, and why. Thrown: nobody was added. */
+    suspend fun groupAdd(friend: Friend, users: List<String>): List<LeftOut> {
+        val c = client ?: return emptyList()
+        val group = friend.group ?: return emptyList()
+        val done = try { c.addEachToGroup(group, users) } catch (e: YoException.Refused) {
+            // The hub's limit may have come lower meanwhile: asked, then once more by it.
+            val before = knownGroupSize()
+            if (e.status.toInt() != 400 || groupSize() == before) throw e
+            c.addEachToGroup(group, users)
+        }
+        absorb(done.events, c); if (c !== client) return emptyList(); refreshGroups()
+        if (done.added.isNotEmpty()) {
+            val known = state.value.friends.filter { it.group == null && it.user != null }.associate { it.user to it.name }
+            val names = done.added.map { known[it] ?: context.getString(R.string.group_unknown_member) }
+            // They are in: a picture that does not go is no failure to add them.
+            try { groupNotice(c, group, context.getString(R.string.member_added, state.value.username.orEmpty(), listed(names), friend.name), names, listOf(friend.name)) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (e is YoException.Replaced) throw e; Problems.report(e) }
+        }
+        return done.leftOut
+    }
+    suspend fun groupChange(friend: Friend, rename: String? = null, remove: List<String> = emptyList()) {
         val c = client ?: return
         val group = friend.group ?: return
-        val events = when {
-            rename != null -> c.renameGroup(group, utf8Limit(rename.trim(), 32))
-            add.isNotEmpty() -> c.addToGroup(group, add)
-            else -> c.removeFromGroup(group, remove)
-        }
+        val events = if (rename != null) c.renameGroup(group, utf8Limit(rename.trim(), 32)) else c.removeFromGroup(group, remove)
         absorb(events, c); if (c !== client) return; refreshGroups()
         if(rename!=null) groupNotice(c,group,context.getString(R.string.ui_renamed_the_group_to,state.value.username.orEmpty(),rename),emptyList(),listOf(rename))
-        else (add+remove).forEach { id ->
+        else remove.forEach { id ->
             val name=state.value.friends.firstOrNull { it.user==id }?.name ?: context.getString(R.string.group_unknown_member)
-            groupNotice(c,group,context.getString(if(id in add) R.string.member_added else R.string.member_removed,state.value.username.orEmpty(),name,friend.name),listOf(name),listOf(friend.name))
+            groupNotice(c,group,context.getString(R.string.member_removed,state.value.username.orEmpty(),name,friend.name),listOf(name),listOf(friend.name))
         }
     }
     /** The groups (as targets) being left right now. */
