@@ -3,7 +3,7 @@
 
 use oy_hub::config::Config;
 use oyip::net::api;
-use oyip::net::limits::MAX_BLOB_LEN;
+use oyip::net::limits::{MAX_BLOB_FETCHES_ONE_DEVICE, MAX_BLOB_LEN};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use yo_core::media::{self, Media};
@@ -166,10 +166,11 @@ fn an_upload_must_be_signed_whole_and_once() {
     let (media, sealed) = media::seal(&noise(5000), 10, 10).unwrap();
     let path = api::blob_put_path(&media.id, 1);
     let hash = vec![(api::HEADER_BODY_HASH.to_string(), oyip::b64(&media.sha256))];
-    // Checked before anything else: a length of a tag at least (`400`), fetches 1 to 64
+    // Checked before anything else: a length of a tag at least (`400`), fetches from 1 to the limit
     // (a group's members while each has one device), then the signature (`401` unsigned).
     assert_eq!(refused(&hub, &path, &hash, 15), 400);
-    for (n, status) in [(0, 400), (65, 400), (64, 401)] {
+    let most = MAX_BLOB_FETCHES_ONE_DEVICE;
+    for (n, status) in [(0, 400), (most + 1, 400), (most, 401)] {
         assert_eq!(refused(&hub, &api::blob_put_path(&media.id, n), &hash, sealed.len()), status);
     }
     // A body that is not the signed one: refused, nothing kept.
