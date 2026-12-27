@@ -685,11 +685,26 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
     if kind == "listen" {
         return listen_or_print(config, &internal);
     }
+    if human && kind == "sync" {
+        return print("sync", execute(config, &internal).map(|events| named(config, events)));
+    }
     let shown = match kind.as_str() {
         "send" => format!("send {}", internal.get(1).map(String::as_str).unwrap_or("")),
         _ => kind.clone(),
     };
     print(&shown, execute(config, &internal))
+}
+
+/// A sync's events for a person: each with the name of whom it is from or to.
+fn named(config: &Config, mut events: Value) -> Value {
+    let contacts = execute(config, &["contacts".into()]).unwrap_or_default();
+    for event in events.as_array_mut().into_iter().flatten() {
+        let user = event["from"].as_str().or(event["user"].as_str()).unwrap_or("").to_owned();
+        let contact = contacts.as_array().into_iter().flatten().find(|c| c["user"] == user.as_str());
+        let name = contact.and_then(|c| c["handles"][0].as_str().or(c["name"].as_str()));
+        event["from_name"] = json!(name);
+    }
+    events
 }
 
 /// A sign-in that asked for `--stateless`: the account set so here, once signed in.

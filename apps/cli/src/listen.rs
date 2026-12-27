@@ -199,28 +199,13 @@ impl Listener<'_> {
 
     /// An event for a person on a terminal: who by name (when the client is free to ask), none for the quiet ones.
     fn text(&self, value: &Value) -> Option<String> {
-        let name =
-            |user: &str| self.contact_name(user).unwrap_or_else(|| user.chars().take(8).collect()).to_uppercase();
-        let time = chrono_free_time();
-        match value["type"].as_str()? {
-            "ready" => Some(format!(
-                "Listening as {} · Ctrl-C to stop",
-                value["username"].as_str().unwrap_or("?").to_uppercase()
-            )),
-            "message" => {
-                let what = match value["content"].as_str() {
-                    Some("photo") => "Yo + photo",
-                    Some("video") => "Yo + video",
-                    _ => "Yo",
-                };
-                let from = name(value["from"].as_str().unwrap_or(""));
-                let group = value["group"].as_str().map(|g| format!(" in group:{g}")).unwrap_or_default();
-                Some(format!("{time}  {what} from {from}{group}"))
-            }
-            "new_chat" => Some(format!("{time}  New chat: {}", name(value["user"].as_str().unwrap_or("")))),
-            "probe" | "connect" | "decline" | "disconnect" => Some(format!("{time}  {value}")),
-            _ => None,
+        if value["type"] == "ready" {
+            let me = value["username"].as_str().unwrap_or("?").to_uppercase();
+            return Some(format!("Listening as {me} · Ctrl-C to stop"));
         }
+        let user = value["from"].as_str().or(value["user"].as_str());
+        let name = user.and_then(|user| self.contact_name(user));
+        Some(format!("{}  {}", chrono_free_time(), crate::human::event(value, name.as_deref())?))
     }
 
     /// The events printed, then acknowledged (all of them printed only).

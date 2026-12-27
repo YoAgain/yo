@@ -33,6 +33,24 @@ fn until(ms: u64) -> String {
     }
 }
 
+/// An event for a person: who by `name` if it is known, none for the quiet ones.
+pub fn event(value: &Value, name: Option<&str>) -> Option<String> {
+    let who = |user: &Value| name.map_or_else(|| s(user).chars().take(8).collect(), str::to_owned).to_uppercase();
+    let what = match s(&value["content"]) {
+        "photo" => "Yo + photo",
+        "video" => "Yo + video",
+        _ => "Yo",
+    };
+    let group = value["group"].as_str().map(|g| format!(" in group:{g}")).unwrap_or_default();
+    match s(&value["type"]) {
+        "message" => Some(format!("{what} from {}{group}", who(&value["from"]))),
+        "not_sent" => Some(format!("Not sent: {what} to {}{group} (yo help listen)", who(&value["user"]))),
+        "new_chat" => Some(format!("New chat: {}", who(&value["user"]))),
+        "probe" | "connect" | "decline" | "disconnect" => Some(value.to_string()),
+        _ => None,
+    }
+}
+
 pub fn render(kind: &str, value: &Value) -> String {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     match kind {
@@ -212,6 +230,28 @@ pub fn render(kind: &str, value: &Value) -> String {
             yo_ui::line::bar_title(&s(&value["username"]).to_uppercase(), false, value["bot"] == true),
             s(&value["user"])
         ),
+        "block" | "unblock" => if value["blocked"] == true { "Blocked" } else { "Unblocked" }.into(),
+        "stateless" => {
+            format!("Stateless: {}", if value["stateless"] == true { "on" } else { "off (yo stateless on)" })
+        }
+        "vault" => if value["vault"] == true { "The account has a vault" } else { "The account has no vault" }.into(),
+        "sync" => {
+            let lines: Vec<String> = list(value)
+                .iter()
+                .filter_map(|e| {
+                    let text = event(e, e["from_name"].as_str())?;
+                    Some(match e["sent_at_ms"].as_u64() {
+                        Some(at) => format!("{text}  {}", paint(DIM, &ago(at))),
+                        None => text,
+                    })
+                })
+                .collect();
+            if lines.is_empty() {
+                "Nothing new".into()
+            } else {
+                lines.join("\n")
+            }
+        }
         "add" => format!("Added {}", s(&value["username"]).to_uppercase()),
         "remove" => "Removed".into(),
         "signout" => if value["signed_out"] == true { "Signed out" } else { "Cancelled" }.into(),
@@ -329,6 +369,24 @@ mod tests {
         assert!(render("recovery", &json!({ "recovery_key": "ab", "shown_once": true })).contains("not shown again"));
     }
 
+    /// What the help promises: text on a terminal, for these too.
+    #[test]
+    fn no_answer_is_json_on_a_terminal() {
+        assert_eq!(render("block", &json!({ "blocked": true })), "Blocked");
+        assert_eq!(render("unblock", &json!({ "blocked": false })), "Unblocked");
+        assert_eq!(render("stateless", &json!({ "stateless": true })), "Stateless: on");
+        assert!(render("stateless", &json!({ "stateless": false })).starts_with("Stateless: off"));
+        assert_eq!(render("vault", &json!({ "vault": false, "doors": [] })), "The account has no vault");
+        assert_eq!(render("sync", &json!([])), "Nothing new");
+        assert_eq!(render("sync", &json!([{ "type": "profile", "user": "5811d23b0b" }])), "Nothing new");
+        let events = json!([
+            { "type": "message", "from": "5811d23b0b", "from_name": "ping", "content": "yo", "group": null },
+            { "type": "message", "from": "5811d23b0b", "content": "photo", "group": "ab12" },
+            { "type": "not_sent", "user": "5811d23b0b", "from_name": "ping", "content": "yo", "group": null },
+        ]);
+        let said = "Yo from PING\nYo + photo from 5811D23B in group:ab12\nNot sent: Yo to PING (yo help listen)";
+        assert_eq!(render("sync", &events), said);
+    }
     /// Two computers used today: when each was linked, and the name the account's vault has.
     #[test]
     fn devices_of_one_kind_are_told_apart() {

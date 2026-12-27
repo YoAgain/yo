@@ -1261,6 +1261,36 @@ fn the_app_needs_a_terminal() {
     }
 }
 
+/// On a terminal `yo sync` says who sent a Yo, by name; in a pipe the JSON stays as it was.
+#[test]
+fn sync_is_text_on_a_terminal() {
+    let hub = TestHub::start();
+    let (yo, bob) = (Yo::new(&hub), Yo::new(&hub));
+    let (name, other) = (format!("Sync{}", name_number()), format!("Bob{}", name_number()));
+    yo.ok(&["register", &name]);
+    bob.ok(&["register", &other]);
+    yo.ok(&["friends", "add", &other]);
+    let on_a_terminal = |args: &[&str]| {
+        let mut command = yo.command();
+        command.args(args).env("NO_COLOR", "1");
+        let mut terminal = Terminal::open(command, 80, 24);
+        assert_eq!(terminal.process.exit_within(std::time::Duration::from_secs(60)), Some(0));
+        terminal.wait_for("\n");
+        terminal.written()
+    };
+    bob.ok(&["send", &name]);
+    let said = on_a_terminal(&["sync", "--wait", "10"]);
+    assert!(said.contains(&format!("Yo from {}  now", other.to_uppercase())), "{said}");
+    assert!(on_a_terminal(&["sync"]).contains("Nothing new"));
+    bob.ok(&["send", &name]);
+    let events = yo.ok(&["sync", "--wait", "10"]);
+    let yos: Vec<_> = events.as_array().unwrap().iter().filter(|e| e["type"] == "message").collect();
+    assert!(yos.len() == 1 && yos[0].get("from_name").is_none(), "{events}");
+    for state in [&yo.state, &bob.state] {
+        let _ = std::fs::remove_dir_all(state);
+    }
+}
+
 /// `yo groups` shows "group:ab12", and what it shows is what the other commands take; the bare id as before.
 #[test]
 fn a_group_goes_by_the_id_it_is_shown_with() {
