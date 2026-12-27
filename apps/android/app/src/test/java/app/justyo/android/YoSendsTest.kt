@@ -222,9 +222,13 @@ class YoSendsTest {
         override suspend fun after(error: Exception, began: Session<Core>) {}
         override fun says(friend: Friend, text: ProductText): String {
             val kept = unsent.numbers()[friend.target].orEmpty() + unsent.numbers()[friend.name].orEmpty()
-            // "Waiting to Send" of one the core has says nothing of those kept here that ask for a tap.
-            val waits = text == ProductText.WAITING_TO_SEND && unsent.offline().any { it == friend.target || it == friend.name }
-            if (waits) promised += kept else promised -= kept.toSet()
+            // "Waiting to Send" says nothing of those that ask for a tap: of one the core has, or of those kept by the name.
+            if (text == ProductText.WAITING_TO_SEND) for (target in setOf(friend.target, friend.name)) {
+                if (target in unsent.offline()) promised += unsent.numbers()[target].orEmpty()
+            } else promised -= kept.toSet()
+            // Not of one whose Yos may move from the name to the user meanwhile.
+            if (friend.key != "typed" && text == ProductText.WAITING_TO_SEND && kept.isNotEmpty() && friend.target !in unsent.offline())
+                failures += AssertionError("${friend.target} told to wait, and asks for a tap")
             bar += text.name; world.note("${friend.target}: $text"); return text.name
         }
         val bar = ArrayList<String>()
