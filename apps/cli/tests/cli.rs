@@ -1378,3 +1378,158 @@ fn a_friend_the_core_made_has_a_name_on_a_linked_device() {
         }
     }
 }
+
+/// A hub with room for few waiting Yos a device, an account whose `yo` was off while its other device got more.
+fn off_for_long(state: std::path::PathBuf) -> (TestHub, Yo, Client) {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.limits.max_pending_per_device = 12;
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let name = format!("Off{}", name_number());
+    let yo = Yo { state, hub: hub.url() };
+    yo.ok(&["register", &name]);
+    let secret: [u8; 32] = std::fs::read(yo.state.join("account")).unwrap().try_into().unwrap();
+    let mut used = Client::register_username(Http::new(hub.url()), &name, Some(secret), None, Push::none()).unwrap();
+    let mut friend = someone(&hub);
+    friend.send(&name, Content::Yo).unwrap();
+    yo.ok(&["sync", "--wait", "10"]);
+    yo.ok(&["requests", "accept", friend.username().unwrap()]);
+    for _ in 0..2 {
+        friend.sync(0).unwrap();
+        friend.after_sync().unwrap();
+        used.sync(0).unwrap();
+        used.after_sync().unwrap();
+        used.acknowledge_only(|_| true);
+        yo.ok(&["sync"]);
+    }
+    let _ = used.maintenance();
+    for _ in 0..20 {
+        friend.send(&name, Content::Yo).unwrap();
+        used.sync(0).unwrap();
+        used.acknowledge_only(|_| true);
+        let _ = used.maintenance();
+    }
+    (hub, yo, friend)
+}
+
+const MISSING: &str = "This device was off for a long time, so some Yos are missing here.";
+
+fn missed(events: &serde_json::Value) -> usize {
+    events.as_array().unwrap().iter().filter(|e| **e == serde_json::json!({ "type": "missed" })).count()
+}
+
+/// The device was off for so long that the hub kept no more for it: `yo sync` says once that Yos are missing, beside
+/// those that came. Killed before it said so, the next one does.
+#[test]
+fn sync_says_once_that_yos_are_missing() {
+    let (_hub, yo, _friend) = off_for_long(state_dir());
+    let mut killed = yo.command();
+    killed.args(["sync"]).env("YO_DIE_AT", "carried out");
+    assert_eq!(killed.output().unwrap().status.code(), None, "killed before a word");
+    let events = yo.ok(&["sync"]);
+    assert_eq!(missed(&events), 1, "{events}");
+    assert_eq!(missed(&yo.ok(&["sync"])), 0, "once");
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
+
+/// On a terminal in the apps' words; kept quiet (`-q`) it is not said, so a later one says it.
+#[test]
+fn missing_yos_are_said_on_a_terminal_in_the_apps_words() {
+    let (_hub, yo, _friend) = off_for_long(state_dir());
+    assert_eq!(yo.command().args(["-q", "sync"]).output().unwrap().status.code(), Some(0));
+    let sync = || {
+        let mut command = yo.command();
+        command.arg("sync").env("NO_COLOR", "1");
+        let mut terminal = Terminal::open(command, 80, 24);
+        assert_eq!(terminal.process.exit_within(Duration::from_secs(60)), Some(0));
+        terminal.wait_for("\n");
+        terminal.written()
+    };
+    let said = sync();
+    assert_eq!(said.matches(MISSING).count(), 1, "{said}");
+    assert!(sync().contains("Nothing new"), "once");
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
+
+/// The app says it too, from its listener.
+#[test]
+fn the_app_says_that_yos_are_missing() {
+    let (_hub, yo, _friend) = off_for_long(state_dir());
+    let mut command = yo.command();
+    command.arg("tui").env("NO_COLOR", "1");
+    let mut app = Terminal::open(command, 80, 24);
+    app.wait_for(MISSING);
+    app.signal("-TERM");
+    assert_eq!(app.process.exit_within(Duration::from_secs(10)), Some(143));
+    assert_eq!(missed(&yo.ok(&["sync"])), 0, "once");
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
+
+/// `yo listen` gives it as an event of its own, once, also when it starts again; what comes after goes on.
+#[test]
+fn listen_says_once_that_yos_are_missing() {
+    let (_hub, yo, mut friend) = off_for_long(state_dir());
+    let me = yo.ok(&["whoami"])["username"].as_str().unwrap().to_owned();
+    let mut said = 0;
+    for _ in 0..2 {
+        let mut listen = yo.command();
+        listen.arg("listen").stderr(std::process::Stdio::null());
+        let (_listen, out) = Process::spawn_piped(listen);
+        let mut lines = std::io::BufRead::lines(out);
+        let mut next = || serde_json::from_str::<serde_json::Value>(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(next()["type"], "ready");
+        std::thread::sleep(Duration::from_secs(2));
+        // Until a Yo sent now.
+        let sent = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        friend.send(&me, Content::Yo).unwrap();
+        loop {
+            let event = next();
+            said += usize::from(event["type"] == "missed");
+            if event["type"] == "message" && event["sent_at_ms"].as_u64().unwrap() >= sent {
+                break;
+            }
+        }
+    }
+    assert_eq!(said, 1);
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
+
+/// Through `yo serve` a listener gets it the same way, once; one that is gone when it comes does not lose it.
+#[test]
+fn serve_gives_missing_yos_to_a_listener_once() {
+    use std::io::{BufRead, Write};
+    // Its account inside the root it serves; short, a socket's path is.
+    let root = std::env::temp_dir().join(format!("yo-miss-{}", name_number()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (_hub, yo, _friend) = off_for_long(root.join("account"));
+    let socket = root.join("serve.sock");
+    let mut command = yo.command();
+    command.arg("serve").arg(&socket).arg("--root").arg(&root);
+    let _serve = Process::spawn(command);
+    let env: serde_json::Map<String, serde_json::Value> = (yo.command().get_envs())
+        .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), serde_json::json!(v?.to_str()?))))
+        .filter(|(k, _)| k != "YO_STATE" && k != "YO_BIN")
+        .collect();
+    let listen = |s: u64| {
+        let start = std::time::Instant::now();
+        let stream = loop {
+            match std::os::unix::net::UnixStream::connect(&socket) {
+                Ok(stream) => break stream,
+                Err(_) => assert!(start.elapsed() < Duration::from_secs(20), "yo serve did not start"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let request = serde_json::json!({ "state": yo.state, "env": env, "listen": true });
+        writeln!(&stream, "{request}").unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(s.max(1)))).unwrap();
+        let lines = std::io::BufReader::new(stream).lines().take(if s == 0 { 0 } else { usize::MAX });
+        let lines = lines.map_while(Result::ok).map(|l| serde_json::from_str::<serde_json::Value>(&l).unwrap());
+        lines.filter(|e| e["type"] == "missed").count()
+    };
+    assert_eq!(listen(0), 0, "gone at once");
+    // The next host comes once the one before is let go.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(listen(4), 1);
+    assert_eq!(listen(2), 0, "once");
+    let _ = std::fs::remove_dir_all(&root);
+}

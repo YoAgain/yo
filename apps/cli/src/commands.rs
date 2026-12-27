@@ -288,6 +288,11 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         }
         ["sync", rest @ ..] if !context.listening => sync(context, rest),
         ["sync", ..] => Err(Failure::new("yo listen is running: read its events instead")),
+        // By `yo sync` itself, after it printed that Yos are missing.
+        ["missed-said"] => {
+            say_missed(context.client, || true);
+            Ok(json!({ "done": true }))
+        }
         ["ack"] => {
             context.client().acknowledge_only(|_| true);
             Ok(json!({ "acked": true }))
@@ -840,6 +845,10 @@ fn sync(context: &Context, args: &[&str]) -> Outcome {
     out.extend(client.take_connect_requests().into_iter().map(|request| connect(&request)));
     let _ = client.after_sync();
     client.acknowledge_only(|e| events.contains(e));
+    // Noted as not said yet; `missed-said` ends that once it is out.
+    if let Ok(Some(_)) = client.take_missed_begin() {
+        out.push(missed());
+    }
     if drain_media {
         let transport = client.transport();
         drop(client);
@@ -852,6 +861,26 @@ fn sync(context: &Context, args: &[&str]) -> Outcome {
         }
     }
     Ok(json!(out))
+}
+
+/// Some Yos are missing at this device: the hub kept no more for it while it was off (Oy spec 3.2). Nobody knows whose.
+pub fn missed() -> Value {
+    json!({ "type": "missed" })
+}
+
+/// If Yos are missing, said once by `say` (whether it went out), and only then known as said, at the hub and here: a
+/// process that ends before says it with the next. Not reached, the hub is told later, and nothing is said until then.
+pub fn say_missed(client: &Mutex<Client>, say: impl FnOnce() -> bool) -> bool {
+    let locked = || client.lock().unwrap_or_else(PoisonError::into_inner);
+    let begun = locked().take_missed_begin();
+    let Ok(Some(word)) = begun else { return true };
+    // Without the lock: a command waits for no answer of this.
+    let answer = word.send();
+    if answer.as_ref().is_ok_and(|a| a.status == oyip::net::api::status::NO_CONTENT) && !say() {
+        return false;
+    }
+    let _ = locked().take_missed_end(answer);
+    true
 }
 
 /// A user connects this service with another one, or ends that.

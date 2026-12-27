@@ -218,7 +218,8 @@ impl Listener<'_> {
     }
 
     fn hold(&self, value: &Value) {
-        if !self.exit_on_close && value["type"] != "ready" {
+        // Missing Yos are said anew by the next listener's round (`say_missed`): held too, they would be said twice.
+        if !self.exit_on_close && value["type"] != "ready" && *value != commands::missed() {
             self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.push(value.clone());
         }
     }
@@ -493,6 +494,7 @@ pub(crate) fn receive_with(
 ) -> (i32, Option<Instant>) {
     let mut failures = 0u32;
     let mut features_at: Option<Instant> = None;
+    let mut missed_said = false;
     loop {
         if stop() {
             return (0, maintained);
@@ -559,6 +561,16 @@ pub(crate) fn receive_with(
                     eprintln!("yo: {}", crate::reason(&error));
                 }
                 listener.acknowledge(&events);
+                // Said, but not to be saved as said (no room on the disk): not again with every round.
+                let say = || {
+                    missed_said = missed_said || listener.line(&commands::missed());
+                    missed_said
+                };
+                if !commands::say_missed(listener.client, say) {
+                    // Nothing is held: whoever listens by now is served on.
+                    return (0, maintained);
+                }
+                missed_said &= listener.client().missed();
                 // A `410` in it the next poll says as well.
                 let _ = listener.ack_answered(ACK_PAUSE.saturating_sub(began.elapsed()));
                 yo_core::timing::note("listen: round done");

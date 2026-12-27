@@ -53,6 +53,7 @@ pub fn event(value: &Value, name: Option<&str>) -> Option<String> {
     match s(&value["type"]) {
         "message" => Some(format!("{what} from {}{group}", who(&value["from"]))),
         "not_sent" => Some(format!("Not sent: {what} to {}{group} (yo help listen)", who(&value["user"]))),
+        "missed" => Some(yo_ui::Text::YosMissing.get(yo_ui::Language::English).into()),
         "new_chat" => Some(format!("New chat: {}", who(&value["user"]))),
         "probe" | "connect" | "decline" | "disconnect" => Some(value.to_string()),
         _ => None,

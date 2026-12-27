@@ -36,6 +36,8 @@ use yo_ui::{Language::English, ALIZARIN, BAR_COLORS};
 
 /// With a listener this TUI did not start, how often the list is asked again.
 const POLL: Duration = Duration::from_secs(10);
+/// So long at least it says that Yos are missing, whatever is pressed: it is said once.
+const MISSING_STAYS: Duration = Duration::from_secs(3);
 
 const ACCENT: Color = Color::Magenta;
 const KEY: Color = Color::Cyan;
@@ -317,6 +319,8 @@ struct App {
     /// The fewest characters of a new name, once the hub said.
     name_min: Option<usize>,
     status: String,
+    /// Since when it says that Yos are missing here.
+    missing: Option<Instant>,
     busy: bool,
     link_text: String,
     shown_key: String,
@@ -437,6 +441,7 @@ impl App {
             human: true,
             name_min: None,
             status: String::new(),
+            missing: None,
             busy: false,
             link_text: String::new(),
             shown_key: String::new(),
@@ -932,6 +937,7 @@ impl App {
                     self.job(Job::Refresh);
                 }
             }
+            Some("missed") => self.missing = Some(Instant::now()),
             // Another device of this account sent it: the bar says so and rises, as after a send here.
             Some("sent") => match event["user"].as_str() {
                 Some(user) if self.items.contains_key(user) => {
@@ -1578,7 +1584,7 @@ impl App {
             }
             MouseEventKind::ScrollUp if self.count() > 0 => self.selected = self.selected.saturating_sub(1),
             MouseEventKind::Down(MouseButton::Left) => {
-                self.status.clear();
+                self.status_read();
                 match hit {
                     Some(Hit::Blocked(i)) => self.selected = i,
                     Some(Hit::Bar(i)) => {
@@ -1633,7 +1639,7 @@ impl App {
             }
             return;
         }
-        self.status.clear();
+        self.status_read();
         if self.dialog.is_some() {
             self.dialog_key(key.code);
             return;
@@ -1976,6 +1982,14 @@ impl App {
         }
     }
 
+    /// A key or a click: what the status said was read, that Yos are missing only after a moment.
+    fn status_read(&mut self) {
+        if self.status.is_empty() && self.missing.is_some_and(|at| at.elapsed() >= MISSING_STAYS) {
+            self.missing = None;
+        }
+        self.status.clear();
+    }
+
     /// What the rule above the keys says.
     fn status_text(&self) -> String {
         if self.signing_out {
@@ -1986,6 +2000,8 @@ impl App {
             banner.clone()
         } else if self.busy {
             "Working…".to_owned()
+        } else if self.status.is_empty() && self.missing.is_some() {
+            yo_ui::Text::YosMissing.get(English).to_owned()
         } else {
             self.status.clone()
         }
@@ -3029,6 +3045,24 @@ mod tests {
             app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
             assert!(!said(&app, 80, 24).contains(says));
         }
+    }
+
+    /// Said once by the listener: it stays through the keys of someone just moving about, then goes with the next.
+    #[test]
+    fn missing_yos_are_said_until_a_key_after_a_moment() {
+        let mut app = app_on(Screen::Main);
+        let says = yo_ui::Text::YosMissing.get(English);
+        app.event(json!({ "type": "missed" }));
+        for (w, h) in [(40, 15), (80, 24), (200, 60)] {
+            assert!(said(&app, w, h).contains(says), "{}", said(&app, w, h));
+        }
+        let down = || KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        app.key(down());
+        assert!(said(&app, 80, 24).contains(says), "a key at once was not for it");
+        app.missing = app.missing.map(|at| at - MISSING_STAYS);
+        assert!(said(&app, 80, 24).contains(says));
+        app.key(down());
+        assert!(!said(&app, 80, 24).contains(says));
     }
 
     /// Your Code: the QR code whole with its address under it, or the address alone.

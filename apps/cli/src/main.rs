@@ -183,6 +183,9 @@ group_full, blocked, outdated, failed). Nobody added: an error."
         "listen" => {
             "yo listen [--manual-ack] [--drain-media]
 
+\"missed\" says once that this device was off for a long time, so some Yos
+are missing here. Whose is not known.
+
 --manual-ack   What it gave comes again after a restart, until yo ack.
 --drain-media  For a bot that needs no photos: each is fetched and thrown
                away, never opened.
@@ -198,7 +201,10 @@ yo inbox
 
 --wait S       Waits up to S seconds for a Yo.
 --drain-media  For a bot that needs no photos: each is fetched and thrown
-               away, never opened."
+               away, never opened.
+
+\"missed\" says once that this device was off for a long time, so some Yos
+are missing here. Whose is not known."
         }
         "ack" => "yo ack",
         "signup" => {
@@ -305,6 +311,7 @@ yo listen prints one JSON line per event:
    \"content\":\"yo|photo|video\",\"media\"}
   {\"type\":\"not_sent\",\"user\",\"group\",\"sent_at_ms\",\"content\",\"media\"}
    given up, did not arrive: see yo help listen
+  {\"type\":\"missed\"}  some Yos are missing here: see yo help listen
   {\"type\":\"new_chat|profile|identity_changed|group_changed|device_added|
    connection_changed|sent|probe|connect|decline|disconnect\",...}
 
@@ -762,8 +769,15 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
     if kind == "listen" {
         return listen_or_print(config, &internal);
     }
-    if human && kind == "sync" {
-        return print("sync", execute(config, &internal).map(|events| named(config, events)));
+    if kind == "sync" {
+        let events = execute(config, &internal);
+        let missed = events.as_ref().is_ok_and(|e| e.as_array().is_some_and(|e| e.contains(&commands::missed())));
+        let code = print("sync", if human { events.map(|events| named(config, events)) } else { events });
+        // Said now, never before it was: a sync that ended until here says it again.
+        if missed && !mode().quiet {
+            let _ = execute(config, &["missed-said".into()]);
+        }
+        return code;
     }
     let shown = match kind.as_str() {
         "send" => format!("send {}", internal.get(1).map(String::as_str).unwrap_or("")),
