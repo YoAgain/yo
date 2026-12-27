@@ -128,8 +128,8 @@
     <string name="services_added">Added</string>
     <string name="services_bots">Bots</string>
     <string name="services_connect">Connect</string>
-    <string name="services_load_failed">Couldn’t load services.</string>
-    <string name="services_none">No services yet.</string>
+    <string name="services_load_failed">Couldn’t load Services.</string>
+    <string name="services_none">No Services yet.</string>
     <string name="services_open">Open</string>
     <string name="services_open_title">Open %1$s?</string>
     <string name="services_about_ifttt">Connects Yo with IFTTT.</string>

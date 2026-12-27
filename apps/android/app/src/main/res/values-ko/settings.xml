@@ -127,8 +127,8 @@
     <string name="services_added">추가됨</string>
     <string name="services_bots">봇</string>
     <string name="services_connect">연결</string>
-    <string name="services_load_failed">서비스를 불러오지 못했어요.</string>
-    <string name="services_none">아직 서비스가 없어요.</string>
+    <string name="services_load_failed">Services를 불러오지 못했어요.</string>
+    <string name="services_none">아직 Services가 없어요.</string>
     <string name="services_open">열기</string>
     <string name="services_open_title">%1$s 열까요?</string>
     <string name="services_about_ifttt">Yo를 IFTTT와 연결해요.</string>

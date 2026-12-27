@@ -306,8 +306,8 @@
 "Added" = "追加済み";
 "Bots" = "ボット";
 "Connect" = "接続";
-"Couldn’t load services." = "サービスを読み込めませんでした。";
-"No services yet." = "サービスはまだありません。";
+"Couldn’t load Services." = "Servicesを読み込めませんでした。";
+"No Services yet." = "Servicesはまだありません。";
 "Retry" = "再試行";
 "Open" = "開く";
 "Open %@?" = "%@を開きますか？";

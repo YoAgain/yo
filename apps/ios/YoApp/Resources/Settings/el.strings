@@ -308,8 +308,8 @@
 "Added" = "Προστέθηκε";
 "Bots" = "Bots";
 "Connect" = "Σύνδεση";
-"Couldn’t load services." = "Δεν φορτώθηκαν οι υπηρεσίες.";
-"No services yet." = "Δεν υπάρχουν υπηρεσίες ακόμη.";
+"Couldn’t load Services." = "Δεν φορτώθηκαν τα Services.";
+"No Services yet." = "Δεν υπάρχουν Services ακόμη.";
 "Retry" = "Επανάληψη";
 "Open" = "Άνοιγμα";
 "Open %@?" = "Άνοιγμα %@;";

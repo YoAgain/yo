@@ -172,13 +172,13 @@ struct ServicesPage: View {
           if loading {
             ProgressView().frame(maxWidth: .infinity)
           } else {
-            Text(tr("Couldn’t load services.")).foregroundStyle(.secondary)
+            Text(tr("Couldn’t load Services.")).foregroundStyle(.secondary)
             Button(tr("Retry")) { Task { await loadCatalog() } }
           }
         }
       } else if connections != nil && bridges.isEmpty && bots.isEmpty {
         Section {
-          Text(tr("No services yet.")).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+          Text(tr("No Services yet.")).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             .listRowBackground(Color.clear)
         }
       }

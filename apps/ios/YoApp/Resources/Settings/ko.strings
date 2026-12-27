@@ -306,8 +306,8 @@
 "Added" = "추가됨";
 "Bots" = "봇";
 "Connect" = "연결";
-"Couldn’t load services." = "서비스를 불러오지 못했어요.";
-"No services yet." = "아직 서비스가 없어요.";
+"Couldn’t load Services." = "Services를 불러오지 못했어요.";
+"No Services yet." = "아직 Services가 없어요.";
 "Retry" = "다시 시도";
 "Open" = "열기";
 "Open %@?" = "%@ 열까요?";

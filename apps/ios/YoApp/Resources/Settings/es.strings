@@ -308,8 +308,8 @@
 "Added" = "Añadido";
 "Bots" = "Bots";
 "Connect" = "Conectar";
-"Couldn’t load services." = "No se pudieron cargar los servicios.";
-"No services yet." = "Aún no hay servicios.";
+"Couldn’t load Services." = "No se pudieron cargar los Services.";
+"No Services yet." = "Aún no hay Services.";
 "Retry" = "Reintentar";
 "Open" = "Abrir";
 "Open %@?" = "¿Abrir %@?";

@@ -312,8 +312,8 @@
 "Added" = "Добавлен";
 "Bots" = "Боты";
 "Connect" = "Подключить";
-"Couldn’t load services." = "Не удалось загрузить сервисы.";
-"No services yet." = "Сервисов пока нет.";
+"Couldn’t load Services." = "Не удалось загрузить Services.";
+"No Services yet." = "Services пока нет.";
 "Retry" = "Повторить";
 "Open" = "Открыть";
 "Open %@?" = "Открыть %@?";
