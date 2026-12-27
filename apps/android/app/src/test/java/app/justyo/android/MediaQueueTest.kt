@@ -66,6 +66,7 @@ class MediaQueueTest {
     private val said = CopyOnWriteArrayList<String>()
     private val queue = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { }).also { queue ->
         queue.folder = { copies }
+        queue.left = { 0 }
         queue.waiting = { _, what -> said += what.name }
         queue.sent = { _, _, _ -> said += "sent" }
         queue.unsent = { _, on -> said += "unsent $on" }
@@ -86,7 +87,7 @@ class MediaQueueTest {
             .also { kept.write("out-${at + 1}", ByteArray(1)) }
     }).toString().toByteArray())
 
-    private fun again(vault: Kept = kept) = MediaQueue(ContextWrapper(null), vault, scope, { sessions.now }, { _, _ -> }, { }).also { it.sent = { _, _, _ -> said += "sent" }; it.folder = { copies } }
+    private fun again(vault: Kept = kept) = MediaQueue(ContextWrapper(null), vault, scope, { sessions.now }, { _, _ -> }, { }).also { it.sent = { _, _, _ -> said += "sent" }; it.folder = { copies }; it.left = { 0 } }
     private val ready = PreparedMedia(ByteArray(8), 8, 8, video = true, duration = 1000)
     private class Films : YoClient(NoHandle) {
         val sent = CopyOnWriteArrayList<SendTarget>()
@@ -460,6 +461,22 @@ class MediaQueueTest {
         assertEquals(3, line.uploads.size); assertTrue("the hub takes 4: ${line.most}", line.most.get() <= 4)
     }
 
+    /** Over a fast line with a long way the next to a friend goes up as the one before has left the phone, not only once its
+     *  answer is here; its Yo waits for the order. */
+    @Test fun theNextGoesUpOnceTheOneBeforeLeftThePhone() = runBlocking {
+        val left = java.util.concurrent.atomic.AtomicLong(500)
+        queue.left = left::get
+        val line = SlowLine("a", listOf("a", "b", "c").map { "f1" to it })
+        until("the first") { line.uploads.size == 1 }
+        delay(400); assertEquals("on a weak line it has all of it", listOf("a"), line.uploads)
+        left.addAndGet(1) // its one byte
+        until("the others meanwhile: ${line.uploads}") { line.uploads == listOf("a", "b", "c") }
+        delay(100); assertNull("none before the first", line.got["f1"])
+        line.free()
+        until("all") { line.got["f1"] == listOf("a", "b", "c") }
+        assertEquals(3, line.uploads.size)
+    }
+
     /** Friends who wait for one slow pick take no place from other photos, nor does the next to one of them. */
     @Test fun whoWaitsForASharedUploadTakesNoPlace() = runBlocking {
         val line = SlowLine("s", (1..4).map { "f$it" to "s" } + ("f1" to "t") + (5..7).map { "f$it" to "for f$it" })
@@ -482,6 +499,7 @@ class MediaQueueTest {
         val over = CountDownLatch(1); val second = CountDownLatch(1)
         val core = Core("A", upload = { photo -> if (photo == 1) over.await() else second.countDown() }) { }
         sessions.begin(core)
+        val left = java.util.concurrent.atomic.AtomicLong(); queue.left = { left.getAndAdd(9_000_000) } // the first has left the phone
         line("A", 1, 2, uploaded = false, sizes = listOf(9_000_000, 75_000))
         queue.wake()
         second.await(); delay(300)

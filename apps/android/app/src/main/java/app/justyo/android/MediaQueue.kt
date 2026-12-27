@@ -55,15 +55,20 @@ private data class Outgoing(val id: String, val owner: String, val target: Strin
     /** What its Yo names once uploaded, if not its own [media]: the upload it shares. */
     val via: YoMedia? = null)
 
-/** Which of [due] (a queue's own, in order) begin to upload beside those [under] way (their ids): not one whose pick is on
- *  its way for another friend, it goes once that is [there] and takes no place meanwhile; nor the next to a friend whose
- *  first is still going up: it could not go before that, and would only take from its line. */
-private fun uploadsToBegin(due: List<Outgoing>, under: Set<String>, there: Set<String>): List<Outgoing> {
-    val friends = mutableSetOf<String>()
-    val picks = due.filter { it.id in under }.mapNotNull { it.share }.toMutableSet()
+/** Which of [due] (a queue's own, in order) begin to upload beside those [under] way (their ids). Not one whose pick is on
+ *  its way for another friend: it goes once that is [there] and takes no place meanwhile. Nor the next to a friend whose
+ *  first has not left the phone yet ([off]): it could not go before that, and would only take from its line. */
+private fun uploadsToBegin(due: List<Outgoing>, under: Set<String>, there: Set<String>, off: Set<String>): List<Outgoing> {
+    val behind = mutableSetOf<String>()
+    /** Each pick under way, and whether it has left. */
+    val picks = due.filter { it.id in under && it.share != null }.associateTo(mutableMapOf()) { it.share to (it.id in off) }
     return due.filter { item ->
-        if (item.uploaded || !friends.add(item.target) || item.id in under) return@filter false
-        item.share == null || item.share in there || picks.add(item.share)
+        if (item.uploaded || item.target in behind) return@filter false
+        val ready = item.share != null && item.share in there
+        val left = if (item.id in under) item.id in off || ready else if (ready) null else picks[item.share]
+        if (left != null) { if (!left) behind += item.target; return@filter false }
+        if (!ready) { behind += item.target; if (item.share != null) picks[item.share] = false }
+        true
     }
 }
 /** What was tapped to go and is still made into what goes (a video converted, a photo made smaller), noted until the queue
@@ -429,6 +434,9 @@ class MediaQueue(
     }
     /** Under [gate]: what waits for `target`'s key asks again now, and says so again: something new goes there. */
     private fun again(target: String) = outgoing.map { if (it.stands is Stands.Waits && it.target == target) it.copy(stands = Stands.Going) else it }
+    /** The bytes that left the phone (Android's count for this app), not those handed over: on a slow line they wait in its
+     *  buffer. Another upload's count too: then the next only begins sooner. */
+    internal var left: () -> Long = { android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()) }
     /** Picks ([Outgoing.share]) this process brought to the hub: the other friends' need no upload any more. */
     private val picksThere = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** Whether the queue has something to do by itself for `owner`: an upload, or a target's first in line. What waits
@@ -639,6 +647,8 @@ class MediaQueue(
             val large = Semaphore(1); val small = Semaphore(2)
             // One whose pick is at the hub already: nothing is uploaded, so it waits for no upload.
             val there = Semaphore(1)
+            // Those that have left the phone: only their answer is still to come.
+            val off = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             try { coroutineScope { try {
                 flushRequested.set(false)
                 load()
@@ -646,7 +656,7 @@ class MediaQueue(
                 var pause = 1000L
                 suspend fun beginUploads(began: Session<YoClient>) {
                     val c = began.client; val now = SystemClock.elapsedRealtime()
-                    for (item in uploadsToBegin(gate.withLock { outgoing }.filter { it.owner == c.userId() && it.stands.due(now) }, uploading.keys, picksThere)) {
+                    for (item in uploadsToBegin(gate.withLock { outgoing }.filter { it.owner == c.userId() && it.stands.due(now) }, uploading.keys, picksThere, off)) {
                         val race = UploadRace(again = {
                             val received = c.uploadMediaTo(sendTarget(item.target), item.media, checkNotNull(vault.read("out-${item.id}")))
                             if (received.isNotEmpty()) scope.launch { absorb(c, received) }
@@ -660,10 +670,15 @@ class MediaQueue(
                                     val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@withPermit
                                     // The second try beside it is always an upload of its own ([again]): if that one is there first, its Yo names [media].
                                     var shared: uniffi.yo.SharedUpload? = null; var events = emptyList<YoEvent>()
-                                    race.run {
+                                    val before = left()
+                                    val leaves = launch {
+                                        while (left() - before < item.media.size.toLong()) delay(50)
+                                        off += item.id; nudge.trySend(Unit)
+                                    }
+                                    try { race.run {
                                         val own = item.share?.let { c.uploadMediaShared(sendTarget(item.target), it, item.media, data) }
                                         events = own?.events ?: c.uploadMediaTo(sendTarget(item.target), item.media, data); shared = own
-                                    }
+                                    } } finally { leaves.cancel() }
                                     absorb(c, events)
                                     // Only what the hub has as this pick's: not a second try's own.
                                     if (shared != null && version == generation) item.share?.let { picksThere += it }
@@ -676,7 +691,7 @@ class MediaQueue(
                                     // Given up here, nothing failed.
                                     if (!race.stopped) missed(item, e, version, began, network, renewal)
                                 }
-                            } } finally { uploading.remove(item.id); uploads = uploading.isNotEmpty(); nudge.trySend(Unit) }
+                            } } finally { uploading.remove(item.id); off.remove(item.id); uploads = uploading.isNotEmpty(); nudge.trySend(Unit) }
                         }
                     }
                 }
