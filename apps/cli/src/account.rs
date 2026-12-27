@@ -626,7 +626,8 @@ fn directory_lock(dir: &Path) -> Result<Option<std::fs::File>, Failure> {
 }
 
 pub const SIGNOUT_PROMPT: &str =
-    "Sign out on this device? Its account files are deleted. To sign in again you need your Recovery Key or another device.";
+    "Sign out on this device? Its account files are deleted.\nTo sign in again you need your Recovery Key or another \
+     device.\nYour account stays: you can delete it in the app.";
 
 /// Signs out: this device leaves the account at the hub, then its files go. The hub out of reach: nothing is deleted
 /// (the device would stay in the account, each Yo copied for it) and the failure says so; `local`: the files alone.

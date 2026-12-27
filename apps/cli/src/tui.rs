@@ -1830,7 +1830,14 @@ impl App {
         self.hits.borrow_mut().clear();
         let area = f.area();
         let legend = self.legend();
-        let legend_lines = self.legend_lines(&legend, area.width.saturating_sub(4) as usize);
+        let mut legend_lines = self.legend_lines(&legend, area.width.saturating_sub(4) as usize);
+        let mut status = self.status_text();
+        // One the rule has no room for: lines of its own above the keys, never cut.
+        let room = usize::from(area.height).saturating_sub(legend_lines.len() + 6);
+        if Span::raw(&status).width() + 4 > usize::from(area.width) && room > 0 {
+            let lines = wrap_card(&std::mem::take(&mut status), area.width + 2);
+            legend_lines.splice(0..0, lines.into_iter().take(room).map(|line| line.style(self.accent())));
+        }
         let foot = legend_lines.len() as u16 + 1;
 
         let body = Rect {
@@ -1846,17 +1853,6 @@ impl App {
         let buf = f.buffer_mut();
         self.title(buf, Rect { height: 1, ..area });
         let foot_y = area.y + area.height.saturating_sub(foot);
-        let status = if self.signing_out {
-            "Signing out…".to_string()
-        } else if !self.listener_status.is_empty() {
-            self.listener_status.clone()
-        } else if let Some(banner) = &self.snapshot.banner {
-            banner.clone()
-        } else if self.busy {
-            "Working…".to_owned()
-        } else {
-            self.status.clone()
-        };
         let status = (!status.is_empty()).then(|| Span::styled(format!(" {status} "), self.accent()));
         rule(buf, Rect { x: area.x, y: foot_y, width: area.width, height: 1 }, self.dim(), status);
         for (i, line) in legend_lines.into_iter().enumerate() {
@@ -1878,13 +1874,15 @@ impl App {
                 f,
                 body,
                 "Sign In with Recovery Key",
-                vec![
-                    Line::from(""),
-                    self.field("Recovery Key", &"•".repeat(self.input.chars().count())),
-                    Line::from(""),
-                    Line::from("64 letters and digits. Dashes and spaces are fine.").style(self.dim()),
-                    Line::from("Paste works.").style(self.dim()),
-                ],
+                [self.field("Recovery Key", &"•".repeat(self.input.chars().count())), Line::from("")]
+                    .into_iter()
+                    .chain(
+                        ["64 letters and digits. Dashes and spaces are fine.", "Paste works."]
+                            .into_iter()
+                            .flat_map(|text| wrap_card(text, body.width))
+                            .map(|line| line.style(self.dim())),
+                    )
+                    .collect(),
             ),
             Screen::LinkWait => {
                 let mut lines: Vec<Line> = Vec::new();
@@ -1943,35 +1941,30 @@ impl App {
                     self.card(f, body, "Recovery Key", lines);
                     return;
                 }
-                lines.extend([
-                    Line::from(""),
-                    Line::from("Save it now, e.g. in a password manager."),
-                    Line::from("You need it to sign in on a new device."),
-                    Line::from("It may not be shown again.").style(self.dim()),
-                ]);
+                lines.push(Line::from(""));
+                let why: &[&str] = match body.height {
+                    ..14 => &["Save it now."],
+                    _ => &["Save it now, e.g. in a password manager.", "You need it to sign in on a new device."],
+                };
+                lines.extend(why.iter().flat_map(|text| wrap_card(text, body.width)));
+                lines.push(Line::from("It may not be shown again.").style(self.dim()));
                 self.card(f, body, "Recovery Key", lines)
             }
             Screen::Recovery => self.draw_recovery(f, body),
             Screen::LinkInput => {
-                let lines = vec![
+                let mut lines = vec![
                     self.field("Link", &tail(&self.input, usize::from(body.width.saturating_sub(7)))),
                     Line::from(""),
-                    Line::from("Paste the link the new device shows (yo signin --link).").style(self.dim()),
                 ];
+                let hint = wrap_card("Paste the link the new device shows (yo signin --link).", body.width);
+                lines.extend(hint.into_iter().map(|line| line.style(self.dim())));
                 self.section(f, body, "Add Device", lines)
             }
-            Screen::LinkConfirm => self.section(
-                f,
-                body,
-                "Add Device",
-                vec![Line::from(vec![
-                    Span::raw("Give the new device access to your account?  "),
-                    Span::styled("y", self.fg(KEY).add_modifier(Modifier::BOLD)),
-                    Span::styled(" link • ", self.dim()),
-                    Span::styled("any key", self.fg(KEY).add_modifier(Modifier::BOLD)),
-                    Span::styled(" cancel", self.dim()),
-                ])],
-            ),
+            // Its keys are in the legend.
+            Screen::LinkConfirm => {
+                let lines = wrap_card("Give the new device access to your account?", body.width);
+                self.section(f, body, "Add Device", lines)
+            }
         }
         if let Some(dialog) = &self.dialog {
             self.hits.borrow_mut().clear();
@@ -1980,6 +1973,21 @@ impl App {
         if self.help {
             self.hits.borrow_mut().clear();
             self.draw_help(f, body);
+        }
+    }
+
+    /// What the rule above the keys says.
+    fn status_text(&self) -> String {
+        if self.signing_out {
+            "Signing out…".to_string()
+        } else if !self.listener_status.is_empty() {
+            self.listener_status.clone()
+        } else if let Some(banner) = &self.snapshot.banner {
+            banner.clone()
+        } else if self.busy {
+            "Working…".to_owned()
+        } else {
+            self.status.clone()
         }
     }
 
@@ -2059,6 +2067,7 @@ impl App {
             Screen::Info("about" | "feedback") => vec![("o", "open"), ("esc", "back")],
             Screen::Info(_) => vec![("esc", "back")],
             Screen::Signout => vec![("y", "sign out"), ("any other key", "cancel")],
+            Screen::Recovery if self.confirm_rotate => vec![("y", "new key"), ("any key", "cancel")],
             Screen::Recovery if self.reveal => {
                 vec![("mouse", "select to copy"), ("v", "hide"), ("R", "new key"), ("esc", "back")]
             }
@@ -2078,6 +2087,7 @@ impl App {
         if matches!(self.screen, Screen::ShowKey | Screen::Recovery)
             && self.clipboard.is_some()
             && !self.shown_key.is_empty()
+            && !self.confirm_rotate
         {
             keys.insert(0, ("c", "copy"));
         }
@@ -2201,18 +2211,15 @@ impl App {
             self.key_lines(body.width)
         };
         lines.push(Line::from(""));
-        lines.push(if self.confirm_rotate {
-            Line::from(vec![
-                Span::raw("Your old key stops working, and a passkey may too.  "),
-                Span::styled("y", self.fg(KEY).add_modifier(Modifier::BOLD)),
-                Span::styled(" continue", self.dim()),
-            ])
+        if self.confirm_rotate {
+            // Its keys are in the legend.
+            lines.extend(wrap_card("Make a new key? Your old key stops working, and a passkey may too.", body.width));
         } else {
-            Line::from(vec![
+            lines.push(Line::from(vec![
                 Span::styled("R", self.fg(KEY).add_modifier(Modifier::BOLD)),
                 Span::styled("  new key", self.dim()),
-            ])
-        });
+            ]));
+        }
         self.section(f, body, "Recovery Key", lines)
     }
 
@@ -2287,8 +2294,9 @@ impl App {
             y += height;
         }
         if self.listed && self.snapshot.rows.is_empty() && y + 2 <= area.y + area.height {
-            let hint = Line::from("No friends yet. Press a to add one (try PING).").style(self.dim());
-            f.render_widget(Paragraph::new(hint).alignment(Alignment::Center), Rect { y: y + 1, height: 1, ..area });
+            let hint = Paragraph::new(wrap_card("No friends yet. Press a to add one (try PING).", area.width));
+            let rect = Rect { y: y + 1, height: area.bottom() - y - 1, ..area };
+            f.render_widget(hint.style(self.dim()).alignment(Alignment::Center), rect);
         }
     }
 
@@ -2355,13 +2363,19 @@ impl App {
                 self.card(f, area, title, lines);
                 return;
             }
+            // In a small window without the addresses, which `o` opens.
+            "about" if area.width < 60 => vec![
+                format!("yo {}", crate::VERSION),
+                "Terms and Privacy: press o".into(),
+                "License: AGPL-3.0 as built (libsignal, Oy); Yo's own sources MIT".into(),
+            ],
             "about" => vec![
                 format!("yo {} · core {} · protocol {}", crate::VERSION, yo_core::VERSION, oyip::VERSION),
                 String::new(),
                 format!("Terms    {}", settings::TERMS_URL),
                 format!("Privacy  {}", settings::PRIVACY_URL),
                 String::new(),
-                "Licenses: MIT; libraries under their own (see the repository)".into(),
+                "License: AGPL-3.0 as built (libsignal, Oy); Yo's own sources MIT".into(),
             ],
             "feedback" => vec![format!("Feedback: {FEEDBACK}")],
             _ => vec![],
@@ -2547,13 +2561,16 @@ impl App {
                 lines.push(pad(""));
                 lines
             }
-            "link_device" => vec![
-                pad(""),
-                pad("On the new device: yo signin --link"),
-                pad("(or in the app: Link from Another Device)."),
-                pad("Then press enter here and paste the link it shows."),
-                pad(""),
-            ],
+            "link_device" => {
+                let steps = [
+                    "On the new device: yo signin --link",
+                    "(or in the app: Link from Another Device).",
+                    "Then press enter here and paste the link it shows.",
+                ];
+                let room = inner as u16 + 6;
+                let lines = steps.iter().flat_map(|step| wrap_card(step, room)).map(|line| pad(&line.to_string()));
+                std::iter::once(pad("")).chain(lines).chain([pad("")]).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -2570,10 +2587,10 @@ impl App {
             vec![
                 head("Welcome"),
                 key("1 s", "sign up"),
-                key("2 r", "sign in with the recovery key"),
-                key("3 l", "sign in with another device"),
+                key("2 r", "with the Recovery Key"),
+                key("3 l", "with another device"),
                 Line::from(""),
-                key("tab", "person/bot, when signing up"),
+                key("tab", "person/bot (sign up)"),
                 key("esc", "back"),
                 key("?", "this help"),
                 key("q", "quit"),
@@ -2581,13 +2598,13 @@ impl App {
         } else {
             vec![
                 head("Friends"),
-                key("enter", "send a Yo (or click a bar)"),
+                key("enter", "send a Yo (or click it)"),
                 key("p / i / m", "photo / info / menu"),
                 key("a +", "add a friend or group"),
                 key("↑↓ j k", "move"),
                 Line::from(""),
                 head("Requests"),
-                key("enter", "accept the selected request"),
+                key("enter", "accept the request"),
                 key("x / b", "decline / block"),
                 key("click", "select a request"),
                 Line::from(""),
@@ -2919,6 +2936,77 @@ mod tests {
         text.collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// Every sentence whole at 40x15, a small terminal: none cut at the edge.
+    #[test]
+    fn a_small_window_cuts_no_sentence() {
+        for (page, text) in [
+            (Screen::RecoveryInput, "64 letters and digits. Dashes and spaces are fine. Paste works."),
+            (Screen::LinkInput, "Paste the link the new device shows (yo signin --link)."),
+            (Screen::LinkConfirm, "Give the new device access to your account?"),
+            (Screen::Signout, "Your account stays: you can delete it in the app."),
+            (Screen::Info("about"), "License: AGPL-3.0 as built (libsignal, Oy); Yo's own sources MIT"),
+        ] {
+            let text_at = said(&app_on(page), 40, 15);
+            assert!(text_at.contains(text), "{page:?}: {text_at}");
+        }
+        // A new Recovery Key: all of it, and that it is to be saved.
+        let mut app = app_on(Screen::ShowKey);
+        app.shown_key = "abcd".repeat(16);
+        for (w, h) in [(40, 15), (80, 24)] {
+            let text = said(&app, w, h);
+            assert_eq!(text.matches("ABCD").count(), 16, "{text}");
+            assert!(text.contains("Save it now") && text.contains("It may not be shown again."), "{text}");
+        }
+        // Another key in its place: what that does, and which key does it.
+        let mut app = app_on(Screen::Recovery);
+        app.shown_key = "abcd".repeat(16);
+        app.confirm_rotate = true;
+        let text = said(&app, 40, 15);
+        assert!(text.contains("Your old key stops working, and a passkey may too."), "{text}");
+        assert!(text.contains("y new key • any key cancel") && !text.contains("copy"), "{text}");
+        // How a device is added.
+        let mut app = app_on(Screen::Settings);
+        app.selected = selectable_settings(0, 0)
+            .position(|row| matches!(row, SettingsRow::Item(item) if item.id == "link_device"))
+            .unwrap();
+        for (w, h) in [(40, 15), (200, 60)] {
+            let text = screen(&app, w, h).join("");
+            assert!(!text.contains('…') || text.matches('…').count() == text.matches("Service…").count(), "{text}");
+        }
+        // The help: each line up to its end.
+        for page in [Screen::Welcome, Screen::Main] {
+            let mut app = app_on(page);
+            app.help = true;
+            let whole = screen(&app, 80, 40);
+            // The card is in the middle, over what the page shows.
+            let words = |rows: &[String]| -> Vec<String> {
+                let middle = |row: &String| {
+                    let (left, right) = row.split_at(row.char_indices().nth(row.chars().count() / 2)?.0);
+                    Some(format!("{}{}", left.rsplit('│').next()?, right.split('│').next()?).trim().to_owned())
+                };
+                let card = rows.iter().skip_while(|row| !row.contains(" Keys ")).skip(1);
+                card.take_while(|row| !row.contains('╰')).filter_map(middle).filter(|row| !row.is_empty()).collect()
+            };
+            let small = words(&screen(&app, 40, 30));
+            assert!(small.len() > 7);
+            assert_eq!(small, words(&whole));
+        }
+    }
+
+    /// A long message has lines of its own; a short one stays in the rule.
+    #[test]
+    fn a_long_status_is_never_cut() {
+        let mut app = app_on(Screen::Signup);
+        app.status = crate::name_form_ok("a b").unwrap_err().error;
+        for (w, h) in [(40, 15), (80, 24), (200, 60)] {
+            let text = said(&app, w, h);
+            assert!(text.contains(&app.status), "{w}x{h}: {text}");
+            assert!(text.contains("esc back"), "{w}x{h}: {text}");
+        }
+        app.status = "Copied".into();
+        assert!(screen(&app, 40, 15).iter().any(|row| row.starts_with("── Copied ──")));
+    }
+
     /// The bar says why for a moment only; the status says it until the next key.
     #[test]
     fn why_a_yo_was_not_sent_stays_until_a_key() {
@@ -3111,9 +3199,9 @@ mod tests {
 
     #[test]
     fn no_friends_is_said_only_once_the_list_was_read() {
-        let mut app = App::new(&Config::parse(&[]).unwrap().0, channel().0);
-        app.screen = Screen::Main;
-        let says = |app: &App| screen(app, 80, 24).join("").contains("No friends yet");
+        let mut app = app_on(Screen::Main);
+        let hint = "No friends yet. Press a to add one (try PING).";
+        let says = |app: &App| said(app, 80, 24).contains(hint) && said(app, 40, 15).contains(hint);
         assert!(!says(&app), "not known yet");
         app.refresh(json!([{"target":"f1","kind":"friend","name":"bravo"}]));
         assert!(!says(&app));
@@ -3153,7 +3241,7 @@ mod tests {
         app.screen = Screen::Welcome;
         app.help = true;
         let text = screen(&app, 60, 20).join("\n");
-        assert!(text.contains("sign in with the recovery key") && !text.contains("settings"), "{text}");
+        assert!(text.contains("with the Recovery Key") && !text.contains("settings"), "{text}");
         // Signed in, the help scrolls at 60x20 down to its last line.
         app.screen = Screen::Main;
         screen(&app, 60, 20);
