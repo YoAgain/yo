@@ -27,7 +27,8 @@ class MediaQueueTest {
     private class Kept : Secrets {
         val all = ConcurrentHashMap<String, ByteArray>()
         override fun read(name: String) = all[name]
-        override fun write(name: String, value: ByteArray) { all[name] = value }
+        @Volatile var full = false
+        override fun write(name: String, value: ByteArray) { if (full) throw java.io.IOException("write failed: ENOSPC (No space left on device)"); all[name] = value }
         override fun delete(name: String) { all.remove(name) }
         override fun names() = all.keys.toList()
     }
@@ -61,8 +62,10 @@ class MediaQueueTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val sessions = Sessions<YoClient>()
     private val kept = Kept()
+    private val copies = java.io.File(java.nio.file.Files.createTempDirectory("making").toFile(), "copies")
     private val said = CopyOnWriteArrayList<String>()
     private val queue = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { }).also { queue ->
+        queue.folder = { copies }
         queue.waiting = { _, what -> said += what.name }
         queue.sent = { _, _, _ -> said += "sent" }
         queue.unsent = { _, on -> said += "unsent $on" }
@@ -82,6 +85,185 @@ class MediaQueueTest {
             .put("video", false).put("duration", 0).put("held", false).put("uploaded", false).put("share", "pick")
             .also { kept.write("out-${at + 1}", ByteArray(1)) }
     }).toString().toByteArray())
+
+    private fun again(vault: Kept = kept) = MediaQueue(ContextWrapper(null), vault, scope, { sessions.now }, { _, _ -> }, { }).also { it.sent = { _, _, _ -> said += "sent" }; it.folder = { copies } }
+    private val ready = PreparedMedia(ByteArray(8), 8, 8, video = true, duration = 1000)
+    private class Films : YoClient(NoHandle) {
+        val sent = CopyOnWriteArrayList<SendTarget>()
+        override fun sendWaits(target: SendTarget) = null
+        override fun userId() = "A"
+        override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> = emptyList()
+        override fun send(target: SendTarget, kind: MessageKind): List<YoEvent> { sent += target; return emptyList() }
+        override fun close() = Unit
+    }
+    /** Larger than two pieces of a copy. */
+    private val film = ByteArray(2_500_000) { (it * 31 shr 3).toByte() }
+    private fun recording() = java.io.File(copies.parentFile, "capture.mp4").also { it.writeBytes(film) }
+    private suspend fun MediaQueue.film(c: YoClient) = begin(c, "friend", video = true, share = null) { film.inputStream() }
+    private suspend fun until(what: suspend () -> Boolean) = withTimeout(10_000) { while (!what()) delay(10) }
+    private fun notes() = MediaQueue.readMaking(kept)
+    private fun nothingLeft() {
+        assertNull(kept.read("making")); assertEquals(emptyList<String>(), copies.list().orEmpty().toList())
+    }
+
+    /** Home right after the tap: the video is still converted. Yo has something to do, and the worker waits for it. */
+    @Test fun leftWhileAVideoIsMadeYoGoesOn() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val id = queue.film(core)
+        assertTrue(queue.goesOn()); assertTrue(id in queue.unsentIds()); assertEquals(1, queue.unsentOf("A"))
+        val converts = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val making = async(Dispatchers.Default) { queue.make(core, id, held = false, { false }) { converts.await(); ready } }
+        val worker = async(Dispatchers.Default) { queue.settled() }
+        delay(1_200); assertTrue(worker.isActive)
+        converts.complete(Unit); making.await(); withTimeout(10_000) { worker.await() }
+        until { core.sent.size == 1 }; until { !queue.goesOn() }
+        nothingLeft()
+    }
+
+    /** Yo ended by the system in the middle: the next one makes it anew of its copy and sends it, once. */
+    @Test fun endedWhileAVideoIsMadeItIsMadeAgainOnce() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val taken = recording()
+        queue.begin(core, "friend", video = true, share = null, recording = taken) { taken.inputStream() }
+        taken.delete() // the next start clears it away
+        val next = again(); val plain = java.io.File(copies.parentFile, "plain")
+        assertTrue(next.goesOn())
+        // The start's and the worker's at the same time.
+        listOf(1, 2).map { async(Dispatchers.Default) { next.remake({ false }) {
+            assertTrue(it.camera); assertTrue(next.source(it, plain).readBytes().contentEquals(film)); delay(100); ready
+        } } }.forEach { it.await() }
+        until { core.sent.size == 1 }; until { !next.goesOn() }
+        again().also { it.remake({ true }) { error("made again") }; assertTrue(!it.goesOn()) }
+        delay(300); assertEquals(1, core.sent.size)
+        nothingLeft()
+    }
+
+    /** Nothing readable of it on the disk but the recording itself, and that only until the queue has it. */
+    @Test fun theCopyIsEncryptedAndTheRecordingGoes() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val taken = recording()
+        val id = queue.begin(core, "friend", video = true, share = null, recording = taken) { taken.inputStream() }
+        val copy = java.io.File(copies, id).readBytes()
+        assertEquals(film.size + 3 * 16, copy.size)
+        assertTrue(String(copy, Charsets.ISO_8859_1).indexOf(String(film.copyOfRange(1_000, 1_032), Charsets.ISO_8859_1)) < 0)
+        queue.make(core, id, held = true, { true }) { assertEquals(taken, queue.source(it, taken)); ready }
+        assertTrue("its copy does under the undo ring", !taken.exists()); assertTrue(java.io.File(copies, id).exists())
+        until { core.sent.size == 1 }; until { copies.list().orEmpty().isEmpty() }
+        nothingLeft()
+    }
+
+    /** A copy cut short, or changed, never passes for whole. */
+    @Test fun aCopyCutShortIsNotRead() {
+        val sealed = java.io.File(copies.also { it.mkdirs() }, "x"); val plain = java.io.File(copies, "y"); val key = ByteArray(32) { 7 }
+        for (size in listOf(0, 1, 1 shl 20, (1 shl 20) + 1, film.size)) {
+            SealedCopy.write(film.copyOf(size).inputStream(), sealed, key); SealedCopy.read(sealed, plain, key)
+            assertTrue("$size", plain.readBytes().contentEquals(film.copyOf(size)))
+        }
+        val whole = sealed.readBytes()
+        for (cut in listOf(whole.copyOf((1 shl 20) + 16), whole.copyOf(whole.size - 1), whole.copyOf().also { it[5]++ })) {
+            sealed.writeBytes(cut)
+            assertTrue(runCatching { SealedCopy.read(sealed, plain, key) }.isFailure)
+        }
+    }
+
+    /** Ended after the queue had it and before it was struck off: the queue's goes, no second one. */
+    @Test fun oneTheQueueHasIsNotMadeAgain() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val id = queue.film(core)
+        queue.pause("friend", sessions.now!!.id)
+        queue.make(core, id, held = true, { true }) { ready }
+        // Under the undo ring: what the queue has on disk of it goes with that Yo, so it is made anew.
+        assertEquals(id, notes().single().id)
+        // What that Yo leaves; the queue of this one goes on writing.
+        val left = Kept().also { it.all.putAll(kept.all) }
+        val ring = JSONArray(String(left.read("outbox")!!))
+        ring.getJSONObject(0).put("held", false)
+        left.write("outbox", ring.toString().toByteArray())
+        val next = again(left)
+        next.remake({ true }) { error("made again") }
+        assertNull(left.read("making")); assertEquals(0, copies.list().orEmpty().size)
+        next.wake(); until { core.sent.isNotEmpty() }; delay(300)
+        assertEquals(1, core.sent.size)
+    }
+
+    /** Undone under the ring: nothing of it comes back. */
+    @Test fun oneUndoneIsNotMadeAgain() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val id = queue.film(core)
+        queue.pause("friend", sessions.now!!.id)
+        queue.make(core, id, held = true, { true }) { ready }
+        queue.cancel("friend")
+        nothingLeft(); assertTrue(!queue.goesOn())
+        again().remake({ true }) { error("made again") }
+        assertTrue(core.sent.isEmpty())
+    }
+
+    /** Behind, a failed one stays for a few more tries; in front it is said, and over. */
+    @Test fun oneThatFailsBehindIsTriedAgain() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val id = queue.film(core)
+        queue.make(core, id, held = true, { false }) { error("no encoder") }
+        assertTrue(queue.goesOn())
+        repeat(5) { queue.remake({ false }) { error("no encoder") } }
+        assertEquals(MediaQueue.MAKE_TRIES, notes().single().tries)
+        assertTrue("the worker ends", !queue.goesOn()); assertTrue("told as not sent", id in queue.unsentIds())
+        assertTrue(runCatching { queue.remake({ true }) { error("no encoder") } }.isFailure)
+        nothingLeft(); assertTrue(queue.unsentIds().isEmpty())
+    }
+
+    /** The phone is full as it is noted: said at once, the recording stays, and it goes once there is room. */
+    @Test fun aFullPhoneSaysSoAndKeepsTheRecording() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        queue.load()
+        StorageFull.written()
+        val taken = recording()
+        kept.full = true
+        try {
+            val id = queue.begin(core, "friend", video = true, share = null, recording = taken) { throw java.io.IOException("write failed: ENOSPC (No space left on device)") }
+            assertTrue("said at once", StorageFull.now); assertTrue(taken.exists())
+            assertTrue(runCatching { queue.make(core, id, held = false, { true }) { ready } }.isFailure)
+            assertTrue("still there", taken.exists()); assertTrue(core.sent.isEmpty()); assertTrue(id in queue.unsentIds())
+        } finally { kept.full = false }
+        queue.free = { 2_000_000 }
+        assertTrue("the hint stays", !queue.roomy())
+        queue.remake({ true }) { error("made for nothing") }
+        queue.free = { Long.MAX_VALUE }
+        assertTrue(queue.roomy())
+        queue.remake({ true }) { assertEquals(taken, queue.source(it, taken)); ready }
+        until { core.sent.size == 1 }
+        assertTrue(!taken.exists()); nothingLeft()
+        StorageFull.written(); Unit
+    }
+
+    /** Signed out while it was made: its files are gone, so it fails, and nobody hears of that ("Video is too large"). */
+    @Test fun signedOutNobodyHearsThatItFailed() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val id = queue.begin(core, "friend", video = true, share = null) { byteArrayOf(1).inputStream() }
+        queue.make(core, id, held = false, { true }) { queue.clear(); kept.all.clear(); error("its file is gone") }
+        assertTrue(core.sent.isEmpty()); nothingLeft()
+    }
+
+    /** Signed out or the account deleted: note, copy and recording go, also what is still being made. */
+    @Test fun signedOutNothingOfItStays() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        val taken = recording()
+        val id = queue.begin(core, "friend", video = true, share = null, recording = taken) { taken.inputStream() }
+        val converts = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val making = async(Dispatchers.Default) { runCatching { queue.make(core, id, held = false, { true }) { converts.await(); ready } } }
+        delay(100); queue.clear(); kept.all.clear()
+        converts.complete(Unit); making.await()
+        assertTrue(!taken.exists()); assertTrue(core.sent.isEmpty()); nothingLeft()
+    }
+
+    /** Its copy not finished as Yo ended: said, never dropped without a word. */
+    @Test fun oneWithoutItsCopyIsSaid() = runBlocking {
+        val core = Films(); sessions.begin(core)
+        queue.begin(core, "friend", video = true, share = null) { throw java.io.FileNotFoundException() }
+        val next = again()
+        assertTrue("nothing to do behind", !next.goesOn()); assertEquals(1, next.unsentIds().size)
+        assertTrue(runCatching { next.remake({ true }) { next.source(it, java.io.File(copies, "z")); ready } }.isFailure)
+        nothingLeft()
+    }
 
     /** Picked once, for three friends: uploaded once, and each one's Yo names that. One friend who waits holds up nobody. */
     @Test fun onePickForSeveralFriendsIsUploadedOnce() = runBlocking {
@@ -177,7 +359,7 @@ class MediaQueueTest {
     } catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("$what: $said", e) }
 
     @Before fun clean() = Problems.clear()
-    @After fun end() { scope.cancel(); Problems.clear() }
+    @After fun end() { copies.parentFile?.deleteRecursively(); scope.cancel(); Problems.clear() }
 
     /** The first is in the core's outbox (`Held`), the second never was (`Unconfirmed`): it waits here, said as that and
      *  not as a failure, and goes with the confirmation, without a tap. Each once. */
@@ -245,7 +427,7 @@ class MediaQueueTest {
         val over = CountDownLatch(1); var answer: Exception? = null
         sessions.begin(Core("A", upload = { over.await(); answer?.let { throw it } }) { })
         assertEquals("nothing there", false, queue.goesOn())
-        val fresh = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { })
+        val fresh = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { }).also { it.folder = { copies } }
         line("A", 1, uploaded = false)
         assertTrue(fresh.goesOn())
         val worker = async(Dispatchers.Default) { fresh.settled(); fresh.goesOn() }
@@ -254,7 +436,7 @@ class MediaQueueTest {
         assertEquals("all went", false, withTimeout(10_000) { worker.await() })
         for ((e, more) in listOf(YoException.Network("gone") to true, YoException.Unconfirmed() to false, YoException.Refused(400u) to false)) {
             answer = e; kept.all.clear(); line("A", 1, uploaded = false)
-            val next = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { })
+            val next = MediaQueue(ContextWrapper(null), kept, scope, { sessions.now }, { _, _ -> }, { }).also { it.folder = { copies } }
             withTimeout(10_000) { next.settled() }
             assertEquals("$e", more, next.goesOn())
         }

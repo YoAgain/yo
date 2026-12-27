@@ -1,5 +1,6 @@
 package app.justyo.android
 
+import java.io.File
 import android.content.Context
 import androidx.core.content.edit
 import android.media.AudioAttributes
@@ -573,7 +574,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             // A process may have ended while viewing or normalizing media. Plain temporary files never survive a launch.
             clearTemporaryMedia()
             StorageFull.room = { context.noBackupFilesDir.hasRoom() }
-            StorageFull.again = { unsentYos.roomAgain(); unsentYos.keepRoom(); repeater.now(); online.trySend(Unit); media.wake() }
+            StorageFull.roomy = media::roomy
+            StorageFull.again = { unsentYos.roomAgain(); unsentYos.keepRoom(); repeater.now(); online.trySend(Unit); media.wake(); command { remake() } }
             untilStorage(::storageWaits) { openAccount() }
         } catch (e: Exception) {
             mutable.update { it.cannotOpen(friendlyError(context,e), e) }
@@ -655,6 +657,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             settleUnsent()
             refreshMedia()
             media.wake()
+            command { remake() }
             repeater.ask()
             cleanupOwnDevice(restored)
             scope.launch(Dispatchers.IO) {
@@ -1605,6 +1608,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      *  to be tried again. */
     suspend fun finishSends(): Boolean {
         repeater.now()
+        try { remake() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e, sessions.origin) }
         media.settled()
         kotlinx.coroutines.withTimeoutOrNull(60_000) { while (sends.goesOn()) kotlinx.coroutines.delay(500) }
         // Before Android halts Yo again: a look of the one that runs comes every 5 s.
@@ -1643,6 +1647,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 }
             }
             media.wake(); repeater.now()
+            command { remake() }
             // Back from Android Settings with a screen lock or Google's backup turned on: the cloud copy follows at once.
             if (state.value.backupMissing) syncItemAgain()
         } else {
@@ -2720,6 +2725,41 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             listOf("view-", "capture-", "prepared-").any { prefix -> file.name.startsWith(prefix) }
         }.forEach { it.delete() }
     }
+    /** What was picked, for as long as Yo may read it there; after that its copy does. */
+    private val sources = java.util.concurrent.ConcurrentHashMap<String, android.net.Uri>()
+    /** Tapped to go to [friend]: noted, with an encrypted copy ([MediaQueue.begin]). Null: the account is another one now. */
+    suspend fun begin(friend: Friend, uri: android.net.Uri, fromCamera: Boolean, session: Long, pick: String? = null): String? {
+        val recording = uri.path?.takeIf { fromCamera && uri.scheme == "file" }?.let { File(it) }
+        try {
+            val c = clientOf(session)
+            if (c == null) { recording?.delete(); return null }
+            val video = context.contentResolver.getType(uri)?.startsWith("video/") == true || uri.path?.endsWith(".mp4") == true
+            // Too long, or none this phone can open: said now, with no copy made of it.
+            if (video) MediaFiles.facts(context, uri, fromCamera)
+            return media.begin(c, friend.target, video, pick?.let { "$it $uri" }, recording) {
+                context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()
+            }.also { if (recording == null) sources[it] = uri }
+        } catch (e: Exception) { recording?.delete(); throw e }
+    }
+    /** All of them noted before the first is made. */
+    suspend fun makeAndSend(friend: Friend, uris: List<android.net.Uri>, fromCamera: Boolean, session: Long, pick: String?) {
+        val c = clientOf(session) ?: return
+        val begun = mutableListOf<String>()
+        val failed = try { eachOne(uris) { uri -> begin(friend, uri, fromCamera, session, pick)?.let { begun += it } }; null }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { e }
+        // Left before they were noted.
+        if (!onTop) left()
+        eachOne(begun) { id -> media.make(c, id, held = true, { foreground }, ::made); sources -= id }
+        failed?.let { throw it }
+    }
+    private suspend fun made(item: Making): PreparedMedia {
+        val copy = File(context.cacheDir, "prepared-${item.id}")
+        try {
+            val uri = sources[item.id] ?: android.net.Uri.fromFile(media.source(item, copy))
+            return if (item.video) MediaFiles.video(context, uri, fromCamera = item.camera) else openPhoto(context, uri)
+        } finally { copy.delete() }
+    }
+    internal suspend fun remake() = media.remake({ foreground }, ::made)
     private suspend fun refreshMedia() {
         val received = media.received()
         mutable.update { it.copy(media = received) }

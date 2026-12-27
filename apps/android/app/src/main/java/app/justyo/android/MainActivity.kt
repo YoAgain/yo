@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.io.File
 
 class YoViewModel(application: Application) : AndroidViewModel(application) {
     val repository = application.repository
@@ -86,26 +85,39 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
         shares.value=emptyList();sharedTo.clear()
         importShares?.cancel()
         val target=intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
+        val made=mutableListOf<String?>();var ended=false
         importShares=viewModelScope.launch(Dispatchers.IO) {
             try {
                 repository.state.first { !it.loading }
                 val video = sources.firstOrNull { (resolver.getType(it) ?: intent.type)?.startsWith("video/") == true }
                 val items = if (video == null) sources.take(uniffi.yo.productShareLimits().photos.toInt()) else listOf(video)
                 repository.pendingShares.clear()
+                val friend=target?.let { key -> repository.state.value.friends.firstOrNull { it.key==key && it.shortcutEligible } }
+                // One it cannot read is said by the import.
+                if(friend!=null) for(item in items) made+=try { repository.begin(friend,item,false,repository.sessionId) } catch(e: CancellationException) { throw e } catch(_: Exception) { null }
                 val staged=mutableListOf<Uri>()
                 eachOne(items) { staged+=repository.pendingShares.import(it, video != null) }
                 if(version!=shareImportVersion) return@launch
                 shares.value=staged
                 importingShares.value=false
-                if(target!=null) repository.state.value.friends.firstOrNull { it.key==target && it.shortcutEligible }?.let { friend ->
-                    stage(friend,staged,last=true)
-                }
+                if(friend!=null) stage(friend,staged,last=true,made=made.toList()).also { repository.media.awaits(it) }.join()
+                ended=true
             } catch(e: CancellationException) { throw e }
-            catch(e: Exception) { if(version==shareImportVersion) { error(shareImportError(getApplication(),e));shares.value=runCatching { repository.pendingShares.items() }.getOrDefault(emptyList()) } }
-            finally { if(version==shareImportVersion) importingShares.value=false }
-        }
+            catch(e: Exception) { ended=!StorageFull.failed(e); if(version==shareImportVersion) { error(shareImportError(getApplication(),e));shares.value=runCatching { repository.pendingShares.items() }.getOrDefault(emptyList()) } }
+            finally {
+                if(version==shareImportVersion) importingShares.value=false
+                // Queued, said or called off. Else another share came, this window went or the phone is full: they go on from their notes.
+                if(made.isNotEmpty()) {
+                    val ids=made.filterNotNull()
+                    if(ended && !StorageFull.now || version==calledOff) repository.media.giveUp(ids)
+                    else { repository.media.letGo(ids);if(!StorageFull.now) repository.command { remake() } }
+                }
+            }
+        }.also { if(target!=null) repository.media.awaits(it) }
     }
+    private var calledOff = -1
     fun cancelShares() {
+        calledOff=shareImportVersion
         shareImportVersion++;importShares?.cancel();shares.value=emptyList();sharedTo.clear();importingShares.value=false
         repository.command { pendingShares.clear() }
     }
@@ -114,7 +126,7 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
     /** [pick] names what was picked in the library, which stays for the next name, as what was shared to Yo does (unless
      *  this is the [last], as with a name chosen in the share sheet): uploaded once for all of them. */
     fun stage(friend: Friend, uris: List<Uri>, fromCamera: Boolean = false, session: Long = repository.sessionId,
-        pick: String? = null, last: Boolean = false): Job {
+        pick: String? = null, last: Boolean = false, made: List<String?> = emptyList()): Job {
         val context=getApplication<Application>()
         return repository.command {
             val shared = uris.isNotEmpty() && uris.all { it.scheme == "yo-share" }
@@ -127,24 +139,16 @@ class YoViewModel(application: Application) : AndroidViewModel(application) {
                 val left = if (shared) uris.filter { given(friend, it) !in sharedTo } else uris
                 if (left.isEmpty()) return@command
                 click()
+                if (!shared) return@command makeAndSend(friend, left, fromCamera, session, pick)
                 eachOne(left) { uri ->
-                    try {
-                        if (sessionId != session) return@eachOne
-                        val staged = if (shared) pendingShares.open(uri) else null
-                        val isVideo = staged?.video ?: (context.contentResolver.getType(uri)?.startsWith("video/") == true ||
-                            uri.path?.endsWith(".mp4") == true)
-                        val prepared = staged ?: if (isVideo) MediaFiles.video(context, uri, fromCamera = fromCamera) else openPhoto(context, uri)
-                        val c = clientOf(session) ?: return@eachOne
-                        queued += media.stage(c, friend.target, prepared.bytes, prepared.width, prepared.height, prepared.video,
-                            prepared.duration, held = !shared, share = if (shared) "$uri" else pick?.let { "$it $uri" })
-                        if (shared) {
-                            sharedVideo = isVideo
-                            sharedTo += given(friend, uri)
-                            if (last) pendingShares.remove(uri) else pendingShares.given(uri)
-                        }
-                    } finally {
-                        if (fromCamera && uri.scheme == "file") uri.path?.let { File(it).delete() }
-                    }
+                    if (sessionId != session) return@eachOne
+                    val prepared = pendingShares.open(uri)
+                    val c = clientOf(session) ?: return@eachOne
+                    queued += media.stage(c, friend.target, prepared.bytes, prepared.width, prepared.height, prepared.video,
+                        prepared.duration, held = false, share = "$uri", made = made.getOrNull(uris.indexOf(uri)))
+                    sharedVideo = prepared.video
+                    sharedTo += given(friend, uri)
+                    if (last) pendingShares.remove(uri) else pendingShares.given(uri)
                 }
             } finally {
                 if (shared) {
@@ -221,7 +225,7 @@ internal suspend fun <T> eachOne(items: List<T>, work: suspend (T) -> Unit) {
 }
 
 /** A photo that its app or the cloud does not deliver is no connection problem of Yo: said as what it is. */
-private suspend fun openPhoto(context: Application, uri: Uri) = try { MediaFiles.photo(context, uri) }
+internal suspend fun openPhoto(context: android.content.Context, uri: Uri) = try { MediaFiles.photo(context, uri) }
     catch (e: CancellationException) { throw e }
     catch (e: Exception) {
         if (e is SecurityException || e is java.io.IOException) throw IllegalStateException(context.getString(R.string.ui_couldn_t_open_this_photo_or_video), e)

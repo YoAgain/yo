@@ -76,6 +76,21 @@ class StorageFullTest {
         } finally { StorageFull.room = { true }; StorageFull.again = {}; StorageFull.every = 5_000 }
     }
 
+    /** A little room, too little for the video that waits: the hint stays, and what is small goes on, once. */
+    @Test fun aLittleRoomIsNotRoomForAVideo() {
+        Problems.clear(); StorageFull.written()
+        val hint = uniffi.yo.productProblemText(uniffi.yo.ProductProblem.STORAGE_FULL, Words)
+        val roomy = java.util.concurrent.atomic.AtomicBoolean(false); val again = java.util.concurrent.atomic.AtomicInteger()
+        StorageFull.roomy = roomy::get; StorageFull.again = { again.incrementAndGet() }
+        try {
+            StorageFull.failed(full)
+            repeat(3) { StorageFull.written() }
+            assertEquals("still said", hint, Problems.text.value); assertEquals(1, again.get())
+            roomy.set(true); StorageFull.written()
+            assertNull(Problems.text.value); assertEquals(2, again.get())
+        } finally { StorageFull.roomy = { true }; StorageFull.again = {} }
+    }
+
     /** The preview is only a preview: without room for it the photo itself is still kept, and the phone still told full. */
     @Test fun aReceivedPhotoIsKeptWithoutItsPreview() {
         val steps = mutableListOf<String>()

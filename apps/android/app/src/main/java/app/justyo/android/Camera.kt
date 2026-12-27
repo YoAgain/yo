@@ -416,22 +416,21 @@ object MediaFiles {
             bitmap.recycle()
         }
     }
+    /** One this phone cannot open says so, one too long so; never the system's words. */
+    internal suspend fun facts(context: Context, uri: Uri, fromCamera: Boolean) = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try { videoFacts(VideoLimitMs + if (fromCamera) 500L else 0L, { retriever.setDataSource(context, uri) }, retriever::extractMetadata) }
+        finally { retriever.release() }
+    }
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     suspend fun video(context: Context,uri: Uri,fromCamera: Boolean = false): PreparedMedia {
         val file=File(context.cacheDir,"prepared-${UUID.randomUUID()}.mp4")
         try {
-            val (width, height, lengthMs) = withContext(Dispatchers.IO) {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    val maxInputMs = VideoLimitMs + if (fromCamera) 500L else 0L
-                    // One this phone cannot open says so, one too long so; never the system's words.
-                    val facts = videoFacts(maxInputMs, { retriever.setDataSource(context, uri) }, retriever::extractMetadata)
-                    val (w, h, lengthMs, rotation) = facts
-                    val scale = minOf(1.0, Encoding.videoLongSide.toDouble() / maxOf(w, h), Encoding.videoShortSide.toDouble() / minOf(w, h))
-                    fun fit(side: Int) = ((side * scale / 2).roundToInt() * 2).coerceAtLeast(2)
-                    if (rotation == 90 || rotation == 270) Triple(fit(h), fit(w), lengthMs) else Triple(fit(w), fit(h), lengthMs)
-                } finally { retriever.release() }
-            }
+            val began = android.os.SystemClock.elapsedRealtime()
+            val (w, h, lengthMs, rotation) = facts(context, uri, fromCamera)
+            val scale = minOf(1.0, Encoding.videoLongSide.toDouble() / maxOf(w, h), Encoding.videoShortSide.toDouble() / minOf(w, h))
+            fun fit(side: Int) = ((side * scale / 2).roundToInt() * 2).coerceAtLeast(2)
+            val (width, height) = if (rotation == 90 || rotation == 270) fit(h) to fit(w) else fit(w) to fit(h)
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<Unit> { done ->
                     val item=MediaItem.Builder().setUri(uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionMs(VideoLimitMs).build()).build()
@@ -472,6 +471,7 @@ object MediaFiles {
                     transformer.start(edited,file.absolutePath)
                 }
             }
+            Log.i("YoMedia", "video made in ${android.os.SystemClock.elapsedRealtime() - began} ms: $lengthMs ms of ${w}x$h to ${width}x$height, ${file.length() / 1024} KB")
             return withContext(Dispatchers.IO) {
                 require(file.length() in 1..LargestVideo) { context.getString(R.string.video_too_large) }
                 val retriever=android.media.MediaMetadataRetriever()

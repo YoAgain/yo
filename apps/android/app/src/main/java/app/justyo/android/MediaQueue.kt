@@ -55,6 +55,14 @@ private data class Outgoing(val id: String, val owner: String, val target: Strin
     /** What its Yo names once uploaded, if not its own [media]: the upload it shares. */
     val via: YoMedia? = null)
 
+/** What was tapped to go and is still made into what goes (a video converted, a photo made smaller), noted until the queue
+ *  has it for good, which takes it under the same [id]. A copy of it as it was lies beside, encrypted under [key]
+ *  ([SealedCopy]), all of it there once [whole]. [camera]: a recording of Yo's own. [tries]: the times it was begun. */
+internal class Making(val id: String, val owner: String, val target: String, val video: Boolean, val camera: Boolean,
+    val share: String?, val key: ByteArray, val whole: Boolean = false, val tries: Int = 0) {
+    fun with(whole: Boolean = this.whole, tries: Int = this.tries) = Making(id, owner, target, video, camera, share, key, whole, tries)
+}
+
 /**
  * The waits between tries the hub must never see hammered: one blob was put 50 times in a row (Cloudflare, 7.12.).
  * As iOS's `Backoff`: an upload that may go later waits 30 s, doubling to half an hour, one without a connection 5 s,
@@ -105,6 +113,16 @@ class MediaQueue(
     private val fetchWaits = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
     private var outgoing = listOf<Outgoing>()
     private var incoming = listOf<Received>()
+    private var making = listOf<Making>()
+    /** Those of [making] this process is at. */
+    private val underway = mutableSetOf<String>()
+    /** The camera's recordings among them, as long as this process needs them. */
+    private val plain = mutableMapOf<String, java.io.File>()
+    /** Those the phone had no room for: not made again and again while only a little is free ([roomy]). */
+    private val crowded = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    internal var free: () -> Long = { android.os.StatFs(context.noBackupFilesDir.path).availableBytes }
+    internal fun roomy() = crowded.isEmpty() || free() >= ROOM
+    private val awaited = java.util.concurrent.atomic.AtomicInteger()
     private var loaded = false
     private var generation = 0
     private val releases = mutableMapOf<String, Job>()
@@ -173,8 +191,129 @@ class MediaQueue(
         for (seen in incoming.filter { it.consumed }) { vault.delete(receivedFile(seen.id));vault.delete("in-thumb-${seen.id}") }
         incoming = incoming.filter { !it.consumed }
         loaded = true
-        saveOut(); saveIn();publishPreviews();publishUnsent()
+        saveOut(); saveIn(); loadMaking();publishPreviews();publishUnsent()
     }
+    /** Where the encrypted copies of [making] lie. */
+    internal var folder: () -> java.io.File = { java.io.File(context.noBackupFilesDir, "making") }
+    private fun copy(id: String) = java.io.File(folder(), id)
+    /** What a start finds: no copy, over already (it goes first, [struck]); no note, nobody's; the queue has it for good, not
+     *  made a second time. */
+    private fun loadMaking() {
+        making = readMaking(vault).filter { item -> copy(item.id).exists() && outgoing.none { it.id == item.id } }
+        folder().listFiles().orEmpty().filter { file -> making.none { it.id == file.name } }.forEach { it.delete() }
+        saveMaking()
+    }
+    private fun saveMaking() {
+        if (making.isEmpty()) return vault.delete(MAKING)
+        vault.write(MAKING, JSONArray(making.map { JSONObject().put("id",it.id).put("owner",it.owner).put("target",it.target).put("video",it.video)
+            .put("camera",it.camera).put("share",it.share).put("key",java.util.Base64.getEncoder().encodeToString(it.key))
+            .put("whole",it.whole).put("tries",it.tries) }).toString().toByteArray())
+    }
+    /** The same where a full phone is no reason to stop: said, and it goes on from memory. */
+    private fun noteMaking() { try { saveMaking() } catch (e: Exception) { if (!StorageFull.failed(e)) throw e } }
+    /** Under [gate]: these are the queue's for good, or nobody wants them any more. The copy first: without it the note is nothing. */
+    private fun struck(over: (Making) -> Boolean) {
+        val gone = making.filter(over)
+        if (gone.isEmpty()) return
+        making = making - gone.toSet()
+        gone.forEach { copy(it.id).delete(); plain.remove(it.id)?.delete(); crowded -= it.id }
+        noteMaking()
+    }
+    /** Tapped: from here on it goes, also if Yo is left or ended before it is made ([make], [remake]). [recording]: the camera's
+     *  file, this queue's from here on. A phone too full for the copy says so at once, and it goes on from what is there. */
+    internal suspend fun begin(c: YoClient, target: String, video: Boolean, share: String?, recording: java.io.File? = null, open: () -> java.io.InputStream): String {
+        load()
+        val item = Making(UUID.randomUUID().toString(), c.userId(), target, video, recording != null, share, randomBytes(SealedCopy.KEY))
+        gate.withLock {
+            check(c === client())
+            making = making + item; underway += item.id
+            recording?.let { plain[item.id] = it }
+            try { folder().mkdirs(); copy(item.id).createNewFile(); saveMaking() } catch (e: Exception) {
+                if (!StorageFull.failed(e)) { underway -= item.id; struck { it.id == item.id }; throw e }
+            }
+        }
+        val whole = try { open().use { SealedCopy.write(it, copy(item.id), item.key) }; true }
+            // One that cannot be read says so as it is made.
+            catch (e: Exception) { if (StorageFull.failed(e)) crowded += item.id; false }
+        gate.withLock {
+            // Signed out meanwhile, or its group left.
+            if (making.none { it.id == item.id }) { copy(item.id).delete(); crowded -= item.id }
+            else if (whole) { making = making.map { if (it.id == item.id) it.with(whole = true) else it }; noteMaking() }
+            // Its beginning helps nobody, and takes room.
+            else runCatching { java.io.FileOutputStream(copy(item.id)).close() }
+        }
+        return item.id
+    }
+    /** Makes the one of [begin] and queues it. In [front] one that fails is said and over; behind it stays for another try, as
+     *  Android may take the encoder from an app nobody sees; on a full phone until there is room. */
+    internal suspend fun make(c: YoClient, id: String, held: Boolean, front: () -> Boolean, convert: suspend (Making) -> PreparedMedia) {
+        try {
+            val item = gate.withLock {
+                val item = making.firstOrNull { it.id == id } ?: return
+                // Counted before: one that ends Yo itself is not tried for ever.
+                item.with(tries = item.tries + 1).also { next -> making = making.map { if (it.id == id) next else it }; noteMaking() }
+            }
+            try {
+                if (item.tries > MAKE_TRIES + 2) error(context.getString(if (item.video) R.string.video_not_prepared else R.string.ui_couldn_t_open_this_photo_or_video))
+                val ready = convert(item)
+                stage(c, item.target, ready.bytes, ready.width, ready.height, ready.video, ready.duration, held, item.share, made = id)
+                // The copy does from here on.
+                gate.withLock { if (making.any { it.id == id && it.whole }) plain.remove(id)?.delete() }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                // Signed out meanwhile, or its group left: its files went under it, and nobody is to hear of that.
+                if (gate.withLock { making.none { it.id == id } }) return
+                if (StorageFull.failed(e)) {
+                    gate.withLock {
+                        crowded += id
+                        making = making.map { if (it.id == id) it.with(tries = item.tries - 1) else it }
+                    }
+                    throw e
+                }
+                if (!front()) return
+                gate.withLock { struck { it.id == id } }
+                throw e
+            }
+        } finally { letGo(listOf(id)) }
+    }
+    /** This process is not at them any more; what the queue has not taken is made anew ([remake]). */
+    internal suspend fun letGo(ids: List<String>) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        gate.withLock { underway -= ids.toSet() }; Unit
+    }
+    /** Called off, or said that they do not go; those the queue took are not here any more. */
+    internal suspend fun giveUp(ids: List<String>) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        gate.withLock { underway -= ids.toSet(); struck { it.id in ids } }
+    }
+    /** What to make it of: the recording while there is one, else the copy, decrypted into [temporary]. */
+    internal suspend fun source(item: Making, temporary: java.io.File): java.io.File {
+        gate.withLock { plain[item.id] }?.takeIf { it.exists() }?.let { return it }
+        check(item.whole) { context.getString(R.string.ui_couldn_t_open_this_photo_or_video) }
+        SealedCopy.read(copy(item.id), temporary, item.key)
+        return temporary
+    }
+    /** What an earlier Yo began and did not finish. No undo ring: its time ran out with that one. */
+    internal suspend fun remake(front: () -> Boolean, convert: suspend (Making) -> PreparedMedia) {
+        load()
+        val c = client() ?: return
+        val had = mutableSetOf<String>()
+        var failure: Exception? = null
+        while (true) {
+            val next = gate.withLock {
+                making.firstOrNull { it.id !in had && it.id !in underway && (it.id !in crowded || roomy()) && unmade(it, c.userId()) && (front() || behind(it)) }
+                    ?.also { underway += it.id }
+            } ?: break
+            had += next.id
+            try { make(c, next.id, held = false, front, convert) } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failure = failure ?: e }
+        }
+        failure?.let { throw it }
+    }
+    /** Tried again with Yo not in front. */
+    private fun behind(item: Making) = item.tries < MAKE_TRIES && (item.whole || item.id in plain)
+    /** Under [gate]: [owner]'s, and the queue does not have it. */
+    private fun unmade(item: Making, owner: String) = item.owner == owner && outgoing.none { it.id == item.id }
+    /** While [work] makes something for a friend chosen already, Yo goes on once left. */
+    fun awaits(work: Job) { awaited.incrementAndGet(); work.invokeOnCompletion { awaited.decrementAndGet() } }
     private fun saveOut() {
         check(loaded)
         vault.write("outbox", JSONArray(outgoing.map { item -> JSONObject().put("id",item.id).put("owner",item.owner)
@@ -196,20 +335,24 @@ class MediaQueue(
     }
     /** [c]: the account's client it was made for; never queued for another one. [share] names what was picked, if it can go
      *  to several chats. */
-    suspend fun stage(c: YoClient, target: String, bytes: ByteArray, width: Int, height: Int, video: Boolean = false, duration: Int = 0, held: Boolean = true, share: String? = null): String {
+    suspend fun stage(c: YoClient, target: String, bytes: ByteArray, width: Int, height: Int, video: Boolean = false, duration: Int = 0, held: Boolean = true, share: String? = null,
+        made: String? = null): String {
         load()
         check(c === client())
         val version = generation
         val sealed = sealMedia(bytes, width.toUShort(), height.toUShort())
         val thumbnail=mediaThumbnail(bytes,video)
-        val item = Outgoing(UUID.randomUUID().toString(), c.userId(), target, sealed.media, video, duration, held, share = share)
+        val item = Outgoing(made ?: UUID.randomUUID().toString(), c.userId(), target, sealed.media, video, duration, held, share = share)
         gate.withLock {
             check(c === client() && version == generation)
+            // Undone, or its group left, while it was made.
+            if (made != null && making.none { it.id == made }) return item.id
             keep("out-${item.id}", sealed.ciphertext)
             val before = outgoing
             outgoing = (if (held) outgoing else again(target)) + item
             if(thumbnail!=null) vault.write("thumb-${item.id}",thumbnail)
             try { saveOut();publishPreviews() } catch (e: Exception) { outgoing = before; vault.delete("out-${item.id}");vault.delete("thumb-${item.id}");throw e }
+            if (!held) struck { it.id == made }
             if (held) {
                 val items = outgoing.filter { it.target == target && it.held }
                 val stack = UndoStack(items.size, SystemClock.elapsedRealtime() + undoMs, undoMs,
@@ -232,6 +375,8 @@ class MediaQueue(
                 val before = outgoing
                 outgoing = again(target).map { if (it.target == target) it.copy(held = false) else it }
                 try { saveOut() } catch (e: Exception) { outgoing = before; throw e }
+                // Until here Yo ended under the undo ring makes it anew.
+                struck { item -> outgoing.any { it.id == item.id && !it.held } }
                 releases.remove(target)
                 mediaStacks.remove(target)
                 publishStacks()
@@ -281,7 +426,8 @@ class MediaQueue(
         return own.any { !it.uploaded && goes(it) } || own.distinctBy { it.target }.any(::goes)
     }
     /** Whether something is under its undo ring, on its way or to be tried again. */
-    suspend fun goesOn(): Boolean { load(); return gate.withLock { yoStacks.isNotEmpty() || client()?.userId()?.let { user -> outgoing.any { it.owner == user && rings(it) } || busy(outgoing, user, SystemClock.elapsedRealtime()) } ?: false } }
+    suspend fun goesOn(): Boolean { load(); return gate.withLock { yoStacks.isNotEmpty() || awaited.get() > 0 || client()?.userId()?.let { user ->
+        making.any { unmade(it, user) && (it.id in underway || behind(it)) } || outgoing.any { it.owner == user && rings(it) } || busy(outgoing, user, SystemClock.elapsedRealtime()) } ?: false } }
     /** Under its undo ring, which runs out by itself. */
     private fun rings(item: Outgoing) = item.held && item.target !in paused
     /** Photos and videos not with the core yet, but those that wait for someone else's key or update, and what is behind them. */
@@ -290,11 +436,12 @@ class MediaQueue(
         return gate.withLock {
             val own = client()?.userId()?.let { user -> outgoing.filter { it.owner == user } }.orEmpty()
             val others = own.filter { it.stands is Stands.Waits }.map { it.target }.toSet()
-            own.filter { it.target !in others }.map { it.id }.toSet()
+            val unmade = client()?.userId()?.let { user -> making.filter { unmade(it, user) } }.orEmpty()
+            (own.filter { it.target !in others }.map { it.id } + unmade.map { it.id }).toSet()
         }
     }
     /** All of them of [owner], whatever they wait for. */
-    suspend fun unsentOf(owner: String): Int { load(); return gate.withLock { outgoing.count { it.owner == owner } } }
+    suspend fun unsentOf(owner: String): Int { load(); return gate.withLock { outgoing.count { it.owner == owner } + making.count { unmade(it, owner) } } }
     /** An upload is on its way now. */
     @Volatile var uploads = false
         private set
@@ -305,7 +452,7 @@ class MediaQueue(
         while (gate.withLock {
             val now = SystemClock.elapsedRealtime(); val own = client()?.userId()?.let { user -> outgoing.filter { it.owner == user } }.orEmpty()
             fun goes(item: Outgoing) = rings(item) || !item.held && item.stands !is Stands.Waits && item.stands != Stands.Failed && item.stands.due(now)
-            yoStacks.isNotEmpty() || own.any { !it.uploaded && goes(it) } || own.distinctBy { it.target }.any(::goes)
+            yoStacks.isNotEmpty() || awaited.get() > 0 || making.any { it.id in underway } || own.any { !it.uploaded && goes(it) } || own.distinctBy { it.target }.any(::goes)
         }) delay(500)
     }
     suspend fun holdYo(friend: Friend) = gate.withLock {
@@ -331,6 +478,7 @@ class MediaQueue(
     suspend fun cancel(target: String) = gate.withLock {
         val removed = outgoing.filter { it.target == target && it.held }
         if (removed.isNotEmpty()) {
+            struck { item -> removed.any { it.id == item.id } }
             val before = outgoing
             outgoing = outgoing.filterNot { it.target == target && it.held }
             try { saveOut() } catch (e: Exception) { outgoing = before; throw e }
@@ -348,6 +496,7 @@ class MediaQueue(
         if (targets.isEmpty()) return
         load()
         gate.withLock {
+            struck { it.target in targets }
             dropItems { it.target in targets }
             targets.forEach { releases.remove(it)?.cancel(); yoReleases.remove(it)?.cancel(); mediaStacks.remove(it); yoStacks.remove(it) }
             publishStacks()
@@ -639,6 +788,7 @@ class MediaQueue(
         mediaStacks.clear(); yoStacks.clear()
         outgoing=emptyList(); incoming=emptyList(); loaded=false; stacks.value=emptyMap();previews.value=emptyMap(); downloadChanges.update { it + 1 }
         unsentTargets=emptySet()
+        making=emptyList(); underway.clear(); folder().deleteRecursively(); crowded.clear(); plain.values.forEach { it.delete() }; plain.clear()
     }
     suspend fun stageCard(context: Context, c: YoClient, target: String, text: String,users: List<String>,groups: List<String>): String {
         val bitmap=androidx.core.graphics.createBitmap(1080,1080)
@@ -664,6 +814,15 @@ class MediaQueue(
         return stage(c,target,bytes,1080,1080,held=false)
     }
     companion object {
+        private const val MAKING = "making"
+        /** So often one is begun with Yo not in front. */
+        internal const val MAKE_TRIES = 3
+        /** The copy, the file as it is made and the queue's own. */
+        private val ROOM = 3 * LargestVideo
+        internal fun readMaking(vault: Secrets) = vault.read(MAKING)?.let { data -> JSONArray(String(data)).objects().map { j ->
+            Making(j.getString("id"), j.getString("owner"), j.getString("target"), j.getBoolean("video"), j.getBoolean("camera"),
+                j.optString("share").ifEmpty { null }, java.util.Base64.getDecoder().decode(j.getString("key")), j.getBoolean("whole"), j.getInt("tries"))
+        } }.orEmpty()
         /** What a bar's sign opens: only media downloaded, checked and written whole (`ready`), oldest first. One
          *  still loading stays on its bar, loading; the viewer never waits for a file or takes one in while open. */
         fun openable(media: List<Received>, target: String) =

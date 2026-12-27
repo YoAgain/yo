@@ -11,14 +11,18 @@ import uniffi.yo.productProblemOf
  *  when there is room again (then a full phone later is told again). As iOS's `StorageFullGate`. */
 internal class StorageFullGate {
     private var told = false
+    private var some = false
 
     /** A write failed for want of room: true when the hint is to show now. */
-    @Synchronized fun failed(): Boolean = (!told).also { told = true }
+    @Synchronized fun failed(): Boolean = (!told).also { told = true; some = false }
 
     val full: Boolean @Synchronized get() = told
 
     /** There is room: true when the hint shown is to go. */
     @Synchronized fun written(): Boolean = told.also { told = false }
+
+    /** Little fits again: true once, for what is small to go on; the hint stays. */
+    @Synchronized fun little(): Boolean = (told && !some).also { some = true }
 
     companion object {
         /** No room for the write: the system's ENOSPC ("No space left on device"), also beneath the error thrown, or
@@ -40,6 +44,9 @@ internal object StorageFull {
     /** Whether Yo's folder takes a file now, and what goes on once it does again (`Repository`). */
     @Volatile var room: () -> Boolean = { true }
     @Volatile var again: () -> Unit = {}
+    /** Whether there is room for a photo or video that found none (`MediaQueue.roomy`); true when none waits for that. */
+    @Volatile var roomy: () -> Boolean = { true }
+    val now get() = gate.full
     internal var every = 5_000L
 
     /** The hint shows: it stays while there is no room, and what waited for that goes by itself then, with no write of
@@ -63,7 +70,9 @@ internal object StorageFull {
 
     fun written() {
         // One small write may still fit on a full phone.
-        if (!gate.full || !room() || !gate.written()) return
+        if (!gate.full || !room()) return
+        if (!roomy()) { if (gate.little()) again(); return }
+        if (!gate.written()) return
         Problems.resolve(ProductProblem.STORAGE_FULL)
         again()
     }
