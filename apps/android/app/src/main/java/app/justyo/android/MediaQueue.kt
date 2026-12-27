@@ -435,8 +435,9 @@ class MediaQueue(
     /** Under [gate]: what waits for `target`'s key asks again now, and says so again: something new goes there. */
     private fun again(target: String) = outgoing.map { if (it.stands is Stands.Waits && it.target == target) it.copy(stands = Stands.Going) else it }
     /** The bytes that left the phone (Android's count for this app), not those handed over: on a slow line they wait in its
-     *  buffer. Another upload's count too: then the next only begins sooner. */
-    internal var left: () -> Long = { android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()) }
+     *  buffer. Another upload's count too: then the next only begins sooner. Not to be had, it fails no photo: they go one
+     *  after the other. */
+    internal var left: () -> Long = { runCatching { android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()) }.getOrDefault(0) }
     /** Picks ([Outgoing.share]) this process brought to the hub: the other friends' need no upload any more. */
     private val picksThere = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** Whether the queue has something to do by itself for `owner`: an upload, or a target's first in line. What waits
