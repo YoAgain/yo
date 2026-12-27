@@ -64,38 +64,42 @@ pub fn before(config: &Config, command: &[String]) {
     }
     let until = Instant::now() + WITHIN;
     let Ok(Some(guest)) = account::open_guest(config, |transport| Arc::new(Until { transport, until })) else { return };
-    let account::Guest { mut client, mut held, _lock } = guest;
-    // Too many held: looked at again in an hour.
-    let mut read = now();
+    let account::Guest { mut client, held, _lock } = guest;
     client.read_inbox_for(WITHIN);
+    let read = read(config, &mut client, held, until);
+    // Tells the hub what is saved here; not told, it comes again and is known.
+    let _ = client.after_sync();
+    note_at(config, read);
+}
+
+/// Reads the inbox to its end, as far as time and the bound let it; what to note as the time it was read.
+fn read(config: &Config, client: &mut Client, mut held: usize, until: Instant) -> u64 {
     while held < most() {
         let got = client.sync(0);
         // Before the hub hears that they came.
-        keep_requests(config, &mut client);
+        keep_requests(config, client);
         match got {
             Ok(events) => held += events.len(),
+            // `InboxBusy` too: what is left is of new senders the hub does not name yet, and waits there.
             Err(error) => {
                 // The send asks the hub about it before it sends (`commands::known`).
                 if crate::gone(&error) {
                     commands::note_replaced(config);
                 }
-                read = now().saturating_sub((EVERY - AGAIN).as_secs());
-                break;
+                return now().saturating_sub((EVERY - AGAIN).as_secs());
             }
         }
-        account::mark_own_device_fetched(config, &client);
+        account::mark_own_device_fetched(config, client);
         if !client.inbox_more() {
             break;
         }
         // The rest with the next send.
         if Instant::now() >= until {
-            read = 0;
-            break;
+            return 0;
         }
     }
-    // Tells the hub what is saved here; not told, it comes again and is known.
-    let _ = client.after_sync();
-    note_at(config, read);
+    // Also with too many held: looked at again in an hour.
+    now()
 }
 
 fn most() -> usize {
@@ -172,6 +176,27 @@ impl Transport for Until {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hub answers, but gives nothing of the inbox now: the send goes at once, and the next that reads is in minutes.
+    #[test]
+    fn a_busy_inbox_is_left_at_once() {
+        let hub = yo_tests::TestHub::start();
+        let http = yo_tests::Http::new(hub.url());
+        let mut client = yo_tests::register(http.clone(), &yo_tests::username(yo_tests::name_number()), None);
+        client.sync(0).unwrap();
+        let state = std::env::temp_dir().join(format!("yo-busy-{}", yo_tests::random_u64()));
+        std::fs::create_dir_all(&state).unwrap();
+        let args = ["--state".to_owned(), state.to_string_lossy().into_owned()];
+        let (config, _) = Config::parse_with(&args, &|_| None).unwrap();
+        http.fault("/v1/inbox", yo_tests::Fault::Answer(429));
+        let begun = Instant::now();
+        let at = read(&config, &mut client, 0, begun + WITHIN);
+        assert!(begun.elapsed() < WITHIN);
+        let next = at + EVERY.as_secs() - now();
+        assert!((AGAIN.as_secs() - 5..=AGAIN.as_secs()).contains(&next), "{next}");
+        assert!(account::read_file(&config, commands::REPLACED).is_none(), "nothing is wrong with this device");
+        let _ = std::fs::remove_dir_all(&state);
+    }
 
     /// A hub that never answers holds a request no longer than it may take, and the next not at all.
     #[test]

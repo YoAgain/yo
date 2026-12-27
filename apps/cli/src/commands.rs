@@ -865,7 +865,8 @@ fn sync(context: &Context, args: &[&str]) -> Outcome {
     Ok(json!(out))
 }
 
-/// Some Yos are missing at this device: the hub kept no more for it while it was off (Oy spec 3.2). Nobody knows whose.
+/// Some Yos are missing at this device: the hub kept no more for it while it was off, or there was no more room here for
+/// those of senders it did not name (Oy spec 3.2). Nobody knows whose.
 pub fn missed() -> Value {
     json!({ "type": "missed" })
 }

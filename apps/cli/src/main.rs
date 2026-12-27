@@ -187,8 +187,8 @@ group_full, blocked, outdated, failed). Nobody added: an error."
         "listen" => {
             "yo listen [--manual-ack] [--drain-media]
 
-\"missed\" says once that this device was off for a long time, so some Yos
-are missing here. Whose is not known.
+\"missed\" says once that some Yos are missing here: this device was off for a
+long time, or too many new people wrote at once. Whose is not known.
 
 --manual-ack   What it gave comes again after a restart, until yo ack.
 --drain-media  For a bot that needs no photos: each is fetched and thrown
@@ -207,8 +207,8 @@ yo inbox
 --drain-media  For a bot that needs no photos: each is fetched and thrown
                away, never opened.
 
-\"missed\" says once that this device was off for a long time, so some Yos
-are missing here. Whose is not known."
+\"missed\" says once that some Yos are missing here: this device was off for a
+long time, or too many new people wrote at once. Whose is not known."
         }
         "ack" => "yo ack",
         "signup" => {
@@ -776,7 +776,7 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
     if kind == "sync" {
         let events = execute(config, &internal);
         let missed = events.as_ref().is_ok_and(|e| e.as_array().is_some_and(|e| e.contains(&commands::missed())));
-        let code = print("sync", if human { events.map(|events| named(config, events)) } else { events });
+        let code = print("sync", if human { events.map(|events| named(config, events)).map_err(busy) } else { events });
         // Said now, never before it was: a sync that ended until here says it again.
         if missed && !mode().quiet {
             let _ = execute(config, &["missed-said".into()]);
@@ -788,6 +788,14 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         _ => kind.clone(),
     };
     print(&shown, execute(config, &internal))
+}
+
+/// A sync the hub gave nothing for now, for a person; in JSON it stays "refused: 429".
+fn busy(failure: Failure) -> Failure {
+    match failure.error == yo_core::Error::InboxBusy.to_string() {
+        true => Failure { error: "Yo's server is busy: try again in a minute. Nothing is lost.".into(), ..failure },
+        false => failure,
+    }
 }
 
 /// A sync's events for a person: each with the name of whom it is from or to.

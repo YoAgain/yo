@@ -592,14 +592,25 @@ pub(crate) fn receive_with(
             }
             // A `401` (a clock off, a hub restarting) is waited out like the network: never final.
             Err(error) => {
-                // 1, 2, 4 … 60 seconds; back to 1 after a success.
-                let s = (1u64 << failures.min(6)).min(60);
+                let due = listener.client().deferred_due();
+                let s = pause_s(&error, due, &mut failures);
                 eprintln!("yo: {}, retrying in {s} s", crate::reason(&error));
                 std::thread::sleep(Duration::from_secs(s));
-                failures += 1;
             }
         }
     }
+}
+
+/// How long to wait after a round that failed: 1, 2, 4 … 60 seconds, back to 1 after a success. Not longer each time
+/// where the hub is well and only will not say yet who some new senders are (`InboxBusy` with messages of theirs parked):
+/// until it does (`due`, ms), as friends' Yos may be behind theirs.
+fn pause_s(error: &yo_core::Error, due: Option<u64>, failures: &mut u32) -> u64 {
+    if let (yo_core::Error::InboxBusy, Some(ms)) = (error, due) {
+        return ms.div_ceil(1000).clamp(2, 60);
+    }
+    let s = (1u64 << (*failures).min(6)).min(60);
+    *failures += 1;
+    s
 }
 
 /// The local time of day, HH:MM, without a time zone library: UTC offset from `date`, once.
@@ -1331,6 +1342,21 @@ mod tests {
         assert!(after, "never acknowledged");
         assert_eq!(printed(), 3, "each once");
         let _ = std::fs::remove_dir_all(&config.state);
+    }
+
+    #[test]
+    fn a_pause_grows_but_for_senders_the_hub_does_not_name_yet() {
+        let (offline, busy) = (yo_core::Error::Network("no connection".into()), yo_core::Error::InboxBusy);
+        let mut failures = 0;
+        let grown: Vec<u64> = (0..8).map(|_| pause_s(&offline, Some(5_000), &mut failures)).collect();
+        assert_eq!(grown, [1, 2, 4, 8, 16, 32, 60, 60]);
+        // As long as the core says, however often, and it changes nothing for other failures.
+        for (ms, s) in [(0, 2), (30_001, 31), (60_000, 60), (24 * 3600 * 1000, 60)] {
+            assert_eq!(pause_s(&busy, Some(ms), &mut failures), s);
+        }
+        assert_eq!(failures, 8);
+        // Nothing parked: the hub itself has too many requests of this device.
+        assert_eq!(pause_s(&busy, None, &mut 0), 1);
     }
 
     #[test]
