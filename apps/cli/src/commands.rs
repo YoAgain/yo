@@ -84,6 +84,7 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
         Ok(_) => {
             let mut client = context.client();
             if client.storage_saved_at().is_none() {
+                name_friends(&mut client);
                 let _ = client.write_storage();
             }
             drop(client);
@@ -99,6 +100,23 @@ pub fn run(context: &Context, command: &[String]) -> Outcome {
         Err(_) => {}
     }
     outcome
+}
+
+/// Whoever the core made a friend by itself (a request said yes to, someone written to) is in the account's storage
+/// without a name, and the account's other devices show an id: they get the name known here, as one added has it. The
+/// apps do the same from their lists. Whether any got one.
+fn name_friends(client: &mut Client) -> bool {
+    let nameless: Vec<_> = client.friends().into_iter().filter(|f| f.name.is_none()).collect();
+    let mut any = false;
+    for friend in nameless {
+        let handles = client.contact_info(&friend.user).map(|c| c.handles).unwrap_or_default();
+        let name = handles.into_iter().rev().find(|name| oyip::net::handle::check_username_form(name).is_ok());
+        if name.is_some() {
+            // One the storage does not take stops nothing: the command is done.
+            any |= client.set_friend(&friend.user, name, friend.color).is_ok();
+        }
+    }
+    any
 }
 
 /// There once the hub said that this device was replaced, to a command or a listener: a Yo sent sealed is taken all the
@@ -423,7 +441,12 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         }
         ["link-approve", text] => {
             let offer = yo_core::link::offer(text).map_err(|_| Failure::usage("not a Yo link"))?;
-            context.client().link_approve(&offer).map_err(|e| match e {
+            // The new device reads the friends as it signs in: those of before get their names first.
+            let mut client = context.client();
+            if name_friends(&mut client) {
+                let _ = client.write_storage();
+            }
+            client.link_approve(&offer).map_err(|e| match e {
                 yo_core::Error::Refused(404) => Failure::new(LINK_GONE),
                 yo_core::Error::Refused(409) => Failure::new(LINK_USED),
                 other => other.into(),

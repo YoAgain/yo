@@ -1327,3 +1327,54 @@ fn the_state_may_follow_the_command() {
     assert!(!nowhere.exists());
     let _ = std::fs::remove_dir_all(&yo.state);
 }
+
+/// Whoever became a friend by a yes or a first Yo has a name on the account's other devices, as one added has: the core
+/// keeps them without one.
+#[test]
+fn a_friend_the_core_made_has_a_name_on_a_linked_device() {
+    for vault in [false, true] {
+        let mut config = oy_hub::config::Config::for_tests();
+        config.yo_mut().vault = vault;
+        config.yo_mut().add_devices = true;
+        let hub = TestHub::start_with(config, "127.0.0.1:0");
+        let (yo, asker, written) = (Yo::new(&hub), Yo::new(&hub), Yo::new(&hub));
+        let [me, asks, wrote] = ["Me", "Asks", "Wrote"].map(|name| format!("{name}{}", name_number()));
+        for (who, name) in [(&yo, &me), (&asker, &asks), (&written, &wrote)] {
+            who.ok(&["register", name]);
+        }
+        if vault {
+            yo.ok(&["recovery", "rotate"]);
+            assert_eq!(yo.ok(&["vault", "migrate"])["migrated"], "Made");
+        }
+        let by_id = someone(&hub);
+        yo.ok(&["send", by_id.user_id()]);
+        asker.ok(&["send", &me]);
+        yo.ok(&["sync", "--wait", "10"]);
+        yo.ok(&["requests", "accept", &asks]);
+        yo.ok(&["send", &wrote]);
+        let names = |device: &Yo| {
+            let friends = device.ok(&["friends"]);
+            let named = friends.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap_or("none").to_owned());
+            let mut names: Vec<String> = named.collect();
+            names.sort();
+            names
+        };
+        let all = [asks.as_str(), wrote.as_str(), by_id.username().unwrap()];
+        assert_eq!(names(&yo), all, "vault {vault}: kept");
+
+        let second = Yo::new(&hub);
+        let mut link = second.command();
+        link.args(["signin", "--link"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+        let mut child = link.spawn().unwrap();
+        let mut line = String::new();
+        let mut said = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut said, &mut line).unwrap();
+        let text = serde_json::from_str::<serde_json::Value>(&line).unwrap()["link"].as_str().unwrap().to_owned();
+        yo.ok(&["link-approve", &text]);
+        assert!(child.wait().unwrap().success());
+        assert_eq!(names(&second), all, "vault {vault}: on the linked device");
+        for state in [&yo.state, &asker.state, &written.state, &second.state] {
+            let _ = std::fs::remove_dir_all(state);
+        }
+    }
+}
