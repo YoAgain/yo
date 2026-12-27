@@ -1293,8 +1293,8 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     val mostYos = top?.let { most -> s.friends.firstOrNull { it.key == most.key }?.name } ?: "—"
     Section(stringResource(R.string.status_crashes), null,
         Setting(stringResource(R.string.ui_send_crashes), Icons.Default.BugReport, checked = crashOn, onChecked = {
-            crashOn = it; repo.crashes.enabled = it
-            if (it) repo.command { crashes.flush() }
+            repo.crashes.enabled = it; crashOn = repo.crashes.enabled
+            if (crashOn) repo.command { crashes.flush() }
         }),
         Setting(stringResource(R.string.ui_crash_reports), Icons.Default.Description, onClick = { open("Crash Reports") }),
     )

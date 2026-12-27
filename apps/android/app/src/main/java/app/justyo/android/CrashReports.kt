@@ -76,22 +76,29 @@ class CrashReports(context: Context, private val transport: HttpTransport) {
     private val context = context.applicationContext
     private val preferences = context.getSharedPreferences("crashes", Context.MODE_PRIVATE)
     private val manager = context.getSystemService(ActivityManager::class.java)
+    private val off = ReportsOff(java.io.File(context.noBackupFilesDir, "reports-off"), Reserve(java.io.File(context.noBackupFilesDir, "reserve")))
+        .also { it.takeOver(if (preferences.contains("enabled")) preferences.getBoolean("enabled", true) else null) }
     /**
      * When enabled, sent automatically; Settings › Status › Send Crashes turns it off (reports then stay on this phone) and forgets the
      * install id; turned on again, the next report makes a new one. Reports kept by an older build (`history` rows hold
      * only the report JSON, counted errors only their counts) are sent the same way, by the install id.
      */
     var enabled: Boolean
-        get() = preferences.getBoolean("enabled", !BuildConfig.FLOSS) && !TestLab.isRunning(context)
+        get() = off.on(preferences.getBoolean("enabled", !BuildConfig.FLOSS)) && !TestLab.isRunning(context)
         set(value) {
             val turningOff = !value && (!BuildConfig.FLOSS || enabled)
+            try { if (value) off.remove() else off.keep() } catch (e: Exception) {
+                if (StorageFullGate.isFull(e)) Problems.report(e) else Problems.report(uniffi.yo.ProductProblem.FAILED)
+                // Off still, or off for this run.
+                if (value) return
+            }
             preferences.edit {
                 putBoolean("enabled", value)
                 if (BuildConfig.FLOSS) putBoolean("asked", true)
             }
             if (turningOff) { InstallId.forget(context); save(Dropped.clear(preferences.all)) }
         }
-    val asked: Boolean get() = preferences.getBoolean("asked", false)
+    val asked: Boolean get() = preferences.getBoolean("asked", false) || off.there
     @Synchronized fun history(): List<String> = rows().map { it.getString("text") }.reversed()
     private fun rows(): List<JSONObject> = runCatching { val array=JSONArray(preferences.getString("history","[]"));(0 until array.length()).map { array.getJSONObject(it) } }.getOrDefault(emptyList())
     private fun payload(exception: String,termination: String,frames: String) = JSONObject()

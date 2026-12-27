@@ -78,9 +78,9 @@ internal object StorageFull {
     }
 }
 
-/** A little room held for one small file, the Yos that wait ([UnsentYos]): once the phone is full, each of its writes gets a
- *  slice of it, so they outlast the process. Only for that: a database (WorkManager's, the core's) takes what it wants,
- *  when it wants, and one start with a full phone would use it up. Taken by others first: the write fails as without it. */
+/** A little room held for small files, the Yos that wait ([UnsentYos]) and [ReportsOff]: once the phone is full,
+ *  each of these writes gets a slice of it, so they outlast the process. Only for those: a database (WorkManager's, the
+ *  core's) takes what it wants, when it wants, and one start with a full phone would use it up. Taken by others first: the write fails as without it. */
 internal class Reserve(private val file: java.io.File) {
     fun fill() {
         try {
