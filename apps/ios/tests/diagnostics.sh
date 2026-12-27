@@ -25,7 +25,12 @@ enum AppUpdate { static let header = "ios/test" }
 enum Hub {
   static let transport = Transport()
 }
-enum ShareBridge { static let group = "app.justyo.diagnostics-test" }
+enum ShareBridge {
+  static let group = "app.justyo.diagnostics-test"
+  nonisolated(unsafe) static var container: URL? = URL(fileURLWithPath: CommandLine.arguments[1])
+}
+enum PushOff { static let folderName = "push-off" }
+enum OwnDeviceCleanup { static let fileName = "own-device" }
 enum SharedAccess { static let endedKey = "exit.inTurn" }
 struct Transport {
   struct State { var online = true; var refuse = false; var bodies: [Data] = []; var installs: Set<String> = []; var calls = 0 }
@@ -253,14 +258,14 @@ precondition(Transport.state.withLock { $0.bodies.count } == 17)
 // One install id for all of them; Send Crashes off forgets it, on again makes a new one on the next upload.
 let install = Transport.state.withLock { $0.installs }
 precondition(install.count == 1 && InstallID.existing == install.first)
-Diagnostics.setReportsOn(false)
+try! Diagnostics.setReportsOn(false)
 precondition(InstallID.existing == nil && !Diagnostics.reportsOn)
 // What an earlier build queued (the same store; plain text from the first builds) goes out by the new id.
 defaults.set(["legacy"], forKey: "diagnostics.pending")
 Diagnostics.flush()
 usleep(50_000)
 precondition(Diagnostics.pending("error") == ["legacy"] && InstallID.existing == nil)
-Diagnostics.setReportsOn(true)
+try! Diagnostics.setReportsOn(true)
 Diagnostics.flush()
 eventually { Diagnostics.pending("error").isEmpty }
 // As queued: the core turns a first build's plain-text crash into JSON itself.
@@ -315,10 +320,10 @@ Transport.state.withLock { $0.online = false }
 defaults.removeObject(forKey: "diagnostics.dropped.told")
 Diagnostics.flush()
 eventually { Diagnostics.pending("error").contains(where: Dropped.isOwn) }
-Diagnostics.setReportsOn(false)
+try! Diagnostics.setReportsOn(false)
 precondition(Dropped.counts.isEmpty && !Diagnostics.pending("error").contains(where: Dropped.isOwn))
 Transport.state.withLock { $0.online = true }
-Diagnostics.setReportsOn(true)
+try! Diagnostics.setReportsOn(true)
 Transport.state.withLock { $0.refuse = false }
 struct OldCrash: Codable { let id: UUID; let date: Date; let text: String }
 let old = OldCrash(id: UUID(), date: Date(timeIntervalSince1970: 1), text: "already sent")
@@ -332,10 +337,60 @@ precondition(defaults.stringArray(forKey: "crashReports.pending") == nil)
 Diagnostics.markSent("waiting", epoch: defaults.string(forKey: "diagnostics.generation"))
 precondition(Diagnostics.pending("crash").isEmpty && Diagnostics.retainedCrashes().count == 2)
 Diagnostics.clear()
-Diagnostics.setReportsOn(true)
+// "Off" is the person's: it outlasts a sign-out, a deleted account and preferences that are lost, in every process, until
+// their own tap.
+let group = InstallID.defaults, onKey = "crashReports.on"
+@MainActor func lose() { for d in [defaults, group] { d.removeObject(forKey: onKey) } }
+let off = ShareBridge.container!.appendingPathComponent(ReportsOff.fileName)
+try! Diagnostics.setReportsOn(true)
+precondition(Diagnostics.reportsOn && !FileManager.default.fileExists(atPath: off.path))
+try! Diagnostics.setReportsOn(false)
+lose()
+precondition(!Diagnostics.reportsOn, "off, and on again by itself")
+precondition(FileManager.default.fileExists(atPath: off.path), "for the other processes too")
+for d in [defaults, group] { d.set(true, forKey: onKey) }
+precondition(!Diagnostics.reportsOn, "whatever the preferences say")
+precondition(LocalReset.stays(ReportsOff.fileName, generation: "1"), "a sign-out leaves it")
+precondition(LocalReset.stays("yo-state.lock.1", generation: "1") && LocalReset.stays("push-off.lock", generation: "1"))
+precondition(!LocalReset.stays("yo-state-v3", generation: "1") && !LocalReset.stays("yo-state.lock.0", generation: "1"))
+// Reports held back meanwhile stay on the phone.
+Diagnostics.record(NSError(domain: "held", code: 9))
+eventually { Diagnostics.pending("error").count == 1 }
+Diagnostics.shareReportsChoice()
+precondition(Diagnostics.pending("error").count == 1)
+try! Diagnostics.setReportsOn(true)
+lose()
+precondition(Diagnostics.reportsOn && !FileManager.default.fileExists(atPath: off.path), "their own tap")
+Diagnostics.clear()
+// One switched off in a build before: taken over at the start, from either copy.
+for d in [defaults, group] {
+  d.set(false, forKey: onKey)
+  Diagnostics.shareReportsChoice()
+  lose()
+  precondition(!Diagnostics.reportsOn && FileManager.default.fileExists(atPath: off.path), "an earlier off")
+  try! Diagnostics.setReportsOn(true)
+  lose()
+}
+Diagnostics.shareReportsChoice()
+precondition(!FileManager.default.fileExists(atPath: off.path), "never chosen: nothing to keep")
+// Not written: off for this run, and the page hears why.
+let place = ShareBridge.container!
+ShareBridge.container = place.appendingPathComponent("a file")
+try! Data().write(to: ShareBridge.container!)
+var said = false
+do { try Diagnostics.setReportsOn(false) } catch { said = true }
+lose()
+precondition(said && !Diagnostics.reportsOn, "no room for it: \(said)")
+ShareBridge.container = place
+Diagnostics.shareReportsChoice()
+precondition(FileManager.default.fileExists(atPath: off.path), "written once there is room")
+try! Diagnostics.setReportsOn(true)
 InstallID.forget()
 print("Diagnostics: consent, install id, every occurrence, privacy, retry, drop, drops told once a day, retention and migration passed")
 SWIFT
+# Only what it leaves: the wipe itself would take this computer's own folders.
+{ echo 'import Foundation'; echo 'enum LocalReset {'; sed -n '/^  static func stays(/,/^  }/p' "$here/../YoApp/Sources/YoApp/App/LocalReset.swift"; echo '}'; } > "$out/reset.swift"
+mkdir "$out/group"
 swiftc -module-cache-path "$out/modules" -swift-version 6 -I "$out" -L "$out" -lYoCore \
-  "$here/../YoApp/Sources/YoApp/Shared/Diagnostics.swift" "$out/main.swift" -o "$out/check"
-XDG_CONFIG_HOME="$out/config" LD_LIBRARY_PATH="$out${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$out/check"
+  "$here/../YoApp/Sources/YoApp/Shared/Diagnostics.swift" "$out/reset.swift" "$out/main.swift" -o "$out/check"
+XDG_CONFIG_HOME="$out/config" LD_LIBRARY_PATH="$out${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$out/check" "$out/group"

@@ -38,7 +38,8 @@ import Foundation
   var changed: (Set<UUID>) -> Void = { _ in }
 
   private static var file: URL { .applicationSupportDirectory.appending(path: "Kept/yos.json") }
-  private static var reserve: Reserve { Reserve(folder: file.deletingLastPathComponent().appendingPathComponent("reserve")) }
+  /// Also for the one other small file that is to outlast a full phone (`ReportsOff`).
+  static var reserve: Reserve { Reserve(folder: file.deletingLastPathComponent().appendingPathComponent("reserve")) }
   /// Before the phone is full.
   static func keepRoom() {
     _ = MediaStorage.directory("Kept")

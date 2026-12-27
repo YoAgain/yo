@@ -151,6 +151,7 @@ struct StatusPage: View {
             set: {
               crashesOn = $0
               CrashReports.on = $0
+              crashesOn = CrashReports.on
             })
         ) {
           Text(tr("Send Crashes"))

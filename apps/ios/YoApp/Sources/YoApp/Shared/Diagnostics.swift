@@ -385,14 +385,19 @@ enum Diagnostics {
   }
 
   /// Anonymous crash and error reports: on unless switched off (Status › Send Crashes); one setting for both senders.
-  /// The app's own choice first; the extensions read the copy in the App Group.
+  /// Off by its file (`ReportsOff`), whatever the preferences say. Of these the app's own choice first; the extensions read
+  /// the copy in the App Group.
   static var reportsOn: Bool {
-    UserDefaults.standard.object(forKey: onKey) as? Bool ?? InstallID.defaults.object(forKey: onKey) as? Bool ?? true
+    !ReportsOff.there && UserDefaults.standard.object(forKey: onKey) as? Bool ?? InstallID.defaults.object(forKey: onKey) as? Bool ?? true
   }
   private static let onKey = "crashReports.on"
 
-  /// Off forgets the install id (the next help or report on makes a new one) and keeps reports on the phone.
-  static func setReportsOn(_ on: Bool) {
+  /// Off forgets the install id (the next help or report on makes a new one) and keeps reports on the phone. Throws if
+  /// "off" could not be written (off for this run all the same) or not be removed (off still). `room`: what has room for
+  /// its write on a full phone.
+  static func setReportsOn(_ on: Bool, room: (() throws -> Void) throws -> Void = { try $0() }) throws {
+    if on { try ReportsOff.remove() }
+    let kept = Result { if !on { try ReportsOff.keep(room) } }
     UserDefaults.standard.set(on, forKey: onKey)
     InstallID.defaults.set(on, forKey: onKey)
     if !on {
@@ -405,10 +410,13 @@ enum Diagnostics {
         if kept != rows { UserDefaults.standard.set(kept, forKey: pendingKey) }
       }
     }
+    try kept.get()
   }
 
-  /// The extensions learn a choice made before they read the App Group's copy.
+  /// The extensions learn a choice made before they read the App Group's copy; an "off" without its file (of a build
+  /// before, or there was no room) gets it.
   static func shareReportsChoice() {
+    if !reportsOn { try? ReportsOff.keep() }
     guard let on = UserDefaults.standard.object(forKey: onKey) as? Bool,
       InstallID.defaults.object(forKey: onKey) as? Bool != on else { return }
     InstallID.defaults.set(on, forKey: onKey)
@@ -452,6 +460,38 @@ enum Diagnostics {
       }
       markSent(text, epoch: epoch)
     }
+  }
+}
+
+/// "Send Crashes" switched off, as a small file of its own in the App Group: there is off, for the app and its extensions.
+/// Not only in the preferences: a sign-out clears those, and on a full phone they may be lost, which is on again. Only the
+/// person's own tap removes it (`LocalReset` leaves it).
+enum ReportsOff {
+  static let fileName = "reports-off"
+  private static let lock = NSLock()
+  /// Off in this process, whether it could be written or not.
+  nonisolated(unsafe) private static var thisRun = false
+  /// Yo Dev without the group keeps its own.
+  private static var file: URL {
+    (ShareBridge.container ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
+      .appendingPathComponent(fileName)
+  }
+  private static var written: Bool { FileManager.default.fileExists(atPath: file.path) }
+
+  static var there: Bool { lock.withLock { thisRun } || written }
+
+  static func keep(_ room: (() throws -> Void) throws -> Void = { try $0() }) throws {
+    lock.withLock { thisRun = true }
+    guard !written else { return }
+    try room {
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data().write(to: file)
+    }
+  }
+
+  static func remove() throws {
+    if written { try FileManager.default.removeItem(at: file) }
+    lock.withLock { thisRun = false }
   }
 }
 

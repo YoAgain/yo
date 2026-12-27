@@ -52,8 +52,8 @@ struct StorageFullGate: Sendable {
   }
 }
 
-/// A little room held for one small file, the Yos that wait (`UnsentYos`): once the phone is full, its writes get some of
-/// it, so they outlast the process. Only for that: a database takes what it wants, when it wants. Files of their own, each
+/// A little room held for small files, the Yos that wait (`UnsentYos`) and `ReportsOff`: once the phone is full, its writes get some of
+/// it, so they outlast the process. Only for those: a database takes what it wants, when it wants. Files of their own, each
 /// deleted whole: APFS gives that room back at once, that of a file cut shorter often not (measured on a full volume: 0 of
 /// 319 writes went). Taken by others first: the write fails as without it.
 struct Reserve: Sendable {

@@ -38,8 +38,10 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
   static var on: Bool {
     get { Diagnostics.reportsOn }
     set {
-      Diagnostics.setReportsOn(newValue)
-      if newValue { shared.flush() }
+      do {
+        try Diagnostics.setReportsOn(newValue) { try UnsentYos.reserve.write($0) }
+      } catch { Problems.shared.report(StorageFullGate.isFull(error) ? .storageFull : .failed) }
+      if on { shared.flush() }
     }
   }
 
