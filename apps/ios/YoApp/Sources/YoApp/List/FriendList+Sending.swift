@@ -555,7 +555,13 @@ extension FriendList {
           }
           if prepared.nothing { continue }
           switch await prepared.send() {
-          case .sent: went.append(one)
+          case .sent:
+            went.append(one)
+            // "Sending 3× Yo!" counts down as they go; its end says how many went.
+            if bar.sendingBatch?.id == batchID, bar.sendingBatch!.count > 1 {
+              bar.sendingBatch!.count -= 1
+              publish(listModel.tick(now: listNow))
+            }
           case .says(let words): says = words
           case .not: fails()
           }

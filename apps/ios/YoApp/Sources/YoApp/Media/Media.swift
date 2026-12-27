@@ -307,7 +307,12 @@ final class MediaOutbox {
   /// Counts sign-outs.
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var items: [Item] = []
-  @ObservationIgnored private var running = false
+  @ObservationIgnored private var running: Run?
+  /// `nextChange`: something changed since the last look, and who waits for it.
+  @ObservationIgnored private var news = false
+  @ObservationIgnored private var looking: CheckedContinuation<Void, Never>?
+  /// Picks (`Item.share`) this process brought to the hub: the other friends' need no upload any more.
+  @ObservationIgnored private var picksThere: Set<String> = []
   @ObservationIgnored private var oneShot: [UUID: CheckedContinuation<SendEnd, Never>] = [:]
   @ObservationIgnored private var wake: Task<Void, Never>?
   @ObservationIgnored private weak var accounts: AccountStore?
@@ -521,7 +526,9 @@ final class MediaOutbox {
     loaded = wiping
     waiting = 0
     unsentTo = []
+    picksThere = []
     wake?.cancel()
+    changed()
   }
 
   /// What waits for these recipients goes: groups this account is out of.
@@ -540,18 +547,37 @@ final class MediaOutbox {
     save()
   }
 
-  /// Up to `together` uploads side by side, then the Yos each friend's queue lets go (`releasable`). "Not now" waits
-  /// 30 s, doubling to half an hour. After a 426 nothing more is sent.
+  /// What one `flush` has on its way.
+  private final class Run {
+    /// Uploads, with what each was picked as.
+    var uploads: [UUID: String?] = [:]
+    /// One whose pick is at the hub already: nothing is uploaded, so it takes no place from one that is.
+    var there: UUID?
+    var sends: Set<String> = []
+    var stopped = false
+    /// Asked for once stopped, by a tap maybe: another begins as this one ends.
+    var again = false
+    var isEmpty: Bool { uploads.isEmpty && there == nil && sends.isEmpty }
+  }
+
+  /// Uploads side by side (`together`), and beside them each Yo as soon as its own upload is done and those before it to
+  /// the same friend went (`releasable`): a slow photo holds up only what comes after it to the same friend. "Not now"
+  /// waits 30 s, doubling to half an hour. After a 426 nothing more is sent.
   func flush(accounts: AccountStore) {
     self.accounts = accounts
-    guard !running, load() else { return }
-    running = true
+    guard load() else { return }
+    if let running {
+      running.again = running.stopped
+      return changed()
+    }
+    let run = Run()
+    running = run
     let generation = generation
     let over = SendTime.shared.keep()
     Task {
       defer {
         over()
-        running = false
+        running = nil
         // A stopped flush leaves no caller waiting: what it did not send stays in line.
         for item in items where oneShot[item.id] != nil {
           // Behind one that waits for their key: it waits with it.
@@ -560,50 +586,93 @@ final class MediaOutbox {
           oneShot.removeValue(forKey: item.id)?.resume(returning: words.map(SendEnd.says) ?? .not)
         }
         // Signed out and in meanwhile: the new account's queue goes now.
-        if generation != self.generation && !items.isEmpty { flush(accounts: accounts) }
+        if (generation != self.generation || run.again) && !items.isEmpty { flush(accounts: accounts) }
       }
-      while let client = accounts.client, !HubTransport.unsupported {
-        let uploads = Array(items.filter { $0.uploaded != true && $0.failed != true && $0.next <= .now }.prefix(Self.together))
-        guard !uploads.isEmpty || !releasable().isEmpty else { break }
-        let network = networks
-        let tasks = uploads.map { item in Task { await self.upload(item, client: client, generation: generation) } }
-        for (item, task) in zip(uploads, tasks) {
-          let outcome = await task.value
-          guard generation == self.generation,
-            settle(item, outcome, network: network, client: client, accounts: accounts)
-          else {
-            return
-          }
+      while generation == self.generation {
+        if !run.stopped, let client = accounts.client, !HubTransport.unsupported {
+          beginUploads(run, client: client, accounts: accounts, generation: generation)
+          beginSends(run, client: client, accounts: accounts, generation: generation)
         }
-        var held: Set<String> = []  // a friend whose Yo did not go: their next ones wait behind it
-        for item in releasable() where !held.contains(item.to) {
-          let network = networks
-          // No "Yo Not Sent Yet" can come from here on.
-          await NotSentYet.shared.before(item.id.uuidString)
-          let lost = HubTransport.lost
-          let outcome = await send(item, client: client, generation: generation)
-          let failed: Bool? = switch outcome {
-          case .later, .refused, .held, .stopped: lost == HubTransport.lost
-          default: nil
-          }
-          NotSentYet.shared.tried(item.id.uuidString, failed: failed)
-          guard generation == self.generation,
-            settle(item, outcome, network: network, client: client, accounts: accounts)
-          else {
-            return
-          }
-          switch outcome {
-          case .sent, .outbox, .dropped: break
-          default: held.insert(item.to)
-          }
-        }
+        if run.isEmpty { break }
+        // One that waits comes due beside a long upload too.
+        if !run.stopped { scheduleWake() }
+        await nextChange()
       }
-      scheduleWake()
+      if generation == self.generation, !run.stopped { scheduleWake() }
     }
+  }
+
+  private func beginUploads(_ run: Run, client: YoClient, accounts: AccountStore, generation: Int) {
+    // Friends with one on its way up: the next to them could not go before it, and would only take from its line.
+    var under: Set<String> = []
+    for item in items where item.uploaded != true && item.failed != true && item.next <= .now {
+      guard !under.contains(item.to) else { continue }
+      under.insert(item.to)
+      guard run.uploads[item.id] == nil, run.there != item.id else { continue }
+      if let share = item.share, picksThere.contains(share) {
+        guard run.there == nil else { continue }
+        run.there = item.id
+      } else {
+        // Its pick is on its way for another friend: it goes once that is there, and takes no place meanwhile.
+        if let share = item.share, run.uploads.values.contains(share) { continue }
+        guard run.uploads.count < Self.together else { continue }
+        run.uploads[item.id] = .some(item.share)
+      }
+      let network = networks
+      Task {
+        let outcome = await upload(item, client: client, generation: generation)
+        run.uploads[item.id] = nil
+        if run.there == item.id { run.there = nil }
+        if outcome == .uploaded, let share = item.share, generation == self.generation { picksThere.insert(share) }
+        ended(item, outcome, of: run, network: network, client: client, accounts: accounts, generation: generation)
+      }
+    }
+  }
+
+  private func beginSends(_ run: Run, client: YoClient, accounts: AccountStore, generation: Int) {
+    for item in releasable() where run.sends.count < Self.sendsTogether && !run.sends.contains(item.to) {
+      run.sends.insert(item.to)
+      let network = networks
+      Task {
+        // No "Yo Not Sent Yet" can come from here on.
+        await NotSentYet.shared.before(item.id.uuidString)
+        let lost = HubTransport.lost
+        let outcome = await send(item, client: client, generation: generation)
+        let failed: Bool? = switch outcome {
+        case .later, .refused, .held, .stopped: lost == HubTransport.lost
+        default: nil
+        }
+        NotSentYet.shared.tried(item.id.uuidString, failed: failed)
+        run.sends.remove(item.to)
+        ended(item, outcome, of: run, network: network, client: client, accounts: accounts, generation: generation)
+      }
+    }
+  }
+
+  private func ended(
+    _ item: Item, _ outcome: Outcome, of run: Run, network: Int, client: YoClient, accounts: AccountStore, generation: Int
+  ) {
+    if generation == self.generation, !settle(item, outcome, network: network, client: client, accounts: accounts) {
+      run.stopped = true
+    }
+    changed()
+  }
+
+  /// Something ended, or came into the line: the running flush looks again.
+  private func changed() {
+    news = true
+    looking?.resume()
+    looking = nil
+  }
+  private func nextChange() async {
+    if !news { await withCheckedContinuation { looking = $0 } }
+    news = false
   }
 
   /// The hub takes 4 uploads of one user at once.
   private static let together = 3
+  /// Yos to different friends at once.
+  private static let sendsTogether = 3
 
   /// Per friend in order taken, up to the first whose upload is not done or that waits.
   private func releasable() -> [Item] {

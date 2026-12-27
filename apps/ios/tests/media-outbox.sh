@@ -42,20 +42,32 @@ final class YoClient: @unchecked Sendable {
     try uploads(String(decoding: media.id, as: UTF8.self))
     return []
   }
-  /// What each pick was uploaded as: the first friend's.
-  nonisolated(unsafe) var shares: [String: YoMedia] = [:]
+  /// What each pick was uploaded as: the first friend's. One at a time per pick; twice to one friend is an upload of its own.
+  nonisolated(unsafe) var shares: [String: (media: YoMedia, to: Set<String>)] = [:]
+  nonisolated(unsafe) private var turns: [String: NSLock] = [:]
   private let sharing = NSLock()
   func uploadMediaShared(target: String, share: String, media: YoMedia, ciphertext: Data) throws -> (media: YoMedia, events: [YoEvent]) {
-    try sharing.withLock {
-      if let there = shares[share] { return (there, []) }
+    let turn = sharing.withLock {
+      turns[share] = turns[share] ?? NSLock()
+      return turns[share]!
+    }
+    return try turn.withLock {
+      let there = sharing.withLock { shares[share] }
+      if let there, !there.to.contains(target) {
+        sharing.withLock { _ = shares[share]!.to.insert(target) }
+        return (there.media, [])
+      }
       _ = try uploadMediaTo(target: target, media: media, ciphertext: ciphertext)
-      shares[share] = media
+      if there == nil { sharing.withLock { shares[share] = (media, [target]) } }
       return (media, [])
     }
   }
+  /// Each Yo with its friend, beside `sends`.
+  nonisolated(unsafe) var yo: ((String, String) throws -> Void)?
   func send(target: String, kind: MessageKind) throws -> [YoEvent] {
     guard case .photo(let media) = kind else { return [] }
     let photo = String(decoding: media.id, as: UTF8.self)
+    if let yo { try yo(target, photo); return [] }
     asked.append(photo)
     try sends(photo)
     return []
@@ -153,9 +165,9 @@ var bar: [String] = []
 @MainActor func camera(_ name: String, _ outbox: MediaOutbox) async -> SendEnd {
   await outbox.sendOnce(photo(name), to: "a", from: client, accounts: accounts, at: .now)
 }
-@MainActor func until(_ what: String, _ done: () -> Bool) async {
+@MainActor func until(_ what: String, line: Int = #line, _ done: () -> Bool) async {
   for _ in 0..<500 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
-  check(done(), "\(what): \(bar) \(client.asked)")
+  check(done(), "\(what): \(bar) \(client.asked)", line: line)
 }
 
 DispatchQueue.main.setSpecific(key: onMain, value: true)
@@ -180,7 +192,7 @@ check(uploaded.count == 1 && Set(client.asked) == Set(uploaded), "one upload for
 // One that waited here until the upload was closed: its own, and nothing is said of it.
 (client.asked, uploaded, bar) = ([], [], [])
 client.sends = { if !$0.hasSuffix("+") { throw YoError.MediaClosed } }
-let late = await outbox.sendOnce(photo("p4"), to: "x", from: client, accounts: accounts, at: .now, share: "pick")
+let late = await outbox.sendOnce(photo("p4"), to: "w", from: client, accounts: accounts, at: .now, share: "pick")
 check(late == .sent && uploaded == ["p4+"] && client.asked.last == "p4+", "\(late) \(uploaded) \(client.asked)")
 check(bar.isEmpty && Problems.shared.told.isEmpty && outbox.waiting == 0, "nothing said: \(bar)")
 (client.asked, client.uploads, client.sends) = ([], { _ in }, { _ in })
@@ -399,6 +411,9 @@ check(outbox.unsentCount == 1 && outbox.unsentHere == [one.uuidString], "counted
 let note = try Data(contentsOf: noted)
 check(await outbox.sendOnce(photo("k"), to: "a", from: client, accounts: accounts, id: one, at: .now) == .sent, "went")
 check(!together && client.asked == ["k"] && Makings.shared.items.isEmpty, "one of the two: \(together) \(client.asked)")
+await until("its file is gone, or the next under this id would lose its own") {
+  !FileManager.default.fileExists(atPath: folder.appending(path: "\(one.uuidString).sealed").path)
+}
 client.uploads = { _ in throw YoError.Network }
 check(await outbox.sendOnce(photo("k2"), to: "a", from: client, accounts: accounts, id: one, at: .now) == .says("waitingToSend"), "waits")
 try note.write(to: noted)
@@ -452,6 +467,153 @@ client.sends = { _ in throw YoError.Unconfirmed }
 check(await camera("u", outbox) == .says("confirmNewKey"), "their new key")
 try? await Task.sleep(for: .milliseconds(200))
 check(!planned, "opening Yo does not send that")
+
+// Three photos for eight friends on a slow line (the owner's, RC3): each Yo goes as its own upload is done.
+final class Line: @unchecked Sendable {
+  private let lock = NSLock()
+  private var held: Set<String> = [], up = 0, yos: [String: Int] = [:]
+  private(set) var uploads: [String] = [], got: [String: [String]] = [:], mostUp = 0, mostYos = 0, twoToOne = false
+  func hold(_ what: String...) { lock.withLock { held.formUnion(what) } }
+  func free(_ what: String...) { lock.withLock { held.subtract(what) } }
+  func photos(_ friend: String) -> [String] { lock.withLock { got[friend] ?? [] } }
+  private func wait(_ what: String) { while lock.withLock({ held.contains(what) }) { usleep(2000) } }
+  private func name(_ id: String) -> String { String(id.prefix { $0 != "@" }) }
+  func upload(_ id: String) {
+    lock.withLock { (up, uploads) = (up + 1, uploads + [id]); mostUp = max(mostUp, up) }
+    wait(name(id))
+    lock.withLock { up -= 1 }
+  }
+  func yo(_ to: String, _ id: String) {
+    lock.withLock {
+      yos[to, default: 0] += 1
+      if yos[to]! > 1 { twoToOne = true }
+      mostYos = max(mostYos, yos.values.reduce(0, +))
+    }
+    usleep(3000)
+    wait("yo " + to)
+    lock.withLock { yos[to]! -= 1; got[to, default: []].append(name(id)) }
+  }
+}
+NotSentYet.shared.back()
+@MainActor func anew(_ slow: String...) async -> Line {
+  outbox.clear(wiping: true)
+  try? FileManager.default.removeItem(at: index)
+  outbox = line()
+  try? await Task.sleep(for: .milliseconds(100))
+  let on = Line()
+  for one in slow { on.hold(one) }
+  (client.shares, client.uploads, client.yo, bar, Problems.shared.told) = ([:], { on.upload($0) }, { on.yo($0, $1) }, [], [])
+  return on
+}
+@MainActor func pick(_ photos: [String], _ friend: String, _ n: Int = 0) async {
+  for one in photos {
+    let kept = await outbox.send(photo("\(one)@\(friend)\(n)"), to: friend, from: client, accounts: accounts, share: one)
+    check(kept, "in line")
+  }
+}
+let friends = (1...8).map { "f\($0)" }
+var on = await anew("p3")
+for friend in friends { await pick(["p1", "p2", "p3"], friend) }
+await until("the first two are with everyone while the third goes up") { friends.allSatisfy { on.photos($0) == ["p1", "p2"] } }
+check(on.uploads.count == 3 && outbox.waiting == 8, "each once: \(on.uploads)")
+// Meanwhile another photo to someone else: it does not wait for the third either.
+await pick(["q"], "f9")
+await until("beside it") { on.photos("f9") == ["q"] }
+on.free("p3")
+await until("all") { outbox.waiting == 0 }
+check(friends.allSatisfy { on.photos($0) == ["p1", "p2", "p3"] } && on.uploads.count == 4, "once, in order: \(on.got) \(on.uploads)")
+check(on.mostUp <= 4 && !on.twoToOne && (2...3).contains(on.mostYos), "\(on.mostUp) uploads, \(on.mostYos) Yos, two to one \(on.twoToOne)")
+
+// Friends waiting for one slow pick take no place from other photos: more of those than places.
+on = await anew("s")
+for friend in friends.prefix(4) { await pick(["s"], friend) }
+for friend in friends.suffix(3) { await pick(["for \(friend)"], friend) }
+await until("the others go") { friends.suffix(3).allSatisfy { on.photos($0).count == 1 } }
+check(on.uploads.filter { $0.hasPrefix("s") }.count == 1 && on.photos("f1").isEmpty, "\(on.uploads)")
+// The next to a friend whose first is on its way up could not go before it: it takes nothing from its line.
+await pick(["t"], "f1")
+try? await Task.sleep(for: .milliseconds(60))
+check(!on.uploads.contains { $0.hasPrefix("t") }, "beside the one before it: \(on.uploads)")
+on.free("s")
+await until("all") { outbox.waiting == 0 }
+check(on.photos("f1") == ["s", "t"], "\(on.got)")
+
+// One friend's Yo has no answer yet, another's key changed: the others go on; confirmed, theirs goes too, in order.
+on = await anew("yo f1")
+confirmed = false
+client.yo = { [on] to, id in if to == "f2", !confirmed { throw YoError.Unconfirmed }; on.yo(to, id) }
+for friend in friends { await pick(["p1", "p2"], friend) }
+await until("the others") { friends.dropFirst(2).allSatisfy { on.photos($0) == ["p1", "p2"] } }
+check(on.photos("f1").isEmpty && on.photos("f2").isEmpty && outbox.waiting == 4 && bar.contains("confirmNewKey"), "\(on.got) \(bar)")
+on.free("yo f1")
+confirmed = true
+outbox.retryNow()
+await until("all") { outbox.waiting == 0 }
+check(on.photos("f1") == ["p1", "p2"] && on.photos("f2") == ["p1", "p2"], "\(on.got)")
+
+// The same photo twice to one friend is two Yos, the second an upload of its own.
+on = await anew()
+await pick(["p1"], "f1")
+await pick(["p1"], "f1", 1)
+await until("both") { outbox.waiting == 0 }
+check(on.photos("f1") == ["p1", "p1"] && on.uploads == ["p1@f10", "p1@f11"], "\(on.got) \(on.uploads)")
+
+// Yo ends between an upload and its Yo: the next start sends that Yo, naming the same upload, and uploads nothing again.
+on = await anew("yo f1", "yo f2")
+nonisolated(unsafe) var named: [String] = []
+let naming = NSLock()
+client.yo = { [on] to, id in naming.withLock { named.append("\(to) \(id)") }; on.yo(to, id) }
+await pick(["p1"], "f1")
+await pick(["p1"], "f2")
+await until("their Yos are asked for") { named.count == 2 }
+let (ended, before) = (outbox, on)
+outbox = line()
+try? await Task.sleep(for: .milliseconds(100))
+on = Line()
+(client.uploads, client.yo) = ({ [on] in on.upload($0) }, { [on] to, id in naming.withLock { named.append("\(to) \(id)") }; on.yo(to, id) })
+outbox.flush(accounts: accounts)
+await until("sent by the next") { outbox.waiting == 0 }
+check(on.uploads.isEmpty && named.count == 4 && Set(named) == ["f1 p1@f10", "f2 p1@f10"], "the core knows them by that: \(named)")
+before.free("yo f1", "yo f2")
+await until("the old process is over") { ended.waiting == 0 }
+
+// Signed out with an upload that hangs: the next account's goes at once, and nothing of the first ever does.
+on = await anew("old")
+await pick(["old"], "f1")
+await until("on its way") { on.uploads.count == 1 }
+(begun, open) = (0, 0)
+SendTime.shared.system = .init(begin: { _ in (begun, open) = (begun + 1, open + 1); return begun }, end: { _ in open -= 1 }, left: { 30 })
+SendTime.shared.left()
+check(open == 1, "goes on once Yo is left")
+outbox.clear(wiping: true)
+await until("the background time is given back") { open == 0 }
+SendTime.shared.system = nil
+SendTime.shared.back()
+await pick(["new"], "f2")
+await until("the new account's") { on.photos("f2") == ["new"] && outbox.waiting == 0 }
+on.free("old")
+try? await Task.sleep(for: .milliseconds(100))
+check(on.photos("f1").isEmpty && outbox.waiting == 0, "\(on.got)")
+
+// This build too old, said to one Yo while another is on its way: that one goes once, whatever comes meanwhile.
+on = await anew("yo f1")
+nonisolated(unsafe) var tooOld = true
+client.yo = { [on] to, id in if to == "f2", tooOld { throw YoError.Refused(status: 426) }; on.yo(to, id) }
+await pick(["p1"], "f1")
+await pick(["p1"], "f2")
+await until("up") { on.uploads.count == 1 }
+try? await Task.sleep(for: .milliseconds(100))
+for _ in 0..<5 {
+  outbox.connected()
+  outbox.flush(accounts: accounts)
+  try? await Task.sleep(for: .milliseconds(10))
+}
+// A tap before that one ended is not lost: another flush begins then.
+tooOld = false
+outbox.retryNow()
+on.free("yo f1")
+await until("both") { outbox.waiting == 0 }
+check(on.photos("f1") == ["p1"] && on.photos("f2") == ["p1"], "once: \(on.got)")
 print("media-outbox: ok")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
