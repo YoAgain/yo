@@ -454,7 +454,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // In one call: each hands back the whole list, and one per Yo kept the app from opening for up to a minute.
         present { time -> all(time, yos.flatMap { yo ->
             val friend = friends.getValue(yo.target)
-            listOfNotNull(yo.name?.takeIf { yo.user !in users }?.let { ListChange.SenderNamed(yo.user, it) },
+            listOfNotNull(strangerNamed(yo.user, yo.name, yo.user in users),
                 ListChange.Received(friend.key, yo.kind, yo.id, yo.user.takeIf { friend.group != null }))
         }) }
     }
@@ -2493,6 +2493,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (first) {
             // Before its bar shows it; saved with the list, before the core forgets it (`absorb`).
             unseen.add(UnseenYo(id, friend.target, user, sentAt, listKind(kind), name))
+            if (group != null) strangerNamed(user, name, sender != null)?.let { bars += it }
             arrival(friend, user, kind, id, sentAt, bars)
             seen.counted(id)
             if (name == null) crashes.countNotificationFallback(if (group == null) "unknownSender" else "unknownGroupSender")
@@ -2798,7 +2799,15 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     private suspend fun refreshMedia() {
         val received = media.received()
         mutable.update { it.copy(media = received) }
-        present { time -> all(time, state.value.friends.flatMap { friend -> listOfNotNull(
+        val c = client
+        val listed = state.value.friends.mapNotNull { it.user }.toSet()
+        // A member who is no friend stands in no row: the core has their name.
+        fun name(user: String) = if (user in listed) null else try {
+            c?.contact(user)?.let { contactName(null, it.handles.firstOrNull(), it.name, "") }
+        } catch (_: YoException) { null }
+        val named = state.value.friends.filter { it.group != null }.mapNotNull { MediaQueue.newestSender(received, it.target) }
+            .distinct().mapNotNull { strangerNamed(it, name(it), it in listed) }
+        present { time -> all(time, named + state.value.friends.flatMap { friend -> listOfNotNull(
             ListChange.MediaChanged(friend.key,
                 received.filter { it.target == friend.target }.map { if(it.video) ListKind.VIDEO else ListKind.PHOTO }),
             // Kept from before a restart, no Yo told the list who sent it: the newest one's sender (a known one stays).
@@ -2879,6 +2888,9 @@ internal class FriendRows(friends: List<Friend>) {
  *  linked later each was a "Yo Request from Yo User". */
 internal fun listed(contact: YoContact, friends: List<Friend>, asking: Set<String>): Boolean =
     contact.accepted || contact.blocked || contact.user in asking || friends.any { it.user == contact.user }
+/** The name of a group's member for its bar, before their Yo is on it: the list knows only those in a row of their own. */
+internal fun strangerNamed(user: String, name: String?, listed: Boolean): ListChange? =
+    name?.takeIf { it.isNotBlank() && !listed }?.let { ListChange.SenderNamed(user, it) }
 /** Whom something came from for this account itself, so who may be a new request: never a member of a group by a Yo to it. */
 internal fun asking(events: List<YoEvent>): Set<String> =
     events.mapNotNull { (it as? YoEvent.Message)?.user ?: (it as? YoEvent.NewChat)?.user }.toSet()

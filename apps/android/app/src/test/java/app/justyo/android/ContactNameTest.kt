@@ -65,6 +65,14 @@ class ContactNameTest {
         assertEquals(emptySet<String>(), asking(listOf(toGroup)))
     }
 
+    /** With no row of their own the list does not know them: the group's bar said "Yo from ?". */
+    @Test fun aStrangerIsNamedOnTheGroupsBar() {
+        assertEquals(uniffi.yo.ListChange.SenderNamed("mia", "MIA"), strangerNamed("mia", "MIA", listed = false))
+        assertEquals("their row names them", null, strangerNamed("mia", "MIA", listed = true))
+        assertEquals("not known: it heals later", null, strangerNamed("mia", null, listed = false))
+        assertEquals(null, strangerNamed("mia", " ", listed = false))
+    }
+
     /** Removed on another device: off the list here too, though the core still has the contact. */
     @Test fun aFriendRemovedOnAnotherDeviceLeavesTheList() {
         fun gone(user: String?, blocked: Boolean = false, request: Boolean = false, storage: Set<String> = setOf("leo"), arrived: Set<String> = emptySet()) =
