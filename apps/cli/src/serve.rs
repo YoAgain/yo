@@ -346,6 +346,7 @@ impl Table {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims,
             held: Mutex::default(),
             under_way: Default::default(),

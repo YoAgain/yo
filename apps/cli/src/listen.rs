@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use yo_core::media::{self, Media};
@@ -28,6 +28,12 @@ const MAX_DRAINING: usize = 64;
 /// how long at most for the commands under way to finish, before the work after a fetch takes the client again.
 const GIVE_WAY: Duration = Duration::from_millis(100);
 const GIVE_WAY_MAX: Duration = Duration::from_millis(500);
+/// While an ack is on its way the hub hands out again at once what it was not told yet: polls then begin so far apart, so
+/// that a bot with much mail stays well below the hub's requests per device and minute (1200).
+const ACK_PAUSE: Duration = Duration::from_millis(75);
+
+/// An inbox ack on its way, its answer once there.
+type Acking = Option<Receiver<(yo_core::InboxAck, Result<yo_core::Response, String>)>>;
 
 /// Where a listener's lines go: stdout (`yo listen`), or the connection of whoever listens through `yo serve`, which
 /// may go (None then: what is to be printed is held for the next listener, nothing of it saved or acknowledged).
@@ -47,6 +53,8 @@ pub(crate) struct Listener<'a> {
     pub(crate) begun: AtomicUsize,
     /// The long polls'; a command passes it.
     pub(crate) brake: yo_core::brake::Brake,
+    /// The ack sent beside the long poll (`ack_beside`), one at a time.
+    pub(crate) acking: Mutex<Acking>,
     /// The account secret, when Oy runs this account as a service (`OY_SVC_SOCKET`): each message carries its claim id.
     pub(crate) claims: Option<[u8; 32]>,
     /// `yo serve`: the lines nobody took (its listener went), for the next one, and the events of them, acknowledged
@@ -99,6 +107,12 @@ impl Listener<'_> {
     /// an ack was in flight) are drained. Returns `Ok(true)` once `unacked` is empty, `Ok(false)` if stopped or a
     /// non-fatal ack failure left ids queued for retry.
     fn ack_waiting(&self, stop: &dyn Fn() -> bool) -> yo_core::Result<bool> {
+        // One on its way first: its ids are not sent twice.
+        while self.ack_answered(ACK_PAUSE)? {
+            if stop() {
+                return Ok(false);
+            }
+        }
         let mut retried = false;
         loop {
             if stop() {
@@ -118,6 +132,60 @@ impl Listener<'_> {
                 continue;
             }
             return Ok(false);
+        }
+    }
+
+    /// Takes in the answer to the ack on its way, waiting for it up to `most`; whether it is still on its way. Not
+    /// acknowledged: its ids are still queued, for the next one.
+    fn ack_answered(&self, most: Duration) -> yo_core::Result<bool> {
+        let mut acking = self.acking.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(answer) = acking.as_ref() else { return Ok(false) };
+        let answer = answer.recv_timeout(most);
+        if matches!(answer, Err(RecvTimeoutError::Timeout)) {
+            return Ok(true);
+        }
+        *acking = None;
+        drop(acking);
+        match answer {
+            Ok((ack, response)) => self.client().ack_end(&ack, response).map(|_| false),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Sends the next saved inbox acknowledgements beside what follows, which waits for none of it; whether one is on
+    /// its way.
+    fn ack_beside(&self) -> yo_core::Result<bool> {
+        if self.ack_answered(Duration::ZERO)? {
+            return Ok(true);
+        }
+        let Some(ack) = self.client().ack_begin() else { return Ok(false) };
+        let (answered, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let response = ack.send();
+            let _ = answered.send((ack, response));
+        });
+        *self.acking.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(answer);
+        Ok(true)
+    }
+
+    /// The long poll. With an ack on its way that one's answer is taken in as soon as it is there, not after the poll.
+    fn poll(&self, wait: &yo_core::InboxWait, acking: bool) -> yo_core::Result<Result<yo_core::Response, String>> {
+        if !acking {
+            return Ok(wait.send());
+        }
+        let (answered, answer) = std::sync::mpsc::channel();
+        let sending = wait.clone();
+        std::thread::spawn(move || {
+            let _ = answered.send(sending.send());
+        });
+        let ended = |_| Err("the poll ended".to_owned());
+        loop {
+            match answer.recv_timeout(Duration::from_millis(10)) {
+                Ok(response) => return Ok(response),
+                Err(RecvTimeoutError::Disconnected) => return Ok(Err("the poll ended".to_owned())),
+                Err(RecvTimeoutError::Timeout) if self.ack_answered(Duration::ZERO)? => {}
+                Err(RecvTimeoutError::Timeout) => return Ok(answer.recv().unwrap_or_else(ended)),
+            }
         }
     }
 
@@ -358,6 +426,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         running: AtomicUsize::new(0),
         begun: AtomicUsize::new(0),
         brake: Default::default(),
+        acking: Default::default(),
         claims,
     };
     std::thread::scope(|scope| -> i32 {
@@ -490,6 +559,8 @@ pub(crate) fn receive_with(
                     eprintln!("yo: {}", crate::reason(&error));
                 }
                 listener.acknowledge(&events);
+                // A `410` in it the next poll says as well.
+                let _ = listener.ack_answered(ACK_PAUSE.saturating_sub(began.elapsed()));
                 yo_core::timing::note("listen: round done");
             }
             Err(error) if crate::gone(&error) => {
@@ -567,16 +638,18 @@ fn maintain_round(listener: &Listener, stop: &dyn Fn() -> bool) -> Option<yo_cor
     Some(Ok(events))
 }
 
-/// One sync round: pending inbox acks, waiting outbox deliveries, and the inbox long poll all run without holding the
-/// client mutex, so concurrent commands on the control socket or `yo serve` do not wait behind them. Returns `None` if
+/// One sync round: pending inbox acks (beside the rest), waiting outbox deliveries, and the inbox long poll all run
+/// without holding the client mutex, so concurrent commands on the control socket or `yo serve` do not wait behind them. Returns `None` if
 /// `stop()` became true before the long poll started.
 fn sync_round(listener: &Listener, wait_s: u64, stop: &dyn Fn() -> bool) -> Option<yo_core::Result<Vec<Event>>> {
-    if let Err(error) = listener.ack_waiting(stop) {
-        return Some(Err(error));
-    }
     if stop() {
         return None;
     }
+    // What comes meanwhile (another probe) is answered at once, not after a round trip through the mesh.
+    let acking = match listener.ack_beside() {
+        Ok(acking) => acking,
+        Err(error) => return Some(Err(error)),
+    };
     let begun = listener.client().sync_begin_shared_no_ack(wait_s);
     let (wait, deliveries) = match begun {
         Ok(pair) => pair,
@@ -595,7 +668,15 @@ fn sync_round(listener: &Listener, wait_s: u64, stop: &dyn Fn() -> bool) -> Opti
         }
         return None;
     }
-    let response = wait.send();
+    let response = match listener.poll(&wait, acking) {
+        Ok(response) => response,
+        Err(error) => {
+            if !events.is_empty() {
+                listener.client().hand_back(&events);
+            }
+            return Some(Err(error));
+        }
+    };
     yo_core::timing::note("listen: inbox answered");
     // Printed before they are saved: a bot's answer goes first (`sync_end_unsaved`), the save after.
     // Bind before matching so the MutexGuard drops before `hand_back` locks the client on error.
@@ -754,6 +835,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
@@ -848,6 +930,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
@@ -942,6 +1025,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
@@ -1022,6 +1106,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
@@ -1086,6 +1171,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
@@ -1146,6 +1232,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&config.state);
     }
 
+    /// What comes while an ack is still on its way (a quarter of a second over a mesh) is printed at once, not after
+    /// it (PING answered the second of two probes so late); and each thing once, though the hub hands out again what it
+    /// was not told yet.
+    #[test]
+    fn what_comes_during_an_ack_is_printed_before_the_ack_is_answered_and_once() {
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let hub = yo_tests::TestHub::start();
+        let someone = || {
+            let name = yo_tests::username(yo_tests::name_number());
+            yo_tests::register(yo_tests::Http::new(hub.url()), &name, None)
+        };
+        let (mut alice, mut bob) = (someone(), someone());
+        let config = test_config("ack-beside");
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let transport = Arc::new(GatedTransport {
+            inner: yo_tests::Http::new(hub.url()),
+            method: "POST",
+            path: oyip::net::api::INBOX_ACK.to_owned(),
+            delay: Duration::from_secs(5),
+            armed: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let (mut bot, _db) = backed_bot(&config, [13u8; 32], transport.clone(), &mut alice, &mut bob);
+        bot.set_stateless().unwrap();
+        let bot_user = bot.user_id().to_owned();
+        let client = Mutex::new(bot);
+        let lines = Lines::default();
+        let out: Out = Mutex::new(Some(Box::new(lines.clone())));
+        let listener = test_listener(&client, &config, &out);
+        let printed = || lines.0.lock().unwrap().iter().filter(|b| **b == b'\n').count();
+        let until = |what: &dyn Fn() -> bool, most: u64| {
+            let end = Instant::now() + Duration::from_secs(most);
+            while !what() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            what()
+        };
+        let stopped = AtomicBool::new(false);
+        let (early, after) = std::thread::scope(|scope| {
+            scope
+                .spawn(|| receive_with(&listener, &|| stopped.load(Ordering::SeqCst), Some(Instant::now()), &|_| None));
+            transport.armed.store(true, Ordering::SeqCst);
+            alice.send_yo(&bot_user).unwrap();
+            entered_rx.recv_timeout(Duration::from_secs(5)).expect("the first ack");
+            assert_eq!(printed(), 1);
+            alice.send_yo(&bot_user).unwrap();
+            let early = until(&|| printed() == 2, 2) && transport.in_flight.load(Ordering::SeqCst);
+            let _ = release_tx.send(());
+            assert!(until(&|| printed() >= 2, 5), "the second never came");
+            // Told of both in the end, no ack left over.
+            let told = until(&|| listener.client().ack_begin().is_none(), 5);
+            stopped.store(true, Ordering::SeqCst);
+            alice.send_yo(&bot_user).unwrap(); // ends the long poll
+            (early, told)
+        });
+        assert!(early, "the second waited for the ack of the first");
+        assert!(after, "never acknowledged");
+        assert_eq!(printed(), 3, "each once");
+        let _ = std::fs::remove_dir_all(&config.state);
+    }
+
     #[test]
     fn sync_round_surfaces_replaced_without_deadlocking() {
         let hub = yo_tests::TestHub::start();
@@ -1171,6 +1330,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
@@ -1243,6 +1403,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
@@ -1343,6 +1504,7 @@ mod tests {
             running: AtomicUsize::new(0),
             begun: AtomicUsize::new(0),
             brake: Default::default(),
+            acking: Default::default(),
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
