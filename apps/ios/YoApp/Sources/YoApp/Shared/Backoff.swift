@@ -31,4 +31,8 @@ enum Backoff {
   static func limited(_ limited: Int) -> TimeInterval {
     min(60, 5 * pow(2, Double(min(max(limited - 1, 0), 4))))
   }
+
+  /// The inbox's wait for new senders the hub does not name yet, as long as the core says (`deferredDueMs`): 2 s to a
+  /// minute, never longer each time, as a friend's Yo may be behind theirs.
+  static func parked(dueMs: UInt64) -> TimeInterval { min(60, max(2, Double(min(dueMs, 60_000)) / 1000)) }
 }

@@ -373,7 +373,9 @@ struct StatusPage: View {
       do {
         let began = ContinuousClock.now
         let (events, contacts) = try await Hub.run {
-          let events = try client.sync(waitS: 0)
+          let events: [YoEvent]
+          // New senders whom the hub does not name yet: it answers, and nothing is wrong.
+          do { events = try client.sync(waitS: 0) } catch where client.parkedPause(after: error) != nil { events = [] }
           return (events, (try? ContactPages.forEvents(events, client: client)) ?? [])
         }
         AccountStore.ownDevice.markFetched(userID: client.userId(), deviceKey: client.deviceKey())

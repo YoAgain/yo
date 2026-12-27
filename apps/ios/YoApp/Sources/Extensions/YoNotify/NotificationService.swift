@@ -177,7 +177,7 @@ final class NotificationService: UNNotificationServiceExtension {
           sync: {
             defer { letGo() }
             return try autoreleasepool { lastYos(of: try client.sync(waitS: 0)) }
-          }, more: { client.inboxMore() })
+          }, more: { client.inboxMore() }, later: { client.parkedPause(after: $0) != nil })
       })
       // A fetch as the app's: this device is in use, not one to clean up at a next sign-in.
       OwnDeviceCleanup(

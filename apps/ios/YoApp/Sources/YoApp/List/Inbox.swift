@@ -989,6 +989,13 @@ final class Inbox {
         accounts.replaced(client)
         return
       } catch {
+        // Only new senders whom the hub does not name yet: nothing failed. A friend's Yo may be behind theirs.
+        if client === accounts.client,
+          let pause = try? await Hub.run(reportErrors: false, { client.parkedPause(after: error) }) {
+          (failed, failures, limited) = (false, 0, 0)
+          if !retryNow { await nap(pause) }
+          continue
+        }
         let again = failed
         failed = true
         failures += 1
@@ -1121,6 +1128,8 @@ final class Inbox {
     } catch YoError.Replaced {
       accounts.replaced(client)
     } catch {
+      // Only new senders whom the hub does not name yet: nothing failed.
+      if let _ = try? await Hub.run(reportErrors: false, { client.parkedPause(after: error) }) { return false }
       Diagnostics.recordUnreported(error)
     }
     return nil
