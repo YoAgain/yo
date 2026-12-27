@@ -489,9 +489,9 @@ final class HubTransport: HttpTransport {
       ? Self.uploads.begin(task, node: relayHost != nil) : nil
     defer { if let rising { Self.uploads.end(rising) } }
     let leaving = rising == nil ? nil : UploadSent.current.map { told in
-      task.observe(\.countOfBytesSent) { [size = Int64(body.count)] task, _ in if task.countOfBytesSent >= size { told() } }
+      StuckUploads.onceLeft(body.count, told)
     }
-    defer { leaving?.invalidate() }
+    defer { leaving?.cancel() }
     do {
       if let access { try access.start(task) }
       else { task.resume() }

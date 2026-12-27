@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -386,5 +387,22 @@ do {
   precondition(!done.1.lost, "one that is over is left alone")
   precondition((StuckUploads.bytesOut() ?? 1) > 0, "this system's own count")
 }
+// Told that an upload has left the phone by the bytes that did, not before and not once it is over.
+do {
+  let out = Mutex<UInt64>(1000), told = Atomic(0)
+  let one = StuckUploads.onceLeft(500, left: { out.withLock { $0 } }) { told.add(1, ordering: .relaxed) }
+  out.withLock { $0 += 499 }
+  try? await Task.sleep(for: .milliseconds(200))
+  precondition(told.load(ordering: .relaxed) == 0, "a byte is still here")
+  out.withLock { $0 += 1 }
+  await one.value
+  precondition(told.load(ordering: .relaxed) == 1, "all of it left")
+  let over = StuckUploads.onceLeft(500, left: { out.withLock { $0 } }) { told.add(1, ordering: .relaxed) }
+  over.cancel()
+  out.withLock { $0 += 500 }
+  await over.value
+  precondition(told.load(ordering: .relaxed) == 1, "over: nothing is told")
+}
+
 print("hub-probe: ok")
 exit(0)

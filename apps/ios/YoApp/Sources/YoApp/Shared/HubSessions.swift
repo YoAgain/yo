@@ -292,6 +292,20 @@ final class StuckUploads: Sendable {
   }
   func end(_ one: Asked) { one.over.store(true, ordering: .releasing) }
 
+  /// `told` once `size` bytes more have left the phone, until cancelled. Not by the session's count, which has a small
+  /// photo sent at once: on a slow line it waits in the phone's own buffer. Whatever else the phone sends only has it
+  /// told sooner; not told by this system: never.
+  static func onceLeft(
+    _ size: Int, left: @escaping @Sendable () -> UInt64? = StuckUploads.bytesOut, _ told: @escaping @Sendable () -> Void
+  ) -> Task<Void, Never> {
+    let before = left()
+    return Task.detached {
+      while let before, (try? await Task.sleep(for: .milliseconds(50))) != nil, let now = left() {
+        if now &- before >= UInt64(size) { return told() }
+      }
+    }
+  }
+
   /// What left by every interface but the phone's own loop, since it started.
   static func bytesOut() -> UInt64? {
     #if canImport(Darwin)
