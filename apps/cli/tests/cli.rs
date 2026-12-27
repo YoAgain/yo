@@ -1260,3 +1260,19 @@ fn the_app_needs_a_terminal() {
         assert!(said["error"].as_str().unwrap().contains("needs a terminal"), "{said}");
     }
 }
+
+/// `yo status --state DIR`, as the help writes its flags.
+#[test]
+fn the_state_may_follow_the_command() {
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    let me = yo.ok(&["register", &format!("After{}", name_number())]);
+    let nowhere = state_dir();
+    let mut command = yo.command();
+    command.env("YO_STATE", &nowhere).args(["whoami", "--state", yo.state.to_str().unwrap()]);
+    let out = command.output().unwrap();
+    let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    assert_eq!(said["user"], me["user"], "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!nowhere.exists());
+    let _ = std::fs::remove_dir_all(&yo.state);
+}

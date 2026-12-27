@@ -52,6 +52,9 @@ pub struct Config {
 /// The flag that pinned the hub's signing key, until the hub signed its answers no more: scripts may still give it.
 pub const HUB_KEY: &str = "--hub-key";
 
+/// The flags of the account and its hub, each with a value.
+pub const FLAGS: &[&str] = &["--state", "--profile", "--hub", HUB_KEY, "--trust-root", "--zk-params", "--ohttp-key"];
+
 /// `$XDG_DATA_HOME/yo`, else `~/.local/share/yo`.
 pub fn default_state() -> Option<String> {
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());

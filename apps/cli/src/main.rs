@@ -113,6 +113,7 @@ FLAGS
 EXAMPLES
   $ yo anna
   $ yo tui
+  $ yo status --profile work
   $ yo friends add PING
   $ yo listen --json | jq
 
@@ -446,6 +447,7 @@ fn main() {
         args.extend(flags);
         args.extend(words);
     }
+    let args = flags_first(args);
     let parsed = Config::parse(&args);
     let (config, command) = match parsed {
         Ok(parsed) => parsed,
@@ -477,6 +479,34 @@ fn main() {
         Err(failure) => print("", Err(failure)),
     };
     std::process::exit(code);
+}
+
+/// The flags of the account and its hub at the end of a command (`yo status --profile work`), put before it, where
+/// `Config::parse` reads them. Only whole pairs at the very end, and never where a value stands: a group may be named
+/// "--hub", a photo's file too.
+fn flags_first(mut args: Vec<String>) -> Vec<String> {
+    let mut at = 0;
+    while args.get(at).is_some_and(|a| a.starts_with("--")) {
+        at += 2;
+    }
+    let word = |i: usize| args.get(i).map(String::as_str);
+    let first = match (word(at), word(at + 1)) {
+        (None | Some("serve" | "svc"), _) => return args,
+        (Some("groups"), Some("create")) => at + 3,
+        (Some("groups"), Some("rename")) => at + 4,
+        _ => at + 1,
+    };
+    let mut end = args.len();
+    while end >= first + 2
+        && account::FLAGS.contains(&args[end - 2].as_str())
+        && !args[end - 1].starts_with("--")
+        && !matches!(args[end - 3].as_str(), "--photo" | "--media")
+    {
+        end -= 2;
+    }
+    let flags = args.split_off(end);
+    args.splice(at..at, flags);
+    args
 }
 
 /// `send … --media -`: the reference read from stdin, never from the arguments, which every local user can read
@@ -945,6 +975,36 @@ mod tests {
         }
         assert!(command_help("signup").unwrap().contains("  yo signup NAME [--human]\n"));
         assert!(command_help("svc").is_none());
+    }
+
+    #[test]
+    fn the_accounts_flags_may_follow_the_command() {
+        let first = |line: &str| flags_first(line.split(' ').map(str::to_owned).collect()).join(" ");
+        for (typed, read) in [
+            ("status --profile work", "--profile work status"),
+            ("anna --profile work", "--profile work anna"),
+            ("send anna --photo x.jpg --state d --hub h", "--state d --hub h send anna --photo x.jpg"),
+            ("--hub h status --state d", "--hub h --state d status"),
+            ("groups create WG anna --profile work", "--profile work groups create WG anna"),
+            ("--profile work status", "--profile work status"),
+        ] {
+            assert_eq!(first(typed), read);
+        }
+        // Where a name or a file stands, or in the middle, they are what they were.
+        for typed in [
+            "status",
+            "groups create --profile anna",
+            "groups rename ab12 --hub",
+            "send anna --photo --state",
+            "send --state --photo x.jpg",
+            "whois --state",
+            "whois --state --hub",
+            "status --profile",
+            "serve s --root d --state x",
+            "--profile work",
+        ] {
+            assert_eq!(first(typed), typed);
+        }
     }
 
     #[test]
