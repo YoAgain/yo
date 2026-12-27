@@ -378,7 +378,7 @@ class MediaQueue(
                 scheduleRelease(target, stack)
             }
         }
-        wake()
+        nudge.trySend(Unit); wake()
         return item.id
     }
     private fun scheduleRelease(target: String, stack: UndoStack) {
@@ -397,7 +397,7 @@ class MediaQueue(
                 mediaStacks.remove(target)
                 publishStacks()
             }
-            wake()
+            nudge.trySend(Unit); wake()
         }
     }
 
@@ -796,7 +796,7 @@ class MediaQueue(
             val before=incoming; incoming=incoming+item
             try { saveIn() } catch(e: Exception) { incoming=before; throw e }
         }
-        changed()
+        changed(); nudge.trySend(Unit)
     }
     suspend fun received() = gate.withLock { incoming.filter { !it.consumed }.sortedBy { it.at } }
     private val downloadChanges = MutableStateFlow(0L)

@@ -89,7 +89,7 @@ class MediaQueueTest {
 
     private fun again(vault: Kept = kept) = MediaQueue(ContextWrapper(null), vault, scope, { sessions.now }, { _, _ -> }, { }).also { it.sent = { _, _, _ -> said += "sent" }; it.folder = { copies }; it.left = { 0 } }
     private val ready = PreparedMedia(ByteArray(8), 8, 8, video = true, duration = 1000)
-    private class Films : YoClient(NoHandle) {
+    private open class Films : YoClient(NoHandle) {
         val sent = CopyOnWriteArrayList<SendTarget>()
         override fun sendWaits(target: SendTarget) = null
         override fun userId() = "A"
@@ -459,6 +459,38 @@ class MediaQueueTest {
         line.free()
         until("all") { friends.all { line.got[it] == listOf("p1", "p2", "p3") } }
         assertEquals(3, line.uploads.size); assertTrue("the hub takes 4: ${line.most}", line.most.get() <= 4)
+    }
+
+    /** One whose answer does not come, and nothing else to do for so long that the queue looks by itself only every eight
+     *  seconds (at 6 and 14). */
+    private inner class Unanswered : Films() {
+        private val open = CountDownLatch(1)
+        fun answer() = open.countDown()
+        override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
+            if ((target as SendTarget.Contact).id == "slow") open.await()
+            return emptyList()
+        }
+        override fun fetchMedia(media: YoMedia) = ByteArray(1)
+        val friends get() = sent.map { (it as SendTarget.Contact).id }
+        suspend fun tap(friend: String) = queue.make(this, queue.begin(this, friend, video = true, share = null) { film.inputStream() }, held = true, { true }) { ready }
+        suspend fun waits() { sessions.begin(this); tap("slow"); delay(7_000) }
+    }
+
+    /** Tapped meanwhile, it goes after its undo ring, not when the queue next looks by itself. */
+    @Test fun oneTappedBesideAnUnansweredOneGoesAtOnce() = runBlocking {
+        val core = Unanswered(); core.waits()
+        core.tap("quick")
+        withTimeout(4_000) { while (core.sent.isEmpty()) delay(10) }
+        assertEquals(listOf("quick"), core.friends)
+        core.answer(); until { core.friends == listOf("quick", "slow") }
+    }
+
+    /** A photo that comes meanwhile is fetched at once. */
+    @Test fun oneReceivedBesideAnUnansweredOneIsFetchedAtOnce() = runBlocking {
+        val core = Unanswered(); core.waits()
+        queue.expect("1", "friend", "friend", MessageKind.Photo(YoMedia(ByteArray(16), ByteArray(32), ByteArray(32), 1u, 8u, 8u)), 1)
+        withTimeout(3_000) { while (queue.received().none { it.ready }) delay(10) }
+        core.answer(); until { core.friends == listOf("slow") }
     }
 
     /** Over a fast line with a long way the next to a friend goes up as the one before has left the phone, not only once its
