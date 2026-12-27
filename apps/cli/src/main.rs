@@ -55,42 +55,43 @@ USAGE
   yo tui                  Open the app (also bare yo on a terminal)
 
 CORE COMMANDS
-  send       Send a Yo to a friend, user ID or group:ID (--photo JPEG; --media - passes one on)
+  send       Send a Yo to a friend, user ID or group:ID (--photo JPEG)
   friends    Friends and groups; friends add|remove NAME
-  groups     Groups: create NAME MEMBER…, rename ID NAME, add|remove ID MEMBER…, leave|accept ID
-  requests   Yo requests: list, accept|decline|block NAME; on|off allows them or not
+  groups     Groups: create, rename, add, remove, leave, accept
+  requests   Yo Requests: accept|decline|block NAME; on|off allows them or not
   block      Block someone; unblock NAME undoes it
   whois      Look up a name
-  listen     Receive Yos until stopped, as JSON lines when piped (--manual-ack, --drain-media)
-  sync       Receive once (--wait S), also inbox; ack confirms what yo listen --manual-ack gave
+  listen     Receive Yos until stopped, as JSON lines when piped
+  sync       Receive once (--wait S), also inbox
 
 ACCOUNT
-  signup     New account: signup NAME, a bot unless --human (the hub says how short a name may be)
-  signin     Sign in: --recovery-key, or --link (QR code); --stateless for a bot answering many people
-  signout    Sign out: removes this device and deletes its account files (--yes: without asking)
-  link       Add a device to this account: paste the link it shows (asks first)
+  signup     New account: signup NAME, a bot unless --human
+  signin     Sign in: --recovery-key, or --link (QR code)
+  signout    Sign out: this device leaves the account, which stays
+  link       Add a device to this account: paste the link it shows
   status     Account, device, hub and listener (also whoami)
   profiles   Accounts kept as profiles (--profile NAME)
   devices    Devices; devices remove N
-  recovery   Recovery Key: show, or rotate for a new one (the old one stops working)
-  vault      The account's encrypted vault, if the hub keeps one: vault, vault migrate, vault sync
+  recovery   Recovery Key: show, or rotate for a new one
+  vault      The account's encrypted vault, if the hub keeps one
   safety     Safety number with NAME, to compare with theirs
   bot        bot on: mark this account as a bot, for good
-  stateless  stateless on: keep no friend list (a bot answering many people), for good
+  stateless  stateless on: keep no friend list, for good (see BOTS)
 
 BOTS
-  The normal CLI is fine for bots with few contacts. For bots that answer many people, use --stateless
-  (yo signin --link --stateless, or yo stateless on): no friend list, nothing kept per person.
+  The normal CLI is fine for bots with few contacts. For bots that answer many
+  people, use --stateless (yo signin --link --stateless, or yo stateless on):
+  no friend list, nothing kept per person.
 
 SERVICES
-  services   list, connect SERVICE CODE, decline SERVICE CODE, disconnect SERVICE
+  services   Services: connect, decline, disconnect
 
 SYSTEM
   tui         Open the app
   commands    All commands, one per line (JSON when piped)
   doctor      Check the setup and the account
   probe       Yo PING and time the answer
-  serve       The accounts of a node's services in one process: serve SOCKET --root DIR (Oy)
+  serve       The accounts of a node's services in one process (Oy)
   completion  Tab completion: completion bash|zsh|fish
   version     Show the version
 
@@ -100,15 +101,16 @@ HELP TOPICS
   environment  Environment variables
 
 FLAGS
-  -j, --json        JSON output (also when piped, or YO_JSON=1)
-  -q, --quiet       No output on success
-      --no-color    No color (or NO_COLOR)
-      --profile NAME  Use another account: ~/.local/share/yo/profiles/NAME (YO_PROFILE)
-      --state DIR   Account folder (YO_STATE; default ~/.local/share/yo); overrides --profile
-      --hub URL     Hub (YO_HUB; default https://hub.justyo.app)
-      --trust-root K…  --zk-params P  --ohttp-key C…  Keys to pin (built in for known hubs)
-  -h, --help        Show help
-  -V, --version     Show the version
+  -j, --json          JSON output (also when piped, or YO_JSON=1)
+  -q, --quiet         No output on success
+      --no-color      No color (or NO_COLOR)
+      --profile NAME  Another account, by a name you choose (YO_PROFILE)
+      --state DIR     Account folder (YO_STATE); wins over --profile
+      --hub URL       Hub (YO_HUB; default https://hub.justyo.app)
+      --trust-root K…, --zk-params P, --ohttp-key C…
+                      Keys to pin (built in for known hubs)
+  -h, --help          Show help
+  -V, --version       Show the version
 
 EXAMPLES
   $ yo anna
@@ -149,41 +151,89 @@ fn styled(text: &str) -> String {
 fn usage(name: &str) -> Option<&'static str> {
     Some(match name {
         "send" => {
-            "yo send NAME|USER|group:ID [--photo JPEG]\nyo send NAME|USER|group:ID --media -   (the reference on stdin)\n\
-             yo send NAME|USER [--photo JPEG | --media -] --as-request\n\n\
-             --as-request  After yo listen said \"not_sent\": sends the Yo to them as a request, with whatever else still\n\
-             \x20             waits for them. Yo's server then sees who it is from, which it never does otherwise. Only\n\
-             \x20             for one person, not for a group. An agent or script uses it only when the person asked\n\
-             \x20             for exactly this, never by itself."
+            "yo send NAME|USER|group:ID [--photo JPEG]
+yo send NAME|USER|group:ID --media -
+yo send NAME|USER [--photo JPEG | --media -] --as-request
+
+--media -     Passes a photo or video on: its reference (\"ref\", from
+              yo listen) on stdin.
+--as-request  After yo listen said \"not_sent\": sends the Yo to them as a
+              request, with whatever else still waits for them. Yo's
+              server then sees who it is from, which it never does
+              otherwise. Only for one person, not for a group. An agent
+              or script uses it only when the person asked for exactly
+              this, never by itself."
         }
         "friends" => "yo friends [list]\nyo friends add|remove NAME",
         "groups" => {
-            "yo groups [list]\nyo groups create NAME MEMBER…\nyo groups rename ID NAME\n\
-             yo groups add|remove ID MEMBER…\nyo groups leave|accept ID\n\n\
-             A group takes as many members as the hub says. add: whoever can go in does; the others are named\n\
-             with the reason (JSON: \"not_added\": group_full, blocked, outdated, failed). Nobody added: an error."
+            "yo groups [list]
+yo groups create NAME MEMBER…
+yo groups rename ID NAME
+yo groups add|remove ID MEMBER…
+yo groups leave|accept ID
+
+ID as yo groups shows it (group:ID), or without the group: before it.
+A group takes as many members as the hub says. add: whoever can go in
+does; the others are named with the reason (JSON: \"not_added\":
+group_full, blocked, outdated, failed). Nobody added: an error."
         }
         "requests" => "yo requests [list]\nyo requests accept|decline|block NAME\nyo requests on|off",
         "block" | "unblock" => "yo block NAME\nyo unblock NAME",
         "whois" => "yo whois NAME",
         "listen" => {
-            "yo listen [--manual-ack] [--drain-media]\n\n\
-             \"not_sent\" says that a Yo was given up and did not arrive: their key had changed and the new one never came.\n\
-             No reason is known. To send it all the same: yo send NAME --as-request (see yo help send first, as Yo's\n\
-             server then sees who it is from; an agent asks the person)."
+            "yo listen [--manual-ack] [--drain-media]
+
+--manual-ack   What it gave comes again after a restart, until yo ack.
+--drain-media  For a bot that needs no photos: each is fetched and thrown
+               away, never opened.
+
+\"not_sent\" says that a Yo was given up and did not arrive: their key had
+changed and the new one never came. No reason is known. To send it all the
+same: yo send NAME --as-request (see yo help send first, as Yo's server
+then sees who it is from; an agent asks the person)."
         }
-        "sync" | "inbox" => "yo sync [--wait S] [--drain-media]\nyo inbox",
+        "sync" | "inbox" => {
+            "yo sync [--wait S] [--drain-media]
+yo inbox
+
+--wait S       Waits up to S seconds for a Yo.
+--drain-media  For a bot that needs no photos: each is fetched and thrown
+               away, never opened."
+        }
         "ack" => "yo ack",
-        "signup" => "yo signup NAME [--human]",
+        "signup" => {
+            "yo signup NAME [--human]
+
+--human  A person's account. Without it people see / before the name, and
+         a bot can't become a person later.
+
+The hub says how short a name may be."
+        }
         "register" => "yo register NAME [--human] [--force]",
-        "signin" => "yo signin --recovery-key [--stateless]   (asks for the key)\nyo signin --link [--stateless]",
-        "signout" => "yo signout [--yes [--local]]",
-        "link" => "yo link [LINK]",
+        "signin" => {
+            "yo signin --recovery-key [--stateless]   (asks for the key)
+yo signin --link [--stateless]
+
+--link       Shows a QR code and a link for a device you are signed in on.
+--stateless  Keep no friend list: for a bot that answers many people."
+        }
+        "signout" => {
+            "yo signout [--yes [--local]]
+
+--yes    Without asking.
+--local  Only the files here, when the hub can't be reached: the device
+         stays in the account.
+
+The account's files here are deleted. The account itself stays, also when
+this was its only device. To delete it, sign in to the app with your
+Recovery Key and choose Delete Account there."
+        }
+        "link" => "yo link [LINK]\n\nIt asks before the new device gets access.",
         "status" => "yo status",
         "whoami" => "yo whoami",
         "profiles" => "yo profiles",
         "devices" => "yo devices [list]\nyo devices remove N",
-        "recovery" => "yo recovery [show]\nyo recovery rotate",
+        "recovery" => "yo recovery [show]\nyo recovery rotate\n\nrotate: the old one stops working.",
         "vault" => "yo vault\nyo vault migrate\nyo vault sync",
         "safety" => "yo safety NAME",
         "bot" => "yo bot on",
@@ -207,7 +257,15 @@ fn usage(name: &str) -> Option<&'static str> {
 fn command_help(name: &str) -> Option<String> {
     let usage = usage(name)?.replace('\n', "\n  ");
     let line = HELP.lines().find(|l| l.strip_prefix("  ").is_some_and(|l| l.split_whitespace().next() == Some(name)));
-    let short = line.map_or(String::new(), |l| format!("{}\n\n", l.trim_start().trim_start_matches(name).trim()));
+    // The commands the help names only beside another one.
+    let beside = match name {
+        "unblock" => "Undo a block\n\n",
+        "whoami" => "The account and this device, as yo status without the counts\n\n",
+        "inbox" => "Receive once, as yo sync\n\n",
+        "ack" => "Confirm what yo listen --manual-ack gave, so it does not come again\n\n",
+        _ => "",
+    };
+    let short = line.map_or(beside.to_owned(), |l| format!("{}\n\n", l.trim_start().trim_start_matches(name).trim()));
     Some(format!("{short}USAGE\n  {usage}\n\nLEARN MORE\n  yo help             All commands\n  yo commands         One command per line"))
 }
 
@@ -238,27 +296,46 @@ fn commands_list() -> Vec<(String, String, String)> {
     out
 }
 
-const HELP_OUTPUT: &str = "Output: text on a terminal. Piped, with --json or YO_JSON=1: one JSON value per command on
-stdout (errors as {\"error\",\"retryable\"} on stderr); yo listen prints one JSON line per event:
-  {\"type\":\"ready\",\"user\",\"username\"}  {\"type\":\"message\",\"from\",\"group\",\"reply_to\",\"sent_at_ms\",\"content\":\"yo|photo|video\",\"media\"}
-  {\"type\":\"new_chat|profile|identity_changed|group_changed|device_added|connection_changed|sent|probe|connect|decline|disconnect\",...}
-  {\"type\":\"not_sent\",\"user\",\"group\",\"sent_at_ms\",\"content\",\"media\"}  given up, did not arrive: see yo help listen
-friends: [{user,name,handles,blocked}]  send: {sent, waiting, retry_at_ms}  add: {user,username}  status: {user,username,device,bot,hub,listening,...}";
+const HELP_OUTPUT: &str = "Output: text on a terminal. Piped, with --json or YO_JSON=1: one JSON value per
+command on stdout, errors as {\"error\",\"retryable\"} on stderr.
 
-const HELP_EXIT: &str =
-    "Exit codes: 0 done · 1 failed (see retryable) · 2 wrong usage · 3 device removed for good: stop ·
-4 no account · 5 hub refused the signature: try again later ·
-6 no answer, it may have been done or not (\"outcome\": \"unknown\"): look before you run it again · 130 stopped (Ctrl-C)";
+yo listen prints one JSON line per event:
+  {\"type\":\"ready\",\"user\",\"username\"}
+  {\"type\":\"message\",\"from\",\"group\",\"reply_to\",\"sent_at_ms\",
+   \"content\":\"yo|photo|video\",\"media\"}
+  {\"type\":\"not_sent\",\"user\",\"group\",\"sent_at_ms\",\"content\",\"media\"}
+   given up, did not arrive: see yo help listen
+  {\"type\":\"new_chat|profile|identity_changed|group_changed|device_added|
+   connection_changed|sent|probe|connect|decline|disconnect\",...}
+
+Some answers:
+  friends: [{user,name,handles,blocked}]
+  send:    {sent, waiting, retry_at_ms}
+  add:     {user,username}
+  status:  {user,username,device,bot,hub,listening,...}";
+
+const HELP_EXIT: &str = "Exit codes:
+  0    Done
+  1    Failed (see retryable)
+  2    Wrong usage
+  3    Device removed for good: stop
+  4    No account
+  5    Hub refused the signature: try again later
+  6    No answer, it may have been done or not (\"outcome\": \"unknown\"):
+       look before you run it again
+  130  Stopped (Ctrl-C)";
 
 const HELP_ENV: &str = "Environment (a flag wins over its variable):
   YO_PROFILE, YO_STATE  The account, as --profile and --state
   YO_HUB                The hub, as --hub
-  YO_TRUST_ROOTS, YO_ZK_PARAMS, YO_OHTTP_KEYS  Keys to pin, several with commas (one YO_ZK_PARAMS)
+  YO_TRUST_ROOTS, YO_ZK_PARAMS, YO_OHTTP_KEYS
+                        Keys to pin, several with commas (one YO_ZK_PARAMS)
   YO_JSON=1             JSON output, as --json
   NO_COLOR              No color, as --no-color
   YO_HTTP3=0            HTTP/2 only
   YO_SMALL_ENVELOPES=1  Smaller envelopes; the receiver's app must know them
-  YO_RECOVERY_LOOKUPS   Lookups a day for people with a new phone (default 10; more for a busy bot)
+  YO_RECOVERY_LOOKUPS   Lookups a day for people with a new phone (default 10;
+                        more for a busy bot)
   YO_TIMING=1           Timing notes on stderr";
 
 /// The words that are commands: anything else as the first word is a friend to send a Yo to.
@@ -990,6 +1067,28 @@ mod tests {
         }
         assert!(command_help("signup").unwrap().contains("  yo signup NAME [--human]\n"));
         assert!(command_help("svc").is_none());
+    }
+
+    /// A terminal is 80 columns wide unless someone made it wider.
+    #[test]
+    fn every_help_fits_80_columns() {
+        let mut texts: Vec<String> = [HELP, HELP_OUTPUT, HELP_EXIT, HELP_ENV].map(str::to_owned).into();
+        texts.extend(VERBS.iter().filter_map(|name| command_help(name)));
+        texts.extend(commands_list().into_iter().map(|(_, name, short)| format!("  {name:<10}  {short}")));
+        for line in texts.iter().flat_map(|text| text.lines()) {
+            assert!(line.chars().count() <= 80, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_command_named_beside_another_says_what_it_does_too() {
+        for name in ["unblock", "whoami", "inbox", "ack"] {
+            assert!(!command_help(name).unwrap().starts_with("USAGE"), "{name}");
+        }
+        for (name, flag) in [("listen", "--manual-ack "), ("listen", "--drain-media "), ("signout", "--local ")] {
+            assert!(command_help(name).unwrap().contains(&format!("\n  {flag}")), "{name} {flag}");
+        }
+        assert!(command_help("signout").unwrap().contains("The account itself stays"));
     }
 
     #[test]
