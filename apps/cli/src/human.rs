@@ -144,7 +144,7 @@ pub fn render(kind: &str, value: &Value) -> String {
         "groups" if value["group"].is_string() => format!("Group created  group:{}", s(&value["group"])),
         "groups" if value["added"].is_array() => {
             let added = match list(&value["added"]).len() {
-                0 => "In the group already".into(),
+                0 => "In the group now".into(),
                 1 => "Added 1 member".into(),
                 n => format!("Added {n} members"),
             };

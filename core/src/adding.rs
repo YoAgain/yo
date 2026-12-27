@@ -18,7 +18,7 @@ pub enum NotAdded {
     Failed,
 }
 
-/// What became of it. Who was in the group already is in neither.
+/// What became of it. In neither: who was in the group already, as far as was known here; they are in it now.
 #[derive(Debug, Default)]
 pub struct Added {
     pub added: Vec<String>,
@@ -101,41 +101,49 @@ impl Knows for Client {
 }
 
 type LeftOut = Vec<(String, NotAdded)>;
-type Choice = (Vec<String>, LeftOut);
+/// Who goes in, who does not and why, and who is in already.
+type Choice = (Vec<String>, LeftOut, Vec<String>);
 
-/// Who goes in, and who does not and why, by the group as it is known now.
+/// The choice by the group as it is known now.
 fn choose(client: &impl Knows, group: &str, users: &[String]) -> crate::Result<Choice> {
     let members = client.members(group).ok_or(Error::Protocol("not in this group"))?;
     let room = client.size().saturating_sub(members.len());
-    let (mut go, mut out) = (Vec::<String>::new(), LeftOut::new());
+    let (mut go, mut out, mut known) = (Vec::<String>::new(), LeftOut::new(), Vec::new());
     for user in users.iter().map(|user| user.to_ascii_lowercase()) {
-        if members.contains(&user) || go.contains(&user) || out.iter().any(|(u, _)| *u == user) {
+        if go.contains(&user) || known.contains(&user) || out.iter().any(|(u, _)| *u == user) {
             continue;
         }
         match client.why_not(&user) {
             Some(why) => out.push((user, why)),
+            None if members.contains(&user) => known.push(user),
             None if go.len() == room => out.push((user, NotAdded::Full)),
             None => go.push(user),
         }
     }
-    Ok((go, out))
+    Ok((go, out, known))
 }
 
 fn add_all<G: Grows>(client: &mut G, group: &str, users: &[String]) -> Result<Added, G::Error> {
     let mut limit = 0;
     for _ in 0..TRIES {
         let (chosen, size) = client.choose(group, users)?;
-        let (go, left_out) = chosen?;
+        let (go, left_out, known) = chosen?;
         limit = size;
-        if go.is_empty() {
+        // Who is in as far as is known here may have left meanwhile: the change goes by the hub's group.
+        let asked = [&go[..], &known].concat();
+        if asked.is_empty() {
             return Ok(Added { left_out, ..Default::default() });
         }
-        match client.add(group, &go)? {
+        match client.add(group, &asked)? {
             Ok(events) => return Ok(Added { added: go, left_out, events }),
             // It grew meanwhile, and is known so now: chosen anew.
             Err(Error::GroupFull(_)) => {}
-            Err(error) if go.len() == 1 || for_all(&error) => return Err(error.into()),
-            Err(_) => return one_by_one(client, group, go, left_out),
+            Err(error) if asked.len() == 1 || for_all(&error) => return Err(error.into()),
+            Err(_) => {
+                let mut done = one_by_one(client, group, asked, left_out)?;
+                done.added.retain(|user| go.contains(user));
+                return Ok(done);
+            }
         }
     }
     Err(Error::GroupFull(limit).into())
@@ -235,13 +243,14 @@ mod tests {
             if let Some(error) = &self.fails {
                 return Ok(Err(error.clone()));
             }
+            let users: Vec<String> = users.iter().filter(|user| !self.members.contains(user)).cloned().collect();
             if self.members.len() + users.len() > self.size {
                 return Ok(Err(Error::GroupFull(self.size)));
             }
             if users.iter().any(|u| Some(u.as_str()) == self.poison) {
                 return Ok(Err(Error::Protocol("a group answer")));
             }
-            self.members.extend_from_slice(users);
+            self.members.extend(users);
             Ok(Ok(Vec::new()))
         }
     }
@@ -270,6 +279,14 @@ mod tests {
         assert_eq!(done.added, names(&["b", "c"]), "a member, and one named twice, is nobody new");
         let out = [("bad", NotAdded::Blocked), ("old", NotAdded::Outdated), ("d", NotAdded::Full)];
         assert_eq!(done.left_out, out.map(|(u, why)| (u.to_owned(), why)));
+    }
+
+    #[test]
+    fn a_known_member_is_asked_about_too_but_for_one_who_cannot() {
+        let mut g = Fake { why: vec![("ann", NotAdded::Blocked)], ..of(4) };
+        let done = add_all(&mut g, "g", &names(&["ann", "me", "b"])).unwrap();
+        assert_eq!((done.added, done.left_out), (names(&["b"]), vec![("ann".into(), NotAdded::Blocked)]));
+        assert_eq!(g.changes, [2], "b, and me at the hub");
     }
 
     #[test]

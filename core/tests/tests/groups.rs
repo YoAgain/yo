@@ -269,6 +269,63 @@ fn several_are_added_at_once_and_one_left_out_holds_nobody() {
     }
 }
 
+/// One left, and the word of it is not here yet: added again they are in, not taken for one that is in already. Alone, and
+/// with one more.
+#[test]
+fn one_who_left_unknown_here_is_added_all_the_same() {
+    for more in [false, true] {
+        let hub = TestHub::start();
+        let mut p = people(&hub, 4);
+        let all: Vec<String> = p.iter().map(|c| c.user_id().to_owned()).collect();
+        let id = p[0].create_group("BACK", &all[1..3]).unwrap().0;
+        take(&mut p[2]);
+        p[2].accept_group(&id).unwrap();
+        take(&mut p[0]);
+        p[2].leave_group(&id).unwrap();
+        assert!(view(&p[2], &id).left);
+        assert!(view(&p[0], &id).members.contains(&all[2]), "not known here yet");
+        let users = if more { &all[2..] } else { &all[2..3] };
+        let done = add_each(&Alone((&mut p[0]).into()), &id, users).unwrap();
+        assert_eq!(done.left_out, []);
+        for (i, c) in p.iter_mut().enumerate().take(users.len() + 2) {
+            take(c);
+            let group = view(c, &id);
+            assert!(!group.left && group.members.contains(&all[2]), "more {more}, {i}: {:?}", group.members);
+            assert_eq!(group.members.len(), users.len() + 2, "more {more}, {i}");
+        }
+    }
+}
+
+/// One blocked here left, and the word of it is not here yet: added again they stay out and are named as blocked. Alone,
+/// and with one more, who goes in.
+#[test]
+fn one_blocked_who_left_unknown_here_stays_out_and_is_named() {
+    for more in [false, true] {
+        let hub = TestHub::start();
+        let mut p = people(&hub, 4);
+        let all: Vec<String> = p.iter().map(|c| c.user_id().to_owned()).collect();
+        let id = p[0].create_group("BLOCKED", &all[1..3]).unwrap().0;
+        take(&mut p[2]);
+        p[2].accept_group(&id).unwrap();
+        take(&mut p[0]);
+        p[0].set_blocked(&all[2], true).unwrap();
+        p[2].leave_group(&id).unwrap();
+        assert!(view(&p[0], &id).members.contains(&all[2]), "not known here yet");
+        let users = if more { &all[2..] } else { &all[2..3] };
+        let done = add_each(&Alone((&mut p[0]).into()), &id, users).unwrap();
+        take(&mut p[2]);
+        assert!(view(&p[2], &id).left, "more {more}: still out");
+        assert_eq!(done.left_out, [(all[2].clone(), NotAdded::Blocked)], "more {more}");
+        assert_eq!(done.added, users[1..], "more {more}");
+        for i in [0, 1] {
+            take(&mut p[i]);
+            let group = view(&p[i], &id);
+            assert!(!group.members.contains(&all[2]), "more {more}, {i}");
+            assert_eq!(group.members.len(), users.len() + 1, "more {more}, {i}");
+        }
+    }
+}
+
 /// With `group_send` enabled on the client against a hub that answers 404 (switched off, or no mesh), the first
 /// `/v1/group-send` attempt turns `group_send` off and delivers the same Yo pairwise to every member at once.
 #[test]

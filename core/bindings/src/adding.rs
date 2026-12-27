@@ -33,7 +33,7 @@ pub struct LeftOut {
     pub why: NotAdded,
 }
 
-/// Who came in, who did not and why (in neither: who was in already), and what the inbox brought.
+/// Who came in, who did not and why (in neither: who was in already, as far as was known here), and what the inbox brought.
 #[derive(uniffi::Record)]
 pub struct GroupAdded {
     pub added: Vec<String>,
