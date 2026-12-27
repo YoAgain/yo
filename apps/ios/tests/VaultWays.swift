@@ -20,7 +20,13 @@ struct VaultPasskey: Sendable {
   let credential: Data?
   init(_ door: YoVaultDoor) { credential = door.credential }
 }
+/// The account's devices on their way out (RemovedDevices.swift): none here.
+@MainActor final class RemovedDevices {
+  func open(_ user: String, client: @escaping () -> YoClient?, wentOut: @escaping () -> Void) {}
+}
+
 final class YoClient: @unchecked Sendable {
+  func userId() -> String { "me" }
   var doors: [YoVaultDoor] = []
   var offline = false
   func hasVault() -> Bool { true }

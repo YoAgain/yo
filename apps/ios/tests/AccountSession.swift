@@ -148,7 +148,13 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
 }
 
 /// The store around the shipped lines.
+/// The account's devices on their way out (RemovedDevices.swift): nothing of it goes on once signed out.
+@MainActor final class RemovedDevices {
+  private(set) var closed = 0
+  func close() { closed += 1 }
+}
 @MainActor class Stubs {
+  let removed = RemovedDevices()
   enum Unopened: Error { case notNow, gone }
   /// What the state on the disk gives.
   nonisolated(unsafe) static var disk: @Sendable () throws -> Opened = { throw YoError.Save(message: "Busy") }
@@ -242,6 +248,7 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
     check(store.session == first, "the client opened anew, the account changed otherwise: the same session")
     let trips = RoundTripProbe.shared.forgotten
     store.reset()
+    check(store.removed.closed == 1, "devices on their way out")
     store.account = Account(userID: ann)
     check(store.session != first, "the same account in again: another session")
     let second = store.session

@@ -9,8 +9,14 @@ enum YoVaultMode { case notShown, dryRun, enforced }
 enum YoMigrated { case notOffered, made(keychain: Data), done }
 struct Busy: Error {}
 
+/// The account's devices on their way out (RemovedDevices.swift): none here.
+@MainActor final class RemovedDevices {
+  func open(_ user: String, client: @escaping () -> YoClient?, wentOut: @escaping () -> Void) {}
+}
+
 final class YoClient: @unchecked Sendable {
   let userID: Data
+  func userId() -> String { userID.base64EncodedString() }
   init(_ user: UInt8) { userID = Data([user]) }
   var enforced = false
   /// The state's turn is another's (an extension): the mode cannot be written now.
