@@ -37,7 +37,7 @@ CORE_UI = ROOT / "core/ui/src"
 IOS_DEV_ONLY = {"Hitches.swift", "PerfProbe.swift"}
 IOS_SCOPE = [p for p in sorted((IOS / "Sources/YoApp/Settings").glob("*.swift")) if p.name not in IOS_DEV_ONLY] + [
     IOS / f"Sources/YoApp/Account/{name}.swift"
-    for name in ["AccountPage", "AccountRecovery", "AccountSync", "Blocked", "Contacts", "DeviceLimit", "Devices", "PasskeysPage", "SecureName",
+    for name in ["AccountPage", "AccountRecovery", "AccountSync", "Blocked", "Contacts", "DeviceLimit", "Devices", "PasskeysPage", "RemovedDevices", "SecureName",
                  "Services"]
 ] + [IOS / "Sources/YoApp/App/NotSentYetNotice.swift",  # a notification, in every language
      IOS / "Sources/YoApp/Account/ReplacedNote.swift"]

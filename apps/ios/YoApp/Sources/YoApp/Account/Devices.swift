@@ -93,6 +93,8 @@ import YoCore
 struct OwnDevice: Sendable, Identifiable, Equatable {
   let number: UInt8
   let lastSeen: Date
+  /// When it registered, as the hub says it: with the number, which device it is.
+  let created: UInt64
   let app: String
   /// The name the account's vault keeps for it (Oy spec 2.6), if any.
   let given: String?
@@ -118,6 +120,7 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
   private init(_ device: YoDevice) {
     number = device.number
     lastSeen = Date(timeIntervalSince1970: Double(device.lastSeenMs) / 1000)
+    created = device.createdAtMs
     app = device.app
     given = device.name.flatMap { $0.isEmpty ? nil : $0 }
   }
@@ -178,20 +181,30 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
 }
 
 extension AccountStore {
-  func ownDevices() async throws -> [OwnDevice] {
-    try await ownDevicesAndMine().devices
-  }
+  /// How many the account has, without those on their way out.
+  func deviceCount() async throws -> Int { removed.shown(try await listedDevices().devices).count }
 
-  /// The account's devices and this one's number, off the main actor (the client may be busy receiving).
   func ownDevicesAndMine() async throws -> (devices: [OwnDevice], mine: UInt8) {
-    guard let client else { throw AccountError.hub(.State) }
-    return try await Hub.run { (OwnDevice.all(try client.ownDevices()), client.deviceNumber()) }
+    let (devices, mine) = try await listedDevices()
+    return (OwnDevice.all(devices), mine)
   }
 
-  func removeDevice(_ number: UInt8) async throws {
+  /// The account's devices as the hub lists them and this one's number, off the main actor (the client may be busy
+  /// receiving).
+  func listedDevices() async throws -> (devices: [YoDevice], mine: UInt8) {
     guard let client else { throw AccountError.hub(.State) }
-    defer { devicesChanged() }  // also with the answer lost: it may be gone
-    try await Hub.run { try client.removeDevice(number: number) }
+    return try await Hub.run { (try client.ownDevices(), client.deviceNumber()) }
+  }
+
+  /// Takes a device out now, for who waits for it. An error only where the hub still has it or cannot be asked.
+  func takeOut(_ device: OwnDevice) async throws {
+    guard let client else { throw AccountError.hub(.State) }
+    defer { devicesChanged() }
+    switch try await Hub.run({ try client.takeOutDevice(number: device.number, createdAtMs: device.created) }) {
+    case .gone: return
+    case .listed(let problem): throw NotRemoved(problem: problem)
+    case .unknown: throw NotRemoved(problem: .noConnection)
+    }
   }
 
   /// Names this device for the account's devices (kept in the vault, Oy spec 2.6).
@@ -247,7 +260,7 @@ extension AccountStore {
 @MainActor
 struct DevicesPage: View {
   @Environment(AccountStore.self) private var accounts
-  @State private var devices: [OwnDevice] = []
+  @State private var listed: [YoDevice] = []
   @State private var mine: UInt8?
   @State private var removing: OwnDevice?
   @State private var scanning = false
@@ -255,7 +268,10 @@ struct DevicesPage: View {
   @State private var naming = false
   @State private var newName = ""
 
+  private var devices: [OwnDevice] { OwnDevice.all(accounts.removed.shown(listed)) }
+
   var body: some View {
+    let devices = devices
     Form {
       Section {
         Button { scanning = true } label: {
@@ -267,6 +283,12 @@ struct DevicesPage: View {
         }
         .tint(Color(.label))
         .accessibilityIdentifier("devices.add")
+      } footer: {
+        // Above the list: under sixteen devices nobody would see it.
+        if !accounts.removed.waiting.isEmpty {
+          Text(tr("Still removing %@", accounts.removed.waiting.formatted(.list(type: .and).locale(SettingsLanguage.shared.locale))))
+            .accessibilityIdentifier("devices.waiting")
+        }
       }
       Section {
         ForEach(devices) { device in
@@ -277,6 +299,9 @@ struct DevicesPage: View {
                 Text(device.settingsLastSeen(mine: device.number == mine))
                   .font(.footnote)
                   .foregroundStyle(.secondary)
+                if accounts.removed.failed(device) {
+                  Text(tr("Not removed, still signed in")).font(.footnote).foregroundStyle(.red)
+                }
               }
             } icon: {
               Image(systemName: device.symbol)
@@ -299,10 +324,21 @@ struct DevicesPage: View {
         Text(tr("%lld of 16 Devices", devices.count))
       }
     }
+    .animation(.default, value: devices)
     .navigationTitle(tr("Devices"))
     .accessibilityIdentifier("devices.page")
-    .refreshable { await load() }
-    .task { await load() }
+    .refreshable {
+      accounts.removed.again()
+      await load()
+    }
+    .task {
+      await load()
+      problem = accounts.removed.seen() ?? problem
+    }
+    .onChange(of: accounts.removed.changes) {
+      listed.removeAll { accounts.removed.gone($0) }
+      if let failed = accounts.removed.seen() { problem = failed }
+    }
     .sheet(isPresented: $scanning, onDismiss: { Task { await load() } }) {
       // Half height: the camera in a card.
       NavigationStack { ScanPage(close: { scanning = false }, done: { scanning = false }) }
@@ -312,7 +348,7 @@ struct DevicesPage: View {
     }
     .alert(tr("Remove %@?", removing?.settingsName ?? ""), isPresented: $removing.isPresent) {
       Button(tr("Remove"), role: .destructive) {
-        if let device = removing { Task { await remove(device) } }
+        if let device = removing { accounts.removed.remove(device) }
       }
       Button(tr("Cancel"), role: .cancel) { removing = nil }
     } message: {
@@ -329,26 +365,13 @@ struct DevicesPage: View {
   }
 
   private func load() async {
-    do { (devices, mine) = try await accounts.ownDevicesAndMine() } catch { problem = Problems.words(for: error) }
+    do { (listed, mine) = try await accounts.listedDevices() } catch { problem = Problems.words(for: error) }
   }
 
   private func rename() async {
     do {
       try await accounts.nameThisDevice(String(newName.prefix(32)))
       await load()
-    } catch {
-      problem = Problems.words(for: error)
-    }
-  }
-
-  private func remove(_ device: OwnDevice) async {
-    do {
-      let now = try await deviceRemoved(
-        device.number, remove: { try await accounts.removeDevice(device.number) },
-        reload: { try await accounts.ownDevicesAndMine() }, numbers: { $0.devices.map(\.number) })
-      withAnimation {
-        if let now { (devices, mine) = now } else { devices.removeAll { $0.number == device.number } }
-      }
     } catch {
       problem = Problems.words(for: error)
     }
@@ -584,9 +607,8 @@ struct LinkConfirmSheet: View {
         replacing: pick,
         check: { try await accounts.checkLink(offer) },
         remove: { number in
-          _ = try await deviceRemoved(
-            number, remove: { try await accounts.removeDevice(number) },
-            reload: { try await accounts.ownDevicesAndMine() }, numbers: { $0.devices.map(\.number) })
+          guard let device = full?.first(where: { $0.number == number }) else { return }
+          try await accounts.takeOut(device)
         },
         freed: { (full, pick) = (nil, nil) },
         approve: { inbox.deviceApproved(try await accounts.approveLink(offer), accounts: accounts) })

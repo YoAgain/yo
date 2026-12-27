@@ -64,6 +64,9 @@
     <string name="md_paste_code">Colar código</string>
     <string name="md_remove_message">Ele será desconectado e não poderá enviar nem receber Yos até ser vinculado de novo.</string>
     <string name="md_remove_title">Remover %1$s?</string>
+    <string name="md_not_removed">%1$s não foi removido</string>
+    <string name="md_still_signed_in">Não removido, ainda conectado</string>
+    <string name="md_still_removing">Ainda removendo %1$s</string>
     <string name="md_scan">Escanear</string>
     <string name="md_scan_again">Escanear de novo</string>
     <string name="md_security">Segurança</string>

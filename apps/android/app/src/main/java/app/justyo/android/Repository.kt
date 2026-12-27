@@ -189,9 +189,36 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     fun disableDeviceLinks() { deviceCapability = false }
     fun ownDevices() = checkNotNull(client).ownDevices()
     fun deviceNumber() = checkNotNull(client).deviceNumber()
-    /** Counted also with the answer lost: it may be gone. */
-    fun removeDevice(number: UByte) = try { checkNotNull(client).removeDevice(number) }
-        finally { mutable.update { it.copy(devicesChanged = it.devicesChanged + 1) } }
+    /** Settings › Devices › Remove. */
+    fun remove(device: YoDevice, name: String) { client?.let { c -> scope.launch(Dispatchers.IO) { removed.remove(c.userId(), device, name) } } }
+    private fun devicesChanged() = mutable.update { it.copy(devicesChanged = it.devicesChanged + 1) }
+    /** Takes a device out now, for who waits for it. An error only where the hub still has it or cannot be asked. */
+    fun takeOut(device: YoDevice) = try { takenOut(checkNotNull(client).takeOutDevice(device.number, device.createdAtMs)) }
+        finally { devicesChanged() }
+    @Volatile private var removalTold: String? = null
+    /** The account's devices on their way out (Settings › Devices). */
+    internal val removed by lazy {
+        RemovedDevices(scope,
+            take = { removal ->
+                val origin = sessions.origin
+                client?.let { c ->
+                    withContext(Dispatchers.IO) {
+                        try { c.takeOutDevice(removal.number, removal.createdAtMs) }
+                        catch (e: YoException.Replaced) { ifReplaced(e, origin); null }
+                    }
+                }
+            },
+            read = { vault.read(RemovedDevices.KEY)?.decodeToString() },
+            write = { saved -> if (saved == null) vault.delete(RemovedDevices.KEY) else vault.write(RemovedDevices.KEY, saved.encodeToByteArray()) },
+            say = { failed, retry ->
+                val text = notRemoved(context, failed)
+                removalTold?.takeIf { it != text }?.let(Problems::unsay)
+                removalTold = text
+                Problems.say(text, stays = true, retry)
+            },
+            unsay = { removalTold?.let(Problems::unsay); removalTold = null },
+            wentOut = ::devicesChanged)
+    }
     /** Names this device for the account's devices, kept in the vault (Oy spec 2.6). */
     fun nameThisDevice(name: String) = checkNotNull(client).setDeviceName(name)
     /** The ways back into the account (Oy spec 2.6); none without a vault. The cloud counts once its copy is written. */
@@ -660,6 +687,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             command { remake() }
             repeater.ask()
             cleanupOwnDevice(restored)
+            removed.open(restored.userId())
             scope.launch(Dispatchers.IO) {
                 vaultStep(restored)
                 // A key made here that the hub does not have yet (shared, perhaps): saved, if none can be replaced. In
@@ -1630,6 +1658,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             notifications.unsent(false); YoWork.cancelUnsent(context)
             // The hub's connections may be gone (the phone slept, the network moved on).
             transport.foreground(true) { online.trySend(Unit) }
+            client?.let { c -> scope.launch(Dispatchers.IO) { removed.open(c.userId()) } }
             online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
         } else {
             transport.foreground(false)
@@ -2713,7 +2742,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             media.clear(); synchronized(unsentYos) { mediaUnsent.clear() } // it tells of its own until then
             file.delete(vault.read("state-key"))
             synchronized(undeliveredLock) { sessions.clearing {
-                vault.clear(); passkeyBackup = false; undeliveredShown = emptySet()
+                removed.close(); vault.clear(); passkeyBackup = false; undeliveredShown = emptySet()
                 seen.clear(); unseen.clear(); removedUsers.clear(); arrivedUsers.clear(); askedNames.clear(); clearTemporaryMedia()
                 synchronized(listLock) {
                     listJob?.cancel();unseenJob?.cancel();orderSave?.cancel();displayedOrder=emptyList();list=YoList()
@@ -2861,6 +2890,12 @@ internal fun nameDue(kept: YoFriend, row: Friend, placeholder: String): Boolean 
 fun String.hexBytes() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 fun ByteArray.sha256Hex(): String = java.security.MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
+/** What Devices or, with it closed, the banner says of a removal that did not happen. */
+internal fun notRemoved(context: Context, failed: YoRemovalFailed): String {
+    val what = context.getString(R.string.md_not_removed, failed.removal.name)
+    return failed.problem?.let { "$what: ${productProblemText(it, Words)}" } ?: what
+}
+
 fun friendlyError(context: Context, error: Exception, removedAsInactive: Boolean = false): String = when (error) {
     is YoException.Network -> context.getString(R.string.ui_yo_can_t_reach_its_server_check_your_connection_and_try_again)
     is YoException.Replaced -> context.getString(if (removedAsInactive) R.string.device_removed_inactive else R.string.device_replaced)

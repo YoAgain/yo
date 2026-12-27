@@ -271,7 +271,11 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
     fun open(next: String) { trail = trail + next }
     val capable by produceState(repo.cachedAddsDevices(), page) { value = repo.addsDevices() }
     var ownNumber by remember { mutableStateOf<UByte?>(null) }
-    var devices by remember { mutableStateOf<List<YoDevice>?>(null) }
+    var listed by remember { mutableStateOf<List<YoDevice>?>(null) }
+    val removals by repo.removed.changes.collectAsState()
+    LaunchedEffect(removals) { listed = listed?.filterNot(repo.removed::gone) }
+    // Without those on their way out.
+    val devices = remember(listed, removals) { listed?.let(repo.removed::shown) }
     var revision by remember { mutableIntStateOf(0) }
     var devicesError by remember { mutableStateOf<String?>(null) }
     val serviceCount by produceState<Int?>(null, page, s.connectionsChanged) {
@@ -288,7 +292,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
             try {
                 val (number, list) = withContext(Dispatchers.IO) { repo.deviceNumber() to repo.ownDevices() }
                 ownNumber = number
-                devices = list
+                listed = list
             }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { devicesError = friendlyError(context, e); repo.ifReplaced(e, origin) }
@@ -626,7 +630,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                             Setting(stringResource(R.string.ui_left_handed), Icons.Default.PanTool, checked = s.leftHanded,
                                 onChecked = { on -> repo.command { settings(left = on) } }))
                     }
-                    shown == "Devices" -> DevicesPage(repo, s.hasVault, ownNumber, devices, devicesError, { revision++ }, { open("Scan") })
+                    shown == "Devices" -> DevicesPage(repo, s.hasVault, ownNumber, devices, removals, devicesError, { revision++ }, { open("Scan") })
                     // Another account: nothing of the one before stays on it.
                     shown == "Services" -> key(s.username) { ServicesPage(repo, s.friends, onClose) }
                     // iOS HelpPage: the tutorial, then Status and About & Licenses with the version.

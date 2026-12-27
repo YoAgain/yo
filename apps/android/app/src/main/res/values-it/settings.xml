@@ -64,6 +64,9 @@
     <string name="md_paste_code">Incolla codice</string>
     <string name="md_remove_message">Verrà disconnesso e non potrà inviare né ricevere Yo finché non sarà di nuovo collegato.</string>
     <string name="md_remove_title">Rimuovere %1$s?</string>
+    <string name="md_not_removed">%1$s non è stato rimosso</string>
+    <string name="md_still_signed_in">Non rimosso, ancora connesso</string>
+    <string name="md_still_removing">Rimozione in corso: %1$s</string>
     <string name="md_scan">Scansiona</string>
     <string name="md_scan_again">Scansiona di nuovo</string>
     <string name="md_security">Sicurezza</string>

@@ -64,6 +64,9 @@
     <string name="md_paste_code">Pegar código</string>
     <string name="md_remove_message">Se cerrará su sesión y no podrá enviar ni recibir Yos hasta que se vuelva a vincular.</string>
     <string name="md_remove_title">¿Quitar %1$s?</string>
+    <string name="md_not_removed">No se quitó %1$s</string>
+    <string name="md_still_signed_in">No se quitó, su sesión sigue abierta</string>
+    <string name="md_still_removing">Todavía se está quitando %1$s</string>
     <string name="md_scan">Escanear</string>
     <string name="md_scan_again">Escanear otra vez</string>
     <string name="md_security">Seguridad</string>

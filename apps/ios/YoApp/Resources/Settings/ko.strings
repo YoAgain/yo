@@ -4,6 +4,7 @@
 "%1$@ can Yo you and you can Yo %1$@." = "%@ 님과 서로 Yo를 보낼 수 있어요.";
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@은(는) 더 이상 Yo를 보낼 수 없고 내 계정 정보를 지워요. 나중에 다시 연결할 수 있어요.";
 "%@ this month" = "이번 달 %@";
+"%@ wasn’t removed" = "%@ 제거 안 됨";
 "%@, done" = "%@, 완료";
 "%@, test Yo to Yo roundtrip" = "%@, Yo 간 왕복 테스트";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, Yo 간 왕복: %2$@";
@@ -132,6 +133,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "‘왼손잡이’를 켜면 바의 좌우가 바뀌고 설정이 오른쪽 아래로 옮겨져요.";
 "Link" = "연결";
 "Link the new device?" = "새 기기를 연결할까요?";
+"Not removed, still signed in" = "제거 안 됨, 아직 로그인됨";
+"Still removing %@" = "제거하는 중: %@";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "계정에 기기가 16대 있어요. 제거할 기기를 고르세요. 로그아웃돼요.";
 "Code Expired" = "코드 만료됨";
 "Remove and Link" = "제거하고 연결";

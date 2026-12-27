@@ -169,7 +169,10 @@ struct YoApp: App {
       forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
     ) { [weak accounts] _ in
       Task.detached { await YoSend.sendLate(settled: true) }
-      Task { await accounts?.saveSyncedAgain() }
+      Task {
+        await accounts?.removed.again()
+        await accounts?.saveSyncedAgain()
+      }
     }
     Reconnect.inbox = { inbox.reconnect() }
     Reconnect.accounts = { accounts.openNow(wake: true) }

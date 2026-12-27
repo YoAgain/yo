@@ -4,6 +4,7 @@
 "%1$@ can Yo you and you can Yo %1$@." = "%@とあなたはお互いにYoを送れます。";
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@はあなたにYoを送れなくなり、あなたのアカウントを忘れます。あとで再接続できます。";
 "%@ this month" = "今月 %@";
+"%@ wasn’t removed" = "%@を削除できませんでした";
 "%@, done" = "%@、完了";
 "%@, test Yo to Yo roundtrip" = "%@、YoからYoへの往復をテスト";
 "%@, Yo to Yo roundtrip: %@" = "%1$@、YoからYoへの往復：%2$@";
@@ -132,6 +133,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "「左利き」ではバーの左右が入れ替わり、設定が右下に移動します。";
 "Link" = "リンク";
 "Link the new device?" = "新しいデバイスをリンクしますか？";
+"Not removed, still signed in" = "未削除・サインイン中";
+"Still removing %@" = "削除中: %@";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "アカウントには16台のデバイスがあります。削除する1台を選んでください。サインアウトされます。";
 "Code Expired" = "コードの期限切れ";
 "Remove and Link" = "削除してリンク";

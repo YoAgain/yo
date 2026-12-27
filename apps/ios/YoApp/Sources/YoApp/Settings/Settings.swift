@@ -221,7 +221,7 @@ struct SettingsView: View {
       .task(id: path) {
         guard path.isEmpty else { return }
         linking = await DeviceLinking.check()
-        if linking { deviceCount = try? await accounts.ownDevices().count }
+        if linking { deviceCount = try? await accounts.deviceCount() }
       }
       .task(id: "\(sheet == nil)/\(accounts.client != nil)/\(inbox.connectionsChanged)") {
         guard sheet == nil else { return }

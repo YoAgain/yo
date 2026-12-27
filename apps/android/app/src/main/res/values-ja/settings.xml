@@ -64,6 +64,9 @@
     <string name="md_paste_code">コードを貼り付け</string>
     <string name="md_remove_message">サインアウトされ、再びリンクするまでYoの送受信ができなくなります。</string>
     <string name="md_remove_title">%1$sを削除しますか？</string>
+    <string name="md_not_removed">%1$sを削除できませんでした</string>
+    <string name="md_still_signed_in">未削除・サインイン中</string>
+    <string name="md_still_removing">削除中: %1$s</string>
     <string name="md_scan">スキャン</string>
     <string name="md_scan_again">再スキャン</string>
     <string name="md_security">セキュリティ</string>

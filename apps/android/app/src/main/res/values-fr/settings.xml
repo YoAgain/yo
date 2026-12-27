@@ -64,6 +64,9 @@
     <string name="md_paste_code">Coller un code</string>
     <string name="md_remove_message">Il sera déconnecté et ne pourra plus envoyer ni recevoir de Yos avant d’être à nouveau associé.</string>
     <string name="md_remove_title">Retirer %1$s ?</string>
+    <string name="md_not_removed">%1$s n’a pas été retiré</string>
+    <string name="md_still_signed_in">Non retiré, toujours connecté</string>
+    <string name="md_still_removing">Retrait en cours : %1$s</string>
     <string name="md_scan">Scanner</string>
     <string name="md_scan_again">Scanner à nouveau</string>
     <string name="md_security">Sécurité</string>

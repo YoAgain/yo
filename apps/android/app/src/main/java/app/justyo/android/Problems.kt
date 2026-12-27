@@ -55,8 +55,11 @@ object Problems {
      *  until there is room ([StorageFull.look]). */
     internal fun standing(problem: ProductProblem) = productProblemPassing(problem) || ofPhone(problem)
 
-    /** What this phone itself lacks for an action (no screen lock), in its own words; it hides after 6 s as well. */
-    fun say(text: String, retry: (() -> Unit)? = null) = add(text, false, retry)
+    /** What this phone itself lacks for an action (no screen lock), in its own words; it hides after 6 s as well,
+     *  or [stays] until [unsay]. */
+    fun say(text: String, stays: Boolean = false, retry: (() -> Unit)? = null) = add(text, stays, retry)
+    /** What [say] told is over. */
+    fun unsay(text: String) = synchronized(active) { active.remove(text)?.let { it.expiry?.cancel(); publish() }; Unit }
 
     private fun add(problem: Any, passing: Boolean, retry: (() -> Unit)?) = synchronized(active) {
         active.remove(problem)?.expiry?.cancel()

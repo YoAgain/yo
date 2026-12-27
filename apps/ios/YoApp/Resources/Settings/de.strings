@@ -4,6 +4,7 @@
 "%1$@ can Yo you and you can Yo %1$@." = "%@ und du könnt euch ein Yo senden.";
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@ kann dir kein Yo mehr senden und vergisst deinen Account. Du kannst den Dienst später wieder verbinden.";
 "%@ this month" = "%@ diesen Monat";
+"%@ wasn’t removed" = "%@ wurde nicht entfernt";
 "%@, done" = "%@, erledigt";
 "%@, test Yo to Yo roundtrip" = "%@, Yo-zu-Yo-Round-Trip testen";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, Yo-zu-Yo-Round-Trip: %2$@";
@@ -133,6 +134,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "„Linkshänder“ tauscht die Seiten der Leisten und legt die Einstellungen nach unten rechts.";
 "Link" = "Verknüpfen";
 "Link the new device?" = "Neues Gerät verknüpfen?";
+"Not removed, still signed in" = "Nicht entfernt, noch angemeldet";
+"Still removing %@" = "%@ wird noch entfernt";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "Dein Account hat 16 Geräte. Wähle eines zum Entfernen; es wird abgemeldet.";
 "Code Expired" = "Code abgelaufen";
 "Remove and Link" = "Entfernen und verknüpfen";

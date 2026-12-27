@@ -64,6 +64,9 @@
     <string name="md_paste_code">Вставить код</string>
     <string name="md_remove_message">Устройство выйдет из аккаунта и не сможет отправлять и получать Yo, пока его снова не привяжут.</string>
     <string name="md_remove_title">Удалить %1$s?</string>
+    <string name="md_not_removed">Не удалено: %1$s</string>
+    <string name="md_still_signed_in">Не удалено, вход ещё активен</string>
+    <string name="md_still_removing">Ещё удаляется: %1$s</string>
     <string name="md_scan">Сканировать</string>
     <string name="md_scan_again">Сканировать снова</string>
     <string name="md_security">Безопасность</string>

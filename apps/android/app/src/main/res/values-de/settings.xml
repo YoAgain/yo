@@ -64,6 +64,9 @@
     <string name="md_paste_code">Code einfügen</string>
     <string name="md_remove_message">Das Gerät wird abgemeldet und kann keine Yos senden oder empfangen, bis es wieder verknüpft ist.</string>
     <string name="md_remove_title">%1$s entfernen?</string>
+    <string name="md_not_removed">%1$s wurde nicht entfernt</string>
+    <string name="md_still_signed_in">Nicht entfernt, noch angemeldet</string>
+    <string name="md_still_removing">%1$s wird noch entfernt</string>
     <string name="md_scan">Scannen</string>
     <string name="md_scan_again">Erneut scannen</string>
     <string name="md_security">Sicherheit</string>

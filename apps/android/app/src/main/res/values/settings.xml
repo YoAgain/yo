@@ -65,6 +65,9 @@
     <string name="md_paste_code">Paste Code Instead</string>
     <string name="md_remove_message">It gets signed out and can’t send or get Yos until it’s linked again.</string>
     <string name="md_remove_title">Remove %1$s?</string>
+    <string name="md_not_removed">%1$s wasn’t removed</string>
+    <string name="md_still_signed_in">Not removed, still signed in</string>
+    <string name="md_still_removing">Still removing %1$s</string>
     <string name="md_scan">Scan</string>
     <string name="md_scan_again">Scan Again</string>
     <string name="md_security">Security</string>

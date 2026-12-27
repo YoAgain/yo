@@ -64,6 +64,9 @@
     <string name="md_paste_code">코드 붙여넣기</string>
     <string name="md_remove_message">로그아웃되며 다시 연결할 때까지 Yo를 보내거나 받을 수 없어요.</string>
     <string name="md_remove_title">%1$s을(를) 제거할까요?</string>
+    <string name="md_not_removed">%1$s 제거 안 됨</string>
+    <string name="md_still_signed_in">제거 안 됨, 아직 로그인됨</string>
+    <string name="md_still_removing">제거하는 중: %1$s</string>
     <string name="md_scan">스캔</string>
     <string name="md_scan_again">다시 스캔</string>
     <string name="md_security">보안</string>

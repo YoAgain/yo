@@ -4,6 +4,7 @@
 "%1$@ can Yo you and you can Yo %1$@." = "Вы и %@ сможете отправлять друг другу Yo.";
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@ больше не сможет отправлять вам Yo и забудет ваш аккаунт. Подключить снова можно позже.";
 "%@ this month" = "%@ в этом месяце";
+"%@ wasn’t removed" = "Не удалено: %@";
 "%@, done" = "%@, готово";
 "%@, test Yo to Yo roundtrip" = "%@, проверить путь Yo туда и обратно";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, путь Yo туда и обратно: %2$@";
@@ -135,6 +136,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "«Для левши» меняет стороны панелей и переносит «Настройки» в правый нижний угол.";
 "Link" = "Привязать";
 "Link the new device?" = "Привязать новое устройство?";
+"Not removed, still signed in" = "Не удалено, вход ещё активен";
+"Still removing %@" = "Ещё удаляется: %@";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "В вашем аккаунте 16 устройств. Выберите, какое удалить; оно выйдет из аккаунта.";
 "Code Expired" = "Код истёк";
 "Remove and Link" = "Удалить и привязать";

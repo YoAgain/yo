@@ -4,6 +4,7 @@
 "%1$@ can Yo you and you can Yo %1$@." = "Εσύ και η επαφή %@ θα μπορείτε να στέλνετε Yo μεταξύ σας.";
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "Η υπηρεσία %@ δεν μπορεί πια να σου στέλνει Yo και ξεχνά τον λογαριασμό σου. Μπορείς να τη συνδέσεις ξανά αργότερα.";
 "%@ this month" = "%@ αυτόν τον μήνα";
+"%@ wasn’t removed" = "Δεν αφαιρέθηκε: %@";
 "%@, done" = "%@, ολοκληρώθηκε";
 "%@, test Yo to Yo roundtrip" = "%@, δοκιμή μετάβασης-επιστροφής Yo σε Yo";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, μετάβαση-επιστροφή Yo σε Yo: %2$@";
@@ -133,6 +134,8 @@
 "Left-Handed swaps the bars’ sides and moves Settings to the bottom right." = "Το «Αριστερόχειρας» αλλάζει πλευρά στις μπάρες και μεταφέρει τις Ρυθμίσεις κάτω δεξιά.";
 "Link" = "Σύνδεση";
 "Link the new device?" = "Σύνδεση της νέας συσκευής;";
+"Not removed, still signed in" = "Δεν αφαιρέθηκε, παραμένει συνδεδεμένη";
+"Still removing %@" = "Αφαιρείται ακόμη: %@";
 "Your account has 16 devices. Choose one to remove; it gets signed out." = "Ο λογαριασμός σου έχει 16 συσκευές. Διάλεξε μία για αφαίρεση· θα αποσυνδεθεί.";
 "Code Expired" = "Ο κωδικός έληξε";
 "Remove and Link" = "Αφαίρεση και σύνδεση";

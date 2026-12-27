@@ -111,10 +111,9 @@ internal fun sameNamed(devices: List<YoDevice>, called: (YoDevice) -> String): S
     return "$seen · ${stringResource(R.string.md_linked_on, linked)}"
 }
 
-@Composable internal fun DevicesPage(repo: Repository, hasVault: Boolean, ownNumber: UByte?, devices: List<YoDevice>?, loadError: String?, refresh: () -> Unit, scan: () -> Unit) {
+@Composable internal fun DevicesPage(repo: Repository, hasVault: Boolean, ownNumber: UByte?, devices: List<YoDevice>?, changes: Int, loadError: String?, refresh: () -> Unit, scan: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
     var removeError by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<YoDevice?>(null) }
     var naming by remember { mutableStateOf<String?>(null) }
@@ -128,11 +127,18 @@ internal fun sameNamed(devices: List<YoDevice>, called: (YoDevice) -> String): S
         return
     }
     val same = sameNamed(devices)
+    val names = devices.associate { it.number to it.title(same) }
+    LaunchedEffect(changes) { withContext(Dispatchers.IO) { repo.removed.seen() }?.let { removeError = notRemoved(context, it) } }
+    removeError?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.error) }
+    // Above the list: under sixteen devices nobody would see it.
+    repo.removed.waiting().takeIf { it.isNotEmpty() }?.let {
+        Text(stringResource(R.string.md_still_removing, it.joinToString()), Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+    }
     Section(stringResource(R.string.md_devices_count, devices.size), null,
         *devices.map { device ->
             val own = ownNumber == device.number
             Setting(device.title(same), leading = { DeviceIcon(device) },
-                supporting = device.seen(same, own),
+                supporting = device.seen(same, own) + if (repo.removed.failed(device)) "\n${stringResource(R.string.md_still_signed_in)}" else "",
                 trailing = if (ownNumber == null) null else if (own) {
                     // The vault keeps the name.
                     if (!hasVault) null else { {
@@ -164,33 +170,15 @@ internal fun sameNamed(devices: List<YoDevice>, called: (YoDevice) -> String): S
             dismissButton = { TextButton(onClick = { naming = null }) { Text(stringResource(R.string.settings_cancel)) } })
     }
     removing?.let { device ->
-        AlertDialog(onDismissRequest = { if (!busy) removing = null },
-            title = { Text(stringResource(R.string.md_remove_title, device.title(same))) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.md_remove_message))
-                    removeError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = { TextButton(enabled = !busy, onClick = {
-                busy = true
-                scope.launch {
-                    val origin = repo.sessions.origin
-                    try {
-                        withContext(Dispatchers.IO) { repo.removeDevice(device.number) }
-                        removing = null
-                        refresh()
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        repo.ifReplaced(e, origin)
-                        if (e is YoException.Refused && e.status.toInt() == 404) {
-                            removing = null
-                            refresh()
-                        } else removeError = friendlyError(context, e)
-                    } finally { busy = false }
-                }
+        val name = names[device.number] ?: device.title(same)
+        AlertDialog(onDismissRequest = { removing = null },
+            title = { Text(stringResource(R.string.md_remove_title, name)) },
+            text = { Text(stringResource(R.string.md_remove_message)) },
+            confirmButton = { TextButton(onClick = {
+                removing = null
+                repo.remove(device, name)
             }) { Text(stringResource(R.string.settings_remove), color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { removing = null }) { Text(stringResource(R.string.settings_cancel)) } })
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.settings_cancel)) } })
     }
 }
 
@@ -222,11 +210,7 @@ internal fun sameNamed(devices: List<YoDevice>, called: (YoDevice) -> String): S
     var picked by remember { mutableStateOf<UByte?>(null) }
     suspend fun ask() = withContext(Dispatchers.IO) { devicesToChoose(repo.ownDevices(), repo.deviceNumber()) }
     suspend fun remove(number: UByte) = withContext(Dispatchers.IO) {
-        try { repo.removeDevice(number) }
-        catch (e: YoException.Refused) {
-            // Gone already (its removal's answer lost, or removed elsewhere), and only then as good as removed.
-            if (e.status.toInt() != 404 || repo.ownDevices().any { it.number == number }) throw e
-        }
+        full?.firstOrNull { it.number == number }?.let(repo::takeOut)
     }
     LaunchedEffect(Unit) {
         // Not known (no connection): asked again by Link.

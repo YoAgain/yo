@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Taking a device out in Settings > Devices on Linux, without a device or the Rust FFI: only one that is gone at the hub
-# already counts as taken out, every other error stays one.
+# A new device in place of another on Linux, without a device or the Rust FFI: nothing goes for a code that is over, and
+# never a second one. What a removal itself tells is the core's (core/tests/tests/removals.rs).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 app="$here/../YoApp/Sources/YoApp"

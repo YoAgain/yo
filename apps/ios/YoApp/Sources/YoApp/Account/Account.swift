@@ -165,7 +165,9 @@ final class AccountStore {
     }
   }
 
-  private(set) var client: YoClient?
+  private(set) var client: YoClient? {
+    didSet { if let client { followRemovals(client) } }
+  }
   private var secret: Data?
   /// This iPhone knows that the account is its vault's (`YoClient.inVault`, kept here: a save asks no lock of the core).
   private var inVault = false
@@ -781,6 +783,12 @@ final class AccountStore {
   /// Counts the account's devices that came or went, as this one hears of it.
   private var deviceRevision = 0
   func devicesChanged() { deviceRevision += 1 }
+  /// The account's devices on their way out (Settings › Devices).
+  let removed = RemovedDevices()
+
+  private func followRemovals(_ client: YoClient) {
+    removed.open(client.userId(), client: { [weak self] in self?.client }, wentOut: { [weak self] in self?.devicesChanged() })
+  }
 
   /// In front again with the account not in the iCloud Keychain yet: locked then, or in a vault whose door is not here.
   func saveSyncedAgain() async {
@@ -2136,6 +2144,7 @@ final class AccountStore {
       Push.shared.forget(id)
     }
     let old = client
+    removed.close()
     account = nil
     client = nil
     secret = nil
