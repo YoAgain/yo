@@ -819,6 +819,7 @@ impl App {
                             Some("outdated") => yo_ui::Text::NeedsUpdate,
                             _ => yo_ui::Text::WaitingToSend,
                         };
+                        self.not_sent(&to, text.get(English));
                         self.apply(Input::SendFailed { id: to, text: text.get(English).into() });
                     }
                     (Job::Send(to, path), Ok(_)) => {
@@ -828,7 +829,9 @@ impl App {
                     }
                     (Job::Send(to, _), Err(f)) => {
                         self.photos.remove(&to);
-                        self.apply(Input::SendFailed { id: to, text: format!("Not sent: {}", f.error) });
+                        let text = format!("Not sent: {}", f.error);
+                        self.not_sent(&to, &text);
+                        self.apply(Input::SendFailed { id: to, text });
                     }
                     (Job::Add(_), Ok(v)) => {
                         self.status = format!("Added {}", v["username"].as_str().unwrap_or("").to_uppercase());
@@ -1080,6 +1083,12 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Why nothing went, with the name: the bar says it for a moment, the status until the next key.
+    fn not_sent(&mut self, id: &str, text: &str) {
+        let name = self.items.get(id).map_or(String::new(), |item| upper(&item["name"]) + ": ");
+        self.status = name + text;
     }
 
     /// What a bar's "Sent" is of: a Yo, or a photo or video (the bar then says "Sent 📷!").
@@ -2896,6 +2905,39 @@ mod tests {
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect()).collect()
     }
 
+    fn app_on(screen: Screen) -> App {
+        let mut app = App::new(&Config::parse(&[]).unwrap().0, channel().0);
+        app.me = json!({ "username": "anna", "user": "me" });
+        app.screen = screen;
+        app
+    }
+
+    /// What a screen says, its lines joined as they are read.
+    fn said(app: &App, w: u16, h: u16) -> String {
+        let rows = screen(app, w, h);
+        let text = rows.iter().map(|row| row.trim_matches(|c: char| c.is_whitespace() || "│─╭╮╰╯".contains(c)).trim());
+        text.collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The bar says why for a moment only; the status says it until the next key.
+    #[test]
+    fn why_a_yo_was_not_sent_stays_until_a_key() {
+        let mut app = app_on(Screen::Main);
+        app.refresh(json!([{"target":"f1","kind":"friend","name":"bravo"}]));
+        for (answer, says) in [
+            (Err(Failure::new("/no.jpg: No such file")), "BRAVO: Not sent: /no.jpg: No such file"),
+            (Ok(json!({"sent": false, "waiting": "offline"})), "BRAVO: Waiting to Send"),
+        ] {
+            app.jobs = 1;
+            app.message(Msg::Done(Job::Send("f1".into(), Some("/no.jpg".into())), answer), &[]);
+            app.clock -= Duration::from_secs(60);
+            app.apply(Input::Tick);
+            assert_eq!(app.snapshot.rows[0].title, "BRAVO");
+            assert!(said(&app, 80, 24).contains(says), "{}", said(&app, 80, 24));
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            assert!(!said(&app, 80, 24).contains(says));
+        }
+    }
     /// Two computers in the list: a name one of them has, else the number, and once selected when it was linked.
     #[test]
     fn two_computers_are_told_apart() {
