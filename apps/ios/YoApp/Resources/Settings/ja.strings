@@ -24,6 +24,7 @@
 "Actions for %@" = "%@の操作";
 "active %@" = "%@にアクティブ";
 "active today" = "今日アクティブ";
+"linked %@" = "%@にリンク";
 "active yesterday" = "昨日アクティブ";
 "Add" = "追加";
 "Add %@?" = "%@を追加しますか？";

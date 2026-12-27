@@ -58,6 +58,7 @@
     <string name="md_feedback">Commentaires</string>
     <string name="md_invalid_code">Ce n’est pas un code d’association Yo valide.</string>
     <string name="md_left_footer">Le mode gaucher inverse les barres et place Paramètres en bas à droite.</string>
+    <string name="md_linked_on">associé le %1$s</string>
     <string name="md_look">Apparence</string>
     <string name="md_my_code">Mon code</string>
     <string name="md_paste_code">Coller un code</string>

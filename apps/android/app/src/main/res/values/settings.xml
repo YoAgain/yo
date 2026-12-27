@@ -59,6 +59,7 @@
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">That isn’t a current Yo link code.</string>
     <string name="md_left_footer">Left-Handed swaps the bars’ sides and moves Settings to the bottom right.</string>
+    <string name="md_linked_on">linked %1$s</string>
     <string name="md_look">Look</string>
     <string name="md_my_code">My Code</string>
     <string name="md_paste_code">Paste Code Instead</string>

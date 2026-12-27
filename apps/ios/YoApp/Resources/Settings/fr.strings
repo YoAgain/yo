@@ -25,6 +25,7 @@
 "Actions for %@" = "Actions pour %@";
 "active %@" = "actif le %@";
 "active today" = "actif aujourd’hui";
+"linked %@" = "associé le %@";
 "active yesterday" = "actif hier";
 "Add" = "Ajouter";
 "Add %@?" = "Ajouter %@ ?";

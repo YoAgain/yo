@@ -58,6 +58,7 @@
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Das ist kein aktueller Yo-Code zum Verknüpfen.</string>
     <string name="md_left_footer">„Linkshänder“ tauscht die Seiten der Leisten und legt die Einstellungen nach unten rechts.</string>
+    <string name="md_linked_on">verknüpft am %1$s</string>
     <string name="md_look">Darstellung</string>
     <string name="md_my_code">Mein Code</string>
     <string name="md_paste_code">Code einfügen</string>

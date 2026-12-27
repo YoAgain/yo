@@ -58,6 +58,7 @@
     <string name="md_feedback">피드백</string>
     <string name="md_invalid_code">유효한 Yo 연결 코드가 아니에요.</string>
     <string name="md_left_footer">‘왼손잡이’를 켜면 바의 좌우가 바뀌고 설정이 오른쪽 아래로 옮겨져요.</string>
+    <string name="md_linked_on">%1$s 연결</string>
     <string name="md_look">모양</string>
     <string name="md_my_code">내 코드</string>
     <string name="md_paste_code">코드 붙여넣기</string>

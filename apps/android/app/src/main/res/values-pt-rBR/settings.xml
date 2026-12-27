@@ -58,6 +58,7 @@
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Isso não é um código de vínculo do Yo válido.</string>
     <string name="md_left_footer">Canhoto inverte os lados das barras e move as Configurações para baixo à direita.</string>
+    <string name="md_linked_on">vinculado em %1$s</string>
     <string name="md_look">Aparência</string>
     <string name="md_my_code">Meu código</string>
     <string name="md_paste_code">Colar código</string>

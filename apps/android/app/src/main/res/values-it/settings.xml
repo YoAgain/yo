@@ -58,6 +58,7 @@
     <string name="md_feedback">Feedback</string>
     <string name="md_invalid_code">Non è un codice di collegamento Yo valido.</string>
     <string name="md_left_footer">Mancino inverte i lati delle barre e sposta le impostazioni in basso a destra.</string>
+    <string name="md_linked_on">collegato il %1$s</string>
     <string name="md_look">Aspetto</string>
     <string name="md_my_code">Il mio codice</string>
     <string name="md_paste_code">Incolla codice</string>

@@ -89,7 +89,27 @@ internal class WaysBack(doors: List<YoVaultDoor>, status: YoBackupStatus, passke
     }
 }
 
-private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } ?: platform
+/** The [devices] another one of the account's is [called] the same as ("Computer" and "Computer"): these are shown with
+ *  their number, which the hub gives each once, and when they were linked. */
+internal fun sameNamed(devices: List<YoDevice>, called: (YoDevice) -> String): Set<UByte> =
+    devices.groupBy { called(it).trim().lowercase() }.values.filter { it.size > 1 }.flatten().mapTo(mutableSetOf()) { it.number }
+
+@Composable private fun YoDevice.called() = name?.takeIf { it.isNotEmpty() } ?: stringResource(platform())
+
+@Composable private fun sameNamed(devices: List<YoDevice>): Set<UByte> {
+    val platforms = devices.associate { it.number to it.called() }
+    return sameNamed(devices) { platforms.getValue(it.number) }
+}
+
+@Composable private fun YoDevice.title(same: Set<UByte>) = if (number in same) "${called()} ($number)" else called()
+
+/** When it was last active, and for one named as another when it was linked (to the hour at the hub, told by the day). */
+@Composable private fun YoDevice.seen(same: Set<UByte>, own: Boolean = false): String {
+    val seen = if (own) stringResource(R.string.md_this_device) else lastSeen(this)
+    if (number !in same || createdAtMs == 0uL) return seen
+    val linked = DateUtils.formatDateTime(LocalContext.current, createdAtMs.toLong(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
+    return "$seen · ${stringResource(R.string.md_linked_on, linked)}"
+}
 
 @Composable internal fun DevicesPage(repo: Repository, hasVault: Boolean, ownNumber: UByte?, devices: List<YoDevice>?, loadError: String?, refresh: () -> Unit, scan: () -> Unit) {
     val context = LocalContext.current
@@ -107,11 +127,12 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
         if (loadError == null) CircularProgressIndicator()
         return
     }
+    val same = sameNamed(devices)
     Section(stringResource(R.string.md_devices_count, devices.size), null,
         *devices.map { device ->
             val own = ownNumber == device.number
-            Setting(device.title(stringResource(device.platform())), leading = { DeviceIcon(device) },
-                supporting = if (own) stringResource(R.string.md_this_device) else lastSeen(device),
+            Setting(device.title(same), leading = { DeviceIcon(device) },
+                supporting = device.seen(same, own),
                 trailing = if (ownNumber == null) null else if (own) {
                     // The vault keeps the name.
                     if (!hasVault) null else { {
@@ -144,7 +165,7 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
     }
     removing?.let { device ->
         AlertDialog(onDismissRequest = { if (!busy) removing = null },
-            title = { Text(stringResource(R.string.md_remove_title, device.title(stringResource(device.platform())))) },
+            title = { Text(stringResource(R.string.md_remove_title, device.title(same))) },
             text = {
                 Column {
                     Text(stringResource(R.string.md_remove_message))
@@ -175,12 +196,13 @@ private fun YoDevice.title(platform: String) = name?.takeIf { it.isNotEmpty() } 
 
 /** The devices one of which goes, one picked. */
 @Composable private fun DeviceChoices(devices: List<YoDevice>, picked: UByte?, modifier: Modifier, enabled: Boolean = true, pick: (UByte) -> Unit) {
+    val same = sameNamed(devices)
     Column(modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
         devices.forEach { device ->
             val selected = picked == device.number
             ListItem(selected = selected, onClick = { pick(device.number) }, enabled = enabled,
-                supportingContent = { Text(lastSeen(device)) }, leadingContent = { DeviceIcon(device) },
-                trailingContent = { RadioButton(selected, onClick = null) }) { Text(device.title(stringResource(device.platform()))) }
+                supportingContent = { Text(device.seen(same)) }, leadingContent = { DeviceIcon(device) },
+                trailingContent = { RadioButton(selected, onClick = null) }) { Text(device.title(same)) }
         }
     }
 }

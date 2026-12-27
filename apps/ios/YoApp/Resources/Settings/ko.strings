@@ -24,6 +24,7 @@
 "Actions for %@" = "%@ 작업";
 "active %@" = "%@ 활동";
 "active today" = "오늘 활동";
+"linked %@" = "%@ 연결";
 "active yesterday" = "어제 활동";
 "Add" = "추가";
 "Add %@?" = "%@ 님을 추가할까요?";

@@ -96,9 +96,26 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
   let app: String
   /// The name the account's vault keeps for it (Oy spec 2.6), if any.
   let given: String?
+  /// When it was linked (to the hour at the hub); only for one named as another of the account's.
+  private(set) var linked: Date?
+  /// Another one of the account's is named the same: its number is shown too.
+  private(set) var same = false
   var id: UInt8 { number }
 
-  init(_ device: YoDevice) {
+  /// The account's `devices`, those named the same told apart.
+  static func all(_ devices: [YoDevice]) -> [OwnDevice] {
+    let listed = devices.map(OwnDevice.init)
+    let same = sameNamed(listed.map { ($0.number, $0.name) })
+    return zip(listed, devices).map { own, device in
+      guard same.contains(own.number) else { return own }
+      var own = own
+      own.same = true
+      own.linked = device.createdAtMs > 0 ? Date(timeIntervalSince1970: Double(device.createdAtMs) / 1000) : nil
+      return own
+    }
+  }
+
+  private init(_ device: YoDevice) {
     number = device.number
     lastSeen = Date(timeIntervalSince1970: Double(device.lastSeenMs) / 1000)
     app = device.app
@@ -107,7 +124,9 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
 
   private var platform: DevicePlatform { DevicePlatform(app: app) }
 
-  var name: String { given ?? platform.name ?? "Device \(number)" }  // l10n: core (the linking page)
+  var name: String { numbered(given ?? platform.name ?? "Device \(number)") }  // l10n: core (the linking page)
+
+  private func numbered(_ name: String) -> String { same ? "\(name) (\(number))" : name }
 
   var symbol: String { platform.symbol }
 
@@ -123,22 +142,38 @@ struct OwnDevice: Sendable, Identifiable, Equatable {
   /// "Last active"): "55 minutes ago" for a device linked a minute ago was the hour's rounding.
   var lastSeenText: String {
     let calendar = Calendar.current
-    if calendar.isDateInToday(lastSeen) { return "active today" }  // l10n: core
-    if calendar.isDateInYesterday(lastSeen) { return "active yesterday" }  // l10n: core
-    return "active " + lastSeen.formatted(date: .abbreviated, time: .omitted)
+    let seen =
+      if calendar.isDateInToday(lastSeen) {
+        "active today"  // l10n: core
+      } else if calendar.isDateInYesterday(lastSeen) {
+        "active yesterday"  // l10n: core
+      } else {
+        "active " + lastSeen.formatted(date: .abbreviated, time: .omitted)
+      }
+    guard let linked else { return seen }
+    return seen + " · linked " + linked.formatted(date: .abbreviated, time: .omitted)  // l10n: core
   }
 
   /// `name` in Settings' language (the linking page keeps the English).
   @MainActor var settingsName: String {
-    given ?? platform.name.map { $0 == "Computer" ? tr("Computer") : $0 } ?? tr("Device %lld", Int(number))
+    numbered(given ?? platform.name.map { $0 == "Computer" ? tr("Computer") : $0 } ?? tr("Device %lld", Int(number)))
   }
 
-  /// `lastSeenText` in Settings' language.
-  @MainActor var settingsLastSeen: String {
+  /// `lastSeenText` in Settings' language; `mine`: this device.
+  @MainActor func settingsLastSeen(mine: Bool) -> String {
     let calendar = Calendar.current
-    if calendar.isDateInToday(lastSeen) { return tr("active today") }
-    if calendar.isDateInYesterday(lastSeen) { return tr("active yesterday") }
-    return tr("active %@", lastSeen.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(SettingsLanguage.shared.locale)))
+    let day = Date.FormatStyle(date: .abbreviated, time: .omitted).locale(SettingsLanguage.shared.locale)
+    let seen =
+      if mine {
+        tr("This Device")
+      } else if calendar.isDateInToday(lastSeen) {
+        tr("active today")
+      } else if calendar.isDateInYesterday(lastSeen) {
+        tr("active yesterday")
+      } else {
+        tr("active %@", lastSeen.formatted(day))
+      }
+    return linked.map { seen + " · " + tr("linked %@", $0.formatted(day)) } ?? seen
   }
 }
 
@@ -150,7 +185,7 @@ extension AccountStore {
   /// The account's devices and this one's number, off the main actor (the client may be busy receiving).
   func ownDevicesAndMine() async throws -> (devices: [OwnDevice], mine: UInt8) {
     guard let client else { throw AccountError.hub(.State) }
-    return try await Hub.run { (try client.ownDevices().map(OwnDevice.init), client.deviceNumber()) }
+    return try await Hub.run { (OwnDevice.all(try client.ownDevices()), client.deviceNumber()) }
   }
 
   func removeDevice(_ number: UInt8) async throws {
@@ -239,7 +274,7 @@ struct DevicesPage: View {
             Label {
               VStack(alignment: .leading, spacing: 2) {
                 Text(device.settingsName)
-                Text(device.number == mine ? tr("This Device") : device.settingsLastSeen)
+                Text(device.settingsLastSeen(mine: device.number == mine))
                   .font(.footnote)
                   .foregroundStyle(.secondary)
               }
@@ -512,7 +547,7 @@ struct LinkConfirmSheet: View {
               Label {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(device.settingsName)
-                  Text(device.settingsLastSeen).font(.footnote).foregroundStyle(.secondary)
+                  Text(device.settingsLastSeen(mine: false)).font(.footnote).foregroundStyle(.secondary)
                 }
               } icon: {
                 Image(systemName: device.symbol)
@@ -816,7 +851,7 @@ struct LinkThisDevicePage: View {
         phase = .failed(tr(DeviceLimit.text(devices.count)))
       } else {
         pick = nil
-        phase = .replace(devices.map(OwnDevice.init))
+        phase = .replace(OwnDevice.all(devices))
       }
     } catch {
       if replace != nil {

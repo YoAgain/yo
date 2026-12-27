@@ -350,13 +350,13 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         ["devices"] | ["devices", "list"] => {
             let mut client = context.client();
             let this = client.device_number();
-            let list: Vec<Value> = client
-                .own_devices()?
+            let devices = client.own_devices()?;
+            let list: Vec<Value> = devices
                 .into_iter()
                 .map(|d| {
                     json!({
                         "number": d.number, "this": d.number == this, "created_at": d.created_at, "last_seen_at": d.last_seen_at,
-                        "app": String::from_utf8_lossy(d.app.as_slice()),
+                        "app": String::from_utf8_lossy(d.app.as_slice()), "name": client.device_name(d.number),
                     })
                 })
                 .collect();

@@ -179,6 +179,11 @@ pub fn render(kind: &str, value: &Value) -> String {
                     vec![
                         d["number"].to_string(),
                         s(&d["app"]).to_owned(),
+                        s(&d["name"]).to_owned(),
+                        d["created_at"]
+                            .as_u64()
+                            .filter(|at| *at > 0)
+                            .map_or(String::new(), |at| format!("Linked {}", ago(at))),
                         format!("Last seen {}", ago(d["last_seen_at"].as_u64().unwrap_or(0))) + &this,
                     ]
                 })
@@ -322,6 +327,16 @@ mod tests {
         assert_eq!(render("devices", &json!({ "removed": 2 })), "Removed device 2");
         assert_eq!(render("safety", &json!({ "user": "u", "safety_number": "1 2" })), "Safety number  1 2");
         assert!(render("recovery", &json!({ "recovery_key": "ab", "shown_once": true })).contains("not shown again"));
+    }
+
+    /// Two computers used today: when each was linked, and the name the account's vault has.
+    #[test]
+    fn devices_of_one_kind_are_told_apart() {
+        let device = |number: u8, name: Option<&str>, linked: u64| json!({ "number": number, "this": number == 1, "app": "cli/1", "name": name, "created_at": linked, "last_seen_at": 1 });
+        let shown = render("devices", &json!([device(1, None, 86_400_000), device(2, Some("WORK"), 0)]));
+        let lines: Vec<&str> = shown.lines().collect();
+        assert!(lines[0].contains("Linked ") && lines[0].contains("This device"), "{shown}");
+        assert!(lines[1].contains("WORK") && !lines[1].contains("Linked"), "{shown}");
     }
 
     /// A service that said no, or that goes, is not "connecting".

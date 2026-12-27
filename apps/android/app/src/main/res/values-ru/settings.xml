@@ -58,6 +58,7 @@
     <string name="md_feedback">Обратная связь</string>
     <string name="md_invalid_code">Это не действующий код привязки Yo.</string>
     <string name="md_left_footer">«Для левши» меняет стороны панелей и переносит «Настройки» в правый нижний угол.</string>
+    <string name="md_linked_on">привязка %1$s</string>
     <string name="md_look">Оформление</string>
     <string name="md_my_code">Мой код</string>
     <string name="md_paste_code">Вставить код</string>

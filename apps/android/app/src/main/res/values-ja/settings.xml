@@ -58,6 +58,7 @@
     <string name="md_feedback">フィードバック</string>
     <string name="md_invalid_code">有効なYoのリンクコードではありません。</string>
     <string name="md_left_footer">「左利き」ではバーの左右が入れ替わり、設定が右下に移動します。</string>
+    <string name="md_linked_on">%1$sにリンク</string>
     <string name="md_look">外観</string>
     <string name="md_my_code">マイコード</string>
     <string name="md_paste_code">コードを貼り付け</string>

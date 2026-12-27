@@ -225,6 +225,22 @@ fn device_label(app: &str) -> &'static str {
     }
 }
 
+/// A device in the list: its name in the account's vault, else what it runs, and its number.
+fn device_name(device: &Value) -> String {
+    let named = device["name"].as_str().filter(|name| !name.is_empty());
+    format!("{} ({})", named.unwrap_or(device_label(device["app"].as_str().unwrap_or(""))), device["number"])
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64
+}
+
+/// When a device was linked, which tells one computer from another; none where the hub does not say.
+fn linked(device: &Value, now_ms: i64) -> Option<String> {
+    let at = device["created_at"].as_i64().filter(|at| *at > 0)?;
+    Some(format!("linked {}", active(at, now_ms).trim_start_matches("active ")))
+}
+
 /// When a device was last active, by local day as the app says it: "active today", "yesterday", else the date.
 fn active(last_seen_ms: i64, now_ms: i64) -> String {
     static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
@@ -2333,8 +2349,7 @@ impl App {
     /// Settings as boxes from the core's menu (yo_ui::settings): a rounded box a section, its title in the top
     /// border, a row a line (label left, value right), the selected row reversed with "▶"; two columns when wide.
     fn draw_settings(&self, f: &mut Frame, area: Rect) {
-        let now =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+        let now = now_ms();
         let on = |b: bool| if b { "ON" } else { "OFF" };
         let boxes = settings_boxes(self.devices.len(), self.connections.len());
         let two = area.width >= 100 && boxes.len() > 2;
@@ -2437,11 +2452,7 @@ impl App {
             SettingsRow::Device(d) => {
                 let device = &self.devices[d];
                 let seen = active(device["last_seen_at"].as_i64().unwrap_or(0), now);
-                let label = if device["this"] == true {
-                    "This computer".to_owned()
-                } else {
-                    format!("{} ({})", device_label(device["app"].as_str().unwrap_or("")), device["number"])
-                };
+                let label = if device["this"] == true { "This computer".to_owned() } else { device_name(device) };
                 (label, seen)
             }
             SettingsRow::Item(item) => match item.id {
@@ -2472,11 +2483,15 @@ impl App {
 
     /// What a selected row shows under it: the code as a QR (when it fits), how a new device is linked.
     fn setting_inline(&self, row: SettingsRow, inner: usize) -> Vec<String> {
-        let SettingsRow::Item(item) = row else { return Vec::new() };
         let pad = |text: &str| {
             let text = cut(text, inner);
             let room = inner.saturating_sub(Span::raw(&text).width());
             format!("{}{text}{}", " ".repeat(room / 2), " ".repeat(room - room / 2))
+        };
+        let item = match row {
+            SettingsRow::Item(item) => item,
+            SettingsRow::Device(d) => return linked(&self.devices[d], now_ms()).iter().map(|text| pad(text)).collect(),
+            _ => return Vec::new(),
         };
         match item.id {
             "profile" if self.show_code => {
@@ -2846,6 +2861,27 @@ mod tests {
         term.draw(|f| app.draw(f)).unwrap();
         let buf = term.backend().buffer();
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect()).collect()
+    }
+
+    /// Two computers in the list: a name one of them has, else the number, and once selected when it was linked.
+    #[test]
+    fn two_computers_are_told_apart() {
+        let config = Config::parse(&[]).unwrap().0;
+        let mut app = App::new(&config, channel().0);
+        app.screen = Screen::Settings;
+        let now = now_ms();
+        let device = |number: u8, name: Option<&str>, days: i64| {
+            serde_json::json!({ "number": number, "this": false, "app": "cli/1", "name": name, "last_seen_at": now,
+                "created_at": now - days * 86_400_000 })
+        };
+        app.devices = vec![device(3, None, 1), device(5, None, 0), device(6, Some("WORK"), 0)];
+        let at = |d: usize| selectable_settings(3, 0).position(|row| row == SettingsRow::Device(d)).unwrap();
+        app.selected = at(0);
+        let first = screen(&app, 80, 60).join("\n");
+        assert!(first.contains("Computer (CLI) (3)") && first.contains("Computer (CLI) (5)"), "{first}");
+        assert!(first.contains("WORK (6)") && first.contains("linked yesterday"), "{first}");
+        app.selected = at(1);
+        assert!(screen(&app, 80, 60).join("\n").contains("linked today"));
     }
 
     #[test]

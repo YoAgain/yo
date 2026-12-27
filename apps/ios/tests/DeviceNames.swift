@@ -18,5 +18,9 @@ check(named("wearos/202612062100") == ("Wear OS", "watch.analog"), "Wear OS watc
 check(named("yogpt/0") == ("Computer", "laptopcomputer"), "the CLI")
 check(named("") == (nil, "laptopcomputer"), "no app: the page says Device N")
 
+// Two computers in one list are told apart, one alone or named is not touched.
+check(sameNamed([(1, "Computer"), (2, "Computer"), (3, "Work"), (4, "iPhone"), (5, "work ")]) == [1, 2, 3, 5], "named the same")
+check(sameNamed([(2, "Computer"), (3, "Work"), (4, "iPhone")]).isEmpty, "each its own name")
+
 if failures > 0 { print("\(failures) failed"); exit(1) }
 print("device-names: ok")
