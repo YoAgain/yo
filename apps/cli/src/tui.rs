@@ -2415,7 +2415,7 @@ impl App {
         let inner = usize::from(width.saturating_sub(4));
         // Each box as lines: (text spans, the row's index when selectable, its style when selected).
         let mut columns: Vec<Vec<(Line<'static>, Option<usize>)>> = vec![Vec::new(), Vec::new()];
-        let mut index = 0;
+        let (mut index, mut under) = (0, 0);
         let split = boxes.len().div_ceil(2);
         for (b, (title, rows)) in boxes.iter().enumerate() {
             let column = &mut columns[usize::from(two && b >= split)];
@@ -2459,9 +2459,9 @@ impl App {
                 ));
                 // What a row opens shows right under it while it is selected: the code's QR, how to link.
                 if selected {
-                    for extra in self.setting_inline(*row, inner) {
-                        column.push((edge(vec![Span::raw(extra)]), None));
-                    }
+                    let extras = self.setting_inline(*row, inner, usize::from(area.height));
+                    under = extras.len();
+                    column.extend(extras.into_iter().map(|extra| (edge(vec![Span::raw(extra)]), None)));
                 }
                 index += 1;
             }
@@ -2470,7 +2470,7 @@ impl App {
         // Scrolled so the selected row (and what shows under it) is in view.
         let at = columns.iter().find_map(|c| c.iter().position(|(_, i)| *i == Some(self.selected))).unwrap_or(0);
         let height = usize::from(area.height);
-        let first = (at + 6).saturating_sub(height).min(at);
+        let first = (at + 1 + under.max(5)).saturating_sub(height).min(at);
         for (c, column) in columns.iter().enumerate() {
             let x = left + if c == 1 { width + 2 } else { 0 };
             for ((line, row), y) in column.iter().skip(first).zip(area.y..area.bottom()) {
@@ -2538,7 +2538,7 @@ impl App {
     }
 
     /// What a selected row shows under it: the code as a QR (when it fits), how a new device is linked.
-    fn setting_inline(&self, row: SettingsRow, inner: usize) -> Vec<String> {
+    fn setting_inline(&self, row: SettingsRow, inner: usize, height: usize) -> Vec<String> {
         let pad = |text: &str| {
             let text = cut(text, inner);
             let room = inner.saturating_sub(Span::raw(&text).width());
@@ -2553,12 +2553,16 @@ impl App {
             "profile" if self.show_code => {
                 let url = format!("https://justyo.co/{}", upper(&self.me["username"]));
                 let qr = signin::qr(&url);
-                let mut lines = vec![pad("")];
-                if qr.lines().all(|l| Span::raw(l).width() <= inner) {
-                    lines.extend(qr.lines().map(pad));
+                // All of it with its address, or the address alone: a part of the code is none. Two rows more: the
+                // box's edge and the row it is under.
+                let fits = qr.lines().count() + 3 <= height && qr.lines().all(|l| Span::raw(l).width() <= inner);
+                let mut lines: Vec<String> = if fits { qr.lines().map(pad).collect() } else { Vec::new() };
+                // A long name in a narrow window: the address without its "https://", never cut.
+                lines.push(pad(if url.len() <= inner { &url } else { url.trim_start_matches("https://") }));
+                if !fits {
+                    let hint = wrap_card("Make the window bigger for the QR code", inner as u16 + 6);
+                    lines.extend(hint.iter().map(|line| pad(&line.to_string())));
                 }
-                lines.push(pad(&url));
-                lines.push(pad(""));
                 lines
             }
             "link_device" => {
@@ -3026,6 +3030,29 @@ mod tests {
             assert!(!said(&app, 80, 24).contains(says));
         }
     }
+
+    /// Your Code: the QR code whole with its address under it, or the address alone.
+    #[test]
+    fn your_code_is_whole_or_not_there() {
+        let mut app = app_on(Screen::Settings);
+        app.show_code = true;
+        for (name, w, h, whole) in [
+            ("ABCDEFGHIJKLMNOP", 80, 24, true),
+            ("ABCDEFGHIJKLMNOP", 200, 60, true),
+            ("ABCDEFGHIJKLMNOP", 80, 22, false),
+            ("ABCDEFGHIJKLMNOP", 40, 15, false),
+        ] {
+            app.me = json!({ "username": name });
+            let rows = screen(&app, w, h);
+            let text = rows.join("\n");
+            let address = if w == 40 { "justyo.co/" } else { "https://justyo.co/" };
+            assert!(text.contains(&format!("{address}{name}")), "{w}x{h}: {text}");
+            let qr = signin::qr(&format!("https://justyo.co/{name}"));
+            let there = qr.lines().filter(|line| rows.iter().any(|row| row.contains(line))).count();
+            assert_eq!(there, if whole { qr.lines().count() } else { 0 }, "{w}x{h}: {text}");
+        }
+    }
+
     /// Two computers in the list: a name one of them has, else the number, and once selected when it was linked.
     #[test]
     fn two_computers_are_told_apart() {
