@@ -2390,11 +2390,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 forgetRecoveryOnceVaulted(c)
                 contacts = try { readContacts(users) } catch (_: YoException.State) { null }
                 contacts?.let { read ->
-                    val friends = mergeContacts(state.value.friends, read.values)
+                    val friends = mergeContacts(state.value.friends, broughtBy(events, read.values, listed))
                     mutable.update { it.copy(friends = friends, requestsOpen = c.requestsOpen()) }; listFriends(); persist()
                 }
             }
-        } else refreshLocal(events.mapNotNull { (it as? YoEvent.Message)?.user ?: (it as? YoEvent.NewChat)?.user }.toSet())
+        } else refreshLocal(asking(events))
         Lat.mark("absorb.refreshed")
         changes.withLock {
             if (c !== client) return
@@ -2879,6 +2879,15 @@ internal class FriendRows(friends: List<Friend>) {
  *  linked later each was a "Yo Request from Yo User". */
 internal fun listed(contact: YoContact, friends: List<Friend>, asking: Set<String>): Boolean =
     contact.accepted || contact.blocked || contact.user in asking || friends.any { it.user == contact.user }
+/** Whom something came from for this account itself, so who may be a new request: never a member of a group by a Yo to it. */
+internal fun asking(events: List<YoEvent>): Set<String> =
+    events.mapNotNull { (it as? YoEvent.Message)?.user ?: (it as? YoEvent.NewChat)?.user }.toSet()
+/** Which of the contacts [read] for [events] go on the list, whose [users] are there: a stranger's Yo to a group is the
+ *  group's alone. */
+internal fun broughtBy(events: List<YoEvent>, read: Collection<YoContact>, users: Set<String>): List<YoContact> {
+    val asking = asking(events)
+    return read.filter { it.user in users || listed(it, emptyList(), asking) }
+}
 /** Whether [user] was a friend and is none any more: the account's [storage] does not have them, so another device took
  *  them off (iOS `Friends.take`). Requests are not kept there, a blocked one stays to unblock, and who [arrived] may be in it
  *  only later. An empty storage says nothing: it may not have been read yet. */

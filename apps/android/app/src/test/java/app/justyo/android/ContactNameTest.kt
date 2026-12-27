@@ -50,6 +50,21 @@ class ContactNameTest {
         assertEquals("stays to unblock", true, listed(contact.copy(blocked = true), emptyList(), emptySet()))
     }
 
+    /** A member of a group who is no friend wrote to it: the Yo is on the group's bar, no request beside it (seen with 24
+     *  members, issue #56). Their own Yo still is one. */
+    @Test fun aStrangersYoToAGroupIsNoRequest() {
+        fun contact(user: String, accepted: Boolean = false) = uniffi.yo.YoContact(user = user, handles = listOf(user), name = null, verified = false, code = false,
+            unconfirmed = false, blocked = false, gone = false, outdated = false, accepted = accepted, bot = false)
+        val yo = uniffi.yo.MessageKind.Yo
+        val toGroup = uniffi.yo.YoEvent.GroupMessage("g", "mia", 1uL, yo)
+        val read = listOf(contact("mia"), contact("leo", accepted = true))
+        assertEquals(listOf("leo"), broughtBy(listOf(toGroup, uniffi.yo.YoEvent.Message("leo", 2uL, yo)), read, setOf("leo")).map { it.user })
+        assertEquals("asks already", listOf("mia"), broughtBy(listOf(toGroup), listOf(contact("mia")), setOf("mia")).map { it.user })
+        assertEquals("their own", listOf("mia"), broughtBy(listOf(toGroup, uniffi.yo.YoEvent.Message("mia", 3uL, yo)), listOf(contact("mia")), emptySet()).map { it.user })
+        assertEquals(setOf("mia"), asking(listOf(toGroup, uniffi.yo.YoEvent.NewChat("mia"))))
+        assertEquals(emptySet<String>(), asking(listOf(toGroup)))
+    }
+
     /** Removed on another device: off the list here too, though the core still has the contact. */
     @Test fun aFriendRemovedOnAnotherDeviceLeavesTheList() {
         fun gone(user: String?, blocked: Boolean = false, request: Boolean = false, storage: Set<String> = setOf("leo"), arrived: Set<String> = emptySet()) =
