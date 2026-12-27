@@ -129,6 +129,16 @@ pub fn die_at(at: &str) {
     let _ = at;
 }
 
+/// For the tests: a moment longer at `at` (`YO_LATE_AT`), for what another thread does just then. In no release.
+pub fn late_at(at: &str) {
+    #[cfg(debug_assertions)]
+    if std::env::var("YO_LATE_AT").is_ok_and(|late| late == at) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = at;
+}
+
 /// For the tests: the account's database, which ends the process before or after the save that has a command's id.
 #[cfg(debug_assertions)]
 pub struct Dying(pub yo_core::statedb::DbStore);

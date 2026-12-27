@@ -54,7 +54,8 @@ const ENV: [&str; 7] = [
 enum Job {
     /// Its id, if it came with one (`once`).
     Command(Vec<String>, Option<String>, UnixStream),
-    Listen(UnixStream),
+    /// With its connection's number, as they came.
+    Listen(UnixStream, u64),
 }
 
 /// An open account in the table: its jobs, whether it drains media, its opening's number.
@@ -109,7 +110,8 @@ pub fn serve(args: &[String]) -> i32 {
     eprintln!("yo serve: ready");
     let table = Arc::new(Table::default());
     let connections = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming().flatten() {
+    // Numbered as they came: each request is read in a thread of its own, an older one may be read later.
+    for (stream, came) in listener.incoming().flatten().zip(1u64..) {
         if connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             connections.fetch_sub(1, Ordering::SeqCst);
             answer(&stream, Err(Failure { retryable: true, ..Failure::new("busy") }));
@@ -118,7 +120,7 @@ pub fn serve(args: &[String]) -> i32 {
         let (table, root, counted) = (table.clone(), root.clone(), connections.clone());
         // No thread to be had (the tasks taken): this connection closes unanswered, nothing else goes.
         let started = std::thread::Builder::new().spawn(move || {
-            match read_request(&stream, &root) {
+            match read_request(&stream, &root, came) {
                 Ok(request) => table.hand(request),
                 Err(failure) => answer(&stream, Err(failure)),
             }
@@ -141,16 +143,16 @@ fn answer(stream: &UnixStream, outcome: Result<Value, Failure>) {
 }
 
 /// The request line: its account's directory inside `root`, the environment it gives it, and what it asks.
-fn read_request(stream: &UnixStream, root: &Path) -> Result<Request, Failure> {
+fn read_request(stream: &UnixStream, root: &Path, came: u64) -> Result<Request, Failure> {
     stream.set_read_timeout(Some(REQUEST_TIME)).map_err(|e| Failure::new(e.to_string()))?;
     let mut line = String::new();
     BufReader::new(stream.take(MAX_REQUEST)).read_line(&mut line).map_err(|e| Failure::new(e.to_string()))?;
     stream.set_read_timeout(None).map_err(|e| Failure::new(e.to_string()))?;
     let request: Value = serde_json::from_str(&line).map_err(|_| Failure::usage("a request: one JSON line"))?;
-    parse_request(&request, root, stream)
+    parse_request(&request, root, stream, came)
 }
 
-fn parse_request(request: &Value, root: &Path, stream: &UnixStream) -> Result<Request, Failure> {
+fn parse_request(request: &Value, root: &Path, stream: &UnixStream, came: u64) -> Result<Request, Failure> {
     let state = request["state"].as_str().ok_or_else(|| Failure::usage("state: an account's directory"))?;
     let state = inside(Path::new(state), root)?;
     if !peer_may(peer_cgroup(stream).as_deref(), &state, root) {
@@ -166,7 +168,7 @@ fn parse_request(request: &Value, root: &Path, stream: &UnixStream) -> Result<Re
     }
     let stream = stream.try_clone().map_err(|e| Failure::new(e.to_string()))?;
     let job = match (&request["command"], request["listen"] == true) {
-        (Value::Null, true) => Job::Listen(stream),
+        (Value::Null, true) => Job::Listen(stream, came),
         (Value::Array(words), false) => {
             let words: Option<Vec<String>> = words.iter().map(|w| w.as_str().map(str::to_owned)).collect();
             let id = crate::once::id_of(request)?;
@@ -235,7 +237,7 @@ impl Table {
         let job = match open.get(&state) {
             // Opened to drain media or not: every request of it says the same (its host's `SERVICES_DRAIN`).
             Some((_, opened, _)) if *opened != drain => {
-                let (Job::Command(_, _, stream) | Job::Listen(stream)) = job;
+                let (Job::Command(_, _, stream) | Job::Listen(stream, _)) = job;
                 return answer(&stream, Err(Failure::usage("drain: not as the account was opened")));
             }
             Some((jobs, _, _)) => match jobs.send(job) {
@@ -273,10 +275,10 @@ impl Table {
             table.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&state);
             for job in queue.try_iter() {
                 match job {
-                    Job::Listen(stream) if why.code == GONE => {
+                    Job::Listen(stream, _) if why.code == GONE => {
                         let _ = (&stream).write_all(format!("{}\n", json!({ "exit": GONE })).as_bytes());
                     }
-                    Job::Command(_, _, stream) | Job::Listen(stream) => answer(&stream, Err(why.clone_failure())),
+                    Job::Command(_, _, stream) | Job::Listen(stream, _) => answer(&stream, Err(why.clone_failure())),
                 }
             }
         });
@@ -350,9 +352,11 @@ impl Table {
             claims,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
-        // Which listener is the one now (a second takes over), whether the long poll runs, and whether it closes.
-        let generation = AtomicU64::new(0);
+        // Which listener is the one now (a later one takes over): its connection's number, changed and compared only
+        // with `out` locked, which is its. Whether the long poll runs, and whether it closes.
+        let now = AtomicU64::new(0);
         let receiving = AtomicBool::new(false);
         let gone = AtomicBool::new(false);
         let closing = AtomicBool::new(false);
@@ -361,8 +365,8 @@ impl Table {
         let maintained = self.maintained.lock().unwrap_or_else(PoisonError::into_inner).get(state).copied();
         let maintained = Mutex::new(maintained);
         let closed = std::thread::scope(|scope| {
-            let (listener, out, generation, receiving, gone, maintained, reader, closing) =
-                (&listener, &out, &generation, &receiving, &gone, &maintained, &reader, &closing);
+            let (listener, out, now, receiving, gone, maintained, reader, closing) =
+                (&listener, &out, &now, &receiving, &gone, &maintained, &reader, &closing);
             if drain {
                 let transport = transport.clone();
                 // Until the account closes (its sender is the listener's, which outlives this scope).
@@ -420,14 +424,19 @@ impl Table {
                             let _ = (&stream).write_all(format!("{line}\n").as_bytes());
                         });
                     }
-                    Job::Listen(stream) => {
+                    // Older than the one now, its request only read later: it does not take over, and is let go.
+                    Job::Listen(_, came) if came < now.load(Ordering::SeqCst) => {}
+                    Job::Listen(stream, came) => {
                         let (Ok(watched), Ok(kept)) = (stream.try_clone(), stream.try_clone()) else { continue };
-                        let mine = generation.fetch_add(1, Ordering::SeqCst) + 1;
                         // A listener before is let go: it takes over.
                         if let Some(before) = reader.lock().unwrap_or_else(PoisonError::into_inner).replace(kept) {
                             let _ = before.shutdown(std::net::Shutdown::Both);
                         }
-                        *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(stream));
+                        {
+                            let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
+                            now.store(came, Ordering::SeqCst);
+                            *out = Some(Box::new(stream));
+                        }
                         listener.line(&json!({ "type": "ready", "user": user, "username": username }));
                         // What nobody took before (its host went to sleep as it came) goes first.
                         listener.deliver_held();
@@ -435,8 +444,10 @@ impl Table {
                         let watching = spawn_in(scope, move || {
                             // Read into nothing until it ends: a listener says nothing more.
                             let _ = std::io::copy(&mut &watched, &mut std::io::sink());
-                            if generation.load(Ordering::SeqCst) == mine {
-                                *out.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                            let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
+                            if now.load(Ordering::SeqCst) == came {
+                                crate::once::late_at("let go");
+                                *out = None;
                             }
                         });
                         // Unwatched, it would hold the account open: let go now, its host listens again.
@@ -449,6 +460,8 @@ impl Table {
                             spawn_in(scope, move || warming.warm());
                             let started = spawn_in(scope, move || loop {
                                 let nobody = || out.lock().unwrap_or_else(PoisonError::into_inner).is_none();
+                                // Of a round held (`LOST`) after the listener now had come: its rest, acknowledged.
+                                listener.deliver_held();
                                 let since = *maintained.lock().unwrap_or_else(PoisonError::into_inner);
                                 let (code, at) =
                                     listen::receive_with(listener, &nobody, since, &|cfg| self.group_send(cfg));
@@ -460,10 +473,13 @@ impl Table {
                                     receiving.store(false, Ordering::SeqCst);
                                     return;
                                 }
+                                if code == listen::LOST {
+                                    crate::once::late_at("held");
+                                }
                                 receiving.store(false, Ordering::SeqCst);
-                                // Held (`LOST`): the next listener starts it again. A listener that came just as it
-                                // stopped: it goes on for that one.
-                                if code == listen::LOST || nobody() || receiving.swap(true, Ordering::SeqCst) {
+                                // The next listener starts it again. One that came just as it stopped, also with
+                                // what was fetched held (`LOST`): it goes on for that one.
+                                if nobody() || receiving.swap(true, Ordering::SeqCst) {
                                     return;
                                 }
                             });
@@ -550,12 +566,12 @@ mod tests {
         let (a, _b) = UnixStream::pair().unwrap();
         let state = root.join("ping/account").to_string_lossy().into_owned();
         let ok = json!({ "state": state, "env": { "YO_HUB": "http://127.0.0.1:1" }, "command": ["whoami"] });
-        let request = parse_request(&ok, &root, &a).unwrap();
+        let request = parse_request(&ok, &root, &a, 1).unwrap();
         assert_eq!(request.env.get("YO_HUB").map(String::as_str), Some("http://127.0.0.1:1"));
         assert!(matches!(request.job, Job::Command(ref c, None, _) if c == &["whoami"]));
         let listen = json!({ "state": state, "listen": true, "drain": true });
-        let request = parse_request(&listen, &root, &a).unwrap();
-        assert!(matches!(request.job, Job::Listen(_)) && request.drain);
+        let request = parse_request(&listen, &root, &a, 1).unwrap();
+        assert!(matches!(request.job, Job::Listen(..)) && request.drain);
         for bad in [
             json!({ "state": state, "env": { "LD_PRELOAD": "x" }, "command": ["whoami"] }),
             json!({ "state": state, "env": { "YO_STATE": "/elsewhere" }, "command": ["whoami"] }),
@@ -563,7 +579,7 @@ mod tests {
             json!({ "state": state, "command": ["whoami"], "listen": true }),
             json!({ "state": "/", "command": ["whoami"] }),
         ] {
-            assert!(parse_request(&bad, &root, &a).is_err(), "{bad}");
+            assert!(parse_request(&bad, &root, &a, 1).is_err(), "{bad}");
         }
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -62,6 +62,8 @@ pub(crate) struct Listener<'a> {
     pub(crate) held: Mutex<(Vec<Value>, Vec<Event>)>,
     /// The ids of commands under way (`once`).
     pub(crate) under_way: crate::once::UnderWay,
+    /// Held while `deliver_held` runs.
+    pub(crate) delivering: Mutex<()>,
 }
 
 impl yo_core::shared::Locked for Listener<'_> {
@@ -232,6 +234,8 @@ impl Listener<'_> {
     /// The lines held to the listener that came, then their events saved and acknowledged (as a round's after it
     /// printed them). Whether all went out.
     pub(crate) fn deliver_held(&self) -> bool {
+        // One at a time: what one could not give is held again before the next looks.
+        let _one = self.delivering.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (lines, events) = std::mem::take(&mut *self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         if lines.is_empty() && events.is_empty() {
             return true;
@@ -246,7 +250,8 @@ impl Listener<'_> {
             }
         }
         if !all {
-            self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1 = events;
+            // Beside those of a round that ended meanwhile.
+            self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.extend(events);
             return false;
         }
         if let Err(error) = self.client().save_handed() {
@@ -422,6 +427,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         exit_on_close: true,
         held: Mutex::default(),
         under_way: Default::default(),
+        delivering: Default::default(),
         manual_ack,
         drain: drain_media.then_some(drain),
         running: AtomicUsize::new(0),
@@ -851,6 +857,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
 
         // Round 1: receive Alice's Yo and persist it so its inbox id is queued for POST /v1/inbox/ack in round 2.
@@ -946,6 +953,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
 
         // Alice sends a fresh Yo; round 1 receives and saves it, queueing a delivery receipt for Alice in round 2.
@@ -1041,6 +1049,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
 
         // Alice sends a Yo; maintenance_shared receives it and queues a receipt delivered outside the lock.
@@ -1122,6 +1131,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
 
         alice.send_yo(&bot_user).unwrap();
@@ -1187,6 +1197,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
 
         // 1) 401 on POST /v1/inbox/ack: ack_waiting retries once with a fresh signature and drains the ack.
@@ -1346,6 +1357,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
 
         http.fault("/v1/inbox", yo_tests::Fault::Answer(410));
@@ -1419,6 +1431,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         }
     }
 
@@ -1520,6 +1533,7 @@ mod tests {
             claims: None,
             held: Mutex::default(),
             under_way: Default::default(),
+            delivering: Default::default(),
         };
 
         let begun = listener.begun.load(Ordering::SeqCst);

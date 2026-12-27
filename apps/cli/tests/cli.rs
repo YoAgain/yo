@@ -1494,42 +1494,168 @@ fn listen_says_once_that_yos_are_missing() {
     let _ = std::fs::remove_dir_all(&yo.state);
 }
 
+/// `yo serve` with one account, as a service's host uses it.
+struct Served {
+    yo: Yo,
+    root: std::path::PathBuf,
+    _serve: Process,
+}
+
+impl Served {
+    /// A place for an account to be served from; short, a socket's path is.
+    fn root() -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("yo-srv-{}", random_u64()));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// The account in `root/account`; `late`: where `yo serve` takes a moment longer (`YO_LATE_AT`).
+    fn start(root: std::path::PathBuf, yo: Yo, late: &str) -> Served {
+        let mut command = yo.command();
+        command.arg("serve").arg(root.join("sock")).arg("--root").arg(&root).env("YO_LATE_AT", late);
+        let served = Served { yo, root, _serve: Process::spawn(command) };
+        let start = std::time::Instant::now();
+        while std::os::unix::net::UnixStream::connect(served.root.join("sock")).is_err() {
+            assert!(start.elapsed() < Duration::from_secs(20), "yo serve did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        served
+    }
+
+    /// An account with a friend and `waiting` Yos of theirs not fetched yet.
+    fn with_friend(late: &str, waiting: usize) -> (Served, Friend, TestHub) {
+        let hub = TestHub::start();
+        let root = Served::root();
+        let name = format!("Srv{}", name_number());
+        let yo = Yo { state: root.join("account"), hub: hub.url() };
+        yo.ok(&["register", &name]);
+        let mut client = someone(&hub);
+        client.send(&name, Content::Yo).unwrap();
+        yo.ok(&["sync", "--wait", "10"]);
+        yo.ok(&["requests", "accept", client.username().unwrap()]);
+        let mut friend = Friend { client, to: name };
+        for _ in 0..waiting {
+            friend.yo();
+        }
+        (Served::start(root, yo, late), friend, hub)
+    }
+
+    /// A connection that says nothing yet.
+    fn connect(&self) -> Host {
+        Host(std::io::BufReader::new(std::os::unix::net::UnixStream::connect(self.root.join("sock")).unwrap()))
+    }
+
+    fn ask(&self, host: &Host) {
+        let env: serde_json::Map<String, serde_json::Value> = (self.yo.command().get_envs())
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), serde_json::json!(v?.to_str()?))))
+            .filter(|(k, _)| k != "YO_STATE" && k != "YO_BIN")
+            .collect();
+        let request = serde_json::json!({ "state": self.yo.state, "env": env, "listen": true });
+        std::io::Write::write_all(&mut host.0.get_ref(), format!("{request}\n").as_bytes()).unwrap();
+    }
+
+    fn listen(&self) -> Host {
+        let host = self.connect();
+        self.ask(&host);
+        host
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+struct Friend {
+    client: Client,
+    to: String,
+}
+
+impl Friend {
+    fn yo(&mut self) {
+        self.client.send(&self.to, Content::Yo).unwrap();
+    }
+}
+
+/// A service's host, listening.
+struct Host(std::io::BufReader<std::os::unix::net::UnixStream>);
+
+impl Host {
+    /// The next event, `None` at the end of the connection or after `limit`.
+    fn next(&mut self, limit: Duration) -> Option<serde_json::Value> {
+        self.0.get_ref().set_read_timeout(Some(limit)).unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut self.0, &mut line).ok().filter(|n| *n > 0)?;
+        serde_json::from_str(&line).ok()
+    }
+
+    /// How many events of `kind` come, until none does for `quiet` or `most` came.
+    fn count(&mut self, kind: &str, most: usize, quiet: Duration) -> usize {
+        let mut n = 0;
+        while n < most {
+            let Some(event) = self.next(quiet) else { break };
+            n += usize::from(event["type"] == kind);
+        }
+        n
+    }
+}
+
 /// Through `yo serve` a listener gets it the same way, once; one that is gone when it comes does not lose it.
 #[test]
 fn serve_gives_missing_yos_to_a_listener_once() {
-    use std::io::{BufRead, Write};
-    // Its account inside the root it serves; short, a socket's path is.
-    let root = std::env::temp_dir().join(format!("yo-miss-{}", name_number()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = Served::root();
     let (_hub, yo, _friend) = off_for_long(root.join("account"));
-    let socket = root.join("serve.sock");
-    let mut command = yo.command();
-    command.arg("serve").arg(&socket).arg("--root").arg(&root);
-    let _serve = Process::spawn(command);
-    let env: serde_json::Map<String, serde_json::Value> = (yo.command().get_envs())
-        .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), serde_json::json!(v?.to_str()?))))
-        .filter(|(k, _)| k != "YO_STATE" && k != "YO_BIN")
-        .collect();
-    let listen = |s: u64| {
-        let start = std::time::Instant::now();
-        let stream = loop {
-            match std::os::unix::net::UnixStream::connect(&socket) {
-                Ok(stream) => break stream,
-                Err(_) => assert!(start.elapsed() < Duration::from_secs(20), "yo serve did not start"),
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        let request = serde_json::json!({ "state": yo.state, "env": env, "listen": true });
-        writeln!(&stream, "{request}").unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(s.max(1)))).unwrap();
-        let lines = std::io::BufReader::new(stream).lines().take(if s == 0 { 0 } else { usize::MAX });
-        let lines = lines.map_while(Result::ok).map(|l| serde_json::from_str::<serde_json::Value>(&l).unwrap());
-        lines.filter(|e| e["type"] == "missed").count()
-    };
-    assert_eq!(listen(0), 0, "gone at once");
-    // The next host comes once the one before is let go.
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(listen(4), 1);
-    assert_eq!(listen(2), 0, "once");
-    let _ = std::fs::remove_dir_all(&root);
+    let served = Served::start(root, yo, "");
+    drop(served.listen());
+    assert_eq!(served.listen().count("missed", usize::MAX, Duration::from_secs(3)), 1);
+    assert_eq!(served.listen().count("missed", usize::MAX, Duration::from_secs(2)), 0, "once");
+}
+
+/// Each request is read in a thread of its own: one of a host gone since may be read after the next host's. The one that
+/// connected last listens, and what waits comes to it.
+#[test]
+fn a_late_request_of_an_older_host_does_not_take_over() {
+    let (served, mut friend, _hub) = Served::with_friend("", 3);
+    let before = served.connect();
+    let mut now = served.listen();
+    assert_eq!(now.next(Duration::from_secs(10)).unwrap()["type"], "ready");
+    served.ask(&before);
+    drop(before);
+    std::thread::sleep(Duration::from_millis(300));
+    friend.yo();
+    assert_eq!(now.count("message", 4, Duration::from_secs(5)), 4);
+}
+
+/// A host that comes in the moment the one before is let go keeps its place.
+#[test]
+fn a_host_that_comes_as_the_one_before_is_let_go_listens() {
+    let (served, mut friend, _hub) = Served::with_friend("let go", 0);
+    let mut before = served.listen();
+    assert_eq!(before.next(Duration::from_secs(10)).unwrap()["type"], "ready");
+    drop(before);
+    std::thread::sleep(Duration::from_millis(200));
+    let mut now = served.listen();
+    std::thread::sleep(Duration::from_millis(1000));
+    friend.yo();
+    assert_eq!(now.count("message", 1, Duration::from_secs(5)), 1);
+}
+
+/// A Yo comes with nobody there and the receiving stops: a host that comes in that moment gets it, and those after it.
+#[test]
+fn a_host_that_comes_as_receiving_stops_gets_what_comes_after() {
+    let (served, mut friend, _hub) = Served::with_friend("held", 0);
+    let mut before = served.listen();
+    assert_eq!(before.next(Duration::from_secs(10)).unwrap()["type"], "ready");
+    // Its long poll is under way.
+    std::thread::sleep(Duration::from_millis(1000));
+    drop(before);
+    std::thread::sleep(Duration::from_millis(100));
+    friend.yo();
+    std::thread::sleep(Duration::from_millis(200));
+    let mut now = served.listen();
+    assert_eq!(now.count("message", 1, Duration::from_secs(5)), 1, "the one held");
+    std::thread::sleep(Duration::from_millis(1000));
+    friend.yo();
+    assert_eq!(now.count("message", 1, Duration::from_secs(5)), 1, "the next");
 }
