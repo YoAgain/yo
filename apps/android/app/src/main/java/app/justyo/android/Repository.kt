@@ -1693,8 +1693,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     }
 
     /** A Yo taken from the hub waits for its sender's new device to be looked up: the inbox pass again when it is due. */
-    private fun wakeForDeferred() {
-        client?.deferredDueMs()?.let { YoWork.enqueueDeferred(context, it.toLong()) }
+    private fun wakeForDeferred(parked: Long? = null) {
+        (parked ?: client?.deferredDueMs()?.toLong())?.let { YoWork.enqueueDeferred(context, it) }
     }
 
     internal fun keepConnection(on: Boolean) {
@@ -1743,7 +1743,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                         // Shown first, saved right after (`saveReceived`); unsaved, nothing is acknowledged at the hub.
                         // In front a long inbox shows part by part; behind, one notification for all of it.
                         val wait = connection.hub.inboxWait(failed)
-                        val events = try { if (inFront) c.syncPartUnsaved(wait) else c.syncUnsaved(wait) } catch (e: Exception) { failed = true; throw e }
+                        val events = try { if (inFront) c.syncPartUnsaved(wait) else c.syncUnsaved(wait) } catch (e: Exception) { failed = parkedWait(e, c::deferredDueMs) == null; throw e }
                         failed = false; catchingUp = more
                         if (c === client) hubTook()
                         ownDevice.markFetched(c.userId(), c.deviceKey())
@@ -1774,7 +1774,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                     StorageFull.failed(e) // a Yo not saved stays at the hub: said, and fetched again
                     hubRefused(e, c)
                     val limited = e is YoException.Refused && e.status.toInt() == 429
-                    withTimeoutOrNull(waits.next(foreground, limited, !connection.hub.local)) { online.receive() }
+                    val parked = parkedWait(e, c::deferredDueMs)
+                    withTimeoutOrNull(waits.next(foreground, limited, !connection.hub.local, parked)) { online.receive() }
                 }
             }
         }
@@ -1844,17 +1845,21 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // Woken by a push: a pooled connection may have died while the process was frozen or the phone slept, and a
         // request on it fails only after the ping times out; the push then ends in the fallback. A fresh one instead.
         transport.forgetConnections(now = true)
+        var parked: Long? = null
         syncing.withLock {
             // Woken though signed out: the hub not told yet; asked now (online, a push came).
             val c = client ?: return run { if (pushOff.pending) runCatching { pushOff.retry(transport) } }
             absorb(c.savedEvents(), c)
-            absorb(c.sync(0u), c)
+            // Only new senders the hub does not name yet: nothing failed, no "you may have received a Yo".
+            try { absorb(c.sync(0u), c) } catch (e: Exception) { parked = parkedWait(e, c::deferredDueMs) ?: throw e }
             ownDevice.markFetched(c.userId(), c.deviceKey())
             if (c === client) clearSeen(c)
             if (c === client) {
                 mutable.update { it.copy(lastSync = android.os.SystemClock.elapsedRealtime()) }
             }
         }
+        // A friend's Yo may be behind theirs: again when it is worth it.
+        parked?.let { return wakeForDeferred(it) }
         // As Signal's "you may have new messages": gone once the inbox came through.
         notifications.clear(listOf(FALLBACK))
         wakeForDeferred()
