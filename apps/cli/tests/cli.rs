@@ -1224,3 +1224,26 @@ fn group_send_feature_is_cached_for_group_sends_and_cleaned_on_signout() {
     assert!(!cache.exists(), "removed on signout");
     let _ = std::fs::remove_dir_all(&yo.state);
 }
+
+/// `kill` on the app (a closed window, a logout) ends it as `q` does: the terminal as it was, no listener left behind.
+#[test]
+fn the_app_ends_cleanly_when_it_is_told_to() {
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Kill{}", name_number())]);
+    for (signal, code) in [("-TERM", 143), ("-HUP", 129)] {
+        let mut command = yo.command();
+        command.arg("tui");
+        let mut app = Terminal::open(command, 80, 24);
+        app.wait_for("No friends yet");
+        assert_eq!(yo.ok(&["status"])["listening"], true);
+        assert!(!app.usable());
+        app.signal(signal);
+        assert_eq!(app.process.exit_within(std::time::Duration::from_secs(10)), Some(code), "{signal}");
+        assert!(app.usable(), "{signal}");
+        app.wait_for("\x1b[?1049l");
+        app.wait_for("\x1b[?1000l");
+        assert_eq!(yo.ok(&["status"])["listening"], false, "{signal}: its listener runs on");
+    }
+    let _ = std::fs::remove_dir_all(&yo.state);
+}

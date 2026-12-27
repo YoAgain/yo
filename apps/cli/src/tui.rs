@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -344,15 +344,44 @@ struct App {
     quit: bool,
 }
 
+/// The signal that ends this program (`kill`, its window closed), 0 before.
+static ENDED: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn ended(signal: libc::c_int) {
+    ENDED.store(signal, Ordering::SeqCst);
+}
+
+/// `kill` or a closed window ends the main loop as `q` does: the terminal as it was, the listener ended too. A second
+/// one ends the program at once. A signal ignored from outside (`nohup`) stays so.
+fn end_on_signals() {
+    for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        // SAFETY: both structs are plain data, valid when zeroed; the handler only stores into an atomic.
+        unsafe {
+            let mut before: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(signal, std::ptr::null(), &mut before) != 0 || before.sa_sigaction == libc::SIG_IGN {
+                continue;
+            }
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = ended as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESETHAND | libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+}
+
 pub fn run(config: &Config, globals: &[String]) -> i32 {
+    end_on_signals();
     let (tx, rx) = channel();
     let mut app = App::new(config, tx);
     app.job(Job::Whoami);
     let mut terminal = ratatui::init();
     let _ = ratatui::crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste, event::EnableMouseCapture);
     let code = app.main_loop(&mut terminal, &rx, globals);
+    // Its listener first: with the window gone nothing after it may work.
+    drop(app);
     let _ = ratatui::crossterm::execute!(std::io::stdout(), event::DisableMouseCapture, event::DisableBracketedPaste);
-    ratatui::restore();
+    let _ = ratatui::try_restore();
     code
 }
 
@@ -433,6 +462,10 @@ impl App {
 
     fn main_loop(&mut self, terminal: &mut DefaultTerminal, rx: &Receiver<Msg>, globals: &[String]) -> i32 {
         while !self.quit {
+            let signal = ENDED.load(Ordering::SeqCst);
+            if signal != 0 {
+                return 128 + signal;
+            }
             if self.signing_out && self.jobs == 0 {
                 self.finish_signout(globals);
             }

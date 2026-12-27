@@ -275,3 +275,75 @@ pub fn picture_of(len: usize) -> Vec<u8> {
     bytes.extend_from_slice(&[0xFF, 0xD9]);
     bytes
 }
+
+/// A command on a terminal of its own, as in a window: what it wrote, and the terminal's settings.
+pub struct Terminal {
+    pub process: Process,
+    master: std::fs::File,
+    written: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl Terminal {
+    pub fn open(mut command: Command, columns: u16, rows: u16) -> Terminal {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let size = libc::winsize { ws_row: rows, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 };
+        let (mut master, mut slave) = (0, 0);
+        let name = std::ptr::null_mut();
+        // SAFETY: both descriptors are written before they are read, and owned here alone.
+        let (master, slave) = unsafe {
+            assert_eq!(libc::openpty(&mut master, &mut slave, name, std::ptr::null(), &size), 0);
+            (std::fs::File::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
+        };
+        let terminal = || Stdio::from(slave.try_clone().unwrap());
+        command.stdin(terminal()).stdout(terminal()).stderr(terminal()).env("TERM", "xterm-256color");
+        // SAFETY: only calls that are allowed between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+                Ok(())
+            });
+        }
+        let process = Process(command.spawn().unwrap());
+        let written = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
+        let (kept, mut from) = (written.clone(), master.try_clone().unwrap());
+        assert!(from.as_raw_fd() > 0);
+        std::thread::spawn(move || {
+            let mut bytes = [0; 4096];
+            while let Ok(n @ 1..) = std::io::Read::read(&mut from, &mut bytes) {
+                kept.lock().unwrap().extend_from_slice(&bytes[..n]);
+            }
+        });
+        Terminal { process, master, written }
+    }
+
+    pub fn written(&self) -> String {
+        String::from_utf8_lossy(&self.written.lock().unwrap()).into_owned()
+    }
+
+    /// Until it wrote `text`.
+    pub fn wait_for(&self, text: &str) {
+        let start = Instant::now();
+        while !self.written().contains(text) {
+            assert!(start.elapsed() < Duration::from_secs(60), "never {text:?}: {}", self.written());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Whether it takes whole lines and shows what is typed, as a shell has it.
+    pub fn usable(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        // SAFETY: plain data, filled by the call.
+        let flags = unsafe {
+            let mut settings: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(self.master.as_raw_fd(), &mut settings), 0);
+            settings.c_lflag
+        };
+        flags & (libc::ICANON | libc::ECHO) == libc::ICANON | libc::ECHO
+    }
+
+    /// The command's process alone gets `signal`.
+    pub fn signal(&self, signal: &str) {
+        assert!(Command::new("kill").args([signal, &self.process.0.id().to_string()]).status().unwrap().success());
+    }
+}
