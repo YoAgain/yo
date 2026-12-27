@@ -1595,6 +1595,92 @@ fn roundtrip_ends_as_the_reply_is_opened_not_after_the_listener_s_save() {
     assert!(took[1..].iter().all(|took| *took < Duration::from_millis(500)), "{took:?}");
 }
 
+/// The app's transport, noting the acknowledgements the probe's own thread waits for.
+struct ProbeAcks(App, Arc<std::sync::atomic::AtomicUsize>);
+
+impl HttpTransport for ProbeAcks {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        if path == oyip::net::api::INBOX_ACK && std::thread::current().name() == Some("probing") {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.0.request(method, path, headers, body)
+    }
+}
+
+/// A Yo that comes during a round trip wakes the probe's poll too. The probe asks again at once and never waits for the
+/// hub's answer to an acknowledgement (~270 ms on the live mesh), which held the client and the turn as well, so that
+/// the listener could not open the reply either. The Yo is there once.
+#[test]
+fn roundtrip_waits_for_no_acknowledgement_when_a_yo_comes_meanwhile() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let hub = TestHub::start();
+    let (disk, acks, n) = (Disk::new(), Arc::new(AtomicUsize::new(0)), name_number());
+    let a = YoClient::register_username_db(
+        Arc::new(ProbeAcks(App(Http::new(hub.url())), acks.clone())),
+        disk.db(),
+        vec![7; 32],
+        Some(Process::new(&disk)),
+        username(n),
+        None,
+        None,
+        None,
+        None,
+        0,
+        String::new(),
+        None,
+    )
+    .unwrap();
+    a.set_trust_roots(vec![yo_tests::trust_root().to_vec()]).unwrap();
+    let bob = client(&hub, &username(n + 1), "BOB", Disk::new());
+    let mut ping = yo_tests::register(Http::new(hub.url()), "PING", None);
+    let (stop, got) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
+    let (listening, stopped, heard) = (a.clone(), stop.clone(), got.clone());
+    let listener = std::thread::spawn(move || {
+        while !stopped.load(Ordering::Relaxed) {
+            let events = listening.sync(1).unwrap();
+            heard.lock().unwrap().extend(events);
+        }
+    });
+    const PROBES: usize = 4;
+    let (bobs, to) = (bob.clone(), username(n));
+    let responder = std::thread::spawn(move || {
+        let mut answered = 0;
+        while answered < PROBES {
+            ping.sync(1).unwrap();
+            for (user, token) in ping.take_probe_requests() {
+                bobs.send_yo(to.clone()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(150)); // the Yo wakes the polls first
+                ping.echo_probe(&user, token).unwrap();
+                answered += 1;
+            }
+        }
+    });
+    let probing = std::thread::Builder::new().name("probing".into()).spawn({
+        let (a, acks) = (a.clone(), acks.clone());
+        move || {
+            (0..PROBES)
+                .map(|_| {
+                    // Before the clock starts it may.
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let before = acks.load(Ordering::Relaxed);
+                    assert!(a.round_trip_probe("PING".into(), 5000).unwrap().is_some());
+                    acks.load(Ordering::Relaxed) - before
+                })
+                .sum::<usize>()
+        }
+    });
+    let waited = probing.unwrap().join().unwrap();
+    responder.join().unwrap();
+    stop.store(true, Ordering::Relaxed);
+    listener.join().unwrap();
+    let mut events = std::mem::take(&mut *got.lock().unwrap());
+    events.extend(drain(&a));
+    assert_eq!(yos(&events, &bob.user_id()), PROBES, "each Yo once");
+    assert_eq!(waited, 0, "the probe waited for an acknowledgement");
+}
+
 #[test]
 fn the_app_layer_reads_and_marks_support_replies() {
     let config =
