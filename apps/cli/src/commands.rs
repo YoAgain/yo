@@ -107,6 +107,11 @@ pub const REPLACED: &str = "replaced";
 
 const MAYBE_ARRIVED: &str = "this device was replaced: this may not have arrived";
 
+/// The hub does not know who sent what it took for them: their app may still show this one.
+fn maybe_arrived(failure: Failure) -> Failure {
+    Failure { error: MAYBE_ARRIVED.into(), ..failure }
+}
+
 pub fn note_replaced(config: &crate::Config) {
     let _ = crate::account::write_file(config, REPLACED, b"1");
 }
@@ -987,6 +992,8 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         // Queued, then held for their new key or their update: it waits, `sent` says for what. As an error it would be
         // sent again. Any other error stays one (`410` stops a bot).
         Err(yo_core::Error::Unconfirmed | yo_core::Error::Outdated) if count() > before => {}
+        // Told in the send itself that this device is gone: what no longer waits here, the hub may have taken.
+        Err(error) if crate::gone(&error) && count() <= before => return Err(maybe_arrived(error.into())),
         Err(error) => return Err(error.into()),
     }
     if as_request {
@@ -1028,7 +1035,9 @@ fn request_waiting(context: &Context, to: &str, target: &Target) -> Result<(), F
     drop(client);
     match sent.map_err(Failure::from) {
         Ok(events) => (context.emit)(events),
-        Err(failure) if failure.code == crate::GONE => return Err(failure),
+        Err(failure) if failure.code == crate::GONE => {
+            return Err(if waits(&context.client(), to, target).is_empty() { maybe_arrived(failure) } else { failure })
+        }
         Err(_) => {}
     }
     Ok(())
@@ -1098,10 +1107,7 @@ fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
     };
     let ask = untaken(&context.client());
     if ask {
-        // The hub does not know who sent what it took for them: their app may still show this one.
-        let went =
-            |failure| if waiting.is_empty() { Failure { error: MAYBE_ARRIVED.into(), ..failure } } else { failure };
-        still_here(context).map_err(went)?;
+        still_here(context).map_err(|failure| if waiting.is_empty() { maybe_arrived(failure) } else { failure })?;
     }
     let held = |e: &OutboxEntry| e.reason == OutboxReason::RateLimited && e.request;
     if !context.listening && waiting.iter().any(held) {
