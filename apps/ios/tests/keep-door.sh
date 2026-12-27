@@ -2,7 +2,8 @@
 # The vault's steps and the iCloud Keychain item (Oy spec 2.6) on Linux: the real ones of Account.swift, in a store and
 # a keychain without the app or the core. The account key never goes in where the old path is off, a keychain not read
 # is not an empty one, and signed in again the item is no signed-out one. An account of before signed in by its key (a
-# backup, the item of before, a link of before) has that item until its door is in.
+# backup, the item of before, a link of before) has that item until its door is in. A full account asks there too
+# which device goes.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source="$here/../YoApp/Sources/YoApp/Account"
@@ -28,5 +29,6 @@ done
 sed -e "/^\/\/ STORE STEPS$/r $tmp/store" -e "/^\/\/ KEYCHAIN STEPS$/r $tmp/keychain" "$here/KeepDoor.swift" > "$tmp/main.swift"
 sed '/^import YoCore$/d' "$source/SyncedRestore.swift" > "$tmp/SyncedRestore.swift"
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 "$tmp/main.swift" "$tmp/SyncedRestore.swift" \
+  "$source/DeviceLimit.swift" \
   "$source/RecoveryRules.swift" -o "$tmp/check"
 "$tmp/check"

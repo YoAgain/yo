@@ -903,7 +903,7 @@ private struct DevicesToGo: View {
 }
 
 /// A sign-in by passkey or recovery key at the account's most devices: one is chosen to go. Only once the vault's door
-/// opened (`AccountStore.fullAccount`).
+/// or the backup opened (`AccountStore.fullAccount`).
 @MainActor
 struct FullAccountPage: View {
   let devices: [OwnDevice]

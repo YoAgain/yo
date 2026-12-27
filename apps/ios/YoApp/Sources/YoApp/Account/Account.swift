@@ -1680,7 +1680,7 @@ final class AccountStore {
     }
   }
 
-  /// An account at its most devices whose vault's door opened: the ones to choose from (`FullAccountPage`).
+  /// An account at its most devices whose vault's door or backup opened: the ones to choose from (`FullAccountPage`).
   struct FullAccount: Identifiable {
     let id = UUID()
     let devices: [OwnDevice]
@@ -1728,15 +1728,10 @@ final class AccountStore {
   ) async throws -> Bool {
     let opened: Opened
     do {
-      opened = try await DeviceLimit.throughDoor(
-        full: { error -> [YoDevice]? in
-          // Not for the iCloud Keychain's door, which opens without the person.
-          guard synced == nil, case AccountError.hub(.DeviceLimit(let devices)) = error else { return nil }
-          return devices
-        }, chosen: chosenToGo,
-        signIn: {
-          try await register(synced?.username ?? "", secret: nil, replacing: replacing, replace: $0, door: door)
-        })
+      // Not for the iCloud Keychain's door, which opens without the person.
+      opened = try await inPlaceOfChosen(asks: synced == nil) {
+        try await register(synced?.username ?? "", secret: nil, replacing: replacing, replace: $0, door: door)
+      }
     } catch AccountError.hub(.NotOnYo) {
       return false
     }
@@ -1784,7 +1779,9 @@ final class AccountStore {
   /// no words (one made before it held them).
   private func restore(_ backup: YoOpenedBackup, typed: String? = nil) async throws {
     let sealed = try JSONDecoder().decode(BackupRecord.Sealed.self, from: backup.sealed)
-    let opened = try await register(sealed.account.username, secret: sealed.accountKey)
+    let opened = try await inPlaceOfChosen {
+      try await register(sealed.account.username, secret: sealed.accountKey, replace: $0)
+    }
     use(opened)
     // A different user id: the account was deleted and taken again with the same key; it has no backup yet.
     var account = sealed.account
@@ -1795,6 +1792,15 @@ final class AccountStore {
     if same, let code = sealed.code ?? typed { Diagnostics.attempt({ try RecoveryWords.save(code) }) }
     SyncedAccount.left = nil
     adoptByKey(account, restored: same)
+  }
+
+  /// `signIn`; while the account is full again, in place of the device the person chooses (`FullAccountPage`).
+  private func inPlaceOfChosen(asks: Bool = true, _ signIn: (UInt8?) async throws -> Opened) async throws -> Opened {
+    try await DeviceLimit.throughDoor(
+      full: { error -> [YoDevice]? in
+        guard asks, case AccountError.hub(.DeviceLimit(let devices)) = error else { return nil }
+        return devices
+      }, chosen: chosenToGo, signIn: signIn)
   }
 
   /// Signed in by the account key, so maybe an account of before without a vault: where the old path is off the vault is

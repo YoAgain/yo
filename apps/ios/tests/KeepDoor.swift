@@ -126,7 +126,10 @@ enum BackupRecord {
   }
 }
 enum YoDoorSecret { case keychain(secret: Data) }
-enum AccountError: Error { case taken, restoreLater }
+enum AccountError: Error { case taken, restoreLater, hub(YoError) }
+struct YoDevice: Sendable { let number: UInt8 }
+enum YoError: Error { case DeviceLimit(devices: [YoDevice]) }
+func trKey(_ key: String) -> String { key }
 enum Diagnostics {
   @discardableResult static func attempt<T>(_ work: () throws -> T) -> T? { try? work() }
   static func expected(_ error: AccountError) -> AccountError { error }
@@ -221,10 +224,20 @@ let accountKey = Data([42])
   func restoreThroughDoor(_ door: YoDoorSecret, synced: SyncedItem, replacing: Account?) async throws -> Bool { false }
   /// The client the hub's answer to a registration makes.
   var registered: YoClient?
+  /// The hub's answers before that one; in whose place each try went; what the person picks.
+  var refusals: [YoError] = []
+  var tried: [UInt8?] = []
+  var pick: UInt8?
+  var shown: [[UInt8]] = []
+  func chosenToGo(_ devices: [YoDevice]) async -> UInt8? { shown.append(devices.map(\.number)); return pick }
   func register(
     _ username: String, secret: Data, legacySeed: Data? = nil, legacyStorageKey: Data? = nil, replace: UInt8? = nil,
     linked: YoLinked? = nil, replacing: Account? = nil
-  ) async throws -> Opened { Opened(client: registered!) }
+  ) async throws -> Opened {
+    tried.append(replace)
+    if !refusals.isEmpty { throw AccountError.hub(refusals.removeFirst()) }
+    return Opened(client: registered!)
+  }
   func use(_ opened: Opened) { (client, secret, inVault) = (opened.client, accountKey, opened.client.inVault()) }
   func still(_ client: YoClient) throws { guard client === self.client else { throw CancellationError() } }
 
@@ -526,4 +539,24 @@ _ = try await signedIn(.item, client, renamed: deleted)
 try await soon { SyncedAccount.items[deleted] == nil }
 check(SyncedAccount.items[deleted] == nil && SyncedAccount.items[id]?.door != nil, "the new one's door alone")
 print("ok: an account of before signed in by its key keeps its item until the door is in, and no key comes in")
+
+// By the recovery key of an account from before the vault that has its 16 devices: the person chooses which one goes,
+// and only that one does. Given up: nobody goes, and nothing of the sign-in is here.
+let sixteen = YoError.DeviceLimit(devices: (1...16).map { YoDevice(number: $0) })
+for pick in [UInt8(4), nil] {
+  SyncedAccount.clear()
+  let store = Store()
+  (store.registered, store.refusals, store.pick) = (YoClient(1), [sixteen], pick)
+  let sealed = try JSONEncoder().encode(BackupRecord.Sealed(account: Account(userID: id), accountKey: accountKey))
+  var ended: (any Error)?
+  do { try await store.restore(YoOpenedBackup(sealed: sealed), typed: "key") } catch { ended = error }
+  check(store.shown == [Array(1...16)], "asked once, with all of them: \(store.shown) \(ended.map { "\($0)" } ?? "")")
+  if pick != nil {
+    check(ended == nil && store.tried == [nil, 4] && store.account?.userID == id, "in the chosen one's place: \(store.tried)")
+    check(RecoveryWords.kept == "key", "signed in as ever")
+  } else {
+    check(ended is CancellationError && store.tried == [nil], "given up: \(store.tried)")
+    check(store.account == nil && store.client == nil && RecoveryWords.kept == nil && SyncedAccount.items.isEmpty, "nothing half done")
+  }
+}
 print("ok: the keychain gets a door, never the account key once the old path is off, and nothing for a failed read")

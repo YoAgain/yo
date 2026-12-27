@@ -21,8 +21,9 @@ enum DeviceLimit {
       : trKey("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, or sign in with your passkey or recovery key to choose one.")
   }
 
-  /// A sign-in through the vault's door, again in place of a device the person `chosen` while the account is full: the
-  /// hub tells its devices only once the door opened. `chosen` nil: they gave up.
+  /// A sign-in through the vault's door, or by the key of the backup of before, again in place of a device the person
+  /// `chosen` while the account is full: the hub tells its devices only once one of them opened. `chosen` nil: they gave
+  /// up.
   @MainActor static func throughDoor<Client, Devices>(
     full: (any Error) -> Devices?, chosen: (Devices) async -> UInt8?, signIn: (UInt8?) async throws -> Client
   ) async throws -> Client {
