@@ -1466,6 +1466,68 @@ mod tests {
         }
     }
 
+    /// The hub limits lookups (`429`), here or in a listener. Of a name: nothing is queued, and it is an error. Of their
+    /// keys: it waits, and says so also when it is asked again and the name cannot be.
+    #[test]
+    fn a_yo_to_a_name_the_hub_does_not_tell_now_is_never_sent() {
+        for listening in [false, true] {
+            let mut limits = oy_hub::config::Config::for_tests();
+            limits.limits.lookup_per_device_day = 0;
+            let hub = yo_tests::TestHub::start_with(limits, "127.0.0.1:0");
+            let someone = |http| yo_tests::register(http, &yo_tests::username(yo_tests::name_number()), None);
+            let alice = someone(yo_tests::Http::new(hub.url()));
+            let send = ["send".to_owned(), alice.username().unwrap().to_owned()];
+            let config = test_config("limited");
+            let run = |client: &Mutex<Client>, id: &str| {
+                let emit = &|_: Vec<Event>| {};
+                let context = Context { client, config: &config, listening, id: Some(id), emit };
+                crate::once::run(&context, &send).map_err(|failure| failure.code)
+            };
+            let http = yo_tests::Http::new(hub.url());
+            let client = Mutex::new(someone(http.clone()));
+            http.fault("/v1/lookup", yo_tests::Fault::Answer(429));
+            for _ in 0..2 {
+                assert_eq!(run(&client, "name"), Err(crate::FAILED));
+                assert!(client.lock().unwrap().outbox_view().is_empty());
+                assert_eq!(client.lock().unwrap().command("name"), None, "it may run again");
+            }
+
+            let client = Mutex::new(someone(yo_tests::Http::new(hub.url())));
+            assert_eq!(run(&client, "keys").unwrap()["sent"], false);
+            for _ in 0..2 {
+                let answer = run(&client, "keys").unwrap();
+                assert_eq!((&answer["sent"], &answer["waiting"]), (&json!(false), &json!("rate_limited")), "{answer}");
+                assert!(answer["retry_at_ms"].is_u64(), "{answer}");
+            }
+            assert_eq!(client.lock().unwrap().outbox_view().iter().map(|e| e.count).sum::<usize>(), 1);
+            let _ = std::fs::remove_dir_all(&config.state);
+        }
+    }
+
+    /// A Yo the hub refuses for good leaves the outbox: it was not sent, though nothing waits.
+    #[test]
+    fn a_yo_the_hub_refuses_for_good_is_not_sent() {
+        for status in [403, 404] {
+            let hub = yo_tests::TestHub::start();
+            let someone = |http| yo_tests::register(http, &yo_tests::username(yo_tests::name_number()), None);
+            let alice = someone(yo_tests::Http::new(hub.url()));
+            let http = yo_tests::Http::new(hub.url());
+            let (client, config) = (Mutex::new(someone(http.clone())), test_config("refused"));
+            let send = ["send".to_owned(), alice.username().unwrap().to_owned()];
+            // Twice: the core reads anew after the first, and asks once more.
+            let deliver = oyip::net::api::deliver_path(&yo_tests::user_id(alice.user_id()));
+            (0..2).for_each(|_| http.fault(&deliver, yo_tests::Fault::Answer(status)));
+            let emit = &|_: Vec<Event>| {};
+            let context = Context { client: &client, config: &config, listening: false, id: Some("one"), emit };
+            for _ in 0..2 {
+                let answer = crate::once::run(&context, &send).map_err(|failure| failure.code);
+                assert_eq!(answer, Err(crate::FAILED), "{status}");
+            }
+            assert!(client.lock().unwrap().outbox_view().is_empty(), "{status}");
+            let _ = std::fs::remove_dir_all(&config.state);
+        }
+    }
+
     /// Noted as replaced, and the hub gives no clear answer: no command and no listener sends, or says "sent". Once the
     /// hub knows the device the note is gone and each goes, once. Without the note nothing is asked: it waits as ever.
     #[test]

@@ -1044,9 +1044,25 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         }
         _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -] [--as-request]")),
     };
-    let count = || waits(&context.client(), to, &target).iter().map(|e| e.count).sum::<usize>();
-    let before = count();
-    match shared::send(&Sending(context), &target, content) {
+    let count = |target: &Target| waits(&context.client(), target).iter().map(|e| e.count).sum::<usize>();
+    let failed = |error: yo_core::Error| match crate::gone(&error) {
+        true => maybe_arrived(error.into()),
+        false => error.into(),
+    };
+    // By user id from here on: what waits is known by it alone, and somebody new has no name here yet.
+    let named = target;
+    let pinned = context.client().pinned_contact(to);
+    let mut target = person(context, &named).map_err(failed)?;
+    let mut before = count(&target);
+    let mut went = shared::send(&Sending(context), &target, content.clone());
+    // A pinned contact's name whose account is gone: it may be someone else's now, asked once (as `shared::send`).
+    if went.is_err() && context.client().name_left(to, pinned.as_deref()) {
+        target = person(context, &named).map_err(failed)?;
+        before = count(&target);
+        went = shared::send(&Sending(context), &target, content);
+    }
+    let count = || count(&target);
+    match went {
         Ok(events) => (context.emit)(events),
         // Queued, then held for their new key or their update: it waits, `sent` says for what. As an error it would be
         // sent again. Any other error stays one (`410` stops a bot).
@@ -1056,19 +1072,27 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         Err(error) => return Err(error.into()),
     }
     if as_request {
-        request_waiting(context, to, &target)?;
-        return sent_after_its_round(context, to, &target);
+        request_waiting(context, &target)?;
+        return sent_after_its_round(context, &target);
     }
-    sent(context, to, &target)
+    sent(context, &target)
+}
+
+/// A target with whom it names by user id: a name no contact here has is asked of the hub.
+fn person(context: &Context, target: &Target) -> yo_core::Result<Target> {
+    match target {
+        Target::User(to) => shared::user_for(&Sending(context), to).map(Target::User),
+        Target::Group(_) => Ok(target.clone()),
+    }
 }
 
 /// `sent`, not while the listener's round has it: a round may take it only after `while_under_way` looked, so that is
 /// asked again, for 10 s at most.
-fn sent_after_its_round(context: &Context, to: &str, target: &Target) -> Outcome {
+fn sent_after_its_round(context: &Context, target: &Target) -> Outcome {
     let started = std::time::Instant::now();
     loop {
-        while_under_way(context, to, target, || started.elapsed().as_secs() < 10);
-        let said = sent(context, to, target)?;
+        while_under_way(context, target, || started.elapsed().as_secs() < 10);
+        let said = sent(context, target)?;
         if said["waiting"] != waiting_reason(OutboxReason::Sending) || started.elapsed().as_secs() >= 10 {
             return Ok(said);
         }
@@ -1087,15 +1111,15 @@ fn as_request<'a, 'b>(args: &'b [&'a str]) -> (bool, &'b [&'a str]) {
 }
 
 /// What waits for one person goes as a request, now or with the next delivery: only a device gone for good is an error.
-fn request_waiting(context: &Context, to: &str, target: &Target) -> Result<(), Failure> {
+fn request_waiting(context: &Context, target: &Target) -> Result<(), Failure> {
     let mut client = context.client();
-    let Some(user) = waits(&client, to, target).first().map(|e| e.user.clone()) else { return Ok(()) };
+    let Some(user) = waits(&client, target).first().map(|e| e.user.clone()) else { return Ok(()) };
     let sent = client.send_as_request(&user);
     drop(client);
     match sent.map_err(Failure::from) {
         Ok(events) => (context.emit)(events),
         Err(failure) if failure.code == crate::GONE => {
-            return Err(if waits(&context.client(), to, target).is_empty() { maybe_arrived(failure) } else { failure })
+            return Err(if waits(&context.client(), target).is_empty() { maybe_arrived(failure) } else { failure })
         }
         Err(_) => {}
     }
@@ -1105,19 +1129,26 @@ fn request_waiting(context: &Context, to: &str, target: &Target) -> Result<(), F
 /// A command whose id was saved by a run before, which gave no answer: never carried out again. What waits goes now, and
 /// the answer is how it stands.
 pub fn done_before(context: &Context, command: &[String], became: Became) -> Outcome {
-    let to = command.get(1).map_or("", |to| to);
-    let target = Target::parse(to);
+    let mut target = Target::parse(command.get(1).map_or("", |to| to));
+    let mut unnamed = None;
     let mut became = Some(became);
     if !matches!(became, Some(Became::Taken | Became::Dropped)) {
         // The listener that had it may have ended with that word.
         known(context, NOT_SENT_YET)?;
+        if command[0] == "send" {
+            match person(context, &target) {
+                Ok(person) => target = person,
+                Err(error) if crate::gone(&error) => return Err(error.into()),
+                Err(error) => unnamed = Some(error),
+            }
+        }
         // Queued, but its process may have ended before it was let go as a request.
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
         if words[0] == "send" && as_request(&words).0 {
-            request_waiting(context, to, &target)?;
+            request_waiting(context, &target)?;
         }
         deliver_waiting(context)?;
-        while_under_way(context, to, &target, || {
+        while_under_way(context, &target, || {
             became = context.id.and_then(|id| context.client().command(id));
             became == Some(Became::Waits)
         });
@@ -1125,17 +1156,22 @@ pub fn done_before(context: &Context, command: &[String], became: Became) -> Out
     match became {
         Some(Became::Group(id)) => Ok(json!({ "group": id })),
         Some(Became::Dropped) => Err(Failure::new("refused")),
-        Some(Became::Waits) if command[0] == "send" => sent(context, to, &target),
+        Some(Became::Waits) if command[0] == "send" => match unnamed {
+            Some(error) => Ok(waits_unnamed(&error)),
+            None => sent(context, &target),
+        },
+        // Not known any more what became of it.
+        None => Err(crate::once::unknown()),
         _ if command[0] == "send" => Ok(json!({ "sent": true })),
         _ => Ok(json!({ "done": true })),
     }
 }
 
 /// While what waits for the target is on its way with the listener's own round, and `more`: 10 s at most.
-fn while_under_way(context: &Context, to: &str, target: &Target, mut more: impl FnMut() -> bool) {
+fn while_under_way(context: &Context, target: &Target, mut more: impl FnMut() -> bool) {
     let under_way = |e: &OutboxEntry| matches!(e.reason, OutboxReason::Sending | OutboxReason::Next);
     let started = std::time::Instant::now();
-    while more() && waits(&context.client(), to, target).iter().any(under_way) && started.elapsed().as_secs() < 10 {
+    while more() && waits(&context.client(), target).iter().any(under_way) && started.elapsed().as_secs() < 10 {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
@@ -1156,8 +1192,8 @@ fn deliver_waiting(context: &Context) -> Result<(), Failure> {
 /// itself later, with the next command, a sync or the listener, and once only, so a script need not send it again. A
 /// request held while its target may have added this account reads the inbox once first: their key waits there (sent
 /// when they added or answered, spec 3.3), and with it what waits goes at once, as a friend's.
-fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
-    let mut waiting = waits(&context.client(), to, target);
+fn sent(context: &Context, target: &Target) -> Outcome {
+    let mut waiting = waits(&context.client(), target);
     // Tried, and the hub took it neither for them nor for this account's other devices, for no reason of theirs: a
     // device removed from its account hears it only there.
     let untaken = |client: &Client| {
@@ -1175,27 +1211,46 @@ fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
         if let Ok(events) = events {
             (context.emit)(events);
         }
-        waiting = waits(&context.client(), to, target);
+        waiting = waits(&context.client(), target);
     }
     // Of a group's members first one who has something to do: confirm a key, update.
     let person = |e: &&OutboxEntry| matches!(e.reason, OutboxReason::Unconfirmed | OutboxReason::Outdated);
-    let Some(entry) = waiting.iter().find(person).or(waiting.first()) else { return Ok(json!({ "sent": true })) };
-    let mut out = json!({ "sent": false, "waiting": waiting_reason(entry.reason) });
-    if let Some(at) = entry.retry_at_ms {
-        out["retry_at_ms"] = json!(at);
-    }
-    Ok(out)
+    let Some(entry) = waiting.iter().find(person).or(waiting.first()) else {
+        // Nothing found is not yet taken: what became of the command itself says so.
+        return match context.id.and_then(|id| context.client().command(id)) {
+            Some(Became::Waits) => Ok(not_yet(OutboxReason::Next, None)),
+            Some(Became::Dropped) => Err(Failure::new("refused")),
+            _ => Ok(json!({ "sent": true })),
+        };
+    };
+    Ok(not_yet(entry.reason, entry.retry_at_ms))
 }
 
-/// What waits in the outbox for a send's target: a group has an entry for each member.
-fn waits(client: &Client, to: &str, target: &Target) -> Vec<OutboxEntry> {
+fn not_yet(reason: OutboxReason, retry_at_ms: Option<u64>) -> Value {
+    let mut out = json!({ "sent": false, "waiting": waiting_reason(reason) });
+    if let Some(at) = retry_at_ms {
+        out["retry_at_ms"] = json!(at);
+    }
+    out
+}
+
+/// It waits, for somebody whose name could not be asked now: why not.
+fn waits_unnamed(error: &yo_core::Error) -> Value {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+    match error {
+        yo_core::Error::Limited(wait) => not_yet(OutboxReason::RateLimited, Some(now + wait)),
+        yo_core::Error::Refused(429) => not_yet(OutboxReason::RateLimited, None),
+        yo_core::Error::Network(_) => not_yet(OutboxReason::Offline, None),
+        _ => not_yet(OutboxReason::Next, None),
+    }
+}
+
+/// What waits in the outbox for a send's target (`person`): a group has an entry for each member.
+fn waits(client: &Client, target: &Target) -> Vec<OutboxEntry> {
     let mut view = client.outbox_view();
     match target {
         Target::Group(id) => view.retain(|e| e.group.as_deref() == Some(id.as_str())),
-        Target::User(_) => {
-            let user = if Client::is_user_id(to) { Some(to.to_owned()) } else { client.pinned_contact(to) };
-            view.retain(|e| e.group.is_none() && user.as_ref().is_some_and(|u| e.user.eq_ignore_ascii_case(u)));
-        }
+        Target::User(user) => view.retain(|e| e.group.is_none() && e.user.eq_ignore_ascii_case(user)),
     }
     view
 }
