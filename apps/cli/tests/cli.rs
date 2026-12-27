@@ -1247,3 +1247,16 @@ fn the_app_ends_cleanly_when_it_is_told_to() {
     }
     let _ = std::fs::remove_dir_all(&yo.state);
 }
+
+/// Without a terminal the app says so, in JSON as every error in a pipe.
+#[test]
+fn the_app_needs_a_terminal() {
+    let state = state_dir();
+    for args in [&["tui"][..], &["--tui"], &["tui", "--state", state.to_str().unwrap()]] {
+        let out = std::process::Command::new(YO).env("YO_STATE", &state).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stdout.is_empty());
+        let said: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert!(said["error"].as_str().unwrap().contains("needs a terminal"), "{said}");
+    }
+}

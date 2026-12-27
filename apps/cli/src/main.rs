@@ -461,6 +461,11 @@ fn main() {
     }
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if tui || command.first().is_some_and(|c| c == "tui") || (command.is_empty() && interactive) {
+        // Its screen in a pipe or a file is of no use, and without a terminal for the keys it cannot start.
+        let keys = || std::io::stdin().is_terminal() || std::fs::File::open("/dev/tty").is_ok();
+        if !std::io::stdout().is_terminal() || !keys() {
+            std::process::exit(print("", Err(Failure::usage("yo tui needs a terminal; see yo commands"))));
+        }
         std::process::exit(tui::run(&config, &globals));
     }
     if command.is_empty() {
