@@ -150,12 +150,7 @@ pub fn link_cli(config: &Config) -> Result<Value, Failure> {
     if crate::mode().json {
         println!("{}", json!({ "link": request.text }));
     } else {
-        eprintln!("{}", qr(&request.text));
-        eprintln!(
-            "Scan this in the app: Yodentity › Devices › Add Device. Or run yo link on another computer and paste:"
-        );
-        eprintln!("  {}", request.text);
-        eprintln!("Waiting, up to 10 minutes…");
+        eprintln!("{}", link_shown(&request.text));
     }
     let started = Instant::now();
     while started.elapsed() < LINK_WAIT {
@@ -165,6 +160,15 @@ pub fn link_cli(config: &Config) -> Result<Value, Failure> {
         }
     }
     Err(Failure { retryable: true, ..Failure::new("no answer from the other device in 10 minutes") })
+}
+
+/// What `signin --link` shows, the code last: in a window of 24 lines all of it stays on screen.
+fn link_shown(link: &str) -> String {
+    format!(
+        "Run yo link on another computer and paste:\n  {link}\n\
+         Or scan this in the app: Yodentity › Devices › Add Device.\n{}\nWaiting, up to 10 minutes…",
+        qr(link)
+    )
 }
 
 pub fn compact_link(text: &str) -> String {
@@ -279,6 +283,17 @@ pub fn qr(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// From the code's first row to the cursor under it: a window of 24 lines.
+    #[test]
+    fn the_whole_code_fits_a_small_window() {
+        let link = format!("yo-link2:{}.{}", "A".repeat(22), "A".repeat(43));
+        let shown = link_shown(&link);
+        let lines: Vec<&str> = shown.lines().collect();
+        let first = lines.iter().position(|line| line.contains('█')).unwrap();
+        assert!(lines.len() - first < 24, "{shown}");
+        assert!(lines.contains(&format!("  {link}").as_str()));
+    }
 
     #[test]
     fn wrapped_stdin_link_leaves_approval_on_its_own_line() {
