@@ -232,7 +232,9 @@ internal data class BarContent(
         ?: maxOf(bar.row?.count?.toLong() ?: 1L, bar.thumbnails.size.toLong(), outgoingCount)
     val title = when {
         bar.recording -> stringResource(R.string.recording)
-        bar.undo != null || (bar.thumbnails.isNotEmpty() && !bar.unsent) -> productSendWords(productCounted(count), true, Words)
+        bar.undo != null || (bar.thumbnails.isNotEmpty() && !bar.unsent) ->
+            // It counts down as they go; its end says how many went.
+            productSendWords(productCounted(bar.undo?.count?.toLong() ?: bar.thumbnails.size.toLong()), true, Words)
         bar.sent -> productSendWords(productCounted(count), false, Words)
         else -> rowTitle(bar.row, friend)
     }

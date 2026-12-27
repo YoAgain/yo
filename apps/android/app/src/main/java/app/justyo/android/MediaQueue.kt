@@ -55,6 +55,17 @@ private data class Outgoing(val id: String, val owner: String, val target: Strin
     /** What its Yo names once uploaded, if not its own [media]: the upload it shares. */
     val via: YoMedia? = null)
 
+/** Which of [due] (a queue's own, in order) begin to upload beside those [under] way (their ids): not one whose pick is on
+ *  its way for another friend, it goes once that is [there] and takes no place meanwhile; nor the next to a friend whose
+ *  first is still going up: it could not go before that, and would only take from its line. */
+private fun uploadsToBegin(due: List<Outgoing>, under: Set<String>, there: Set<String>): List<Outgoing> {
+    val friends = mutableSetOf<String>()
+    val picks = due.filter { it.id in under }.mapNotNull { it.share }.toMutableSet()
+    return due.filter { item ->
+        if (item.uploaded || !friends.add(item.target) || item.id in under) return@filter false
+        item.share == null || item.share in there || picks.add(item.share)
+    }
+}
 /** What was tapped to go and is still made into what goes (a video converted, a photo made smaller), noted until the queue
  *  has it for good, which takes it under the same [id]. A copy of it as it was lies beside, encrypted under [key]
  *  ([SealedCopy]), all of it there once [whole]. [camera]: a recording of Yo's own. [tries]: the times it was begun. */
@@ -418,6 +429,8 @@ class MediaQueue(
     }
     /** Under [gate]: what waits for `target`'s key asks again now, and says so again: something new goes there. */
     private fun again(target: String) = outgoing.map { if (it.stands is Stands.Waits && it.target == target) it.copy(stands = Stands.Going) else it }
+    /** Picks ([Outgoing.share]) this process brought to the hub: the other friends' need no upload any more. */
+    private val picksThere = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** Whether the queue has something to do by itself for `owner`: an upload, or a target's first in line. What waits
      *  for someone or for a tap keeps nothing awake, nor does what is behind it. */
     private fun busy(items: List<Outgoing>, owner: String, time: Long): Boolean {
@@ -624,30 +637,23 @@ class MediaQueue(
             val uploading = java.util.concurrent.ConcurrentHashMap<String, UploadRace>()
             // One large one at a time: halves of three help nobody on a slow line. Small ones go beside it.
             val large = Semaphore(1); val small = Semaphore(2)
+            // One whose pick is at the hub already: nothing is uploaded, so it waits for no upload.
+            val there = Semaphore(1)
             try { coroutineScope { try {
                 flushRequested.set(false)
                 load()
                 val version = generation
                 var pause = 1000L
-                while (isActive && version == generation) {
-                    val began = now() ?: break
-                    val c = began.client
-                    // One refused for good waits for a tap; it holds back what came after it to the same target.
-                    val items = gate.withLock { outgoing }
-                    val pending = gate.withLock { incoming.filter { !it.ready && !it.consumed } }
-                    val now = SystemClock.elapsedRealtime()
-                    if (!busy(items, c.userId(), now) && pending.isEmpty() && !acks.pending()) break
-                    var progress = false
-                    uploading.forEach { (id, race) -> if (items.none { it.id == id }) race.stop() }
-                    // Upload independently, but emit messages below in manifest/target order.
-                    items.filter { !it.uploaded && it.stands.due(now) && it.owner == c.userId() && !uploading.containsKey(it.id) }.forEach { item ->
+                suspend fun beginUploads(began: Session<YoClient>) {
+                    val c = began.client; val now = SystemClock.elapsedRealtime()
+                    for (item in uploadsToBegin(gate.withLock { outgoing }.filter { it.owner == c.userId() && it.stands.due(now) }, uploading.keys, picksThere)) {
                         val race = UploadRace(again = {
                             val received = c.uploadMediaTo(sendTarget(item.target), item.media, checkNotNull(vault.read("out-${item.id}")))
                             if (received.isNotEmpty()) scope.launch { absorb(c, received) }
                         })
                         uploading[item.id] = race; uploads = true
                         launch(Dispatchers.IO) {
-                            try { (if (item.media.size.toLong() >= LARGE) large else small).withPermit {
+                            try { (if (item.share?.let { it in picksThere } == true) there else if (item.media.size.toLong() >= LARGE) large else small).withPermit {
                                 if(c !== client() || version != generation || race.stopped) return@withPermit
                                 val network = networks; val renewal = renewals
                                 try {
@@ -659,6 +665,8 @@ class MediaQueue(
                                         events = own?.events ?: c.uploadMediaTo(sendTarget(item.target), item.media, data); shared = own
                                     }
                                     absorb(c, events)
+                                    // Only what the hub has as this pick's: not a second try's own.
+                                    if (shared != null && version == generation) item.share?.let { picksThere += it }
                                     gate.withLock {
                                         if(c === client() && version == generation) {
                                             outgoing=outgoing.map { if(it.id==item.id) it.copy(uploaded=true, via=shared?.media, stands=if(it.stands.missed) Stands.Again(0, 0) else Stands.Going) else it }; saveOut(); publishPreviews()
@@ -671,12 +679,27 @@ class MediaQueue(
                             } } finally { uploading.remove(item.id); uploads = uploading.isNotEmpty(); nudge.trySend(Unit) }
                         }
                     }
+                }
+                while (isActive && version == generation) {
+                    val began = now() ?: break
+                    val c = began.client
+                    // One refused for good waits for a tap; it holds back what came after it to the same target.
+                    val items = gate.withLock { outgoing }
+                    val pending = gate.withLock { incoming.filter { !it.ready && !it.consumed } }
+                    val now = SystemClock.elapsedRealtime()
+                    if (!busy(items, c.userId(), now) && pending.isEmpty() && !acks.pending()) break
+                    var progress = false
+                    uploading.forEach { (id, race) -> if (items.none { it.id == id }) race.stop() }
+                    // Upload independently, but emit messages below in manifest/target order.
+                    beginUploads(began)
                     val blockedTargets = mutableSetOf<String>()
                     for (item in items) {
                         if (item.target in blockedTargets || c !== client() || generation != version) continue
                         val network = networks; val renewal = renewals
                         try {
                             if (item.owner != c.userId()) continue
+                            // What an upload that ended meanwhile lets go begins now, not after all these Yos.
+                            beginUploads(began)
                             val latest = gate.withLock { outgoing.firstOrNull { it.id == item.id } }
                             if (latest == null || latest.held || !latest.uploaded || !latest.stands.due(now)) { blockedTargets += item.target; continue }
                             val media = latest.via ?: latest.media
@@ -786,7 +809,7 @@ class MediaQueue(
         releases.values.forEach { it.cancel() }; releases.clear(); paused.clear()
         yoReleases.values.forEach { it.cancel() }; yoReleases.clear()
         mediaStacks.clear(); yoStacks.clear()
-        outgoing=emptyList(); incoming=emptyList(); loaded=false; stacks.value=emptyMap();previews.value=emptyMap(); downloadChanges.update { it + 1 }
+        outgoing=emptyList(); picksThere.clear(); incoming=emptyList(); loaded=false; stacks.value=emptyMap();previews.value=emptyMap(); downloadChanges.update { it + 1 }
         unsentTargets=emptySet()
         making=emptyList(); underway.clear(); folder().deleteRecursively(); crowded.clear(); plain.values.forEach { it.delete() }; plain.clear()
     }

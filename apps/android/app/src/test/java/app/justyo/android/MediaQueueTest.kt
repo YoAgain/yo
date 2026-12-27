@@ -407,6 +407,76 @@ class MediaQueueTest {
         assertEquals("each once", listOf(1, 2, 3), core.asked.sorted())
     }
 
+    /** What each friend got, in order, over a line on which `slow` hangs until [free]. The core uploads one at a time per pick;
+     *  the same pick twice to one friend is an upload of its own. */
+    private inner class SlowLine(private val slow: String, private val items: List<Pair<String, String>>) : YoClient(NoHandle) {
+        val got = ConcurrentHashMap<String, List<String>>(); val uploads = CopyOnWriteArrayList<String>()
+        private val open = CountDownLatch(1); private val up = java.util.concurrent.atomic.AtomicInteger(); val most = java.util.concurrent.atomic.AtomicInteger()
+        private val turns = ConcurrentHashMap<String, Any>(); private val there = ConcurrentHashMap<String, Pair<YoMedia, MutableSet<String>>>()
+        init {
+            sessions.begin(this)
+            kept.write("outbox", JSONArray(items.mapIndexed { at, (friend, pick) ->
+                val media = YoMedia(ByteArray(16) { at.toByte() }, ByteArray(32), ByteArray(32), 1u, 8u, 8u)
+                kept.write("out-$at", ByteArray(1))
+                JSONObject().put("id", "$at").put("owner", "A").put("target", friend).put("media", MediaQueue.mediaJson(media))
+                    .put("video", false).put("duration", 0).put("held", false).put("uploaded", false).put("share", pick)
+            }).toString().toByteArray())
+            queue.wake()
+        }
+        fun free() = open.countDown()
+        private fun friend(target: SendTarget) = (target as SendTarget.Contact).id
+        override fun sendWaits(target: SendTarget) = null
+        override fun userId() = "A"
+        override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
+            val pick = items[media.id.first().toInt()].second
+            uploads += pick; most.accumulateAndGet(up.incrementAndGet(), ::maxOf)
+            if (pick == slow) open.await()
+            up.decrementAndGet()
+            return emptyList()
+        }
+        override fun uploadMediaShared(target: SendTarget, share: String, media: YoMedia, ciphertext: ByteArray) =
+            synchronized(turns.getOrPut(share) { Any() }) {
+                val one = there[share]
+                if (one != null && one.second.add(friend(target))) return@synchronized SharedUpload(one.first, emptyList())
+                uploadMediaTo(target, media, ciphertext)
+                if (one == null) there[share] = media to mutableSetOf(friend(target))
+                SharedUpload(media, emptyList())
+            }
+        override fun send(target: SendTarget, kind: MessageKind): List<YoEvent> {
+            got.merge(friend(target), listOf(items[(kind as MessageKind.Photo).media.id.first().toInt()].second)) { a, b -> a + b }
+            return emptyList()
+        }
+        override fun close() = Unit
+    }
+
+    /** Three photos for eight friends, the third slow: each has the first two meanwhile, and the third once, in order. */
+    @Test fun aSlowPhotoHoldsUpNoOther() = runBlocking {
+        val friends = (1..8).map { "f$it" }
+        val line = SlowLine("p3", friends.flatMap { friend -> listOf("p1", "p2", "p3").map { friend to it } })
+        until("the first two are with everyone: ${line.got}") { friends.all { line.got[it] == listOf("p1", "p2") } }
+        assertEquals("each once", listOf("p1", "p2", "p3"), line.uploads.sorted())
+        line.free()
+        until("all") { friends.all { line.got[it] == listOf("p1", "p2", "p3") } }
+        assertEquals(3, line.uploads.size); assertTrue("the hub takes 4: ${line.most}", line.most.get() <= 4)
+    }
+
+    /** Friends who wait for one slow pick take no place from other photos, nor does the next to one of them. */
+    @Test fun whoWaitsForASharedUploadTakesNoPlace() = runBlocking {
+        val line = SlowLine("s", (1..4).map { "f$it" to "s" } + ("f1" to "t") + (5..7).map { "f$it" to "for f$it" })
+        until("the others went: ${line.got}") { (5..7).all { line.got["f$it"] == listOf("for f$it") } }
+        delay(100); assertEquals("once, and nothing of what comes after it", listOf("s"), line.uploads.filter { it.length == 1 })
+        line.free()
+        until("all") { line.got["f1"] == listOf("s", "t") && (2..4).all { line.got["f$it"] == listOf("s") } }
+        assertEquals(5, line.uploads.size)
+    }
+
+    /** The same photo twice to one friend is two Yos. */
+    @Test fun theSamePhotoTwiceGoesTwice() = runBlocking {
+        val line = SlowLine("", listOf("f1" to "p", "f1" to "p"))
+        until("both") { line.got["f1"] == listOf("p", "p") }
+        assertEquals(2, line.uploads.size)
+    }
+
     /** What is ready to go to the friend first still goes first, though the later one is up long before. */
     @Test fun theirOrderStays() = runBlocking {
         val over = CountDownLatch(1); val second = CountDownLatch(1)
