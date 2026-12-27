@@ -281,3 +281,23 @@ fn a_group_yo_leaves_no_member_out_for_a_refusal_for_now() {
     let ben_got = group_yos_from(&ben.sync(0).unwrap(), ann.user_id());
     assert_eq!((dot_got, ben_got), (1, 1), "each member once: {:?}", ann.drop_reasons());
 }
+
+/// The answer to a registration lost, and the hub, asked for the device, does not know it yet (the first try still on
+/// its way to the database): the same registration goes again and finds the account its own, not its name taken.
+#[test]
+fn a_registration_the_hub_takes_twice_is_not_its_own_rival() {
+    let hub = TestHub::start();
+    let name = format!("Twice{}", random_u64() % 100_000);
+    let http = Http::new(hub.url());
+    http.fault("/v1/register", Fault::LoseAnswer);
+    http.fault("/v1/lookup", Fault::Answer(401));
+    http.fault("/v1/lookup", Fault::Answer(401));
+    let me = by_name(http.clone(), &name, None);
+    let sent = http.sent.lock().unwrap().iter().filter(|(_, path, _)| path == "/v1/register").count();
+    println!("sent {sent} times: {:?}", me.as_ref().err());
+    assert_eq!(sent, 2);
+    let mut me = me.expect("its own name");
+    let mut other = by_name(Http::new(hub.url()), &format!("Rival{}", random_u64() % 100_000), None).unwrap();
+    other.send(&name, yo_tests::tagged("found you".into())).unwrap();
+    assert_eq!(texts(&me.sync(0).unwrap()), ["found you"]);
+}
