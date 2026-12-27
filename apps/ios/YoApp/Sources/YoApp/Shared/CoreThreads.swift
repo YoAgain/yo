@@ -61,3 +61,15 @@ enum CoreThreads {
 
   private final class Box<T>: @unchecked Sendable { var value: T? }
 }
+
+/// Told as an upload has left the phone and only its answer is still to come: for the next one the line is free. The core
+/// asks the transport (`Hub.request`) on the thread it is called on, so that is how the two find each other.
+enum UploadSent {
+  private static let key = "app.justyo.upload-sent"
+  static var current: (@Sendable () -> Void)? { Thread.current.threadDictionary[key] as? @Sendable () -> Void }
+  static func during<T>(_ told: @escaping @Sendable () -> Void, _ work: () throws -> T) rethrows -> T {
+    Thread.current.threadDictionary[key] = told
+    defer { Thread.current.threadDictionary.removeObject(forKey: key) }
+    return try work()
+  }
+}

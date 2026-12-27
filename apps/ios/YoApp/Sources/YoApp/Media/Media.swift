@@ -548,9 +548,11 @@ final class MediaOutbox {
   }
 
   /// What one `flush` has on its way.
-  private final class Run {
+  @MainActor private final class Run {
     /// Uploads, with what each was picked as.
     var uploads: [UUID: String?] = [:]
+    /// Those of them that have left the phone: only their answer is still to come.
+    var off: Set<UUID> = []
     /// One whose pick is at the hub already: nothing is uploaded, so it takes no place from one that is.
     var there: UUID?
     var sends: Set<String> = []
@@ -603,25 +605,38 @@ final class MediaOutbox {
   }
 
   private func beginUploads(_ run: Run, client: YoClient, accounts: AccountStore, generation: Int) {
-    // Friends with one on its way up: the next to them could not go before it, and would only take from its line.
+    // Friends with one that has not left the phone yet: the next to them could not go before it, and would only take from
+    // its line. Once it has, the next goes up while its answer is on the way.
     var under: Set<String> = []
     for item in items where item.uploaded != true && item.failed != true && item.next <= .now {
-      guard !under.contains(item.to) else { continue }
-      under.insert(item.to)
-      guard run.uploads[item.id] == nil, run.there != item.id else { continue }
+      guard !under.contains(item.to), run.there != item.id else { continue }
+      if run.uploads[item.id] != nil {
+        if !run.off.contains(item.id) { under.insert(item.to) }
+        continue
+      }
       if let share = item.share, picksThere.contains(share) {
         guard run.there == nil else { continue }
         run.there = item.id
       } else {
         // Its pick is on its way for another friend: it goes once that is there, and takes no place meanwhile.
-        if let share = item.share, run.uploads.values.contains(share) { continue }
+        if let share = item.share, let first = run.uploads.first(where: { $0.value == share })?.key {
+          if !run.off.contains(first) { under.insert(item.to) }
+          continue
+        }
         guard run.uploads.count < Self.together else { continue }
         run.uploads[item.id] = .some(item.share)
+        under.insert(item.to)
       }
       let network = networks
       Task {
-        let outcome = await upload(item, client: client, generation: generation)
+        let outcome = await upload(item, client: client, generation: generation) {
+          Task { @MainActor in
+            guard run.uploads[item.id] != nil, run.off.insert(item.id).inserted else { return }
+            self.changed()
+          }
+        }
         run.uploads[item.id] = nil
+        run.off.remove(item.id)
         if run.there == item.id { run.there = nil }
         if outcome == .uploaded, let share = item.share, generation == self.generation { picksThere.insert(share) }
         ended(item, outcome, of: run, network: network, client: client, accounts: accounts, generation: generation)
@@ -861,7 +876,7 @@ final class MediaOutbox {
   }
 
   /// The chat first (a new friend's opens now), then the upload outside the client's lock.
-  private func upload(_ item: Item, client: YoClient, generation: Int) async -> Outcome {
+  private func upload(_ item: Item, client: YoClient, generation: Int, off: @escaping @Sendable () -> Void) async -> Outcome {
     let media = item.media.media
     let blob = Self.blob(item.id)
     return await outcome(to: item.to, client: client) {
@@ -870,12 +885,13 @@ final class MediaOutbox {
       let (via, events, contacts) = try await Hub.run {
         let target = sendTarget(to: item.to)
         var via: StoredMedia?
-        let events: [YoEvent]
-        if let share = item.share {
+        let events: [YoEvent] = try UploadSent.during(off) {
+          guard let share = item.share else {
+            return try client.uploadMediaTo(target: target, media: media, ciphertext: ciphertext)
+          }
           let shared = try client.uploadMediaShared(target: target, share: share, media: media, ciphertext: ciphertext)
-          (via, events) = (StoredMedia(shared.media), shared.events)
-        } else {
-          events = try client.uploadMediaTo(target: target, media: media, ciphertext: ciphertext)
+          via = StoredMedia(shared.media)
+          return shared.events
         }
         return (via, events, Self.contacts(for: events, to: item.to, client: client))
       }

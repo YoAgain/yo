@@ -471,16 +471,21 @@ check(!planned, "opening Yo does not send that")
 // Three photos for eight friends on a slow line (the owner's, RC3): each Yo goes as its own upload is done.
 final class Line: @unchecked Sendable {
   private let lock = NSLock()
-  private var held: Set<String> = [], up = 0, yos: [String: Int] = [:]
+  private var held: Set<String> = [], away: Set<String> = [], up = 0, yos: [String: Int] = [:]
   private(set) var uploads: [String] = [], got: [String: [String]] = [:], mostUp = 0, mostYos = 0, twoToOne = false
   func hold(_ what: String...) { lock.withLock { held.formUnion(what) } }
+  /// All of it has left the phone; only its answer is still to come.
+  func off(_ what: String) { lock.withLock { _ = away.insert(what) } }
   func free(_ what: String...) { lock.withLock { held.subtract(what) } }
   func photos(_ friend: String) -> [String] { lock.withLock { got[friend] ?? [] } }
   private func wait(_ what: String) { while lock.withLock({ held.contains(what) }) { usleep(2000) } }
   private func name(_ id: String) -> String { String(id.prefix { $0 != "@" }) }
   func upload(_ id: String) {
     lock.withLock { (up, uploads) = (up + 1, uploads + [id]); mostUp = max(mostUp, up) }
-    wait(name(id))
+    while lock.withLock({ held.contains(name(id)) }) {
+      if lock.withLock({ away.contains(name(id)) }) { UploadSent.current?() }
+      usleep(2000)
+    }
     lock.withLock { up -= 1 }
   }
   func yo(_ to: String, _ id: String) {
@@ -537,6 +542,29 @@ check(!on.uploads.contains { $0.hasPrefix("t") }, "beside the one before it: \(o
 on.free("s")
 await until("all") { outbox.waiting == 0 }
 check(on.photos("f1") == ["s", "t"], "\(on.got)")
+
+// Three to one friend over a fast line with a long way: the next goes up as the one before has left the phone, not only
+// once its answer is here; at most three at a time, and the Yos keep their order.
+on = await anew("a", "b", "c", "d")
+await pick(["a", "b", "c", "d"], "f1")
+await pick(["a", "b"], "f2")
+await until("the first alone") { on.uploads == ["a@f10"] }
+try? await Task.sleep(for: .milliseconds(60))
+check(on.uploads == ["a@f10"], "on a weak line it has all of it: \(on.uploads)")
+on.off("a")
+await until("the second beside its answer") { on.uploads == ["a@f10", "b@f10"] }
+on.off("b")
+await until("the third") { on.uploads.count == 3 }
+on.off("c")
+try? await Task.sleep(for: .milliseconds(60))
+check(on.uploads == ["a@f10", "b@f10", "c@f10"] && on.mostUp == 3, "no more than three at a time: \(on.uploads)")
+on.free("b", "c")
+await until("the fourth has room") { on.uploads.last == "d@f10" }
+try? await Task.sleep(for: .milliseconds(60))
+check(on.photos("f1").isEmpty && on.photos("f2").isEmpty, "none before the first: \(on.got)")
+on.free("a", "d")
+await until("all") { outbox.waiting == 0 }
+check(on.photos("f1") == ["a", "b", "c", "d"] && on.photos("f2") == ["a", "b"] && on.uploads.count == 4, "\(on.got) \(on.uploads)")
 
 // One friend's Yo has no answer yet, another's key changed: the others go on; confirmed, theirs goes too, in order.
 on = await anew("yo f1")
@@ -616,6 +644,7 @@ await until("both") { outbox.waiting == 0 }
 check(on.photos("f1") == ["p1"] && on.photos("f2") == ["p1"], "once: \(on.got)")
 print("media-outbox: ok")
 SWIFT
+{ echo 'import Foundation'; sed -n '/^enum UploadSent/,/^}/p' "$app/Shared/CoreThreads.swift"; } > "$tmp/sent.swift"
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
-  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$app/App/NotSentYet.swift" "$app/App/SendTime.swift" "$app/Media/Makings.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
+  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$tmp/sent.swift" "$app/App/NotSentYet.swift" "$app/App/SendTime.swift" "$app/Media/Makings.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
 LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"
