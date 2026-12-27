@@ -136,7 +136,7 @@ internal class HubLines(
         const val REST_MS = 30_000L
         const val AGAIN_MS = 3_000L
         /** What the core is told of a wrapped look that was [excused]: a failure and asked anew, but not the nearest
-         *  node's, which it leaves for five minutes after a lost connection (Oy's `relay::judged`). */
+         *  node's, which it leaves (10 s at first, up to five minutes) after a lost connection (Oy's `relay::judged`). */
         const val CUT: UShort = 408u
         /** Whether a request (method, path; the one inside an OHTTP post) only looks into the inbox. */
         fun looks(method: String, path: String) = method == "GET" && path.substringBefore('?') == "/v1/inbox"

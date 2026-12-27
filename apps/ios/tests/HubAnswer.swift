@@ -33,6 +33,9 @@ check(HubAnswer.told("cancelled", failure: cancelled, timedOut: true) == "cancel
 check(HubAnswer.told("timed out", failure: "NSURLErrorDomain -1001", timedOut: false) == "timed out", "a timeout")
 check(HubAnswer.told("clock: dates", failure: "NSURLErrorDomain -1202", timedOut: false) == "clock: dates", "the clock")
 check(HubAnswer.told("answer too large", failure: "too large", timedOut: false) == "answer too large", "too large")
+// A storage turn iOS took back is no fault of the node either; one the node was silent in before that is.
+check(HubAnswer.turnEnded("shared storage time ended", lost: false) == "cut: shared storage time ended", "the turn taken back")
+check(HubAnswer.turnEnded("shared storage time ended", lost: true) == "shared storage time ended", "silent before the turn ended")
 
 if failures > 0 { print("\(failures) failed"); exit(1) }
 print("hub-answer: ok")

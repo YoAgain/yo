@@ -317,8 +317,8 @@ final class StuckUploads: Sendable {
 /// The nearest node silent while the hub's shared name answers (Oy spec 4.1 Relay): what is asked there waited its whole
 /// time, 60 s and more. One whose answer is due and that has not a byte after `after` seconds has the shared name asked,
 /// on a connection nobody had before. That answers: the request ends as lost, and with it all else that is as silent at
-/// this node, the inbox's long wait too, whose own silence says nothing. The core leaves the node for five minutes and
-/// asks the shared name. That does not answer: the network, not the node; nothing is done.
+/// this node, the inbox's long wait too, whose own silence says nothing. The core leaves the node (10 s at first, up to
+/// five minutes) and asks the shared name. That does not answer: the network, not the node; nothing is done.
 final class SilentNodes: Sendable {
   final class Asked: Sendable {
     fileprivate let task: URLSessionTask, node: String, due: Bool, wait: Bool, began = ContinuousClock.now

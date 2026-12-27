@@ -35,12 +35,14 @@ enum Keychain { struct Failure: Error {} }
 }
 
 let ended = YoError.Network(message: "OHTTP: " + SharedAccess.endedMessage)
+/// The same as the transport tells it (`HubAnswer.turnEnded`): the nearest node does not rest for it.
+let taken = YoError.Network(message: "OHTTP: cut: " + SharedAccess.endedMessage)
 let offline = YoError.Network(message: "offline")
 
 @MainActor func check() async {
   var phone = Phone()
   // Left for longer than the time given, whatever the step then failed with: again once in front, never in the background.
-  for error in [ended, SharedAccess.unavailable, offline, YoError.Save(message: "turn"), YoError.State] {
+  for error in [ended, taken, SharedAccess.unavailable, offline, YoError.Save(message: "turn"), YoError.State] {
     phone = Phone()
     let (n, failed) = await tries(phone) { n in
       precondition(!phone.background, "never tried in the background")
@@ -66,6 +68,9 @@ let offline = YoError.Network(message: "offline")
   precondition(back.0 == 3 && back.1 == nil)
   let always = await tries(phone) { _ in throw cut }
   precondition(always.0 == 4 && always.1 != nil && phone.begun == phone.ended)
+  // The same for a turn taken back, told only as Yo is in front again.
+  let late = await tries(phone) { n in if n == 1 { throw taken } }
+  precondition(late.0 == 2 && late.1 == nil)
   // The screen was closed meanwhile: not made again.
   phone = Phone()
   var (n, cancelled) = (0, false)
@@ -77,7 +82,7 @@ let offline = YoError.Network(message: "offline")
   precondition(n == 1)
   // The person's Cancel, which ends the core's tries only: never another one. Left and back during it, cut off, or the
   // state kept by another process.
-  for error in [offline, YoError.Closed, SharedAccess.unavailable, cut] {
+  for error in [offline, YoError.Closed, SharedAccess.unavailable, cut, taken] {
     phone = Phone()
     var (n, cancelled) = (0, false)
     let ended = Task {
@@ -120,7 +125,7 @@ let offline = YoError.Network(message: "offline")
   let came = try? await SignInStep.run(phone.given, cancelled: { cancelled }) { cancelled = true; return 1 }
   precondition(came == 1)
   // The words: never the connection's for a turn taken back.
-  precondition(SharedAccess.interrupted(cut) && SharedAccess.interrupted(ended) && SharedAccess.interrupted(SharedAccess.unavailable) && !SharedAccess.interrupted(offline))
+  precondition(SharedAccess.interrupted(cut) && SharedAccess.interrupted(taken) && !SharedAccess.isUnavailable(taken) && SharedAccess.interrupted(ended) && SharedAccess.interrupted(SharedAccess.unavailable) && !SharedAccess.interrupted(offline))
 }
 await check()
 print("Sign-in step: left and back, the hub's answers, another process, a closed screen, Cancel and the words passed")

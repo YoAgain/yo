@@ -50,7 +50,8 @@ final class SharedAccess: @unchecked Sendable {
   }
   /// What a request of a turn taken back answers.
   static let endedMessage = "shared storage time ended"
-  /// The app cut the request off itself, as after a return to the front (`HubTransport.reconnect`, `HubAnswer.failure`).
+  /// The app cut the request off itself, as after a return to the front (`HubTransport.reconnect`), or iOS took its turn back
+  /// (`HubAnswer.told`, `turnEnded`).
   static func isCut(_ error: YoError) -> Bool {
     if case .Network(let message) = error { message.contains("cut: ") } else { false }
   }

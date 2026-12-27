@@ -496,7 +496,8 @@ final class HubTransport: HttpTransport {
       if longPoll { Self.polls.withLock { $0.removeAll { $0 === task } } }
       if look { Self.looks.withLock { $0.removeAll { $0 === task } } }
       if let traced { HubTrail.ended?(traced, "turn ended") }
-      return HttpResult(status: 0, body: Data(), error: SharedAccess.endedMessage, headers: [])
+      let told = HubAnswer.turnEnded(SharedAccess.endedMessage, lost: false)
+      return HttpResult(status: 0, body: Data(), error: told, headers: [])
     }
     // Never waits for good: past its timeout and a margin the task is cancelled (its answer then comes as an error);
     // one that still says nothing is a failure here, and the caller tries again.
@@ -506,8 +507,9 @@ final class HubTransport: HttpTransport {
       task.cancel()
       _ = done.wait(timeout: .now() + 5)
     }
+    let lost = cut || atNode?.lost == true || rising?.lost == true
     if let error = answer.result.error {
-      let told = HubAnswer.told(error, failure: answer.failure, timedOut: cut || atNode?.lost == true || rising?.lost == true)
+      let told = HubAnswer.told(error, failure: answer.failure, timedOut: lost)
       answer.result = HttpResult(status: 0, body: Data(), error: told, headers: [])
     }
     if answer.result.status == 0 || answer.result.status >= 500, rising == nil, !longPoll, task.countOfBytesSent > 0 {
@@ -528,7 +530,8 @@ final class HubTransport: HttpTransport {
     if look { Self.looks.withLock { $0.removeAll { $0 === task } } }
     if access?.expired == true {
       // Not reported: the caller tries again in its next turn.
-      return HttpResult(status: 0, body: Data(), error: SharedAccess.endedMessage, headers: [])
+      let told = HubAnswer.turnEnded(SharedAccess.endedMessage, lost: lost)
+      return HttpResult(status: 0, body: Data(), error: told, headers: [])
     }
     if attestation { return answer.result }
     let status = answer.result.status

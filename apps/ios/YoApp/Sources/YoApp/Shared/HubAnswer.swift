@@ -23,11 +23,16 @@ enum HubAnswer: Equatable {
 
   /// How a failure is told to the core: one the app made itself (`HubTransport.reconnect`, `dropPolls`: `failure` is
   /// "cancelled", and not for the time it took) begins with the core's `cut: ` (Oy's `relay::CUT`). It says nothing of
-  /// the nearest node, which else rested for five minutes at every return to the front, and the request is not asked
-  /// again by itself.
+  /// the nearest node, which else rested (10 s at first, up to five minutes) at every return to the front, and the
+  /// request is not asked again by itself.
   static func told(_ error: String, failure: String?, timedOut: Bool) -> String {
     failure == "\(NSURLErrorDomain) \(NSURLErrorCancelled)" && !timedOut ? "cut: " + error : error
   }
+
+  /// A request whose storage turn iOS took back (`ended`: `SharedAccess.endedMessage`), before it left or under way: the
+  /// app's own cut too, unless the node had been found silent before (`lost`). A turn's time run out is a timeout, not
+  /// this.
+  static func turnEnded(_ ended: String, lost: Bool) -> String { lost ? ended : "cut: " + ended }
 
   /// Whether the hub's probe, answered, ends "Offline" for the network: a failure without an answer, or the hub's own
   /// failure (5xx) older than the probe (the hub serves again: a probe asked after it got its answer). A 5xx newer
