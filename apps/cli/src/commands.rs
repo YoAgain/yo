@@ -198,7 +198,11 @@ mod hint {
 }
 
 fn run_command(context: &Context, command: &[String]) -> Outcome {
-    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    let mut args: Vec<&str> = command.iter().map(String::as_str).collect();
+    // A group's id as `yo groups` shows it ("group:ab12"), or alone.
+    if let ["groups", "rename" | "add" | "remove" | "leave" | "accept", id, ..] = args.as_mut_slice() {
+        *id = id.strip_prefix(GROUP).unwrap_or(id);
+    }
     // A recovery key saved here before the vault goes with any command once the vault holds (issue #20; at opening
     // too, `account::open`): a vault made while the listener runs.
     if context.client().has_vault() {

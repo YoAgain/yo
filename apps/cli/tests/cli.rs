@@ -1261,6 +1261,27 @@ fn the_app_needs_a_terminal() {
     }
 }
 
+/// `yo groups` shows "group:ab12", and what it shows is what the other commands take; the bare id as before.
+#[test]
+fn a_group_goes_by_the_id_it_is_shown_with() {
+    let hub = TestHub::start();
+    let yo = Yo::new(&hub);
+    yo.ok(&["register", &format!("Ids{}", name_number())]);
+    let (anna, ben) = (someone(&hub), someone(&hub));
+    let group = yo.ok(&["groups", "create", "Trio", anna.user_id()])["group"].as_str().unwrap().to_owned();
+    let shown = format!("group:{group}");
+    let name = || yo.ok(&["groups"])[0]["name"].clone();
+    yo.ok(&["groups", "rename", &shown, "Two"]);
+    assert_eq!(name(), "Two");
+    yo.ok(&["groups", "rename", &group, "Three"]);
+    assert_eq!(name(), "Three");
+    assert_eq!(yo.ok(&["groups", "add", &shown, ben.user_id()])["added"], serde_json::json!([ben.user_id()]));
+    yo.ok(&["groups", "remove", &shown, ben.user_id()]);
+    yo.ok(&["groups", "leave", &shown]);
+    assert_eq!(yo.ok(&["groups"])[0]["left"], true);
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
+
 /// `yo status --state DIR`, as the help writes its flags.
 #[test]
 fn the_state_may_follow_the_command() {
