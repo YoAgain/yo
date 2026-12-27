@@ -471,7 +471,7 @@ object MediaFiles {
                     transformer.start(edited,file.absolutePath)
                 }
             }
-            Log.i("YoMedia", "video made in ${android.os.SystemClock.elapsedRealtime() - began} ms: $lengthMs ms of ${w}x$h to ${width}x$height, ${file.length() / 1024} KB")
+            Log.i("YoMedia", "video made in ${android.os.SystemClock.elapsedRealtime() - began} ms")
             return withContext(Dispatchers.IO) {
                 require(file.length() in 1..LargestVideo) { context.getString(R.string.video_too_large) }
                 val retriever=android.media.MediaMetadataRetriever()
