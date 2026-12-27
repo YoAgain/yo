@@ -2,7 +2,7 @@
 """Settings in every language (#39): fails when a Settings text is not translated.
 
 Only Settings is translated; the list, its controls, the camera, sending, sign-up and notifications stay English, and
-"Yo" never changes. Checked for iOS and Android:
+"Yo" never changes, nor does the page's name "Services". Checked for iOS and Android:
 
 1. Every Settings key is in every language, not empty, with the same placeholders, and no language has a key Settings
    no longer uses. iOS: the keys are the English of `tr("…")`/`trKey("…")` in the Settings sources (and the core's
@@ -70,6 +70,9 @@ NOT_UI_LINE = re.compile(r"(\bLog\.\w\(|\bprint\(|HalfPages|DeviceTrail|\bpage i
 LIMIT_RATIO, LIMIT_SLACK, LIMIT_CHARS = 1.6, 8, 40
 # "Yo" as a word of its own (CJK letters around it count as a border).
 YO = re.compile(r"(?<![A-Za-z])Yo(?![A-Za-z])")
+# The page's name, in a title or a path ("Settings › Services"): the same in every language. A "service" in the ordinary
+# sense is written small in the English and translated.
+SERVICES = re.compile(r"(?<![A-Za-z])Services(?![A-Za-z])")
 
 # The forms a number takes in each language (iOS: Settings/Plural.swift's rules; "other" is the key's own line, the rest
 # "key|form"). Android's lint wants "many" (millions) for some too.
@@ -261,6 +264,8 @@ def check_ios() -> set[str]:
                 fail(f"{rel}: “{value}” has other placeholders than “{key}”")
             if re.search(YO, key) and not re.search(YO, value):
                 fail(f"{rel}: “{value}” lost the word Yo of “{key}”")
+            if re.search(SERVICES, key) and not re.search(SERVICES, value):
+                fail(f"{rel}: “{value}” translates the name Services of “{key}”")
             check_length(f"{rel}", key, value)
         if code not in FORMS:
             fail(f"{rel}: “{code}” has no plural forms in FORMS and Plural.swift")
@@ -349,6 +354,8 @@ def check_android() -> set[str]:
                     fail(f"{rel}: “{name}” has other placeholders than the English")
                 if re.search(YO, en) and not re.search(YO, tr):
                     fail(f"{rel}: “{name}” lost the word Yo")
+                if re.search(SERVICES, en) and not re.search(SERVICES, tr):
+                    fail(f"{rel}: “{name}” (“{tr}”) translates the name Services")
                 check_length(f"{rel} {name}", android_text(en), android_text(tr))
         for name in sorted(set(table) - set(english)):
             fail(f"{rel}: “{name}” is not in values/settings.xml: remove it")

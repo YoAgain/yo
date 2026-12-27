@@ -123,7 +123,7 @@
     <string name="services_disconnect_title">Scollegare %1$s?</string>
     <string name="services_disconnecting">Scollegamento…</string>
     <string name="services_footer">Un servizio collegato può inviarti Yo e vede gli Yo che gli invii.</string>
-    <string name="services_title">Servizi</string>
+    <string name="services_title">Services</string>
     <string name="services_added">Aggiunto</string>
     <string name="services_bots">Bot</string>
     <string name="services_connect">Collega</string>

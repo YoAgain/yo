@@ -123,7 +123,7 @@
     <string name="services_disconnect_title">Desconectar %1$s?</string>
     <string name="services_disconnecting">Desconectando…</string>
     <string name="services_footer">Um serviço conectado pode enviar um Yo para você e vê os Yos que você manda para ele.</string>
-    <string name="services_title">Serviços</string>
+    <string name="services_title">Services</string>
     <string name="services_added">Adicionado</string>
     <string name="services_bots">Bots</string>
     <string name="services_connect">Conectar</string>

@@ -123,7 +123,7 @@
     <string name="services_disconnect_title">Отключить %1$s?</string>
     <string name="services_disconnecting">Отключение…</string>
     <string name="services_footer">Подключённый сервис может отправлять вам Yo и видит Yo, которые вы ему шлёте.</string>
-    <string name="services_title">Сервисы</string>
+    <string name="services_title">Services</string>
     <string name="services_added">Добавлен</string>
     <string name="services_bots">Боты</string>
     <string name="services_connect">Подключить</string>

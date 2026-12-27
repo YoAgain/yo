@@ -123,7 +123,7 @@
     <string name="services_disconnect_title">%1$s 연결을 해제할까요?</string>
     <string name="services_disconnecting">연결 해제 중…</string>
     <string name="services_footer">연결된 서비스는 나에게 Yo를 보낼 수 있고, 내가 그 서비스에 보낸 Yo를 볼 수 있어요.</string>
-    <string name="services_title">서비스</string>
+    <string name="services_title">Services</string>
     <string name="services_added">추가됨</string>
     <string name="services_bots">봇</string>
     <string name="services_connect">연결</string>
