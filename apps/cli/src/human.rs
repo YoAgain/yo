@@ -23,6 +23,14 @@ pub fn ago(ms: u64) -> String {
     }
 }
 
+/// When a device was last seen: the hub says it by the hour, so never "28 min ago".
+fn seen(ms: u64) -> String {
+    match ago(ms) {
+        ago if ago == "now" || ago.contains("min") => "in the last hour".into(),
+        ago => ago,
+    }
+}
+
 /// A time ahead (Unix ms), as `ago` says one behind.
 fn until(ms: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
@@ -202,7 +210,7 @@ pub fn render(kind: &str, value: &Value) -> String {
                             .as_u64()
                             .filter(|at| *at > 0)
                             .map_or(String::new(), |at| format!("Linked {}", ago(at))),
-                        format!("Last seen {}", ago(d["last_seen_at"].as_u64().unwrap_or(0))) + &this,
+                        format!("Last seen {}", seen(d["last_seen_at"].as_u64().unwrap_or(0))) + &this,
                     ]
                 })
                 .collect(),
@@ -387,6 +395,16 @@ mod tests {
         let said = "Yo from PING\nYo + photo from 5811D23B in group:ab12\nNot sent: Yo to PING (yo help listen)";
         assert_eq!(render("sync", &events), said);
     }
+
+    /// The hub says it by the hour: the device in use is not "28 min ago".
+    #[test]
+    fn a_device_is_seen_by_the_hour() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let shown = |ago: u64| render("devices", &json!([{ "number": 1, "last_seen_at": now - ago * 60_000 }]));
+        assert!(shown(0).contains("Last seen in the last hour") && shown(28).contains("Last seen in the last hour"));
+        assert!(shown(125).contains("Last seen 2 h ago"));
+    }
+
     /// Two computers used today: when each was linked, and the name the account's vault has.
     #[test]
     fn devices_of_one_kind_are_told_apart() {
