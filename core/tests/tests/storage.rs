@@ -5,7 +5,7 @@ use oyip::net::api::{self, status};
 use yo_core::storage::{self, Storage};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Push};
-use yo_tests::{random_u64, Http, TestHub};
+use yo_tests::{name_number, random_u64, Http, TestHub};
 
 fn by_name(hub: &TestHub, name: &str, secret: Option<[u8; 32]>) -> Client {
     Client::register_username(Http::new(hub.url()), name, secret, None, Push::none()).unwrap()
@@ -30,7 +30,7 @@ fn stored(client: &mut Client) -> api::Storage {
 #[test]
 fn a_new_phone_gets_friends_blocks_and_icon_back_before_the_first_message() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let mut me = by_name(&hub, &format!("Me{n}"), None);
     let mut pest = by_name(&hub, &format!("Pest{n}"), None);
     let mut pal = by_name(&hub, &format!("Pal{n}"), None);
@@ -81,7 +81,7 @@ fn a_new_phone_gets_friends_blocks_and_icon_back_before_the_first_message() {
 #[test]
 fn a_blocked_stranger_stays_off_the_friend_list() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let mut me = by_name(&hub, &format!("Me{n}"), None);
     let mut pest = by_name(&hub, &format!("Pest{n}"), None);
     pest.send(me.user_id(), yo_tests::tagged("hi".into())).unwrap();
@@ -104,7 +104,7 @@ fn a_blocked_stranger_stays_off_the_friend_list() {
 #[test]
 fn two_writers_merge_and_converge() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Two{n}");
     let mut a = by_name(&hub, &name, None);
     a.set_friend(&"11".repeat(16), Some("Leo".into()), Some(1)).unwrap();
@@ -158,7 +158,7 @@ fn two_writers_merge_and_converge() {
 #[test]
 fn the_storage_goes_with_the_account() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Gone{n}");
     let mut a = by_name(&hub, &name, None);
     a.set_app_icon(Some("Negative".into())).unwrap();
@@ -174,7 +174,7 @@ fn the_storage_goes_with_the_account() {
 #[test]
 fn a_replayed_storage_is_not_taken() {
     let hub = TestHub::start();
-    let name = format!("Replay{}", random_u64() % 100_000);
+    let name = format!("Replay{}", name_number());
     let mut a = by_name(&hub, &name, None);
     a.set_app_icon(Some("Negative".into())).unwrap();
     a.maintenance().unwrap();
@@ -193,7 +193,7 @@ fn a_replayed_storage_is_not_taken() {
 #[test]
 fn a_storage_that_does_not_open_is_left_standing() {
     let hub = TestHub::start();
-    let name = format!("Junk{}", random_u64() % 100_000);
+    let name = format!("Junk{}", name_number());
     let mut a = by_name(&hub, &name, None);
     a.set_app_icon(Some("Negative".into())).unwrap();
     a.maintenance().unwrap();
@@ -225,7 +225,7 @@ fn a_hub_restored_from_a_backup_takes_the_storage_again() {
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let db = rusqlite::Connection::open(&config.db_path).unwrap();
     db.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
-    let name = format!("Restored{}", random_u64() % 100_000);
+    let name = format!("Restored{}", name_number());
     let mut a = by_name(&hub, &name, None);
     let user = yo_tests::user_id(a.user_id()).to_vec();
     let friend = |n: u8| format!("{n:02x}").repeat(16);
@@ -270,7 +270,7 @@ fn a_hub_restored_from_a_backup_takes_the_storage_again() {
 #[test]
 fn saved_says_whether_the_hub_holds_it_all() {
     let hub = TestHub::start();
-    let mut a = by_name(&hub, &format!("Saved{}", random_u64() % 100_000), None);
+    let mut a = by_name(&hub, &format!("Saved{}", name_number()), None);
     a.maintenance().unwrap();
     let first = a.storage_saved_at().expect("a new account's empty storage is saved");
     a.set_friend(&"11".repeat(16), Some("Leo".into()), None).unwrap();
@@ -284,8 +284,8 @@ fn saved_says_whether_the_hub_holds_it_all() {
 #[test]
 fn a_new_phone_keeps_the_profile_keys() {
     let hub = TestHub::start();
-    let name_a = format!("Keya{}", random_u64() % 100_000);
-    let name_b = format!("Keyb{}", random_u64() % 100_000);
+    let name_a = format!("Keya{}", name_number());
+    let name_b = format!("Keyb{}", name_number());
     let mut a = by_name(&hub, &name_a, None);
     let mut b = by_name(&hub, &name_b, None);
     a.send_yo(&name_b).unwrap();

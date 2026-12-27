@@ -7,7 +7,7 @@ use oyip::net::api;
 use std::sync::{Arc, Mutex};
 use yo_core::SendYo;
 use yo_core::Store;
-use yo_tests::{random_u64, register, username, Http, TestHub};
+use yo_tests::{name_number, register, username, Http, TestHub};
 
 #[derive(Default)]
 struct Saved(Mutex<Vec<u8>>);
@@ -37,7 +37,7 @@ fn write(dir: &str, name: &str, bytes: &[u8]) {
 #[ignore]
 fn write_fuzz_corpus() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let ha = Http::new(hub.url());
     let mut a = register(ha.clone(), &pa, Some("ALICE"));

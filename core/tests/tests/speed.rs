@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use yo::{HttpResult, HttpTransport, YoClient, YoError};
-use yo_tests::{random_u64, username, AppClient, Disk, Http, TestHub};
+use yo_tests::{name_number, username, AppClient, Disk, Http, TestHub};
 
 /// The app's HTTP: counts the requests and remembers their routes; with `rtt`, each takes that much longer (half
 /// on the way there, half back), as a phone's.
@@ -148,7 +148,7 @@ fn percentiles(mut values: Vec<f64>) -> String {
 #[test]
 fn a_yo_is_pushed_within_milliseconds_of_its_send() {
     let hub = hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (name_a, name_b) = (username(n), username(n + 1));
     let file_a = File::new();
     let a = client(App::new(&hub), file_a.clone(), &name_a, "");
@@ -196,7 +196,7 @@ fn a_yo_is_pushed_within_milliseconds_of_its_send() {
 #[test]
 fn the_notification_service_reads_a_push_in_few_requests() {
     let hub = hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let names: Vec<String> = (0..21).map(|i| username(n + i)).collect();
     let disk = Disk::new();
     let app = App::new(&hub);
@@ -253,7 +253,7 @@ fn a_yo_reaches_the_receiver_within_one_way_of_the_hub() {
     let hub = hub();
     for rtt in [0, 40] {
         let rtt = Duration::from_millis(rtt);
-        let n = random_u64() % 1_000_000_000;
+        let n = name_number();
         let (name_a, name_b) = (username(n), username(n + 1));
         let a = client(App::new(&hub), File::new(), &name_a, "");
         let disk = Disk::new();

@@ -5,7 +5,7 @@ use oyip::net::api;
 use std::sync::{Arc, Mutex};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Store};
-use yo_tests::{deliver_raw, new_phone, random_u64, register, user_of, username, Fault, Http, Inside, TestHub};
+use yo_tests::{deliver_raw, name_number, new_phone, register, user_of, username, Fault, Http, Inside, TestHub};
 
 fn yos(events: &[Event]) -> usize {
     events.iter().filter(|e| matches!(e, Event::Message { content: Content::Yo, .. })).count()
@@ -13,7 +13,7 @@ fn yos(events: &[Event]) -> usize {
 
 /// A writes to B and B answers: sessions both ways, the steady state.
 fn chat(hub: &TestHub) -> (Client, Client, Arc<Http>, Arc<Http>, String, String) {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
     let mut a = register(ha.clone(), &pa, None);
@@ -39,7 +39,7 @@ impl Store<yo_core::Content> for Saved {
 #[test]
 fn a_passing_refusal_does_not_drop_a_first_message() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let hb = Http::new(hub.url());
     let mut a = register(Http::new(hub.url()), &pa, None);
@@ -105,7 +105,7 @@ fn nothing_under_way(hub: &TestHub) -> bool {
 fn a_long_poll_cut_off_leaves_nothing_behind() {
     let hub = TestHub::start();
     let http = Http::new(hub.url());
-    let mut a = register(http.clone(), &username(random_u64() % 1_000_000_000), None);
+    let mut a = register(http.clone(), &username(name_number()), None);
     // A long poll, signed by A, sent as a client that gives up after a moment.
     let path = api::inbox_path(60);
     http.fault(&path, Fault::Answer(200));
@@ -139,7 +139,7 @@ const TARGET: u64 = oyip::net::limits::PREKEY_TARGET as u64;
 #[test]
 fn prekeys_whose_upload_answer_was_lost_still_open_sessions() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let target = username(base);
     let hc = Http::new(hub.url());
     let mut c = register(hc.clone(), &target, None);
@@ -158,7 +158,7 @@ fn prekeys_whose_upload_answer_was_lost_still_open_sessions() {
 #[test]
 fn a_refill_not_taken_is_sent_again_one_refused_made_anew() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let target = username(base);
     let hc = Http::new(hub.url());
     let mut c = register(hc.clone(), &target, None);
@@ -189,7 +189,7 @@ fn a_refill_not_taken_is_sent_again_one_refused_made_anew() {
 #[test]
 fn a_refused_rotation_is_made_anew_with_its_signed_prekey() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let hc = Http::new(hub.url());
     let mut c = register(hc.clone(), &username(base), None);
     let at = oy_hub::now_ms() + 8 * 24 * 3600 * 1000;
@@ -215,7 +215,7 @@ fn a_refused_rotation_is_made_anew_with_its_signed_prekey() {
 #[test]
 fn signed_prekeys_rotate_weekly_and_sessions_still_start() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let target = username(base);
     let mut c = register(Http::new(hub.url()), &target, None);
     let start = oy_hub::now_ms();
@@ -254,7 +254,7 @@ fn a_new_phone_gets_what_waits_once_its_device_is_named() {
 #[test]
 fn a_signed_put_saves_its_signing_time() {
     let hub = TestHub::start();
-    let mut a = register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None);
+    let mut a = register(Http::new(hub.url()), &username(name_number()), None);
     let saved = Arc::new(Saved::default());
     a.persist_to(saved.clone(), [5; 32]).unwrap();
     let before = saved.0.lock().unwrap().clone();
@@ -267,7 +267,7 @@ fn a_signed_put_saves_its_signing_time() {
 #[test]
 fn a_first_yo_the_hub_cannot_look_up_now_goes_when_tried_again() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let ha = Http::new(hub.url());
     let mut a = register(ha.clone(), &pa, None);
@@ -339,7 +339,7 @@ fn a_send_the_hub_cannot_take_now_succeeds_and_waits() {
 fn a_contacts_rate_limit_waits_its_time_and_holds_no_one_else() {
     let hub = TestHub::start();
     let (mut a, mut b, ha, _, _, pb) = chat(&hub);
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let pc = username(n + 7);
     let mut c = register(Http::new(hub.url()), &pc, None);
     a.send_yo(&pc).unwrap();

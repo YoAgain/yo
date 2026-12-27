@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Store};
-use yo_tests::{random_u64, register, user_id, username, Fault, Http, TestHub};
+use yo_tests::{name_number, register, user_id, username, Fault, Http, TestHub};
 
 const KEY: [u8; 32] = [3; 32];
 
@@ -61,7 +61,7 @@ fn acked(requests: &[String]) -> bool {
 
 /// A and B with a chat in use; B saved to a disk, acknowledging each batch itself as the app does.
 fn chat(hub: &TestHub) -> (Client, Client, Arc<Http>, Arc<Disk>) {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let hb = Http::new(hub.url());
     let mut a = register(Http::new(hub.url()), &pa, None);
@@ -234,7 +234,7 @@ fn a_guest_acknowledges_nothing_it_could_not_save() {
     disk.full.store(true, Ordering::Relaxed);
     // The send takes the inbox in first, then its lookup is refused: the call fails, and its save too.
     guest_http.fault(oyip::net::api::LOOKUP, Fault::Answer(400));
-    assert!(guest.send_yo(&username(random_u64() % 1_000_000_000)).is_err());
+    assert!(guest.send_yo(&username(name_number())).is_err());
     requests(&guest_http);
     let _ = guest.after_sync();
     assert!(!acked(&requests(&guest_http)), "nothing saved, nothing acknowledged");

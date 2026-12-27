@@ -1,7 +1,7 @@
 //! What the chaos runs found (README.md, Tests), each the smallest case that showed it, kept so it stays fixed.
 
 use yo_core::{Client, Content, Error, Event, Push};
-use yo_tests::{random_u64, Fault, Http, TestHub};
+use yo_tests::{name_number, random_u64, Fault, Http, TestHub};
 
 fn by_name(http: std::sync::Arc<Http>, name: &str, secret: Option<[u8; 32]>) -> Result<Client, Error> {
     Client::register_username(http, name, secret, None, Push::none())
@@ -22,11 +22,11 @@ fn texts(events: &[Event]) -> Vec<String> {
 #[test]
 fn a_registration_whose_answer_was_lost_keeps_the_name() {
     let hub = TestHub::start();
-    let name = format!("Lost{}", random_u64() % 100_000);
+    let name = format!("Lost{}", name_number());
     let http = Http::new(hub.url());
     http.fault("/v1/register", Fault::LoseAnswer);
     let mut me = by_name(http, &name, None).unwrap();
-    let mut other = by_name(Http::new(hub.url()), &format!("Other{}", random_u64() % 100_000), None).unwrap();
+    let mut other = by_name(Http::new(hub.url()), &format!("Other{}", name_number()), None).unwrap();
     other.send(&name, yo_tests::tagged("found you".into())).unwrap();
     assert_eq!(texts(&me.sync(0).unwrap()), ["found you"], "the name is this device's");
 }
@@ -36,14 +36,14 @@ fn a_registration_whose_answer_was_lost_keeps_the_name() {
 #[test]
 fn the_apps_own_try_again_with_its_secret_keeps_the_name() {
     let hub = TestHub::start();
-    let name = format!("Kept{}", random_u64() % 100_000);
+    let name = format!("Kept{}", name_number());
     let http = Http::new(hub.url());
     http.fault("/v1/register", Fault::LoseAnswer);
     http.fault("/v1/lookup", Fault::LoseAnswer);
     let secret: [u8; 32] = std::array::from_fn(|_| random_u64() as u8);
     assert!(matches!(by_name(http.clone(), &name, Some(secret)), Err(Error::Network(_))), "every try lost");
     let mut me = by_name(http, &name, Some(secret)).expect("the name is this secret's");
-    let mut other = by_name(Http::new(hub.url()), &format!("Tpek{}", random_u64() % 100_000), None).unwrap();
+    let mut other = by_name(Http::new(hub.url()), &format!("Tpek{}", name_number()), None).unwrap();
     other.send(&name, yo_tests::tagged("still you".into())).unwrap();
     assert_eq!(texts(&me.sync(0).unwrap()), ["still you"]);
 }
@@ -54,7 +54,7 @@ fn the_apps_own_try_again_with_its_secret_keeps_the_name() {
 #[test]
 fn a_signature_the_hub_saw_already_is_made_anew() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut a = by_name(http.clone(), &format!("Sig{n}"), None).unwrap();
     let mut b = by_name(Http::new(hub.url()), &format!("Gis{n}"), None).unwrap();
@@ -70,7 +70,7 @@ fn a_signature_the_hub_saw_already_is_made_anew() {
 #[test]
 fn a_send_goes_into_the_outbox_when_receiving_first_is_refused_for_now() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut a = by_name(http.clone(), &format!("Busy{n}"), None).unwrap();
     let mut b = by_name(Http::new(hub.url()), &format!("Ybus{n}"), None).unwrap();
@@ -88,7 +88,7 @@ fn a_send_goes_into_the_outbox_when_receiving_first_is_refused_for_now() {
 #[test]
 fn a_friend_who_deleted_the_account_is_gone_and_the_name_free() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Leaving{n}");
     let mut a = by_name(Http::new(hub.url()), &format!("Stay{n}"), None).unwrap();
     let mut b = by_name(Http::new(hub.url()), &name, None).unwrap();
@@ -114,7 +114,7 @@ fn a_friend_who_deleted_the_account_is_gone_and_the_name_free() {
 #[test]
 fn a_block_also_drops_what_waits_to_be_shown() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut a = by_name(http.clone(), &format!("Calm{n}"), None).unwrap();
     let mut b = by_name(Http::new(hub.url()), &format!("Loud{n}"), None).unwrap();
@@ -132,7 +132,7 @@ fn a_block_also_drops_what_waits_to_be_shown() {
 #[test]
 fn a_chat_started_while_blocked_works_after_the_unblock() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let mut r = by_name(Http::new(hub.url()), &format!("Picky{n}"), None).unwrap();
     let mut s = by_name(Http::new(hub.url()), &format!("Eager{n}"), None).unwrap();
     r.set_blocked(s.user_id(), true).unwrap();
@@ -156,7 +156,7 @@ fn a_chat_started_while_blocked_works_after_the_unblock() {
 #[test]
 fn a_clock_set_right_again_reaches_the_hub_at_once() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut a = by_name(http.clone(), &format!("Late{n}"), None).unwrap();
     let mut b = by_name(Http::new(hub.url()), &format!("Early{n}"), None).unwrap();
@@ -230,7 +230,7 @@ impl yo_core::Store<yo_core::Content> for Disk {
 #[test]
 fn a_block_that_could_not_be_saved_is_not_made() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let mut a = by_name(Http::new(hub.url()), &format!("Full{n}"), None).unwrap();
     let mut b = by_name(Http::new(hub.url()), &format!("Pest{n}"), None).unwrap();
     b.send(a.user_id(), yo_tests::tagged("hi".into())).unwrap();
@@ -260,7 +260,7 @@ fn group_yos_from(events: &[Event], from: &str) -> usize {
 #[test]
 fn a_group_yo_leaves_no_member_out_for_a_refusal_for_now() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut ann = by_name(http.clone(), &format!("Ann{n}"), None).unwrap();
     let mut ben = by_name(Http::new(hub.url()), &format!("Ben{n}"), None).unwrap();
@@ -287,7 +287,7 @@ fn a_group_yo_leaves_no_member_out_for_a_refusal_for_now() {
 #[test]
 fn a_registration_the_hub_takes_twice_is_not_its_own_rival() {
     let hub = TestHub::start();
-    let name = format!("Twice{}", random_u64() % 100_000);
+    let name = format!("Twice{}", name_number());
     let http = Http::new(hub.url());
     http.fault("/v1/register", Fault::LoseAnswer);
     http.fault("/v1/lookup", Fault::Answer(401));
@@ -297,7 +297,7 @@ fn a_registration_the_hub_takes_twice_is_not_its_own_rival() {
     println!("sent {sent} times: {:?}", me.as_ref().err());
     assert_eq!(sent, 2);
     let mut me = me.expect("its own name");
-    let mut other = by_name(Http::new(hub.url()), &format!("Rival{}", random_u64() % 100_000), None).unwrap();
+    let mut other = by_name(Http::new(hub.url()), &format!("Rival{}", name_number()), None).unwrap();
     other.send(&name, yo_tests::tagged("found you".into())).unwrap();
     assert_eq!(texts(&me.sync(0).unwrap()), ["found you"]);
 }

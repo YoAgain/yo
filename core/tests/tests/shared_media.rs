@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use yo::{HttpResult, HttpTransport, MessageKind, SendTarget, YoClient, YoError, YoEvent, YoMedia};
-use yo_tests::{random_u64, register_on, username, Disk, Http, Process, TestHub};
+use yo_tests::{name_number, register_on, username, Disk, Http, Process, TestHub};
 
 /// An app's transport that counts the uploads.
 struct Counting(Arc<Http>, Arc<AtomicUsize>);
@@ -91,7 +91,7 @@ impl Sender {
 
 fn someone(hub: &TestHub, disk: Arc<Disk>, uploads: &Arc<AtomicUsize>) -> Arc<YoClient> {
     let transport = Arc::new(Counting(Http::new(hub.url()), uploads.clone()));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     register_on(transport, disk, vec![7; 32], name, None, None, None, 0, String::new()).unwrap()
 }
 
@@ -277,7 +277,7 @@ fn every_phone_of_a_friend_counts() {
     let friends = sender.friends(2);
     sender.give_to(&friends[0]);
     took(&friends[0]);
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let phone = |secret| {
         let transport = Arc::new(Counting(Http::new(sender.hub.url()), Arc::default()));
         register_on(transport, Disk::new(), vec![7; 32], name.clone(), secret, None, None, 0, String::new()).unwrap()
@@ -386,7 +386,7 @@ fn two_tries(first: First, second_before: bool, beside: bool) {
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let way = Arc::new(std::sync::Mutex::new(first));
     let transport = Arc::new(Losing(Counting(Http::new(hub.url()), Arc::default()), way.clone()));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let ann = register_on(transport, Disk::new(), vec![7; 32], name, None, None, None, 0, String::new()).unwrap();
     let friends = [(); 2].map(|()| someone(&hub, Disk::new(), &Arc::default()));
 

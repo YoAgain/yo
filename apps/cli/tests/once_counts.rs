@@ -119,10 +119,10 @@ impl Case {
         let way = Way::to(&hub);
         let mut yo = Yo::new(&hub);
         yo.hub = way.0.url.clone();
-        let root = std::env::temp_dir().join(format!("yo-once-{}", random_u64() % 1_000_000));
+        let root = std::env::temp_dir().join(format!("yo-once-{}", name_number()));
         yo.state = root.join("bot/account");
         std::fs::create_dir_all(root.join("bot")).unwrap();
-        let name = format!("Cnt{}", random_u64() % 1_000_000);
+        let name = format!("Cnt{}", name_number());
         let me = yo.ok(&["register", &name])["user"].as_str().unwrap().to_owned();
         let mut alice = someone(&hub);
         yo.ok(&["send", alice.user_id()]);

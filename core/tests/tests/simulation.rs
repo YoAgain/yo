@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
-use yo_tests::{new_phone, random_u64, register, user_of, username, Http, Rng, TestHub};
+use yo_tests::{name_number, new_phone, register, user_of, username, Http, Rng, TestHub};
 
 struct Device {
     /// The user id.
@@ -42,7 +42,7 @@ fn run(seed: u64, clients: usize, steps: usize) {
     simulate_list(seed, steps);
     let hub = TestHub::start();
     let mut rng = Rng(seed.max(1));
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let names: Vec<String> = (0..clients as u64).map(|i| username(base + i)).collect();
     let mut devices: Vec<Device> = names.iter().map(|p| device(&hub, p, None)).collect();
     // What each user should receive, and what it did. Messages a device sent before it was replaced may be
@@ -179,7 +179,7 @@ fn seeded_runs() {
 fn many_clients_at_once() {
     let hub = Arc::new(TestHub::start());
     let clients = 200u64;
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let threads: Vec<_> = (0..8u64)
         .map(|t| {
             let hub = hub.clone();

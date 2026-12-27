@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Barrier, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, OneSend, SendTarget, YoClient, YoError, YoEvent};
 use yo_tests::{
-    random_u64, register, register_on, user_id, username, AppClient, Disk, Fault, Http, Lying, Process, TestHub,
+    name_number, register, register_on, user_id, username, AppClient, Disk, Fault, Http, Lying, Process, TestHub,
 };
 
 /// When the widget's background time ends.
@@ -131,7 +131,7 @@ fn to(c: &YoClient) -> SendTarget {
 
 fn account(hub: &TestHub, disk: Arc<Disk>) -> Arc<YoClient> {
     let phone = Arc::new(Phone { http: Http::new(hub.url()), ended: Arc::default(), ends: Ends::Never });
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     register_on(phone, disk, KEY.to_vec(), name, None, None, None, 0, String::new()).unwrap()
 }
 
@@ -462,7 +462,7 @@ impl HttpTransport for Liar {
 
 /// A verified friend whose key is another at the hub from now on; and the count of messages the hub took.
 fn friend_with_a_new_key(hub: &TestHub) -> (Arc<YoClient>, impl Fn() -> SendTarget, Arc<AtomicUsize>) {
-    let n = random_u64() % 100_000_000;
+    let n = name_number();
     let (name, new_name) = (username(n), username(n + 1));
     let lying = Lying::new(hub.url());
     let taken = Arc::new(AtomicUsize::new(0));

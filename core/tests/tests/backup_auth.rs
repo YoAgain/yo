@@ -9,10 +9,10 @@ use oyip::net::limits::SEALED_SIZES;
 use oyip::net::request::{to_be_signed, HEADER_SIGNATURE, HEADER_TIME};
 use yo_core::backup::{self, AccountEntropyPool, Door, PasskeyDoor};
 use yo_core::{Backup, Client, Push};
-use yo_tests::{random_u64, Http, Inside, TestHub};
+use yo_tests::{name_number, random_u64, Http, Inside, TestHub};
 
 fn register(hub: &TestHub) -> Client {
-    let name = format!("Safe{}", random_u64() % 1_000_000);
+    let name = format!("Safe{}", name_number());
     Client::register_username(Http::new(hub.url()), &name, None, None, Push::none()).unwrap()
 }
 

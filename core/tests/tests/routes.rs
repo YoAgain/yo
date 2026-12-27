@@ -8,7 +8,7 @@ use oyip::{decode, encode};
 use std::sync::Arc;
 use yo_core::SendYo;
 use yo_core::{help, Client, Error, Event};
-use yo_tests::{copies, junk, new_phone, random_u64, register, user_id, username, Http, Inside, TestHub};
+use yo_tests::{copies, junk, name_number, new_phone, random_u64, register, user_id, username, Http, Inside, TestHub};
 
 /// A request as anyone can send it: method, path, headers, body; the status and the body of the answer.
 fn raw(hub: &TestHub, method: &str, path: &str, headers: &[(&str, String)], body: Vec<u8>) -> (u16, Vec<u8>) {
@@ -39,7 +39,7 @@ fn signed(client: &mut Client, method: &str, path: &str, body: &[u8]) -> (u16, V
 
 fn account(hub: &TestHub) -> (Client, Arc<Http>, String) {
     let http = Http::new(hub.url());
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     (register(http.clone(), &name, None), http, name)
 }
 
@@ -1033,7 +1033,7 @@ fn delivery_urgency_selects_alert_or_background_and_defaults_to_alert() {
         topic: "co.justyo.app".into(),
     });
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let client = Client::register_username(
         Http::new(hub.url()),
         &name,

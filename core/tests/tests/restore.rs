@@ -5,7 +5,7 @@
 use yo_core::backup::Door;
 use yo_core::{Client, Content, Error, Event, Push};
 use yo_tests::backup::{self, Account};
-use yo_tests::{random_u64, Http, Rng, TestHub};
+use yo_tests::{name_number, random_u64, Http, Rng, TestHub};
 
 fn register(hub: &TestHub, name: &str, secret: Option<[u8; 32]>) -> Result<Client, Error> {
     Client::register_username(Http::new(hub.url()), name, secret, None, Push::none())
@@ -67,7 +67,7 @@ fn accounts_restored_forty_times_by_every_way_lose_nothing() {
     let hub = TestHub::start();
     let mut rng = Rng(random_u64() | 1);
     let seed = rng.0;
-    let run = random_u64() % 100_000;
+    let run = name_number();
     let mut friend = register(&hub, &format!("Friend{run}"), None).unwrap();
     let mut pest = register(&hub, &format!("Pest{run}"), None).unwrap();
     let (friend_id, pest_id) = (friend.user_id().to_owned(), pest.user_id().to_owned());

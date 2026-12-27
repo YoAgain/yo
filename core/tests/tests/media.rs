@@ -5,10 +5,10 @@ use oy_hub::config::Config;
 use yo_core::media::{self, Media};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event};
-use yo_tests::{random_u64, register, username, Http, TestHub};
+use yo_tests::{name_number, register, username, Http, TestHub};
 
 fn pair(hub: &TestHub) -> (Client, Client, String, String) {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let a = register(Http::new(hub.url()), &pa, Some("ALICE"));
     let b = register(Http::new(hub.url()), &pb, Some("BOB"));

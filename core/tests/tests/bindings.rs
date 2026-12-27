@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, YoClient, YoEvent};
 use yo_core::SendYo;
-use yo_tests::{random_u64, register_on, reopen, username, AppClient, Disk, Http, Inside, Process, TestHub};
+use yo_tests::{
+    name_number, random_u64, register_on, reopen, username, AppClient, Disk, Http, Inside, Process, TestHub,
+};
 
 struct App(Arc<Http>);
 
@@ -32,7 +34,7 @@ fn client(hub: &TestHub, username: &str, name: &str, file: Arc<Disk>) -> Arc<YoC
 fn the_app_layer_registers_by_username_and_restores_from_the_backup() {
     let hub = TestHub::start();
     let app = || Arc::new(App(Http::new(hub.url())));
-    let name = format!("JOSÉ{}", random_u64() % 100_000);
+    let name = format!("JOSÉ{}", name_number());
     let register = |secret: Option<Vec<u8>>| {
         register_on(app(), Disk::new(), vec![7; 32], name.clone(), secret, None, None, 0, "".into())
     };
@@ -97,7 +99,7 @@ fn a_first_backup_replaces_none_and_a_hub_that_does_not_know_it_changes_nothing(
     let hub = TestHub::start();
     let app = || Arc::new(App(Http::new(hub.url())));
     let http = Http::new(hub.url());
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let line = Arc::new(App(http.clone()));
     let client = register_on(line, Disk::new(), vec![7; 32], name, None, None, None, 0, String::new()).unwrap();
     let (one, two) = (yo_tests::backup::recovery_key([3; 16]), yo_tests::backup::recovery_key([4; 16]));
@@ -136,7 +138,7 @@ impl HttpTransport for Saying {
 fn a_backup_is_there_or_not_as_the_hub_says() {
     let hub = TestHub::start();
     let app = Arc::new(Saying(App(Http::new(hub.url())), Mutex::new(None)));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let client = register_on(app.clone(), Disk::new(), vec![7; 32], name, None, None, None, 0, String::new()).unwrap();
     for (says, has) in [(None, None), (Some("1"), Some(true)), (Some("0"), Some(false)), (Some("maybe"), None)] {
         *app.1.lock().unwrap() = says;
@@ -173,7 +175,7 @@ fn the_app_layer_runs_other_calls_while_sync_waits() {
     use std::sync::mpsc::channel;
     use std::time::Duration;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let (waiting, waited) = channel();
     let (release, released) = channel();
@@ -233,7 +235,7 @@ fn the_app_layer_sends_a_photo_to_a_new_friend_and_yos_go_while_it_uploads() {
     use std::sync::mpsc::channel;
     use std::time::Duration;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
     let (waiting, waited) = channel();
     let (release, released) = channel();
@@ -293,7 +295,7 @@ fn the_app_layer_sends_a_photo_to_a_new_friend_and_yos_go_while_it_uploads() {
 #[test]
 fn the_app_layer_acknowledges_each_batch_itself_and_sends_a_photo_once() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let a = client(&hub, &pa, "ALICE", Disk::new());
     let file_b = Disk::new();
@@ -371,7 +373,7 @@ fn the_app_layer_sends_to_one_friend_while_a_delivery_to_another_waits() {
     use std::sync::mpsc::channel;
     use std::time::Duration;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
     let b = client(&hub, &pb, "BOB", Disk::new());
     let c = client(&hub, &pc, "CAROL", Disk::new());
@@ -424,7 +426,7 @@ fn the_app_layer_sends_to_one_friend_while_a_delivery_to_another_waits() {
 #[test]
 fn the_app_layer_sends_a_name_to_whoever_has_it_now() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let a = client(&hub, &pa, "ALICE", Disk::new());
     let b = client(&hub, &pb, "BOB", Disk::new());
@@ -459,7 +461,7 @@ fn the_app_layer_sends_and_receives_bursts_with_many_friends_at_once() {
     const FRIENDS: u64 = 20;
     const BURST: usize = 5;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let pa = username(n);
     let slow = Arc::new(Slow(App(Http::new(hub.url()))));
     let a = register_on(slow, Disk::new(), vec![7; 32], pa.clone(), None, None, None, 0, "".into()).unwrap();
@@ -554,7 +556,7 @@ fn the_app_layer_asks_who_a_typed_name_is_before_the_first_yo() {
     let app = || Arc::new(App(Http::new(hub.url())));
     let named =
         |name: &str| register_on(app(), Disk::new(), vec![7; 32], name.into(), None, None, None, 0, "".into()).unwrap();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let (bot, me) = (named(&format!("YoBot{n}")), named(&format!("Ann{n}")));
     let found = me.whois(format!("yobot{n}")).unwrap().expect("on Yo");
     assert_eq!((found.user, found.username), (bot.user_id(), Some(format!("YoBot{n}"))));
@@ -576,7 +578,7 @@ fn the_app_layer_takes_a_friend_by_their_code() {
     let app = || Arc::new(App(Http::new(hub.url())));
     let named =
         |name: &str| register_on(app(), Disk::new(), vec![7; 32], name.into(), None, None, None, 0, "".into()).unwrap();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let (friend, me) = (named(&format!("Code{n}")), named(&format!("Scan{n}")));
     let mark = friend.code_mark().unwrap();
     assert_eq!(mark.len(), 22, "as the apps read it out of the link");
@@ -604,7 +606,7 @@ fn the_app_layer_sends_a_burst_over_the_hubs_limit_later_in_order() {
     let mut config = oy_hub::config::Config::for_tests();
     config.limits.anonymous_per_ip_minute = 60;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let a = client(&hub, &pa, "ALICE", Disk::new());
     let b = client(&hub, &pb, "BOB", Disk::new());
@@ -666,7 +668,7 @@ fn guest_client(transport: Arc<App>, disk: &Arc<Disk>) -> Arc<YoClient> {
 #[test]
 fn the_app_layer_shares_its_state_with_an_extension_in_turns() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let transport = || Arc::new(App(Http::new(hub.url())));
     let disk = Disk::new();
@@ -748,7 +750,7 @@ impl HttpTransport for Watch {
 fn the_app_layer_syncs_its_outbox_without_holding_the_turn() {
     use std::sync::atomic::Ordering;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let disk = Disk::new();
     let watch = Arc::new(Watch {
@@ -796,7 +798,7 @@ fn the_app_layer_syncs_its_outbox_without_holding_the_turn() {
 fn the_app_layer_maintains_without_holding_the_turn_for_its_outbox() {
     use std::sync::atomic::Ordering;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let disk = Disk::new();
     let watch = Arc::new(Watch {
@@ -844,7 +846,7 @@ fn the_app_layer_maintains_without_holding_the_turn_for_its_outbox() {
 fn the_app_layer_reads_while_an_extension_holds_the_turn() {
     use std::time::{Duration, Instant};
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let transport = || Arc::new(App(Http::new(hub.url())));
     let disk = Disk::new();
@@ -884,7 +886,7 @@ fn the_app_layer_takes_in_what_an_extension_did_while_its_long_poll_waited() {
     use std::sync::mpsc::channel;
     use std::time::Duration;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let disk = Disk::new();
     let (waiting, waited) = channel();
@@ -935,7 +937,7 @@ fn the_app_layer_takes_in_what_an_extension_did_while_its_long_poll_waited() {
 #[test]
 fn the_app_layer_closes_a_client_whose_shared_state_went_away() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let transport = || Arc::new(App(Http::new(hub.url())));
     let b = client(&hub, &pb, "BOB", Disk::new());
@@ -978,7 +980,7 @@ fn the_app_layer_and_its_extensions_take_turns_under_load() {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::time::{Duration, Instant};
     let hub = Arc::new(TestHub::start());
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let transport = |hub: &TestHub| Arc::new(App(Http::new(hub.url())));
     let accounts: Vec<_> = (0..6u64)
         .map(|i| {
@@ -1094,7 +1096,7 @@ fn the_app_layer_and_its_extensions_take_turns_under_load() {
 #[test]
 fn a_photo_whose_state_did_not_save_is_tried_again_later() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let disk = Disk::new();
     let app = Arc::new(App(Http::new(hub.url())));
@@ -1185,7 +1187,7 @@ impl HttpTransport for NoBlobs {
 #[test]
 fn a_yo_received_while_opening_a_chat_survives_a_failed_upload() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let app = Arc::new(NoBlobs(App(Http::new(hub.url()))));
     let a = register_on(app, Disk::new(), vec![7; 32], pa.clone(), None, None, None, 0, String::new()).unwrap();
@@ -1201,7 +1203,7 @@ fn a_yo_received_while_opening_a_chat_survives_a_failed_upload() {
 #[test]
 fn a_state_that_does_not_open_is_state() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let file = Disk::new();
     let a = client(&hub, &username(n), "ANNA", file.clone());
     let app = || Arc::new(App(Http::new(hub.url())));
@@ -1215,7 +1217,7 @@ fn a_state_that_does_not_open_is_state() {
 fn a_closed_client_saves_nothing_and_does_nothing() {
     let hub = TestHub::start();
     let file = Disk::new();
-    let a = client(&hub, &username(random_u64() % 1_000_000_000), "A", file.clone());
+    let a = client(&hub, &username(name_number()), "A", file.clone());
     let saved = file.word();
     assert!(!a.is_closed());
     a.close();
@@ -1229,7 +1231,7 @@ fn a_closed_client_saves_nothing_and_does_nothing() {
 #[test]
 fn the_app_layer_makes_a_group_and_yos_it() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
     let a = client(&hub, &pa, "ALICE", Disk::new());
     let b = client(&hub, &pb, "BOB", Disk::new());
@@ -1264,7 +1266,7 @@ fn leaving_asks_who_else_is_in_the_group() {
     let mut config = oy_hub::config::Config::for_tests();
     config.yo_mut().add_devices = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (name, mia) = (username(n), username(n + 7));
     let a = client(&hub, &name, "LEO", Disk::new());
     let id = a.create_group("FAMILY".into(), Vec::new()).unwrap().id;
@@ -1341,7 +1343,7 @@ fn a_refused_shared_turn_can_be_retried() {
         disk.db(),
         vec![7; 32],
         Some(lock.clone()),
-        username(random_u64() % 1_000_000_000),
+        username(name_number()),
         None,
         None,
         None,
@@ -1394,7 +1396,7 @@ fn a_turn_taken_back_writes_nothing_and_the_next_step_starts_from_the_database()
     }
 
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let disk = Disk::new();
     let lock = Arc::new(Revocable { process: Process::new(&disk), revoked: AtomicBool::new(false) });
     let a = YoClient::register_username_db(
@@ -1547,7 +1549,7 @@ fn roundtrip_ends_as_the_reply_is_opened_not_after_the_listener_s_save() {
         disk.db(),
         vec![7; 32],
         Some(Arc::new(SlowSave(Process::new(&disk)))),
-        username(random_u64() % 1_000_000_000),
+        username(name_number()),
         None,
         None,
         None,
@@ -1689,7 +1691,7 @@ impl HttpTransport for LostAnswer {
 #[test]
 fn a_replaced_device_knows_how_many_of_its_yos_nobody_has() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let name = username(n);
     let way = Arc::new(LostAnswer { app: App(Http::new(hub.url())), down: false.into() });
     let disk = Disk::new();
@@ -1860,7 +1862,7 @@ type Back = (Arc<YoClient>, Arc<Return>, Vec<Arc<YoClient>>, Arc<Disk>);
 
 /// `back_with_yos`, and what the account's phone saves to.
 fn back_with_yos_on(hub: &TestHub, friends: u64, anew: bool) -> Back {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (way, disk) = (Return::new(hub), Disk::new());
     let register = |to| register_on(to, disk.clone(), vec![7; 32], username(n), None, None, None, 0, String::new());
     let mut a = register(way.clone()).unwrap();
@@ -2334,7 +2336,7 @@ fn how_soon_what_waited_goes() {
 #[test]
 fn a_registration_tried_again_after_a_lost_answer_keeps_its_device() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let old = client(&hub, &pa, "ALICE", Disk::new());
     let b = client(&hub, &pb, "BOB", Disk::new());
@@ -2373,7 +2375,7 @@ fn a_groups_bar_says_that_strangers_in_it_still_wait() {
     let mut config = oy_hub::config::Config::for_tests();
     config.limits.request_recipients_per_sender = 2;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let a = client(&hub, &username(n), "ALICE", Disk::new());
     let others: Vec<_> = (1..=4).map(|i| client(&hub, &username(n + i), "MEMBER", Disk::new())).collect();
     for one in others.iter().chain([&a]) {
@@ -2402,7 +2404,7 @@ fn the_app_layer_holds_yos_past_a_requests_bucket_until_the_yes() {
     let mut config = oy_hub::config::Config::for_tests();
     config.limits.requests_per_pair = 10;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
     let transport = || Arc::new(App(Http::new(hub.url())));
     let disk = Disk::new();
@@ -2519,7 +2521,7 @@ fn the_app_layer_registers_past_the_device_limit_in_place_of_a_chosen_device() {
         "127.0.0.1:0",
     );
     let app = || Arc::new(App(Http::new(hub.url())));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let first = client(&hub, &name, "MANY", Disk::new());
     let secret = first.account_secret();
     for _ in 2..=16 {
@@ -2567,7 +2569,7 @@ fn a_device_off_for_long_says_once_that_yos_are_missing() {
     config.limits.max_pending_per_device = 4;
     config.yo_mut().add_devices = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (name, friend) = (username(n), client(&hub, &username(n + 1), "FRIEND", Disk::new()));
     let used = client(&hub, &name, "USED", Disk::new());
     let app = || Arc::new(App(Http::new(hub.url())));
@@ -2607,7 +2609,7 @@ fn a_device_off_for_long_says_once_that_yos_are_missing() {
 fn a_long_inbox_comes_in_parts_only_to_an_app_that_asks_for_them() {
     const MANY: usize = 130;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let pb = username(n + 1);
     let a = client(&hub, &username(n), "ALICE", Disk::new());
     let b = client(&hub, &pb, "BOB", Disk::new());
@@ -2655,7 +2657,7 @@ fn the_app_layer_links_a_new_device_by_its_text() {
     };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let old = client(&hub, &name, "OLD", Disk::new());
 
     let request = yo::link_start(app()).unwrap();
@@ -2712,7 +2714,7 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
     // The network and app an identity is bound to, as the apps pin them at start (their hub's host, `yo`).
     yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
     assert!(yo::set_vault_scope("Hub.Example".into(), "yo".into()).is_err(), "names of a-z 0-9 . - only");
-    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    let old = client(&hub, &username(name_number()), "OLD", Disk::new());
     assert!(matches!(old.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
 
     let request = yo::link_start(app()).unwrap();
@@ -2742,7 +2744,7 @@ fn a_recovery_keys_door_is_known_as_this_keys_or_anothers() {
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
     let app = || Arc::new(App(Http::new(hub.url())));
-    let one = client(&hub, &username(random_u64() % 1_000_000_000), "ONE", Disk::new());
+    let one = client(&hub, &username(name_number()), "ONE", Disk::new());
     assert!(matches!(one.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
     one.add_passkey_door(vec![4; 32], vec![1; 16], "Passkey 1".into()).unwrap();
     let passkey = yo::YoDoorSecret::Passkey { prf: vec![4; 32] };
@@ -2769,7 +2771,7 @@ fn a_passkey_of_before_opens_the_account_after_the_move_and_becomes_a_door() {
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
     let app = || Arc::new(App(Http::new(hub.url())));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let phone = client(&hub, &name, "OLD", Disk::new());
     let user = hex(&phone.user_id());
     let (prf, key) = (vec![2; 32], yo_tests::backup::recovery_key([3; 16]));
@@ -2819,7 +2821,7 @@ fn a_linked_device_is_told_of_once_it_is_one() {
     };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let old = client(&hub, &name, "OLD", Disk::new());
     let secret = old.account_secret();
     let join = |disk: &Arc<Disk>| {
@@ -2911,7 +2913,7 @@ fn a_registration_without_its_answer_is_finished_or_goes() {
         assert!(matches!(made, Err(yo::YoError::Network { .. })), "{:?}", made.map(|_| ()));
         assert!(disk.db().has_state().unwrap(), "saved before it left");
     };
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     // A new account, its name kept by the app under a secret of its own (`NewAccountKey`) or not.
     for (i, arrives) in [(0, false), (1, true)] {
         for secret in [None, Some(vec![i as u8 + 1; 32])] {
@@ -2975,7 +2977,7 @@ fn a_registration_that_cannot_be_read_now_is_not_made_again() {
     let mut c = oy_hub::config::Config::for_tests();
     c.yo_mut().add_devices = true;
     let hub = TestHub::start_with(c, "127.0.0.1:0");
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let old = client(&hub, &name, "OLD", Disk::new());
     let disk = Disk::new();
     let register = |line: Arc<dyn HttpTransport>, db: Arc<yo::StateDb>| {
@@ -3009,7 +3011,7 @@ fn a_v2_link_goes_on_after_a_lost_answer() {
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
     yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
-    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    let old = client(&hub, &username(name_number()), "OLD", Disk::new());
     old.migrate_to_vault(None).unwrap();
     for (arrives, devices) in [(true, 2), (false, 3)] {
         let request = yo::link_start(app()).unwrap();
@@ -3075,7 +3077,7 @@ fn the_vault_is_known_without_the_turn() {
     let app = || Arc::new(App(Http::new(hub.url())));
     yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
     let disk = Disk::new();
-    let a = client(&hub, &username(random_u64() % 1_000_000_000), "A", disk.clone());
+    let a = client(&hub, &username(name_number()), "A", disk.clone());
     a.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
     let yo::YoMigrated::Made { keychain } = a.migrate_to_vault(None).unwrap() else { panic!("the vault made") };
     a.keychain_door_saved().unwrap();
@@ -3109,7 +3111,7 @@ fn a_sign_in_that_broke_off_goes_on_with_its_device() {
     c.yo_mut().vault = true;
     c.yo_mut().vault_enforce = true;
     let hub = TestHub::start_with(c, "127.0.0.1:0");
-    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    let old = client(&hub, &username(name_number()), "OLD", Disk::new());
     old.set_vault_mode(yo::vault_mode(Arc::new(App(Http::new(hub.url())))).unwrap()).unwrap();
     old.migrate_to_vault(None).unwrap();
     let key = old.new_vault_recovery_key().unwrap();
@@ -3199,7 +3201,7 @@ fn two_phones_each_keep_their_own_keychain_door() {
         let through = |door: yo::YoDoorSecret, disk: &Arc<Disk>| {
             YoClient::register_through_door_db(app(), disk.db(), vec![7; 32], None, door, 0, String::new()).unwrap()
         };
-        let first = client(&hub, &username(random_u64() % 1_000_000_000), "FIRST", Disk::new());
+        let first = client(&hub, &username(name_number()), "FIRST", Disk::new());
         first.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
         let yo::YoMigrated::Made { keychain } = first.migrate_to_vault(None).unwrap() else { panic!("not made") };
         first.keychain_door_saved().unwrap();
@@ -3286,7 +3288,7 @@ fn a_sign_in_cut_off_at_any_request_stays_one_device() {
             let hub = TestHub::start_with(c, "127.0.0.1:0");
             for cut in 0.. {
                 assert!(cut < 80, "{way}: never through");
-                let name = username(random_u64() % 1_000_000_000);
+                let name = username(name_number());
                 let old = (way != "name").then(|| client(&hub, &name, "OLD", Disk::new()));
                 let app = || Arc::new(App(Http::new(hub.url())));
                 let (mut door, mut linked) = (None, None);
@@ -3398,7 +3400,7 @@ fn a_device_removed_before_the_link_makes_room_at_once() {
     (c.yo_mut().vault, c.yo_mut().vault_enforce) = (true, true);
     let hub = TestHub::start_with(c, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
-    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    let old = client(&hub, &username(name_number()), "OLD", Disk::new());
     old.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
     old.migrate_to_vault(None).unwrap();
     let link = || {
@@ -3427,7 +3429,7 @@ fn a_code_is_checked_before_a_device_goes_for_it() {
         (c.yo_mut().vault, c.yo_mut().vault_enforce) = (vault, vault);
         let hub = TestHub::start_with(c, "127.0.0.1:0");
         let app = || Arc::new(App(Http::new(hub.url())));
-        let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+        let old = client(&hub, &username(name_number()), "OLD", Disk::new());
         if vault {
             old.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
             old.migrate_to_vault(None).unwrap();
@@ -3468,7 +3470,7 @@ fn a_device_linked_into_a_vault_knows_it_after_a_lost_answer() {
         let app = || Arc::new(App(Http::new(hub.url())));
         let away = || Arc::new(Cut { app: App(Http::new(hub.url())), arrives: false, cut: true.into() });
         let old_disk = Disk::new();
-        let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", old_disk.clone());
+        let old = client(&hub, &username(name_number()), "OLD", old_disk.clone());
         assert!(!old.in_vault(), "a new account: its key goes in at once");
         old.set_vault_mode(yo::vault_mode(app()).unwrap()).unwrap();
         old.migrate_to_vault(None).unwrap();
@@ -3516,7 +3518,7 @@ fn a_v2_link_finished_at_a_start_comes_into_the_vault_later() {
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
     yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
-    let old = client(&hub, &username(random_u64() % 1_000_000_000), "OLD", Disk::new());
+    let old = client(&hub, &username(name_number()), "OLD", Disk::new());
     old.migrate_to_vault(None).unwrap();
     let request = yo::link_start(app()).unwrap();
     old.link_approve(yo::link_offer(request.text.clone()).unwrap()).unwrap();
@@ -3546,7 +3548,7 @@ fn an_opening_without_the_hubs_answer_leaves_a_registration_as_it_is() {
         c
     };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (name, fresh) = (username(n), username(n + 1));
     let old = client(&hub, &name, "OLD", Disk::new());
     for (name, secret) in [(&name, Some(old.account_secret())), (&fresh, None)] {
@@ -3589,7 +3591,7 @@ fn a_refused_link_is_not_finished_by_the_next_start() {
     };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let old = client(&hub, &name, "OLD", Disk::new());
     let secret = old.account_secret();
     let join = |disk: &Arc<Disk>| {
@@ -3625,7 +3627,7 @@ fn a_device_that_only_syncs_is_told_of_after_a_restart() {
     };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let disk = Disk::new();
     let old = client(&hub, &name, "OLD", disk.clone());
     old.maintenance().unwrap();
@@ -3651,7 +3653,7 @@ fn a_linked_device_knows_the_services_among_its_friends() {
     };
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let app = || Arc::new(App(Http::new(hub.url())));
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let service = |name: &str| {
         let push = yo_core::Push { platform: 0, token: Vec::new().into() };
         let mut bot = yo_core::Client::register_username(Http::new(hub.url()), name, None, None, push).unwrap();
@@ -3709,7 +3711,7 @@ fn a_linked_device_knows_the_services_among_its_friends() {
 #[test]
 fn sign_out_stops_the_pushes_at_once_or_from_the_state_kept_aside() {
     let hub = crate::push::hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
     let live = || Arc::new(App(Http::new(hub.url())));
     let dead = || Arc::new(App(Http::new("http://127.0.0.1:9".into())));
@@ -3763,7 +3765,7 @@ fn sign_out_stops_the_pushes_at_once_or_from_the_state_kept_aside() {
 #[test]
 fn the_app_layer_acknowledges_a_stored_group_photo_per_member() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
     let a = client(&hub, &pa, "ALICE", Disk::new());
     let b = client(&hub, &pb, "BOB", Disk::new());
@@ -3846,7 +3848,7 @@ fn nse_memory_with_many_contacts() {
     }
     let n: usize = std::env::var("OY_NSE_CONTACTS").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let (pa, pb) = (username(base), username(base + 1));
     let disk = Disk::new();
     let a = shared_client(Arc::new(App(Http::new(hub.url()))), &disk, &pa, Some("ALICE"));
@@ -3911,7 +3913,7 @@ fn nse_memory_with_many_contacts() {
 #[test]
 fn a_yes_and_its_yo_do_not_wait_online() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let pa = username(base);
     let a = client(&hub, &pa, "ALICE", Disk::new());
     let done = std::sync::atomic::AtomicBool::new(false);
@@ -3950,7 +3952,7 @@ fn a_yes_and_its_yo_do_not_wait_online() {
 fn a_yo_the_hub_does_not_have_yet_waits_and_is_not_sent() {
     use yo::SendTarget;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, pc) = (username(n), username(n + 1), username(n + 2));
     let http = Http::new(hub.url());
     let a = shared_client(Arc::new(App(http.clone())), &Disk::new(), &pa, Some("ALICE"));
@@ -4004,7 +4006,7 @@ fn a_send_waits_where_nobody_can_know() {
     }
     let hub = TestHub::start();
     let (disk, open) = (Disk::new(), Arc::new(Door(AtomicBool::new(true))));
-    let b = client(&hub, &username(random_u64() % 1_000_000_000), "BOB", Disk::new());
+    let b = client(&hub, &username(name_number()), "BOB", Disk::new());
     let db = disk.db();
     db.set_access(open.clone());
     let a = YoClient::register_username_db(
@@ -4012,7 +4014,7 @@ fn a_send_waits_where_nobody_can_know() {
         db,
         vec![7; 32],
         Some(Process::new(&disk)),
-        username(random_u64() % 1_000_000_000),
+        username(name_number()),
         None,
         None,
         None,
@@ -4036,7 +4038,7 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
     use yo::{SendTarget, YoUndelivered};
     const DAY: u64 = 24 * 60 * 60 * 1000;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb, px) = (username(n), username(n + 1), username(n + 2));
     let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
     let a = shared_client(Arc::new(App(ha.clone())), &Disk::new(), &pa, Some("ALICE"));
@@ -4117,7 +4119,7 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
 fn what_nobody_got_goes_again_once_or_stays() {
     use yo::{SendTarget, YoUndelivered};
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let a = client(&hub, &username(n), "ALICE", Disk::new());
     let b = client(&hub, &username(n + 1), "BOB", Disk::new());
     a.send(SendTarget::Contact { id: username(n + 1) }, MessageKind::Yo).unwrap();
@@ -4196,7 +4198,7 @@ fn friends(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomi
 /// And nothing A sends reaches B, whose new key is lost on the way.
 fn apart(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomic::AtomicU64>) {
     let (a, b, skew, hb) = befriended(hub);
-    let x = client(hub, &username(random_u64() % 1_000_000_000), "MALLORY", Disk::new());
+    let x = client(hub, &username(name_number()), "MALLORY", Disk::new());
     x.send(yo::SendTarget::Contact { id: b.username().unwrap() }, MessageKind::Yo).unwrap();
     drain(&b);
     b.accept(x.user_id()).unwrap();
@@ -4209,7 +4211,7 @@ fn apart(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomic:
 
 #[allow(clippy::type_complexity)]
 fn befriended(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomic::AtomicU64>, Arc<Http>) {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let hb = Http::new(hub.url());
     let a = shared_client(Arc::new(App(Http::new(hub.url()))), &Disk::new(), &pa, Some("ALICE"));
@@ -4418,7 +4420,7 @@ fn a_photo_nobody_got_arrives_once_sent_again() {
     a.send_as_request(b.user_id()).unwrap();
     assert!(kept.queue_again(b.user_id(), a.clone()).is_none());
     // Its event was never acknowledged. Over an hour later something of another one goes, and the core forgets the number.
-    let other = client(&hub, &username(random_u64() % 1_000_000_000), "CAROL", Disk::new());
+    let other = client(&hub, &username(name_number()), "CAROL", Disk::new());
     a.send(SendTarget::Contact { id: other.username().unwrap() }, MessageKind::Yo).unwrap();
     let other = other.user_id();
     kept.took(
@@ -4555,7 +4557,7 @@ fn its_own_note_heard_of_late_ends_no_yo() {
 fn too_old_it_goes_without_another_one() {
     use yo::YoUndelivered;
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let a = client(&hub, &username(n), "ALICE", Disk::new());
     let paper = Paper::new();
     let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
@@ -4613,7 +4615,7 @@ fn a_turn_says_which_step_it_is_at() {
     use std::sync::mpsc::channel;
     let hub = TestHub::start();
     let disk = Disk::new();
-    drop(client(&hub, &username(random_u64() % 1_000_000_000), "A", disk.clone()));
+    drop(client(&hub, &username(name_number()), "A", disk.clone()));
     let ((asks, asked), (go, gone), (waits, waited)) = (channel(), channel(), channel());
     let slow = Arc::new(Gated(App(Http::new(hub.url())), Mutex::new(None), Mutex::new(asks)));
     let told = Arc::new(Told(Mutex::default(), Mutex::new(waits)));
@@ -4706,7 +4708,7 @@ fn all_gone(client: &YoClient) -> bool {
 #[test]
 fn the_outbox_goes_until_the_hub_has_it() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let b = client(&hub, &pb, "BOB", Disk::new());
     let (way, holding, release) = line(&hub, &b);
@@ -4759,7 +4761,7 @@ fn the_outbox_goes_until_the_hub_has_it() {
 #[test]
 fn a_send_that_returned_is_there_or_goes() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let b = client(&hub, &pb, "BOB", Disk::new());
     let (way, holding, release) = line(&hub, &b);
@@ -4784,7 +4786,7 @@ fn a_send_that_returned_is_there_or_goes() {
 #[test]
 fn a_try_that_broke_leaves_nothing_on_its_way() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let b = client(&hub, &pb, "BOB", Disk::new());
     let (way, _holding, _release) = line(&hub, &b);
@@ -4820,7 +4822,7 @@ fn group_send_flag_is_read_and_persisted_for_extensions() {
     let hub = TestHub::start();
     assert!(!yo::hub_group_send(Arc::new(App(Http::new(hub.url())))).unwrap());
     let disk = Disk::new();
-    let a = client(&hub, &username(random_u64() % 1_000_000_000), "ALICE", disk.clone());
+    let a = client(&hub, &username(name_number()), "ALICE", disk.clone());
     assert!(!a.group_send().unwrap());
     a.set_group_send(true).unwrap();
     assert!(a.group_send().unwrap());

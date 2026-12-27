@@ -6,7 +6,7 @@ use oyip::net::api::{PUSH_APNS, PUSH_FCM};
 use std::time::{Duration, Instant};
 use yo_core::SendYo;
 use yo_core::{Client, Push};
-use yo_tests::{random_u64, register, username, Http, TestHub};
+use yo_tests::{name_number, register, username, Http, TestHub};
 
 pub(crate) fn hub() -> TestHub {
     let mut config = Config::for_tests();
@@ -45,7 +45,7 @@ fn wait_for(hub: &TestHub, count: usize) -> Vec<Request> {
 #[test]
 fn apns_and_fcm_are_woken_without_content() {
     let hub = hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let mut a = register(Http::new(hub.url()), &username(n), None);
     let _iphone = with_push(&hub, &username(n + 1), PUSH_APNS, "a1b2c3");
     let _android = with_push(&hub, &username(n + 2), PUSH_FCM, "fcm-token");
@@ -77,7 +77,7 @@ fn apns_and_fcm_are_woken_without_content() {
 #[test]
 fn a_dead_token_is_forgotten() {
     let hub = hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let mut a = register(Http::new(hub.url()), &username(n), None);
     let _iphone = with_push(&hub, &username(n + 1), PUSH_APNS, "dead");
     *hub.push.device_status.lock().unwrap() = Some(410);
@@ -95,7 +95,7 @@ fn a_dead_token_is_forgotten() {
 #[test]
 fn an_apns_token_that_is_not_hex_never_reaches_a_url() {
     let hub = hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let mut a = register(Http::new(hub.url()), &username(n), None);
     let _iphone = with_push(&hub, &username(n + 1), PUSH_APNS, "../../../3/device/a1b2c3?x=");
     let _android = with_push(&hub, &username(n + 2), PUSH_FCM, "fcm-token");

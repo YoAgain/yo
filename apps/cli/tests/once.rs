@@ -16,7 +16,7 @@ const QUIET: Duration = Duration::from_millis(800);
 
 fn account(hub: &TestHub) -> (Yo, String) {
     let yo = Yo::new(hub);
-    let me = yo.ok(&["register", &format!("Once{}", random_u64() % 1_000_000)]);
+    let me = yo.ok(&["register", &format!("Once{}", name_number())]);
     let me = me["user"].as_str().unwrap().to_owned();
     (yo, me)
 }
@@ -278,10 +278,10 @@ fn a_services_yo_goes_once_wherever_yo_serve_is_killed() {
     let hub = TestHub::start();
     let mut yo = Yo::new(&hub);
     // Its account inside the root it serves; short, a socket's path is.
-    let root = std::env::temp_dir().join(format!("yo-serve-{}", random_u64() % 1_000_000));
+    let root = std::env::temp_dir().join(format!("yo-serve-{}", name_number()));
     yo.state = root.join("bot/account");
     std::fs::create_dir_all(root.join("bot")).unwrap();
-    let me = yo.ok(&["register", &format!("Bot{}", random_u64() % 1_000_000)])["user"].as_str().unwrap().to_owned();
+    let me = yo.ok(&["register", &format!("Bot{}", name_number())])["user"].as_str().unwrap().to_owned();
     let mut alice = someone(&hub);
     yo.ok(&["send", alice.user_id()]);
     assert_eq!(seen(&mut alice, &me, None).len(), 1);

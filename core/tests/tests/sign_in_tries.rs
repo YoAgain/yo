@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use yo::{HttpResult, HttpTransport, YoClient, YoError};
-use yo_tests::{random_u64, register_on, username, Disk, Http, TestHub};
+use yo_tests::{name_number, random_u64, register_on, username, Disk, Http, TestHub};
 
 /// What a request met.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,7 +131,7 @@ impl Way {
 
     /// Another account at the same hub.
     fn next(&mut self) {
-        self.name = username(random_u64() % 1_000_000_000);
+        self.name = username(name_number());
         self.secret = (0..4).flat_map(|_| random_u64().to_le_bytes()).collect();
         if self.way == "name" {
             return;

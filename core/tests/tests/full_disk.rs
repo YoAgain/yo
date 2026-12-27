@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use yo::{HttpResult, MessageKind, YoClient, YoError, YoEvent};
-use yo_tests::{random_u64, username, Http, TestHub};
+use yo_tests::{name_number, random_u64, username, Http, TestHub};
 
 /// Runs `test` again with a tmpfs of its own; true in that run (`disk()` is its place), false once it went through.
 fn on_a_small_disk(test: &str) -> bool {
@@ -117,7 +117,7 @@ fn a_full_disk_at_a_start_costs_nothing() {
         return;
     }
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let path = disk().join("tables.sqlite");
     let elsewhere = std::env::temp_dir().join(format!("yo-full-disk-friend-{n}.sqlite"));
     let friend = register(&hub, &elsewhere, &username(n)).unwrap();

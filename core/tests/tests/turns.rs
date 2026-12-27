@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use yo::{HttpResult, HttpTransport, MessageKind, SendTarget, YoClient, YoEvent};
-use yo_tests::{random_u64, username, AppClient, Disk, Fault, Http, Process, TestHub};
+use yo_tests::{name_number, random_u64, username, AppClient, Disk, Fault, Http, Process, TestHub};
 
 /// The way of each Yo in a run of chance, in the order it was: a seed does not make the same run twice.
 #[derive(Default)]
@@ -223,7 +223,7 @@ fn watched(hub: &TestHub) -> Watched {
 
 /// A new account on `disk`.
 fn registered(hub: &TestHub, disk: &Arc<Disk>) -> Watched {
-    account(hub, disk, username(random_u64() % 1_000_000_000), None)
+    account(hub, disk, username(name_number()), None)
 }
 
 /// An account on `disk`: a new one, or (`secret`) one moved to a new phone.
@@ -2020,7 +2020,7 @@ fn chance(seed: u64) {
     };
     let me = {
         let line = Arc::new(Slow(Http::new(hub.url()), 0));
-        let (name, key, lock) = (username(random_u64() % 1_000_000_000), vec![7; 32], Process::new(&disk));
+        let (name, key, lock) = (username(name_number()), vec![7; 32], Process::new(&disk));
         let token = String::new();
         let a = YoClient::register_username_db(
             line.clone(),
@@ -2812,7 +2812,7 @@ fn much_waits(hub: &TestHub) -> (Arc<Disk>, Vec<Watched>) {
     let disk = Disk::new();
     let a = {
         let lock: Arc<dyn yo::StateLock> = Process::new(&disk);
-        let name = username(random_u64() % 1_000_000_000);
+        let name = username(name_number());
         let line = Arc::new(Slow(Http::new(hub.url()), 0));
         let (key, token) = (vec![7; 32], String::new());
         YoClient::register_username_db(line, disk.db(), key, Some(lock), name, None, None, None, None, 0, token, None)

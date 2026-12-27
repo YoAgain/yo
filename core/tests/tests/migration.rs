@@ -6,7 +6,7 @@ use oy_hub::config::Config;
 use oyip::net::api::{self, status};
 use yo_core::SendYo;
 use yo_core::{identity, storage, Client, Push, Store};
-use yo_tests::{random_u64, Http, TestHub};
+use yo_tests::{name_number, random_u64, Http, TestHub};
 
 const STATE: &[u8] = include_bytes!("../fixtures/state-1/jo.state");
 const SEED: &[u8] = include_bytes!("../fixtures/state-1/jo.seed");
@@ -219,7 +219,7 @@ fn a_bot_state_file_goes_on_as_the_same_device() {
     use yo_core::statedb::{DbStore, Loaded, StateDb};
     use yo_core::{Content, Event};
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut bot = Client::register_username(http.clone(), &format!("Bot{n}"), None, None, Push::none()).unwrap();
     let mut pal =

@@ -1116,7 +1116,7 @@ mod tests {
         let hub = yo_tests::TestHub::start();
         let (base, seen) = watched(&hub.url());
         let line = transport(&at(base)).unwrap();
-        let name = yo_tests::username(yo_tests::random_u64() % 1_000_000_000);
+        let name = yo_tests::username(yo_tests::name_number());
         let mut client = Client::register_username(line.clone(), &name, None, None, Push::none()).unwrap();
         client.sync(0).unwrap();
         let (media, sealed) = yo_core::media::seal(b"a photo", 1, 1).unwrap();

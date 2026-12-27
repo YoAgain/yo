@@ -8,7 +8,7 @@ use yo_core::ohttp::Ohttp;
 use yo_core::relay::{Relay, Relayed, HEADER_HOST};
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Push, Response, Transport};
-use yo_tests::{ohttp_config, random_u64, username, Http, TestHub};
+use yo_tests::{name_number, ohttp_config, username, Http, TestHub};
 
 /// How the edge loses the answer of the next request to the relay whose path starts with a prefix, once the hub took
 /// it: no answer at all (the connection cut), or a status of the proxy's (a `522` after the node had it).
@@ -108,7 +108,7 @@ fn count(events: &[Event], photo: bool) -> usize {
 
 /// Two phones that know each other, both on the relay; nothing sent noted.
 fn pair(hub: &TestHub) -> (Phone, Phone, String) {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (na, nb) = (username(n), username(n + 1));
     let mut a = phone(hub, &na);
     let mut b = phone(hub, &nb);

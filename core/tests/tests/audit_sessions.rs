@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use yo_core::{Client, Content, Event, Push};
-use yo_tests::{random_u64, Http, Inside, TestHub};
+use yo_tests::{name_number, Http, Inside, TestHub};
 
 fn by_name(http: Arc<Http>, name: &str) -> Client {
     Client::register_username(http, name, None, None, Push::none()).unwrap()
@@ -61,7 +61,7 @@ fn post_identified(url: &str, from: &Client, to: &Client, payload: &oyip::seal::
 #[test]
 fn a_strangers_forged_sender_claim_holds_back_nothing() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let mut a = by_name(Http::new(hub.url()), &format!("Aa{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("Ab{n}"));
     let c = by_name(Http::new(hub.url()), &format!("Ac{n}"));

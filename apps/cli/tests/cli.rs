@@ -12,7 +12,7 @@ use yo_core::{Client, Content, Push};
 fn register_add_send_and_receive_once() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let name = format!("Cli{}", random_u64() % 1_000_000);
+    let name = format!("Cli{}", name_number());
     assert_eq!(yo.run(&["whoami"]).0, 4, "nothing registered yet");
     let me = yo.ok(&["register", &name]);
     assert_eq!(me["username"], name.as_str());
@@ -86,7 +86,7 @@ fn register_add_send_and_receive_once() {
 fn commands_run_in_the_listener_while_it_listens() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let me = yo.ok(&["register", &format!("Lis{}", random_u64() % 1_000_000)]);
+    let me = yo.ok(&["register", &format!("Lis{}", name_number())]);
     let me = me["user"].as_str().unwrap().to_owned();
     let mut alice = someone(&hub);
     let bob = someone(&hub);
@@ -166,7 +166,7 @@ fn a_group_too_large_is_refused_with_the_hubs_number() {
     config.yo_mut().group_size = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let yo = Yo::new(&hub);
-    yo.ok(&["register", &format!("Few{}", random_u64() % 1_000_000)]);
+    yo.ok(&["register", &format!("Few{}", name_number())]);
     let people: Vec<Client> = (0..3).map(|_| someone(&hub)).collect();
     let ids: Vec<&str> = people.iter().map(|c| c.user_id()).collect();
     let strangers: Vec<String> = (1..=20u32).map(|i| format!("{i:032x}")).collect();
@@ -195,7 +195,7 @@ fn a_group_too_large_is_refused_with_the_hubs_number() {
 fn register_refuses_a_state_it_cannot_open() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let name = format!("Keep{}", random_u64() % 1_000_000);
+    let name = format!("Keep{}", name_number());
     let me = yo.ok(&["register", &name]);
     let key = std::fs::read(yo.state.join("key")).unwrap();
     std::fs::remove_file(yo.state.join("key")).unwrap();
@@ -220,7 +220,7 @@ fn register_refuses_a_state_it_cannot_open() {
 fn a_device_the_hub_no_longer_knows_exits_3() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let name = format!("Gone{}", random_u64() % 1_000_000);
+    let name = format!("Gone{}", name_number());
     yo.ok(&["register", &name]);
     let alice = someone(&hub);
     let secret: [u8; 32] = std::fs::read(yo.state.join("account")).unwrap().try_into().unwrap();
@@ -294,7 +294,7 @@ fn the_bots_state_file_of_before_goes_on_as_the_same_device() {
 fn unacknowledged_events_come_again_until_acked() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let me = yo.ok(&["register", &format!("Ack{}", random_u64() % 1_000_000)]);
+    let me = yo.ok(&["register", &format!("Ack{}", name_number())]);
     let me = me["user"].as_str().unwrap().to_owned();
     let mut alice = someone(&hub);
     let listen = || {
@@ -330,7 +330,7 @@ fn unacknowledged_events_come_again_until_acked() {
 fn signup_friends_remove_and_yo_name() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let name = format!("Cliperson{}", random_u64() % 1_000_000);
+    let name = format!("Cliperson{}", name_number());
     // As long as the hub asks (`Yo-Name-Min`), said before anything registers.
     let (code, short) = yo.run(&["signup", "AB"]);
     assert_eq!(code, 2, "{short}");
@@ -360,7 +360,7 @@ fn friends_who_added_each_other_send_no_requests_and_a_held_send_says_so() {
     let mut config = oy_hub::config::Config::for_tests();
     config.limits.requests_per_pair = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000;
+    let n = name_number();
     let (a, b, s) = (Yo::new(&hub), Yo::new(&hub), Yo::new(&hub));
     let (name_a, name_b) = (format!("Clia{n}"), format!("Clib{n}"));
     a.ok(&["register", &name_a]);
@@ -405,7 +405,7 @@ fn a_send_held_in_the_outbox_is_no_error() {
     config.db_path = dir.join("hub.sqlite").to_string_lossy().into_owned();
     let hub = TestHub::start_with(config.clone(), "127.0.0.1:0");
     let yo = Yo::new(&hub);
-    yo.ok(&["register", &format!("Clig{}", random_u64() % 1_000_000)]);
+    yo.ok(&["register", &format!("Clig{}", name_number())]);
     let friend = someone(&hub);
     let db = rusqlite::Connection::open(&config.db_path).unwrap();
     db.busy_timeout(Duration::from_secs(10)).unwrap();
@@ -430,7 +430,7 @@ fn a_group_send_says_who_it_waits_for_and_still_that_the_device_is_gone() {
     config.db_path = db_path.display().to_string();
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let yo = Yo::new(&hub);
-    let name = format!("Clig{}", random_u64() % 1_000_000);
+    let name = format!("Clig{}", name_number());
     let me = yo.ok(&["register", &name]);
     let mut friends: Vec<_> = (0..3).map(|_| someone(&hub)).collect();
     let ids: Vec<_> = friends.iter().map(|f| f.user_id().to_owned()).collect();
@@ -467,7 +467,7 @@ fn a_send_to_a_full_inbox_says_so() {
     let mut config = oy_hub::config::Config::for_tests();
     config.limits.max_pending_per_device = 2;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 1_000_000;
+    let n = name_number();
     let (a, b) = (Yo::new(&hub), Yo::new(&hub));
     let name_b = format!("Clif{n}");
     a.ok(&["register", &format!("Clie{n}")]);
@@ -501,7 +501,7 @@ fn a_send_to_a_full_inbox_says_so() {
 fn a_friends_name_is_sent_to_without_a_lookup() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    yo.ok(&["register", &format!("Cli{}", random_u64() % 1_000_000)]);
+    yo.ok(&["register", &format!("Cli{}", name_number())]);
     let mut alice = someone(&hub);
     let bob = someone(&hub);
     let alice_name = alice.username().unwrap().to_owned();
@@ -529,7 +529,7 @@ fn a_friend_the_cli_added_comes_to_a_new_device_through_a_door() {
     config.yo_mut().add_devices = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let yo = Yo::new(&hub);
-    yo.ok(&["register", &format!("Vf{}", random_u64() % 1_000_000)]);
+    yo.ok(&["register", &format!("Vf{}", name_number())]);
     let me = yo.ok(&["whoami"])["username"].as_str().unwrap().to_owned();
     let (alice, bob, carol, mut dave) = (someone(&hub), someone(&hub), someone(&hub), someone(&hub));
     yo.ok(&["add", alice.username().unwrap()]);
@@ -594,7 +594,7 @@ fn a_removed_device_says_so_and_never_sent() {
     config.yo_mut().add_devices = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let yo = Yo::new(&hub);
-    yo.ok(&["register", &format!("Gone{}", random_u64() % 1_000_000)]);
+    yo.ok(&["register", &format!("Gone{}", name_number())]);
     let mut alice = someone(&hub);
     let name = alice.username().unwrap().to_owned();
     let quiet = Duration::from_millis(500);
@@ -643,7 +643,7 @@ fn a_removed_device_says_so_and_never_sent() {
 fn a_replaced_device_that_was_told_never_says_sent() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let name = format!("Moved{}", random_u64() % 1_000_000);
+    let name = format!("Moved{}", name_number());
     yo.ok(&["register", &name]);
     let mut alice = someone(&hub);
     let friend = alice.username().unwrap().to_owned();
@@ -684,7 +684,7 @@ fn vault_migrate_needs_a_recovery_key_here() {
     config.yo_mut().vault = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let yo = Yo::new(&hub);
-    yo.ok(&["register", &format!("Vlt{}", random_u64() % 1_000_000)]);
+    yo.ok(&["register", &format!("Vlt{}", name_number())]);
     let (code, error) = yo.run(&["vault", "migrate"]);
     assert_eq!(code, 2, "{error}");
     assert!(error["error"].as_str().unwrap().contains("Recovery Key"), "{error}");
@@ -749,7 +749,7 @@ fn listen_with_a_large_state_stays_small() {
     const LISTEN_PEAK: u64 = 20 << 20;
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let me = yo.ok(&["register", &format!("Big{}", random_u64() % 1_000_000)]);
+    let me = yo.ok(&["register", &format!("Big{}", name_number())]);
     let me = me["user"].as_str().unwrap().to_owned();
     let mut alice = someone(&hub);
     alice.send_yo(&me).unwrap();
@@ -879,7 +879,7 @@ fn a_new_device_of_an_account_of_many_friends_signs_in_small() {
     // An account of `friends` friends in its storage at the hub; its new device's own peak memory while it signs in.
     let signin_peak = |friends: usize| -> u64 {
         let yo = Yo::new(&hub);
-        yo.ok(&["register", &format!("Many{}", random_u64() % 1_000_000)]);
+        yo.ok(&["register", &format!("Many{}", name_number())]);
         let key: [u8; 32] = std::fs::read(yo.state.join("key")).unwrap().try_into().unwrap();
         let db = Arc::new(StateDb::open_fresh(yo.state.join("state.sqlite"), key, Arc::new(|_| {})).unwrap());
         let Loaded::Newer { word, mut state, records } = db.load::<Content>(None, &key).unwrap() else { panic!() };
@@ -924,7 +924,7 @@ fn many_peers_keep_their_sessions_across_restarts_and_crashes() {
     const PEOPLE: usize = 12;
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    let me = yo.ok(&["register", &format!("Many{}", random_u64() % 1_000_000)]);
+    let me = yo.ok(&["register", &format!("Many{}", name_number())]);
     let me = me["user"].as_str().unwrap().to_owned();
     let mut people: Vec<Client> = (0..PEOPLE).map(|_| someone(&hub)).collect();
     let listen = || {
@@ -984,7 +984,7 @@ fn a_stateless_bot_answers_and_keeps_no_friend() {
     let hub = TestHub::start();
     for stateless in [true, false] {
         let yo = Yo::new(&hub);
-        let name = format!("Clibot{}", random_u64() % 1_000_000);
+        let name = format!("Clibot{}", name_number());
         yo.ok(&["register", &name]);
         assert_eq!(yo.ok(&["whoami"])["stateless"], false);
         if stateless {
@@ -1024,7 +1024,7 @@ fn own_device_cleanup_across_cli_signins() {
     let hub = TestHub::start_with(cfg, "127.0.0.1:0");
 
     let yo1 = Yo::new(&hub);
-    let name = format!("Clean{}", random_u64() % 1_000_000);
+    let name = format!("Clean{}", name_number());
     yo1.ok(&["register", &name]);
     let account_secret = std::fs::read(yo1.state.join("account")).unwrap();
     assert_eq!(yo1.ok(&["devices"]).as_array().unwrap().len(), 1);
@@ -1066,7 +1066,7 @@ fn a_signout_leaves_no_device_behind() {
     cfg.yo_mut().add_devices = true;
     let hub = TestHub::start_with(cfg, "127.0.0.1:0");
     let (a, b) = (Yo::new(&hub), Yo::new(&hub));
-    let name = format!("Leave{}", random_u64() % 1_000_000);
+    let name = format!("Leave{}", name_number());
     a.ok(&["register", &name]);
     let secret = std::fs::read(a.state.join("account")).unwrap();
     std::fs::create_dir_all(&b.state).unwrap();
@@ -1098,7 +1098,7 @@ fn removed_as_inactive_shows_clear_message_and_gone_exit_code() {
     config.db_path = db_path.display().to_string();
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let yo = Yo::new(&hub);
-    let name = format!("Inact{}", random_u64() % 1_000_000);
+    let name = format!("Inact{}", name_number());
     yo.ok(&["register", &name]);
 
     // Another phone takes the account: the device is gone, for no reason told.
@@ -1136,7 +1136,7 @@ fn removed_as_inactive_shows_clear_message_and_gone_exit_code() {
 fn hub_keys_from_before_are_ignored() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    yo.registered_as(&format!("Keys{}", random_u64() % 1_000_000));
+    yo.registered_as(&format!("Keys{}", name_number()));
     let run = |args: &[&str]| yo.command().env("YO_HUB_KEYS", "no key").args(args).output().unwrap();
     let out = run(&["whoami"]);
     assert_eq!((out.status.code(), out.stderr.as_slice()), (Some(0), &b""[..]));
@@ -1154,7 +1154,7 @@ fn a_refused_link_is_not_finished_by_a_later_command() {
     let mut cfg = oy_hub::config::Config::for_tests();
     cfg.yo_mut().add_devices = true;
     let hub = TestHub::start_with(cfg, "127.0.0.1:0");
-    let name = format!("Full{}", random_u64() % 1_000_000);
+    let name = format!("Full{}", name_number());
     let mut old = Client::register_username(Http::new(hub.url()), &name, None, None, Push::none()).unwrap();
     let secret = old.account_secret();
     let join = || Client::register_username(Http::new(hub.url()), &name, Some(secret), None, Push::none());
@@ -1196,7 +1196,7 @@ fn a_refused_link_is_not_finished_by_a_later_command() {
 
     // A new account's, the same way: its name is not lost.
     let new = Yo::new(&hub);
-    let fresh = format!("Fresh{}", random_u64() % 1_000_000);
+    let fresh = format!("Fresh{}", name_number());
     let out = new.command().env("YO_HUB", "http://127.0.0.1:9").args(["register", &fresh]).output().unwrap();
     assert!(!out.status.success());
     assert_eq!(new.ok(&["whoami"])["username"], fresh.as_str());
@@ -1211,7 +1211,7 @@ fn a_refused_link_is_not_finished_by_a_later_command() {
 fn group_send_feature_is_cached_for_group_sends_and_cleaned_on_signout() {
     let hub = TestHub::start();
     let yo = Yo::new(&hub);
-    yo.ok(&["register", &format!("Grps{}", random_u64() % 1_000_000)]);
+    yo.ok(&["register", &format!("Grps{}", name_number())]);
     let friend = someone(&hub);
     let group = yo.ok(&["groups", "create", "Pair", friend.user_id()]);
     let target = format!("group:{}", group["group"].as_str().unwrap());

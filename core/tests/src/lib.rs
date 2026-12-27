@@ -359,6 +359,13 @@ pub fn user_of(username: &str) -> String {
         .unwrap_or_else(|| panic!("{username} not registered"))
 }
 
+/// The first of a thousand numbers for names that nothing else in this process gets: drawn at random, two tests on one hub
+/// now and then got the same name, and the second was refused (`409`). Names on a hub shared by processes stay random.
+pub fn name_number() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) * 1_000
+}
+
 pub fn random_u64() -> u64 {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).unwrap();

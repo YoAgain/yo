@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use yo::{HttpResult, HttpTransport, YoClient};
-use yo_tests::{random_u64, username, Disk, Http, TestHub};
+use yo_tests::{name_number, username, Disk, Http, TestHub};
 
 /// The requests asked, and, once set, the answer every long poll gets at once: a hub or a client at fault.
 struct App(Arc<Http>, Mutex<Vec<String>>, Mutex<Option<Vec<u8>>>);
@@ -90,7 +90,7 @@ fn comes_once(a: &YoClient, to: &str, b: &YoClient, app: &App, listen: Listen, w
 #[test]
 fn a_new_account_asks_once_after_a_strangers_yo() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (a, _, _a) = phone(&hub, &username(n));
     let (b, app, _b) = phone(&hub, &username(n + 1));
     comes_once(&a, &username(n + 1), &b, &app, listen, "a request");
@@ -99,7 +99,7 @@ fn a_new_account_asks_once_after_a_strangers_yo() {
 #[test]
 fn a_new_account_asks_once_after_a_friends_yo() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (a, _, _a) = phone(&hub, &username(n));
     let (b, app, _b) = phone(&hub, &username(n + 1));
     // Friends before anything came: B asks, A accepts.
@@ -123,7 +123,7 @@ fn vault_hub() -> TestHub {
 #[test]
 fn a_linked_device_asks_once_after_a_yo() {
     let hub = vault_hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (a, _, _a) = phone(&hub, &username(n));
     let (old, old_app, _old) = phone(&hub, &username(n + 1));
     assert!(matches!(old.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
@@ -140,7 +140,7 @@ fn a_linked_device_asks_once_after_a_yo() {
 #[test]
 fn a_restored_device_asks_once_after_a_yo() {
     let hub = vault_hub();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (a, _, _a) = phone(&hub, &username(n));
     let (old, _, _old) = phone(&hub, &username(n + 1));
     assert!(matches!(old.migrate_to_vault(None).unwrap(), yo::YoMigrated::Made { .. }));
@@ -156,7 +156,7 @@ fn a_restored_device_asks_once_after_a_yo() {
 #[test]
 fn a_standalone_watch_asks_once_after_a_yo() {
     let new = |hub: &TestHub| (Arc::new(App(Http::new(hub.url()), Mutex::default(), Mutex::default())), Disk::new());
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let mut config = oy_hub::config::Config::for_tests();
     config.yo_mut().add_devices = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
@@ -205,7 +205,7 @@ fn a_standalone_watch_asks_once_after_a_yo() {
 #[test]
 fn a_faulty_hub_is_not_flooded_and_nothing_a_person_waits_for_is_held_up() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (_a, _, _file) = phone(&hub, &username(n));
     let (b, app, _b) = phone(&hub, &username(n + 1));
     listen(&b, Duration::from_secs(2));

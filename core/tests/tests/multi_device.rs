@@ -254,7 +254,7 @@ fn a_transcript_names_a_contact_to_the_device_that_made_the_profile_key() {
 
 fn transcript_names_a_contact(first_made_the_key: bool) {
     let hub = TestHub::start_with(config(), "127.0.0.1:0");
-    let n = yo_tests::random_u64() % 1_000_000_000;
+    let n = yo_tests::name_number();
     let (an, cn) = (yo_tests::username(n), yo_tests::username(n + 1));
     let mut a1 = yo_tests::register(Http::new(hub.url()), &an, None);
     // The first phone made the account's profile key, as one that ran before another is linked; else the other one does.
@@ -313,7 +313,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[test]
 fn a_known_contact_gets_a_yo_without_a_lookup() {
     let hub = TestHub::start_with(config(), "127.0.0.1:0");
-    let n = yo_tests::random_u64() % 1_000_000_000;
+    let n = yo_tests::name_number();
     let (an, bn, cn) = (yo_tests::username(n), yo_tests::username(n + 1), yo_tests::username(n + 2));
     let ha = Http::new(hub.url());
     let mut a = yo_tests::register(ha.clone(), &an, None);

@@ -5,10 +5,10 @@ use std::sync::Arc;
 use yo_core::backup::Door;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Error, Event, Push};
-use yo_tests::{deliver_raw, random_u64, register, user_of, username, Http, Inside, Lying, TestHub};
+use yo_tests::{deliver_raw, name_number, register, user_of, username, Http, Inside, Lying, TestHub};
 
 fn pair(hub: &TestHub) -> (Client, Client, String, String) {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
     let a = register(Http::new(hub.url()), &pa, Some("ALICE"));
     let b = register(Http::new(hub.url()), &pb, Some("BOB"));
@@ -154,7 +154,7 @@ fn two_chats_started_at_once_both_work() {
 /// A writes to B, then the hub tells A that B has another account key and device: those of B2, an account of its
 /// own (spec 2.3). A, its name, and B2.
 fn a_friend_with_another_key(hub: &TestHub) -> (Client, String, Client) {
-    let n = random_u64() % 100_000_000;
+    let n = name_number();
     let (pa, pb, pb2) = (username(n), username(n + 1), username(n + 2));
     let lying = Lying::new(hub.url());
     let mut a = Client::register_username(lying.clone(), &pa, None, Some("ALICE".into()), Push::none()).unwrap();
@@ -279,7 +279,7 @@ fn the_state_survives_a_restart_of_the_app() {
 #[test]
 fn a_username_keeps_its_spelling_and_reaches_whoever_meets_it() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("YoGPT{n}");
     let mut gpt = by_name(&hub, &name, None).unwrap();
     assert_eq!(gpt.username(), Some(name.as_str()));
@@ -331,7 +331,7 @@ fn fetch(http: &Http, id: &[u8]) -> Result<Option<api::Backup>, Error> {
 fn a_new_phone_restores_a_username_with_its_account_key() {
     let hub = TestHub::start();
     let (mut a, _, pa, _) = pair(&hub);
-    let name = format!("Mia{}", random_u64() % 100_000);
+    let name = format!("Mia{}", name_number());
     let mut old = by_name(&hub, &name, None).unwrap();
     old.send_yo(&pa).unwrap();
     a.sync(0).unwrap();
@@ -350,7 +350,7 @@ fn a_new_phone_restores_a_username_with_its_account_key() {
     // Any other key: the name is taken.
     assert_eq!(by_name(&hub, &name, None).err(), Some(Error::Refused(api::status::CONFLICT)));
     // The key is the user's alone: with another name it is still that user, with its own name; the other is not taken.
-    let other = format!("NOT{}", random_u64() % 100_000);
+    let other = format!("NOT{}", name_number());
     let again = by_name(&hub, &other, Some(old.account_secret())).unwrap();
     assert_eq!((again.user_id(), again.username()), (old.user_id(), Some(name.as_str())));
     assert!(Client::username_free(&*Http::new(hub.url()), &other).unwrap());
@@ -360,7 +360,7 @@ fn a_new_phone_restores_a_username_with_its_account_key() {
 fn a_backup_is_found_by_user_id_and_by_locator() {
     let hub = TestHub::start();
     let http = Http::new(hub.url());
-    let mut t = by_name(&hub, &format!("SAFE{}", random_u64() % 100_000), None).unwrap();
+    let mut t = by_name(&hub, &format!("SAFE{}", name_number()), None).unwrap();
     let user = yo_tests::user_id(t.user_id());
     assert_eq!(fetch(&http, &user), Ok(None));
     let first = backup(vec![9; 16]);
@@ -374,7 +374,7 @@ fn a_backup_is_found_by_user_id_and_by_locator() {
     assert_eq!(fetch(&http, &[8; 16]), Ok(Some(second.clone())));
     assert_eq!(fetch(&http, &user), Ok(Some(second)));
     // Another account cannot take the locator.
-    let mut u = by_name(&hub, &format!("OTHER{}", random_u64() % 100_000), None).unwrap();
+    let mut u = by_name(&hub, &format!("OTHER{}", name_number()), None).unwrap();
     assert_eq!(u.put_backup(&backup(vec![8; 16])), Err(Error::Refused(api::status::CONFLICT)));
     // Malformed records are refused, by the core and by the hub.
     let bad = api::Backup { version: 2, ..backup(Vec::new()) };
@@ -391,7 +391,7 @@ fn a_deleted_account_is_gone_with_its_name() {
     let hub = TestHub::start();
     let http = Http::new(hub.url());
     let (mut a, _, pa, _) = pair(&hub);
-    let name = format!("BYE{}", random_u64() % 100_000);
+    let name = format!("BYE{}", name_number());
     let mut t = by_name(&hub, &name, None).unwrap();
     let user = yo_tests::user_id(t.user_id());
     t.put_backup(&backup(vec![6; 16])).unwrap();
@@ -404,7 +404,7 @@ fn a_deleted_account_is_gone_with_its_name() {
     assert_eq!(t.delete_account(), Err(Error::Replaced));
     assert_eq!(fetch(&http, &user), Ok(None));
     assert_eq!(fetch(&http, &[6; 16]), Ok(None));
-    let mut c = register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None);
+    let mut c = register(Http::new(hub.url()), &username(name_number()), None);
     assert_eq!(c.send_yo(&name), Err(Error::NoSuchAccount));
     // The name is free for anyone, and so is the key: a new account, not the old one.
     assert_eq!(Client::username_free(http.as_ref(), &name), Ok(true));
@@ -427,13 +427,13 @@ fn a_blocked_friend_is_not_heard_until_unblocked() {
     a.send_yo(&pb).unwrap();
     assert_eq!(yos_from(&b.sync(0).unwrap(), &pa), 1);
     // A name this device never talked to is asked of the hub: blocked before the first Yo.
-    let name = format!("PEST{}", random_u64() % 100_000);
+    let name = format!("PEST{}", name_number());
     let mut pest = by_name(&hub, &name, None).unwrap();
     b.set_blocked(&name.to_lowercase(), true).unwrap();
     assert!(b.contacts().iter().any(|c| c.user == pest.user_id() && c.blocked && c.handles == [name.clone()]));
     pest.send_yo(&pb).unwrap();
     assert!(b.sync(0).unwrap().is_empty());
-    assert_eq!(b.set_blocked(&format!("NOBODY{}", random_u64() % 100_000), true), Err(Error::NoSuchAccount));
+    assert_eq!(b.set_blocked(&format!("NOBODY{}", name_number()), true), Err(Error::NoSuchAccount));
     assert!(b.set_blocked(&pb, true).is_err(), "not oneself");
 }
 
@@ -445,10 +445,7 @@ fn a_report_reaches_the_operator() {
     let phone = yo_core::help::new_install_id();
     a.report(&pb, api::REPORT_SPAM, &phone).unwrap();
     a.report(b.user_id(), api::REPORT_ABUSE, &phone).unwrap();
-    assert_eq!(
-        a.report(&format!("NOBODY{}", random_u64() % 100_000), api::REPORT_OTHER, &phone),
-        Err(Error::NoSuchAccount)
-    );
+    assert_eq!(a.report(&format!("NOBODY{}", name_number()), api::REPORT_OTHER, &phone), Err(Error::NoSuchAccount));
     let me = a.user_id().to_owned();
     assert!(a.report(&me, api::REPORT_SPAM, &phone).is_err(), "not oneself");
     assert!(a.report(&pb, api::REPORT_SPAM, "not an install id").is_err());
@@ -501,7 +498,7 @@ fn registration_and_backups_share_the_expensive_limit_per_address() {
     let mut config = oy_hub::config::Config::for_tests();
     config.limits.expensive_per_ip_hour = 3;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let n = random_u64() % 100_000;
+    let n = name_number();
     by_name(&hub, &format!("ONE{n}"), None).unwrap();
     by_name(&hub, &format!("TWO{n}"), None).unwrap();
     let http = Http::new(hub.url());
@@ -517,7 +514,7 @@ fn only_failed_backup_fetches_spend_the_address_limit() {
     config.limits.expensive_per_ip_hour = 4;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     let http = Http::new(hub.url());
-    let mut account = by_name(&hub, &format!("SAFE{}", random_u64() % 100_000), None).unwrap();
+    let mut account = by_name(&hub, &format!("SAFE{}", name_number()), None).unwrap();
     let user = yo_tests::user_id(account.user_id());
     let record = backup(vec![9; 16]);
     account.put_backup(&record).unwrap();
@@ -543,7 +540,7 @@ fn only_failed_backup_fetches_spend_the_address_limit() {
 fn a_copied_registration_registers_no_one() {
     let hub = TestHub::start();
     let http = Http::new(hub.url());
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     register(http.clone(), &name, None);
     let (_, _, body) = http.sent.lock().unwrap().iter().find(|(_, path, _)| path == api::REGISTER).cloned().unwrap();
     let mut copied: api::Register = oyip::decode(&body).unwrap();
@@ -564,7 +561,7 @@ fn a_copied_registration_registers_no_one() {
 #[test]
 fn an_ack_past_the_largest_id_is_a_bad_request() {
     let hub = TestHub::start();
-    let mut t = by_name(&hub, &format!("ACK{}", random_u64() % 100_000), None).unwrap();
+    let mut t = by_name(&hub, &format!("ACK{}", name_number()), None).unwrap();
     let ack = |ids: Vec<u64>| oyip::encode(&api::Ack { ids });
     for ids in [vec![u64::MAX], vec![1, i64::MAX as u64 + 1]] {
         assert_eq!(t.signed_for_tests("POST", api::INBOX_ACK, &ack(ids)).unwrap().status, api::status::BAD_REQUEST);
@@ -600,7 +597,7 @@ fn a_group_change_for_an_unconfirmed_member_waits_for_the_confirmation() {
 #[test]
 fn usernames_are_bounded_in_bytes_and_lookalikes_are_one_name() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     for name in
         ["👍🏿".repeat(9), format!("Ab{n}{}", "\u{1F44D}\u{200D}\u{1F44D}"), format!("Ab{n}\u{1F3F4}\u{E0061}\u{E007F}")]
     {

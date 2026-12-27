@@ -1,7 +1,7 @@
 //! Sealed sender (spec 4.1): what the hub sees of a chat is envelopes to inboxes, nothing that ties them together.
 
 use yo_core::{Client, Event, Push};
-use yo_tests::{random_u64, Http, TestHub};
+use yo_tests::{name_number, Http, TestHub};
 
 fn texts(c: &mut Client) -> Vec<String> {
     (0..3)
@@ -42,7 +42,7 @@ fn contacts(a: &mut Client, ha: &Http, b: &mut Client, hb: &Http) -> (usize, usi
 #[test]
 fn the_hub_cannot_tell_which_envelopes_belong_to_one_chat() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
     let mut a = Client::register_username(ha.clone(), &format!("Ann{n}"), None, None, Push::none()).unwrap();
     let mut b = Client::register_username(hb.clone(), &format!("Ben{n}"), None, None, Push::none()).unwrap();
@@ -81,7 +81,7 @@ fn the_hub_cannot_tell_which_envelopes_belong_to_one_chat() {
 #[test]
 fn an_envelope_not_sealed_to_the_account_is_dropped() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
     let mut a = Client::register_username(ha.clone(), &format!("Amy{n}"), None, None, Push::none()).unwrap();
     let mut b = Client::register_username(hb.clone(), &format!("Bob{n}"), None, None, Push::none()).unwrap();
@@ -135,7 +135,7 @@ fn sealed(envelopes: &[Vec<u8>]) -> Vec<bool> {
 }
 
 fn pair(hub: &TestHub, tag: &str) -> (Client, Client, std::sync::Arc<Http>, std::sync::Arc<Http>) {
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
     let mut a = Client::register_username(ha.clone(), &format!("A{tag}{n}"), None, None, Push::none()).unwrap();
     let mut b = Client::register_username(hb.clone(), &format!("B{tag}{n}"), None, None, Push::none()).unwrap();

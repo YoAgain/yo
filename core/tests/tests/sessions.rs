@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 use yo_core::{Client, Content, Error, Event, Push, Response, SendYo, Store, Transport};
-use yo_tests::{deliver_raw_with, random_u64, Fault, Http, TestHub};
+use yo_tests::{deliver_raw_with, name_number, Fault, Http, TestHub};
 
 fn by_name(http: Arc<Http>, name: &str) -> Client {
     Client::register_username(http, name, None, None, Push::none()).unwrap()
@@ -34,7 +34,7 @@ fn posted(http: &Http, to: &str) -> Vec<Vec<u8>> {
 }
 
 fn pair(hub: &TestHub, tag: &str) -> (Client, Client, Arc<Http>) {
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let ha = Http::new(hub.url());
     let mut a = by_name(ha.clone(), &format!("A{tag}{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("B{tag}{n}"));
@@ -85,7 +85,7 @@ impl Store<yo_core::Content> for Saved {
 #[test]
 fn a_session_out_of_step_heals_by_a_decryption_error() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let ha = Http::new(hub.url());
     let mut a = by_name(ha.clone(), &format!("Ret{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("Ter{n}"));
@@ -143,7 +143,7 @@ fn a_session_out_of_step_heals_by_a_decryption_error() {
 #[test]
 fn access_refresh_fetches_a_session_archived_while_reading_the_inbox() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let ha = Http::new(hub.url());
     let mut a = by_name(ha.clone(), &format!("Ar{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("Br{n}"));
@@ -187,7 +187,7 @@ fn access_refresh_fetches_a_session_archived_while_reading_the_inbox() {
 #[test]
 fn a_first_message_opens_after_four_weeks_away() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let ha = Http::new(hub.url());
     let mut a = by_name(ha.clone(), &format!("Awa{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("Way{n}"));
@@ -296,7 +296,7 @@ fn a_device_key_the_hub_does_not_name_is_not_taken_in() {
 fn a_stranger_named_by_a_payload_that_does_not_open_is_not_pinned() {
     let hub = TestHub::start();
     let (a, mut b, ha) = pair(&hub, "Pin");
-    let c = yo_tests::register(Http::new(hub.url()), &yo_tests::username(random_u64() % 1_000_000_000), None);
+    let c = yo_tests::register(Http::new(hub.url()), &yo_tests::username(name_number()), None);
     let real = posted(&ha, b.user_id()).pop().unwrap();
     let (opened, certificate) = yo_core::sealed::testing::open(&b.account_secret(), &real).unwrap();
     let mut payload: oyip::seal::envelope::Payload = oyip::decode(&opened).unwrap();
@@ -320,7 +320,7 @@ fn a_stranger_named_by_a_payload_that_does_not_open_is_not_pinned() {
 fn forgeries_cannot_use_up_the_lookups() {
     use std::sync::atomic::{AtomicU64, Ordering};
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
     let mut a = by_name(ha.clone(), &format!("Ab{n}"));
     let mut b = by_name(hb.clone(), &format!("Bb{n}"));
@@ -366,7 +366,7 @@ fn forgeries_cannot_use_up_the_lookups() {
 fn a_new_phones_message_right_after_a_forgery_is_kept_not_lost() {
     use std::sync::atomic::{AtomicU64, Ordering};
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Np{n}");
     let mut a = by_name(Http::new(hub.url()), &name);
     let mut b = by_name(Http::new(hub.url()), &format!("Nq{n}"));
@@ -421,7 +421,7 @@ fn a_new_phones_message_right_after_a_forgery_is_kept_not_lost() {
 #[test]
 fn parked_messages_do_not_hold_up_the_inbox() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Pk{n}");
     let mut a = by_name(Http::new(hub.url()), &name);
     let mut b = by_name(Http::new(hub.url()), &format!("Pl{n}"));
@@ -451,7 +451,7 @@ fn parked_messages_do_not_hold_up_the_inbox() {
 #[test]
 fn one_roster_lookup_decides_an_inbox_batch_after_two_phone_replacements() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Rb{n}");
     let mut old = by_name(Http::new(hub.url()), &name);
     let mut receiver = by_name(Http::new(hub.url()), &format!("Rc{n}"));
@@ -476,7 +476,7 @@ fn messages_parked_for_a_roster_come_in_order_none_dropped() {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Rd{n}");
     let mut original = by_name(Http::new(hub.url()), &name);
     let mut receiver = by_name(Http::new(hub.url()), &format!("Re{n}"));
@@ -522,7 +522,7 @@ fn messages_parked_for_a_roster_come_in_order_none_dropped() {
 fn first_yos_crossing_at_once_all_arrive() {
     use std::thread;
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let bea_name = format!("Fb{n}");
     let bea = Arc::new(Mutex::new(by_name(Http::new(hub.url()), &bea_name)));
     let strangers: Vec<(Arc<Http>, Client)> = (0..20)
@@ -636,11 +636,11 @@ fn duplicate_device_numbers_change_nothing() {
         account_key: Mutex::new(None),
         conflict: Default::default(),
     });
-    let name = format!("Two{}", random_u64() % 1_000_000);
+    let name = format!("Two{}", name_number());
     let mut a = Client::register_username(transport.clone(), &name, None, None, Push::none()).unwrap();
-    let other = format!("One{}", random_u64() % 1_000_000);
+    let other = format!("One{}", name_number());
     let mut stranger = Client::register_username(transport.clone(), &other, None, None, Push::none()).unwrap();
-    let mut b = by_name(Http::new(hub.url()), &format!("Bea{}", random_u64() % 1_000_000));
+    let mut b = by_name(Http::new(hub.url()), &format!("Bea{}", name_number()));
     a.send_yo(b.user_id()).unwrap();
     assert_eq!(yos(&b.sync(0).unwrap()), 1);
     let key = yo_core::state::unhex(&a.account_key_of(b.user_id()).unwrap()).unwrap();

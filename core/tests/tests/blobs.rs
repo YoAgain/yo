@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use yo_core::media::{self, Media};
 use yo_core::{Client, Error};
-use yo_tests::{random_u64, register, ticket, username, Http, Inside, TestHub};
+use yo_tests::{name_number, random_u64, register, ticket, username, Http, Inside, TestHub};
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 
@@ -21,7 +21,7 @@ fn hub_with(change: impl FnOnce(&mut Config)) -> (TestHub, PathBuf) {
 
 fn someone(hub: &TestHub) -> (Client, Arc<Http>) {
     let http = Http::new(hub.url());
-    (register(http.clone(), &username(random_u64() % 1_000_000_000), None), http)
+    (register(http.clone(), &username(name_number()), None), http)
 }
 
 fn noise(len: usize) -> Vec<u8> {

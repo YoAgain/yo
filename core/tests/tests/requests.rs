@@ -7,13 +7,13 @@ use oyip::net::api;
 use std::sync::Arc;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
-use yo_tests::{random_u64, register, user_id, username, Fault, Http, TestHub};
+use yo_tests::{name_number, register, user_id, username, Fault, Http, TestHub};
 
 /// An account: its client, its transport, its username.
 type Account = (Client, Arc<Http>, String);
 
 fn account(hub: &TestHub, name: &str) -> Account {
-    let handle = username(random_u64() % 1_000_000_000);
+    let handle = username(name_number());
     let http = Http::new(hub.url());
     (register(http.clone(), &handle, Some(name)), http, handle)
 }

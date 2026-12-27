@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use yo::{HttpResult, HttpTransport, MessageKind, YoClient, YoError, YoEvent};
 use yo_tests::{
-    access_shown, deliver_raw_with, random_u64, username, Alone, AppClient, Disk, Fault, Http, Process, TestHub,
+    access_shown, deliver_raw_with, name_number, random_u64, username, Alone, AppClient, Disk, Fault, Http, Process,
+    TestHub,
 };
 
 const KEY: [u8; 32] = [7; 32];
@@ -119,7 +120,7 @@ impl Phone {
 }
 
 fn pair(hub: &TestHub) -> (Phone, Phone) {
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     (Phone::new(hub, &username(n), Some("ALICE")), Phone::new(hub, &username(n + 1), Some("BOB")))
 }
 
@@ -261,7 +262,7 @@ fn unsure_when_something_came_that_was_not_shown() {
     b.set_blocked(a.user(), true).unwrap();
     assert_eq!((yos(&b.drain(), &a.user()), b.unsure()), (0, false), "a sender not accepted: nothing new");
     // One from a friend's new phone, which cannot be looked up now: put aside.
-    let name = format!("Uns{}", random_u64() % 100_000);
+    let name = format!("Uns{}", name_number());
     let mut c =
         yo_core::Client::register_username(Http::new(hub.url()), &name, None, None, oyip::net::api::Push::none())
             .unwrap();
@@ -762,7 +763,7 @@ fn a_restored_phone_keeps_friends_made_by_writing_and_by_saying_yes() {
     let hub = TestHub::start();
     let (a, b) = friends(&hub);
     // C writes first: a request to A, which A says yes to.
-    let c = Phone::new(&hub, &username(random_u64() % 1_000_000_000 + 2_000_000_000), Some("CAROL"));
+    let c = Phone::new(&hub, &username(name_number() + 2_000_000_000), Some("CAROL"));
     c.send_yo(a.name.clone()).unwrap();
     assert_eq!(yos(&a.drain(), &c.user()), 1);
     a.accept(c.user()).unwrap();
@@ -817,7 +818,7 @@ fn a_replaced_device_still_sending_is_not_heard() {
 #[test]
 fn exhausted_prekeys_fall_back_to_the_last_resort() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let b = Phone::new(&hub, &username(n), Some("BOB"));
     let mut stranger =
         yo_core::Client::register_username(Http::new(hub.url()), &username(n + 1), None, None, yo_core::Push::none())
@@ -1092,7 +1093,7 @@ fn thirty_days_offline_then_everything_arrives() {
 #[test]
 fn the_notification_service_decrypts_while_the_app_holds_the_state() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let disk = Disk::new();
     let a = YoClient::register_username_db(
         App::new(Http::new(hub.url())),

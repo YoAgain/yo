@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 use yo_core::media::{self, Media};
 use yo_core::{Client, Content, Event};
-pub use yo_tests::{random_u64, register, username, Http, TestHub};
+pub use yo_tests::{name_number, random_u64, register, username, Http, TestHub};
 
 pub const YO: &str = env!("CARGO_BIN_EXE_yo");
 
@@ -160,7 +160,7 @@ pub fn control_socket(state: &Path) -> PathBuf {
 }
 
 pub fn someone(hub: &TestHub) -> Client {
-    register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None)
+    register(Http::new(hub.url()), &username(name_number()), None)
 }
 
 /// Yos from anyone until `quiet` passes without one: who sent each.

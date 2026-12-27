@@ -5,7 +5,7 @@ use oy_hub::config::Config;
 use oyip::net::api::{status, HEADER_APP};
 use std::sync::Arc;
 use yo_core::{Client, Error, Push, Response, Transport};
-use yo_tests::{random_u64, Http, TestHub};
+use yo_tests::{name_number, Http, TestHub};
 
 /// The platform's HTTP with the app's header on every request, as the apps send it.
 struct App(Arc<Http>, &'static str);
@@ -19,7 +19,7 @@ impl Transport for App {
 }
 
 fn register(hub: &TestHub, app: &'static str) -> Result<Client, Error> {
-    let name = format!("App{}", random_u64() % 1_000_000);
+    let name = format!("App{}", name_number());
     Client::register_username(Arc::new(App(Http::new(hub.url()), app)), &name, None, None, Push::none())
 }
 
@@ -74,7 +74,7 @@ impl Transport for Registering {
 #[test]
 fn the_app_is_kept_from_the_registration_on() {
     let hub = TestHub::start();
-    let name = format!("App{}", random_u64() % 1_000_000);
+    let name = format!("App{}", name_number());
     let mut a = Client::register_username(Arc::new(Registering(Http::new(hub.url()))), &name, None, None, Push::none())
         .unwrap();
     a.sync(0).unwrap();
@@ -94,12 +94,6 @@ fn an_app_older_than_the_minimum_is_told_to_update() {
     for app in ["ios/202611140619", "ios/202611150000", "android/1"] {
         register(&hub, app).unwrap().sync(0).unwrap();
     }
-    Client::register_username(
-        Http::new(hub.url()),
-        &format!("NoApp{}", random_u64() % 1_000_000),
-        None,
-        None,
-        Push::none(),
-    )
-    .unwrap();
+    Client::register_username(Http::new(hub.url()), &format!("NoApp{}", name_number()), None, None, Push::none())
+        .unwrap();
 }

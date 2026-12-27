@@ -3,14 +3,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use yo_core::{Client, Content, Error, Event, Push, Store};
-use yo_tests::{random_u64, Fault, Http, TestHub};
+use yo_tests::{name_number, Fault, Http, TestHub};
 
 fn by_name(http: Arc<Http>, name: &str) -> Client {
     Client::register_username(http, name, None, None, Push::none()).unwrap()
 }
 
 fn pair(hub: &TestHub, tag: &str) -> (Client, Client) {
-    let n = random_u64() % 100_000;
+    let n = name_number();
     (by_name(Http::new(hub.url()), &format!("A{tag}{n}")), by_name(Http::new(hub.url()), &format!("B{tag}{n}")))
 }
 
@@ -81,7 +81,7 @@ fn a_save_that_fails_stops_the_send_and_the_ack() {
 #[test]
 fn nothing_waiting_goes_to_someone_blocked_meanwhile() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut a = by_name(http.clone(), &format!("Shy{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("Yhs{n}"));
@@ -112,7 +112,7 @@ fn to(user: &str) -> String {
 #[test]
 fn a_name_that_changed_hands_goes_to_its_new_owner() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let name = format!("Taken{n}");
     let mut a = by_name(Http::new(hub.url()), &name);
     let mut b = by_name(Http::new(hub.url()), &format!("Sender{n}"));
@@ -133,7 +133,7 @@ fn a_name_that_changed_hands_goes_to_its_new_owner() {
 #[test]
 fn an_unreadable_409_keeps_the_message() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     let http = Http::new(hub.url());
     let mut a = by_name(http.clone(), &format!("Odd{n}"));
     let mut b = by_name(Http::new(hub.url()), &format!("Ddo{n}"));
@@ -152,7 +152,7 @@ fn an_unreadable_409_keeps_the_message() {
 #[test]
 fn a_registration_is_saved_before_it_leaves_and_finished_after_a_restart() {
     let hub = TestHub::start();
-    let n = random_u64() % 100_000;
+    let n = name_number();
     // Taken by the hub, its answer lost, and the process gone before it learnt so (the question fails too).
     let taken = format!("Crash{n}");
     let http = Http::new(hub.url());

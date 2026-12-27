@@ -3,7 +3,7 @@
 
 use oy_hub::config::Config;
 use oyip::net::api;
-use yo_tests::{devices_hash, random_u64, register, user_id, username, Http, Inside, TestHub};
+use yo_tests::{devices_hash, name_number, random_u64, register, user_id, username, Http, Inside, TestHub};
 
 fn now_ms() -> u64 {
     oy_hub::now_ms()
@@ -27,7 +27,7 @@ fn a_stranger_who_knows_a_device_id_cannot_spend_its_requests() {
     let mut config = Config::for_tests();
     config.limits.signed_per_device_minute = 5;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let mut a = register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None);
+    let mut a = register(Http::new(hub.url()), &username(name_number()), None);
     let device = oyip::b64(&a.device_id());
     let client = reqwest::blocking::Client::new();
     for _ in 0..20 {
@@ -52,7 +52,7 @@ fn anonymous_requests_are_limited_per_address_except_for_the_servers_own() {
     config.limits.anonymous_per_ip_minute = 3;
     config.trust_cloudflare = true;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
-    let b = register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None);
+    let b = register(Http::new(hub.url()), &username(name_number()), None);
     let url = hub.url();
     let hash = devices_hash(&url, b.user_id()).unwrap();
     // From 127.0.0.1 without CF-Connecting-IP: the server's own service (YoGPT), not limited.
@@ -82,7 +82,7 @@ fn nothing_is_stored_without_identity_while_the_disk_is_nearly_full() {
     config.limits.db_min_free_bytes = u64::MAX;
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     // Registration is signed and small, and goes on: an account can still be made and read its mail.
-    let b = register(Http::new(hub.url()), &username(random_u64() % 1_000_000_000), None);
+    let b = register(Http::new(hub.url()), &username(name_number()), None);
     let url = hub.url();
     let probe = reqwest::blocking::Client::new()
         .post(format!("{url}{}", api::deliver_path(&user_id(b.user_id()))))

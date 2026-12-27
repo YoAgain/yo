@@ -704,7 +704,7 @@ mod tests {
             transport,
             store,
             key,
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
+            &yo_tests::username(yo_tests::name_number()),
             None,
             None,
             None,
@@ -733,16 +733,10 @@ mod tests {
     #[test]
     fn concurrent_send_does_not_wait_for_slow_inbox_ack() {
         let hub = yo_tests::TestHub::start();
-        let mut alice = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
-        let mut bob = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
+        let mut alice =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
+        let mut bob =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
 
         let config = test_config("ack");
         let key = [6u8; 32];
@@ -834,16 +828,10 @@ mod tests {
     #[test]
     fn concurrent_send_does_not_wait_for_slow_outbox_delivery() {
         let hub = yo_tests::TestHub::start();
-        let mut alice = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
-        let mut bob = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
+        let mut alice =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
+        let mut bob =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
 
         let config = test_config("deliver");
         let key = [7u8; 32];
@@ -934,16 +922,10 @@ mod tests {
     #[test]
     fn concurrent_send_does_not_wait_for_slow_maintenance_delivery() {
         let hub = yo_tests::TestHub::start();
-        let mut alice = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
-        let mut bob = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
+        let mut alice =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
+        let mut bob =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
 
         let config = test_config("maint");
         let key = [8u8; 32];
@@ -1020,16 +1002,10 @@ mod tests {
     #[test]
     fn sync_round_stops_before_long_poll_when_stop_turns_true_during_delivery() {
         let hub = yo_tests::TestHub::start();
-        let mut alice = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
-        let mut bob = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
+        let mut alice =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
+        let mut bob =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
 
         let config = test_config("stop");
         let key = [9u8; 32];
@@ -1089,16 +1065,10 @@ mod tests {
     #[test]
     fn ack_waiting_retries_on_401_drains_new_unacked_and_surfaces_410() {
         let hub = yo_tests::TestHub::start();
-        let mut alice = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
-        let mut bob = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
+        let mut alice =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
+        let mut bob =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
 
         let config = test_config("ack-edges");
         let key = [11u8; 32];
@@ -1194,16 +1164,10 @@ mod tests {
     #[test]
     fn sync_round_surfaces_replaced_without_deadlocking() {
         let hub = yo_tests::TestHub::start();
-        let mut alice = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
-        let mut bob = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
+        let mut alice =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
+        let mut bob =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
 
         let config = test_config("replaced");
         let key = [10u8; 32];
@@ -1239,7 +1203,7 @@ mod tests {
     fn a_command_run_again_on_a_replaced_device_sends_nothing() {
         let hub = yo_tests::TestHub::start();
         let someone = || {
-            let name = yo_tests::username(yo_tests::random_u64() % 1_000_000_000);
+            let name = yo_tests::username(yo_tests::name_number());
             yo_tests::register(yo_tests::Http::new(hub.url()), &name, None)
         };
         let (mut alice, mut bob) = (someone(), someone());
@@ -1306,7 +1270,7 @@ mod tests {
     fn noted_as_replaced_nothing_goes_without_a_clear_answer() {
         let hub = yo_tests::TestHub::start();
         let someone = || {
-            let name = yo_tests::username(yo_tests::random_u64() % 1_000_000_000);
+            let name = yo_tests::username(yo_tests::name_number());
             yo_tests::register(yo_tests::Http::new(hub.url()), &name, None)
         };
         let (mut alice, mut bob) = (someone(), someone());
@@ -1379,11 +1343,8 @@ mod tests {
     #[test]
     fn give_way_waits_for_a_reply_past_the_old_20ms_window() {
         let hub = yo_tests::TestHub::start();
-        let bot = yo_tests::register(
-            yo_tests::Http::new(hub.url()),
-            &yo_tests::username(yo_tests::random_u64() % 1_000_000_000),
-            None,
-        );
+        let bot =
+            yo_tests::register(yo_tests::Http::new(hub.url()), &yo_tests::username(yo_tests::name_number()), None);
         let config = test_config("giveway");
         let client = Mutex::new(bot);
         let out: Out = Mutex::new(Some(Box::new(std::io::sink())));

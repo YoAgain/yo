@@ -157,7 +157,7 @@ fn bindings_expose_removed_as_inactive_and_device_key() {
             .into_owned();
         let key = vec![7u8; 32];
         let db = StateDb::open_fresh(db_path, key.clone(), Arc::new(NoDiag)).unwrap();
-        let name = format!("Gone{}", yo_tests::random_u64() % 1_000_000);
+        let name = format!("Gone{}", yo_tests::name_number());
         let client = YoClient::register_username_db(
             transport.clone(),
             db,

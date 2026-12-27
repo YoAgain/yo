@@ -7,7 +7,7 @@ use yo_core::media;
 use yo_core::ohttp::Ohttp;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event, Push, Response, Transport};
-use yo_tests::{ohttp_config, random_u64, username, Http, TestHub};
+use yo_tests::{name_number, ohttp_config, username, Http, TestHub};
 
 /// A line that notes what goes out on it: path and size.
 struct Seen(Arc<Http>, Mutex<Vec<(String, String, usize, usize)>>);
@@ -45,7 +45,7 @@ fn everything(p: &Phone) -> Vec<(String, String, usize, usize)> {
 #[test]
 fn yos_lookups_and_media_go_wrapped_and_padded() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (na, nb) = (username(n), username(n + 1));
     let mut a = phone(&hub, &na);
     let mut b = phone(&hub, &nb);
@@ -107,7 +107,7 @@ fn yos_lookups_and_media_go_wrapped_and_padded() {
 #[test]
 fn a_yo_while_the_clocks_are_minutes_apart_arrives() {
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let (na, nb) = (username(n), username(n + 1));
     let mut a = phone(&hub, &na);
     let mut b = phone(&hub, &nb);
@@ -129,7 +129,7 @@ fn a_yo_while_the_clocks_are_minutes_apart_arrives() {
 fn every_help_route_goes_wrapped() {
     use yo_core::help::{self, Diagnostic};
     let hub = TestHub::start();
-    let n = random_u64() % 1_000_000_000;
+    let n = name_number();
     let reported = phone(&hub, &username(n));
     let line = || Arc::new(Seen(Http::unrecorded(hub.url()), Mutex::default()));
     let (signed, anonymous) = (line(), line());

@@ -6,10 +6,10 @@ use yo_core::adding::{add_each, NotAdded};
 use yo_core::shared::Locked;
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
-use yo_tests::{random_u64, register, username, Http, TestHub};
+use yo_tests::{name_number, random_u64, register, username, Http, TestHub};
 
 fn people(hub: &TestHub, n: usize) -> Vec<Client> {
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     (0..n as u64).map(|i| register(Http::new(hub.url()), &username(base + i * 7), None)).collect()
 }
 
@@ -93,7 +93,7 @@ fn a_group_yo_reaches_every_member_also_without_their_profile_key() {
 #[test]
 fn members_come_and_go_and_who_is_out_gets_nothing() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let lines: Vec<_> = (0..4).map(|_| Http::new(hub.url())).collect();
     let mut p: Vec<Client> =
         (0..4u64).map(|i| register(lines[i as usize].clone(), &username(base + i * 7), None)).collect();
@@ -386,7 +386,7 @@ fn leaving_what_looks_empty_never_ends_a_group_someone_joined_meanwhile() {
     let http = || Http::new(hub.url());
     let mut p = people(&hub, 2);
     let [b, c] = p.as_mut_slice() else { unreachable!() };
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let mut a1 = register(http(), &name, None);
     let (id, _) = a1.create_group("PAIR", &[b.user_id().to_owned()]).unwrap();
     let mut a2 = second_device(http(), &name, &a1);
@@ -413,7 +413,7 @@ fn a_group_left_on_one_device_goes_from_the_others() {
     let http = || Http::new(hub.url());
     let mut p = people(&hub, 1);
     let b = &mut p[0];
-    let name = username(random_u64() % 1_000_000_000);
+    let name = username(name_number());
     let mut a1 = register(http(), &name, None);
     let (ended, _) = a1.create_group("ALONE", &[]).unwrap();
     let (kept, _) = a1.create_group("PAIR", &[b.user_id().to_owned()]).unwrap();
@@ -494,7 +494,7 @@ fn a_blocked_member_is_not_heard_but_the_group_stays_one() {
 #[test]
 fn a_new_phone_gets_its_groups_back_before_any_yo() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let names: Vec<String> = (0..3).map(|i| username(base + i * 7)).collect();
     let mut p: Vec<Client> = names.iter().map(|n| register(Http::new(hub.url()), n, None)).collect();
     let [a, b, c] = p.as_mut_slice() else { unreachable!() };
@@ -559,7 +559,7 @@ fn signed_to(of: &Http, to: &Client) -> usize {
 /// transports, the group.
 fn contacts_and_a_bot(hub: &TestHub) -> ([Client; 3], [std::sync::Arc<Http>; 3], String) {
     let https = [(); 3].map(|_| Http::new(hub.url()));
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(https[0].clone(), &username(base), Some("ANN"));
     let mut b = register(https[1].clone(), &username(base + 7), Some("BEN"));
     let mut c = register(https[2].clone(), &username(base + 14), Some("BOT"));
@@ -712,7 +712,7 @@ fn rounds(c: &mut Client, n: usize) {
 fn a_commitment_the_hub_lacks_is_told_again_and_not_asked_for_after_every_read() {
     let (hub, db, dir) = hub_on_disk();
     let https = [(); 2].map(|_| Http::new(hub.url()));
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(https[0].clone(), &username(base), Some("ANN"));
     let mut c = register(https[1].clone(), &username(base + 7), Some("BOT"));
     rounds(&mut c, 2);
@@ -743,7 +743,7 @@ fn a_commitment_the_hub_lacks_is_told_again_and_not_asked_for_after_every_read()
 fn an_own_credential_refused_for_good_is_asked_for_after_a_pause_only() {
     let hub = TestHub::start();
     let https = [(); 2].map(|_| Http::new(hub.url()));
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(https[0].clone(), &username(base), Some("ANN"));
     let mut c = register(https[1].clone(), &username(base + 7), Some("BOT"));
     rounds(&mut c, 2);
@@ -780,7 +780,7 @@ fn an_own_credential_refused_for_good_is_asked_for_after_a_pause_only() {
 fn group_requests_name_no_account() {
     let hub = TestHub::start();
     let https = [(); 3].map(|_| Http::new(hub.url()));
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(https[0].clone(), &username(base), Some("ANN"));
     let mut b = register(https[1].clone(), &username(base + 7), Some("BEN"));
     let mut c = register(https[2].clone(), &username(base + 14), Some("CLE"));
@@ -823,7 +823,7 @@ fn group_requests_name_no_account() {
 fn group_yos_are_not_answered_each_time() {
     let hub = TestHub::start();
     let https: Vec<_> = (0..2).map(|_| Http::new(hub.url())).collect();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut both: Vec<Client> =
         https.iter().zip(0..).map(|(h, i)| register(h.clone(), &username(base + i * 7), None)).collect();
     both.iter_mut().for_each(yo_core::set_receipts);

@@ -4,7 +4,7 @@
 
 use yo_core::SendYo;
 use yo_core::{Client, Content, Event};
-use yo_tests::{random_u64, register, username, Http, TestHub};
+use yo_tests::{name_number, random_u64, register, username, Http, TestHub};
 
 fn take(c: &mut Client) -> Vec<Event> {
     (0..3).flat_map(|_| c.sync(0).unwrap()).collect()
@@ -45,7 +45,7 @@ fn hub_with_buckets() -> TestHub {
 #[test]
 fn a_strangers_group_reaches_the_victim_only_as_requests() {
     let hub = hub_with_buckets();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let hm = Http::new(hub.url());
     let mut m = register(hm.clone(), &username(base), Some("MAL"));
     let mut v = register(Http::new(hub.url()), &username(base + 14), Some("VIC"));
@@ -67,7 +67,7 @@ fn a_strangers_group_reaches_the_victim_only_as_requests() {
 #[test]
 fn requests_off_hides_a_strangers_group_and_its_yos() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut m = register(Http::new(hub.url()), &username(base), Some("MAL"));
     let mut v = register(Http::new(hub.url()), &username(base + 7), Some("VIC"));
     rounds(&mut v);
@@ -95,7 +95,7 @@ fn requests_off_hides_a_strangers_group_and_its_yos() {
 #[test]
 fn requests_off_keeps_a_contacts_group_and_hides_a_strangers_request() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(Http::new(hub.url()), &username(base), Some("ANN"));
     let mut v = register(Http::new(hub.url()), &username(base + 7), Some("VIC"));
     let mut s = register(Http::new(hub.url()), &username(base + 14), Some("SAM"));
@@ -176,7 +176,7 @@ fn group_requests(of: &Http, id: &str) -> usize {
 #[test]
 fn a_left_group_added_back_by_a_stranger_is_a_request_again() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(Http::new(hub.url()), &username(base), Some("ANN"));
     let mut b = register(Http::new(hub.url()), &username(base + 7), Some("BEN"));
     let mut m = register(Http::new(hub.url()), &username(base + 14), Some("MAL"));
@@ -227,7 +227,7 @@ fn a_left_group_added_back_by_a_stranger_is_a_request_again() {
 #[test]
 fn one_unreadable_member_entry_is_skipped_and_removed() {
     let (hub, db, dir) = hub_on_disk();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(Http::new(hub.url()), &username(base), Some("ANN"));
     let mut b = register(Http::new(hub.url()), &username(base + 7), Some("BEN"));
     let c = register(Http::new(hub.url()), &username(base + 14), Some("CLE"));
@@ -269,7 +269,7 @@ fn one_unreadable_member_entry_is_skipped_and_removed() {
 #[ignore = "oy-client's send refuses control content (Protocol(\"not content to send\")): the forged tag cannot be sent through Client::send; needs a test-support hook in oy-client"]
 fn a_tag_naming_a_revision_that_is_not_there_makes_one_fetch() {
     let hub = TestHub::start();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let ha = Http::new(hub.url());
     let mut a = register(ha.clone(), &username(base), Some("ANN"));
     let mut b = register(Http::new(hub.url()), &username(base + 7), Some("BEN"));
@@ -303,7 +303,7 @@ fn a_tag_naming_a_revision_that_is_not_there_makes_one_fetch() {
 #[test]
 fn a_title_that_is_no_name_is_none() {
     let (hub, db, dir) = hub_on_disk();
-    let base = random_u64() % 1_000_000_000;
+    let base = name_number();
     let mut a = register(Http::new(hub.url()), &username(base), Some("ANN"));
     let mut b = register(Http::new(hub.url()), &username(base + 7), Some("BEN"));
     for (title, shown) in [(&b"A\nB"[..], ""), (&[b'X'; 40][..], ""), (&[0xff, 0xfe][..], ""), (&b"GOOD"[..], "GOOD")] {
