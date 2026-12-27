@@ -39,6 +39,7 @@ mod product;
 mod qr;
 #[cfg(test)]
 mod relay_tests;
+mod removals;
 mod undelivered;
 mod vault;
 pub use adding::*;
@@ -46,6 +47,7 @@ pub use keychain::*;
 pub use list::*;
 pub use product::*;
 pub use qr::*;
+pub use removals::*;
 pub use undelivered::*;
 pub use vault::*;
 

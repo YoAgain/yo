@@ -21,6 +21,7 @@ mod pins;
 mod probe;
 mod push;
 mod relay;
+mod removals;
 mod request_flood;
 mod requests;
 mod restore;
