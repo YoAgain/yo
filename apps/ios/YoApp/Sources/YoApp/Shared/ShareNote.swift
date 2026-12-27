@@ -9,6 +9,8 @@ import YoCore
 ///     <id>.json         whoever comes first
 ///     <id>.json.going   the extension queues it in the core's outbox, the turn on the state held: over in
 ///                       milliseconds, or once the hub answered where it cannot go in steps (`sendOnce`)
+///                       or it still makes the media, which lies there as it was shared: over in `goingMost` too, or
+///                       the app makes it
 ///     <id>.json.app     the app's, until its own outbox has it (by the same id)
 ///     none              in the core's outbox, sent, or refused for good
 final class ShareNote: OneSend, @unchecked Sendable {
@@ -34,6 +36,25 @@ final class ShareNote: OneSend, @unchecked Sendable {
     // The time of the step, for `claim`.
     try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: note.path)
     return rename(note.path, going.path) == 0
+  }
+
+  /// Tapped, and the extension only now makes it small: `media` lies there as it was shared, `text` says so, and both are
+  /// the extension's. Should it end, for whatever reason, the app has all it needs after `goingMost`.
+  static func early(note: URL, media: URL, text: Data, options: Data.WritingOptions = .atomic) throws -> ShareNote {
+    let early = ShareNote(note: note, media: media)
+    try text.write(to: early.going, options: options)
+    return early
+  }
+
+  /// It is made (`media`, and `text` as its note says it now), or stays as it was shared (nil): from here on it is as any
+  /// other. The media first: ended in between, the app makes a small one small again.
+  func made(_ media: Data?, text: Data?, options: Data.WritingOptions = .atomic) {
+    // Gone: longer than `goingMost`, and the app has it. Its time new, so the app keeps off for these steps.
+    guard (try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: going.path)) != nil else { return }
+    if let media, let text, (try? media.write(to: self.media, options: options)) != nil {
+      try? text.write(to: going, options: options)
+    }
+    putBack()
   }
 
   func putBack() { _ = rename(going.path, note.path) }

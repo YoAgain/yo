@@ -122,6 +122,8 @@ struct PickSource: Sendable {
   private(set) var thumbnail: UIImage?
   /// The bytes it goes as, made once it is here. Nil before `ready`.
   @ObservationIgnored private(set) var file: Task<MediaFile?, Never>?
+  /// As it was picked, for the note of each bar it goes to (`Makings`); gone with this.
+  @ObservationIgnored private(set) var original: TemporaryFile?
   /// On the camera's screen; that closed, it loads on only for the bars that wait for it.
   @ObservationIgnored var shown = true {
     didSet {
@@ -238,6 +240,7 @@ struct PickSource: Sendable {
 
   /// One decode serves the screen, the bar's thumbnail and the HEIC that goes.
   private func photo(_ url: URL, _ mine: Int) async {
+    let kept = TemporaryFile.linked(url)
     let made = await Self.decodes.run { () -> (UIImage, UIImage?, Task<MediaFile?, Never>)? in
       defer { try? FileManager.default.removeItem(at: url) }
       // Mapped, not read in: a large original costs no memory of its own.
@@ -257,7 +260,7 @@ struct PickSource: Sendable {
     }
     guard round == mine else { return }
     guard let made else { return end(.failed) }
-    (image, thumbnail, file) = made
+    (image, thumbnail, file, original) = (made.0, made.1, made.2, kept)
     end(.ready)
   }
 
@@ -290,7 +293,7 @@ struct PickSource: Sendable {
       return end(.dropped)
     }
     let export = source
-    (image, thumbnail) = (first, first)
+    (image, thumbnail, original) = (first, first, TemporaryFile.linked(source))
     file = Task(priority: .userInitiated) {
       let file = await Self.exports.run { await MediaFile.video(export) }
       Perf.mark("pick.exported")
@@ -319,6 +322,24 @@ struct PickSource: Sendable {
     return UIGraphicsImageRenderer(size: size, format: format).image { _ in
       UIImage(cgImage: image).draw(in: CGRect(origin: .zero, size: size))
     }
+  }
+}
+
+/// A file in the temporary folder, gone with the last who holds it.
+final class TemporaryFile: Sendable {
+  let url: URL
+  private let kept: Bool
+  /// `linked`'s own; one made from elsewhere is not this one's to delete.
+  init(_ url: URL, kept: Bool = true) { (self.url, self.kept) = (url, kept) }
+  deinit { if !kept { try? FileManager.default.removeItem(at: url) } }
+
+  static func linked(_ url: URL) -> TemporaryFile? { TemporaryFile(url).link().map { TemporaryFile($0, kept: false) } }
+
+  /// The same bytes under another name: no room, no time. Whoever asked deletes it.
+  func link() -> URL? {
+    let ending = url.pathExtension.isEmpty ? "" : ".\(url.pathExtension)"
+    let other = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)\(ending)")
+    return (try? FileManager.default.linkItem(at: url, to: other)) == nil ? nil : other
   }
 }
 

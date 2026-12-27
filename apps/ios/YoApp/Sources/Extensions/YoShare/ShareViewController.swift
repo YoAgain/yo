@@ -132,6 +132,10 @@ final class ShareModel {
     /// Each is in the group's outbox as soon as it is ready, for the app should this end; over once all of it is.
     let keeping: Task<[(item: Given, note: ShareNote)], Never>
   }
+  /// The one being made small now, as it was shared: whoever is tapped has it in the group's outbox at once.
+  private var making: (url: URL, kind: MediaFile.Kind, cut: Bool)?
+  /// Those of it, by its place and the friend.
+  private var early: [String: (share: ShareBridge.Share, note: ShareNote)] = [:]
   /// Who was tapped, in that order.
   private var taps: [Tap] = []
   /// Sends to them, one after the other.
@@ -154,6 +158,7 @@ final class ShareModel {
 
   /// Made one after the other while a name is chosen; what has no `room` or fails goes to the app as shared.
   func prepare(_ providers: [NSItemProvider]) {
+    Self.sweep()
     var picked: [Pick] = []
     let limits = productShareLimits()
     for provider in providers {
@@ -176,13 +181,14 @@ final class ShareModel {
         case .photo:
           if let url = await copyFile(provider, type: .image) {
             guard !Task.isCancelled, Self.room(for: .photo) else { came(.original(url, .photo), pick); continue }
+            make(url, .photo)
             let file = await Task.detached(priority: .userInitiated) {
               // Mapped, not read in: a large original costs no memory of its own.
               (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap(MediaFile.photo)
             }.value
             try? FileManager.default.removeItem(at: url)
             Self.measure("photo made")
-            if let file { came(.ready(file), pick) } else { missing.append(pick) }
+            if let file { came(.ready(file), pick) } else { unmade(); missing.append(pick) }
           } else if Task.isCancelled {
             at -= 1  // asked for once more, with the rest
           } else {
@@ -233,14 +239,15 @@ final class ShareModel {
             continue
           }
           // Cut off, it is not waited for: the original goes to the app.
-          let (making, end) = AsyncStream.makeStream(of: MediaFile?.self)
+          make(url, .video, cut: chosen)
+          let (ends, end) = AsyncStream.makeStream(of: MediaFile?.self)
           let encoding = Task {
             end.yield(await MediaFile.video(work))
             end.finish()
           }
           end.onTermination = { _ in encoding.cancel() }
           var file: MediaFile?
-          for await video in making { file = video }
+          for await video in ends { file = video }
           Self.measure("video made")
           if let file {
             try? FileManager.default.removeItem(at: url)
@@ -267,8 +274,33 @@ final class ShareModel {
     }
   }
 
+  /// It is here and made small from now on.
+  private func make(_ url: URL, _ kind: MediaFile.Kind, cut: Bool = false) {
+    making = (url, kind, cut)
+    for tap in taps { keepEarly(for: tap.friend) }
+  }
+
+  /// Should iOS end this process while it makes it (it asks nobody before), the app makes it instead.
+  private func keepEarly(for friend: ShareBridge.Friend) {
+    guard let making, let owner = list?.owner, refused == nil else { return }
+    let place = "\(here.count)/\(friend.to)"
+    guard early[place] == nil else { return }
+    early[place] = ShareBridge.putEarly(
+      making.url, kind: making.kind, cut: making.cut, for: friend, of: owner, share: "\(sheet)/\(here.count)")
+  }
+
+  /// Nothing can be made of the one just tried, not by the app either.
+  private func unmade() {
+    making = nil
+    for (place, one) in early where place.hasPrefix("\(here.count)/") {
+      one.note.drop()
+      early[place] = nil
+    }
+  }
+
   /// Ready: into the group's outbox at once for whoever is tapped already.
   private func came(_ media: Shared, _ pick: Pick) {
+    making = nil
     here.append((media, pick.id))
     if case .original(let url, _, _) = media { originals.append(url) }
     wake()
@@ -277,6 +309,9 @@ final class ShareModel {
   /// Nothing of this share goes; what is in the group's outbox of it leaves that (`give`).
   private func dropAll() {
     for pick in picks { rest.forget(pick.id) }
+    making = nil
+    for one in early.values { one.note.drop() }
+    early = [:]
     here.removeAll()
     removeOriginals()
     ended()
@@ -356,8 +391,9 @@ final class ShareModel {
       var kept: [(item: Given, note: ShareNote)] = []
       while let (media, pick) = await item(kept.count) {
         let given = Given(media: media, share: "\(sheet)/\(kept.count)")
+        let before = early.removeValue(forKey: "\(kept.count)/\(friend.to)")
         let note = await Task.detached(priority: .userInitiated) {
-          let note = Self.keep(given, for: friend, of: owner)
+          let note = before.map { Self.finish($0, given) } ?? Self.keep(given, for: friend, of: owner)
           if !note.kept { rest.expect(given.id, video: given.isVideo) }
           rest.kept(pick)
           return note
@@ -372,6 +408,7 @@ final class ShareModel {
       return []
     }
     taps.append(Tap(friend: friend, keeping: keeping))
+    keepEarly(for: friend)
     guard !sending else { return }
     sending = true
     turns = Task {
@@ -462,6 +499,11 @@ final class ShareModel {
         // Still in the core's outbox, sent later: not "Sent".
         return client.sendWaits(target: target) == nil ? .sent : .waits
       }, failed: { Diagnostics.record($0) })
+  }
+
+  nonisolated private static func finish(_ early: (share: ShareBridge.Share, note: ShareNote), _ item: Given) -> ShareNote {
+    if case .ready(let file) = item.media { ShareBridge.finish(early, with: file) } else { ShareBridge.finish(early, with: nil) }
+    return early.note
   }
 
   nonisolated private static func keep(_ item: Given, for friend: ShareBridge.Friend, of owner: String) -> ShareNote {
@@ -601,6 +643,18 @@ final class ShareModel {
             done(Self.written((image as? UIImage)?.jpegData(compressionQuality: 0.9)))
           }
         }
+      }
+    }
+  }
+
+  /// Copies a sheet left that iOS ended; one still open may be at its own.
+  nonisolated private static func sweep() {
+    Task.detached(priority: .utility) {
+      let files = FileManager.default, dir = files.temporaryDirectory
+      for name in (try? files.contentsOfDirectory(atPath: dir.path)) ?? [] where UUID(uuidString: String(name.prefix { $0 != "." })) != nil {
+        let file = dir.appending(path: name)
+        let at = (try? files.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+        if let at, Date.now.timeIntervalSince(at) > 3600 { try? files.removeItem(at: file) }
       }
     }
   }
@@ -769,4 +823,39 @@ struct BarPress: ButtonStyle {
       .scaleEffect(configuration.isPressed ? 0.985 : 1)
       .animation(.smooth(duration: 0.15), value: configuration.isPressed)
   }
+}
+
+extension ShareBridge {
+  /// Tapped before the extension made it small: as it was shared, for the app should the extension end first (`ShareNote.early`).
+  /// Nil: no room.
+  static func putEarly(
+    _ url: URL, kind: MediaFile.Kind, cut: Bool, for friend: Friend, of owner: String, share: String
+  ) -> (share: Share, note: ShareNote)? {
+    guard let dir = outbox else { return nil }
+    let made = Share(
+      id: UUID(), owner: owner, to: friend.to, name: friend.name, kind: kind, width: 0, height: 0, durationMs: 0,
+      created: .now, original: url.pathExtension.isEmpty ? (kind == .photo ? "jpg" : "mov") : url.pathExtension,
+      cut: cut ? true : nil, share: share)
+    do {
+      try FileManager.default.copyItem(at: url, to: media(made, in: dir))
+      return (made, try ShareNote.early(
+        note: note(made.id, in: dir), media: media(made, in: dir), text: JSONEncoder().encode(made), options: kept))
+    } catch {
+      Diagnostics.record(error)
+      try? FileManager.default.removeItem(at: media(made, in: dir))
+      return nil
+    }
+  }
+
+  /// What became of it: made small, or as it was.
+  static func finish(_ early: (share: Share, note: ShareNote), with file: MediaFile?) {
+    let was = early.share
+    let now = file.flatMap {
+      try? JSONEncoder().encode(Share(
+        id: was.id, owner: was.owner, to: was.to, name: was.name, kind: $0.kind, width: $0.width, height: $0.height,
+        durationMs: $0.durationMs, created: was.created, share: was.share))
+    }
+    early.note.made(file?.data, text: now, options: kept)
+  }
+  private static let kept: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
 }

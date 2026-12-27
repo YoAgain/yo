@@ -80,6 +80,18 @@ enum MediaStorage {
   }
   static func write(_ data: Data, to url: URL, _: Protection) async -> Bool { (try? data.write(to: url)) != nil }
   static func quarantine(_: URL) -> Bool { false }
+  static var kept: [FileAttributeKey: Any] { [:] }
+  static func full(after _: (any Error)?) -> Bool { false }
+  static func crowded(_: Bool) {}
+  static var isRoomy: Bool { true }
+}
+/// Its own test is makings.sh.
+enum SealedCopy {
+  static func key() -> Data { Data([1]) }
+  static func write(_ source: Makings.Source, to: URL, key: Data) throws {
+    if case .data(let data) = source { try data.write(to: to) }
+  }
+  static func read(_ sealed: URL, to: URL, key: Data) throws { try Data(contentsOf: sealed).write(to: to) }
 }
 /// Set on the main queue: on Linux the main actor need not be on the thread `Thread.isMainThread` means.
 let onMain = DispatchSpecificKey<Bool>()
@@ -88,6 +100,7 @@ enum ManifestSeal {
   /// As the app's: read off the main thread only, which has it once it was read.
   nonisolated(unsafe) static var read = false
   static func key() throws { if DispatchQueue.getSpecific(key: onMain) == nil { read = true } }
+  static func ready() async { read = true }
   static func seal(_ json: Data) -> Data? {
     try? key()
     return read ? json : nil
@@ -374,6 +387,42 @@ try? await Task.sleep(for: .milliseconds(100))
 check(outbox.unsentTo == ["a"] && client.asked.isEmpty, "a refusal waits for the tap")
 outbox = try await fromBefore(tries: 8)
 await until("the old one went") { client.asked == ["f"] && outbox.waiting == 0 && outbox.unsentTo.isEmpty && bar == ["sent"] }
+// Noted at the tap (Makings.swift) while it is made: struck off before its upload begins, never both. Ended in between, the
+// outbox's goes and the note is over; ended before, the note makes it again under its id.
+let noted = folder.appending(path: "making.json")
+nonisolated(unsafe) var together = false
+(client.asked, client.sends) = ([], { _ in })
+client.uploads = { _ in if FileManager.default.fileExists(atPath: noted.path) { together = true } }
+let one = UUID()
+await Makings.shared.begin(one, owner: "me", to: "a", kind: .photo, source: .data(Data("k".utf8)), created: .now)
+check(outbox.unsentCount == 1 && outbox.unsentHere == [one.uuidString], "counted while it is made")
+let note = try Data(contentsOf: noted)
+check(await outbox.sendOnce(photo("k"), to: "a", from: client, accounts: accounts, id: one, at: .now) == .sent, "went")
+check(!together && client.asked == ["k"] && Makings.shared.items.isEmpty, "one of the two: \(together) \(client.asked)")
+client.uploads = { _ in throw YoError.Network }
+check(await outbox.sendOnce(photo("k2"), to: "a", from: client, accounts: accounts, id: one, at: .now) == .says("waitingToSend"), "waits")
+try note.write(to: noted)
+try Data("k".utf8).write(to: folder.appending(path: "\(one.uuidString).sealed"))
+Makings.shared.clear(wiping: false)
+try note.write(to: noted)
+try Data("k".utf8).write(to: folder.appending(path: "\(one.uuidString).sealed"))
+(client.asked, client.uploads, bar) = ([], { _ in }, [])
+outbox = line()
+try? await Task.sleep(for: .milliseconds(100))
+check(Makings.shared.items.isEmpty && !FileManager.default.fileExists(atPath: noted.path), "the outbox has it")
+outbox.flush(accounts: accounts)
+await until("only that") { client.asked == ["k2"] && outbox.waiting == 0 }
+// Its group left, or signed out: the note goes with the rest.
+await Makings.shared.begin(UUID(), owner: "me", to: "g", kind: .photo, source: .data(Data("g".utf8)), created: .now)
+outbox.drop(to: ["g"])
+check(outbox.unsentCount == 0, "the group's")
+await Makings.shared.begin(UUID(), owner: "me", to: "a", kind: .photo, source: .data(Data("s".utf8)), created: .now)
+outbox.clear(wiping: true)
+check(outbox.unsentCount == 0 && !FileManager.default.fileExists(atPath: noted.path), "signed out")
+outbox = line()
+try? await Task.sleep(for: .milliseconds(100))
+(Problems.shared.told, bar) = ([], [])
+
 // "Yo Not Sent Yet": planned as Yo is left while a photo waits, also half way up; gone before its Yo is asked for; planned
 // again after a clear failure, not once an answer was lost, nor for what waits for their new key.
 nonisolated(unsafe) var planned = false, plans = 0
@@ -406,5 +455,5 @@ check(!planned, "opening Yo does not send that")
 print("media-outbox: ok")
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 -I "$tmp" -L "$tmp" -lYoCore \
-  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$app/App/NotSentYet.swift" "$app/App/SendTime.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
+  "$app/Shared/Waits.swift" "$app/Shared/Backoff.swift" "$app/App/NotSentYet.swift" "$app/App/SendTime.swift" "$app/Media/Makings.swift" "$tmp/outbox.swift" "$tmp/stubs.swift" "$tmp/main.swift" -o "$tmp/check"
 LD_LIBRARY_PATH="$tmp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$tmp/check"

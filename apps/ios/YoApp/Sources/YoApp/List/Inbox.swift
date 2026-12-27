@@ -898,6 +898,7 @@ final class Inbox {
       guard let self, let accounts, let friends else { return }
       self.roomAgain(accounts: accounts, friends: friends)
       UnsentYos.keepRoom()
+      AppObjects.outbox?.remake(accounts: accounts)
       self.reconnect()
     }
     UnsentYos.keepRoom()

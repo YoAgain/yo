@@ -5,6 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import VideoToolbox
 import YoCore
+import os
 
 /// A photo or video ready to be sealed: its bytes and what the Yo says about it.
 struct MediaFile: Sendable {
@@ -96,6 +97,7 @@ struct MediaFile: Sendable {
   /// the recording.
   static func video(_ recording: URL) async -> MediaFile? {
     defer { try? FileManager.default.removeItem(at: recording) }
+    let began = ContinuousClock.now
     let out = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
     defer { try? FileManager.default.removeItem(at: out) }
     let asset = AVURLAsset(url: recording)
@@ -135,6 +137,11 @@ struct MediaFile: Sendable {
       return nil
     }
     let ms = UInt32(max(0, min(length.seconds, longestVideo)) * 1000)
+    // Counted on real phones: `log stream --predicate 'subsystem == "app.justyo" && category == "media"'`.
+    let took = Int((ContinuousClock.now - began) / .milliseconds(1))
+    let sides = "\(Int(shown.width.magnitude))x\(Int(shown.height.magnitude)) to \(Int(size.width))x\(Int(size.height))"
+    Logger(subsystem: "app.justyo", category: "media").notice(
+      "video made in \(took, privacy: .public) ms: \(ms, privacy: .public) ms of \(sides, privacy: .public), \(data.count / 1024, privacy: .public) KB")
     return MediaFile(kind: .video, data: data, width: Int(size.width), height: Int(size.height), durationMs: ms)
   }
 

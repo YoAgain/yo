@@ -51,11 +51,23 @@ enum MediaStorage {
   static func hasRoom() {
     // One small write may still fit on a full phone.
     guard storageFull.withLock({ $0.told }), !StorageFullGate.noRoom(in: folder) else { return }
+    guard isRoomy else {
+      if storageFull.withLock({ $0.little() }) { Task { @MainActor in again() } }
+      return
+    }
     guard storageFull.withLock({ $0.written() }) else { return }
     Task { @MainActor in
       Problems.shared.resolve(.storageFull)
       again()
     }
+  }
+  /// Photos or videos found no room (`Makings`): not made again and again while only a little is free.
+  static func crowded(_ waits: Bool) { crowd.withLock { $0 = waits } }
+  private static let crowd = Mutex(false)
+  static var isRoomy: Bool {
+    guard crowd.withLock({ $0 }) else { return true }
+    let free = (try? FileManager.default.attributesOfFileSystem(forPath: folder.path))?[.systemFreeSize] as? Int64
+    return free.map { $0 >= 3 * Int64(MediaFile.largestVideo) } ?? true
   }
   private static var folder: URL { SharedStateFile.container ?? StateFile.folder }
 
@@ -74,6 +86,25 @@ enum MediaStorage {
       }
       looking = nil
     }
+  }
+
+  /// How a file here is kept that Yo must read before the phone is unlocked again.
+  static var kept: [FileAttributeKey: Any] { [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication] }
+
+  /// Whether a write failed for want of room (`error`, where there is one to ask): then said, once.
+  static func full(after error: (any Error)?) -> Bool {
+    guard error.map(StorageFullGate.isFull) == true || StorageFullGate.noRoom(in: folder) else { return false }
+    noRoom()
+    return true
+  }
+
+  /// Photos and videos a Yo that was ended left in the temporary folder, unencrypted: looked for before this one writes any.
+  static func sweepTemporary() {
+    let dir = FileManager.default.temporaryDirectory
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+    let old = names.filter { UUID(uuidString: String($0.prefix { $0 != "." })) != nil }.map { dir.appending(path: $0) }
+    guard !old.isEmpty else { return }
+    Task.detached(priority: .utility) { for file in old { try? FileManager.default.removeItem(at: file) } }
   }
 
   static func write(_ data: Data, to url: URL, _ protection: Data.WritingOptions) async -> Bool {
@@ -107,7 +138,7 @@ enum MediaStorage {
   static func clearAll() async {
     await ReceivedMedia.shared.forgetAll()
     ReceivedMedia.drainWrites()
-    for name in ["Outbox", "Received", "Undelivered"] {
+    for name in ["Outbox", "Making", "Received", "Undelivered"] {
       try? FileManager.default.removeItem(at: URL.applicationSupportDirectory.appending(path: name))
     }
     Prefetch.clear()
@@ -157,6 +188,9 @@ enum ManifestSeal {
       }
     }
   }
+
+  /// The main thread has the key from here on, if there is one now.
+  static func ready() async { _ = try? await Hub.run { try key() } }
 
   /// Signed out: an in-flight keychain read cannot repopulate the old account's cache.
   static func forget() { cache.withLock { $0 = (nil, $0.generation + 1) } }
@@ -327,6 +361,8 @@ final class MediaOutbox {
         guard MediaStorage.quarantine(Self.index) else { return false }
       }
     }
+    // Ended after this had it on the disk and before it was struck off there: not made a second time.
+    guard Makings.shared.taken(read.filter { $0.held != true }.map(\.id)) else { return false }
     items = read.filter { $0.held != true }.map(Self.again)
     for at in items.indices where items[at].offline == true { items[at].next = .distantPast }
     delayed = Set(items.filter { $0.tries > 0 }.map(\.id))
@@ -389,7 +425,7 @@ final class MediaOutbox {
   /// person or the friend to do something.
   var unsentHere: Set<String>? {
     guard loaded else { return nil }
-    return Set(items.filter { item in
+    return Makings.shared.unsent.union(items.filter { item in
       NotSentYet.shared.isSure(item.id.uuidString, untried: item.uploaded != true) && !held.contains(item.id)
         && waitsFor[item.id].map { $0 == productText(text: .waitingToSend, lang: .english) } ?? true
     }.map(\.id.uuidString))
@@ -445,6 +481,7 @@ final class MediaOutbox {
       try? FileManager.default.removeItem(at: blob)
       return false
     }
+    Makings.shared.strike([id])
     flush(accounts: accounts)
     return true
   }
@@ -452,10 +489,10 @@ final class MediaOutbox {
   /// Camera stacks enter only after undo ends. How its first try ended: one that did not go stays in line and goes
   /// later, or at a tap, never dropped.
   func sendOnce(
-    _ file: MediaFile, to friend: String, from client: YoClient, accounts: AccountStore, at: Date, share: String? = nil
+    _ file: MediaFile, to friend: String, from client: YoClient, accounts: AccountStore, id: UUID = UUID(), at: Date,
+    share: String? = nil
   ) async -> SendEnd {
     guard !HubTransport.unsupported else { return .not }
-    let id = UUID()
     return await withCheckedContinuation { continuation in
       oneShot[id] = continuation
       Task {
@@ -468,12 +505,13 @@ final class MediaOutbox {
 
 
   /// Photos and videos not with the core yet.
-  var unsentCount: Int { load() ? items.count : 0 }
+  var unsentCount: Int { load() ? items.count + Makings.shared.unsent.count : 0 }
 
   /// Signed out (the files went with MediaStorage.clearAll). `wiping`: they go with it after this, so the queue
   /// counts as read (empty) and is not read back from the disk before they went.
   func clear(wiping: Bool = false) {
     generation += 1
+    Makings.shared.clear(wiping: wiping)
     let pending = oneShot.values
     oneShot = [:]
     for continuation in pending { continuation.resume(returning: .not) }
@@ -489,6 +527,7 @@ final class MediaOutbox {
   /// What waits for these recipients goes: groups this account is out of.
   func drop(to gone: Set<String>) {
     guard load() else { return }
+    Makings.shared.drop(to: gone)
     let over = items.filter { gone.contains($0.to) }.map(\.id)
     guard !over.isEmpty else { return }
     items.removeAll { over.contains($0.id) }
@@ -1352,5 +1391,28 @@ actor ReceivedMedia {
         return image.preparingForDisplay() ?? image
       }
     }
+  }
+}
+
+extension MediaOutbox {
+  /// What an earlier Yo was still making as it ended, or what a full phone kept back, goes now (`Makings`).
+  func remake(accounts: AccountStore) {
+    guard let client = accounts.client, load() else { return }
+    Task { await SendTime.shared.during {
+      guard let owner = try? await Hub.run({ client.userId() }) else { return }
+      let lost = await Makings.shared.resume(
+        owner: owner, front: { client === accounts.client && UIApplication.shared.applicationState != .background },
+        convert: { url, kind in
+          if kind == .video { return await MediaFile.video(url) }
+          return await PhotoEncoding.encode { (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap(MediaFile.photo) }
+        },
+        queue: { [self] file, item in
+          await send(file, to: item.to, from: client, accounts: accounts, id: item.id, at: item.created, share: item.share)
+        })
+      guard !lost.isEmpty else { return }
+      // Until it is tapped: nobody may be looking in the first seconds.
+      let words = PickWords.unsent(videos: lost)
+      Problems.shared.say(words, stays: true) { Problems.shared.unsay(words) }
+    } }
   }
 }

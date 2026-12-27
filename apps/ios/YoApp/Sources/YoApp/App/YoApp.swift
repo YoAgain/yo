@@ -136,6 +136,7 @@ struct YoApp: App {
     let accounts = Perf.timed("launch.accounts") { AccountStore() }
     _inbox = State(initialValue: inbox)
     _friends = State(initialValue: friends)
+    MediaStorage.sweepTemporary()
     let outbox = MediaOutbox()
     _accounts = State(initialValue: accounts)
     _outbox = State(initialValue: outbox)
@@ -300,6 +301,7 @@ struct YoApp: App {
           await inbox.handle(events, contacts: contacts, client: client, accounts: accounts, friends: friends)
         }
         outbox.flush(accounts: accounts)
+        outbox.remake(accounts: accounts)
         ShareInbox.take(outbox: outbox, accounts: accounts)
         inbox.resendKept(from: true, accounts: accounts, friends: friends)
         inbox.fetchMedia(client: client)
@@ -347,6 +349,7 @@ struct YoApp: App {
           // The push token the hub has not taken yet (its tries ended: offline, a TLS error) goes again.
           Task { await Push.shared.send(accounts, onReturn: true) }
           outbox.flush(accounts: accounts)
+          outbox.remake(accounts: accounts)
           ShareInbox.take(outbox: outbox, accounts: accounts)
           if let client = accounts.client {
             inbox.fetchMedia(client: client)

@@ -11,6 +11,7 @@ import Glibc
 /// there is room again (then a full phone later is told again).
 struct StorageFullGate: Sendable {
   private(set) var told = false
+  private var some = false
 
   /// No room for the write: Foundation's NSFileWriteOutOfSpaceError (640), or the system's ENOSPC, also beneath it.
   static func isFull(_ error: Error) -> Bool {
@@ -34,8 +35,14 @@ struct StorageFullGate: Sendable {
 
   /// A write failed for want of room: true when the hint is to show now.
   mutating func failed() -> Bool {
-    defer { told = true }
+    defer { (told, some) = (true, false) }
     return !told
+  }
+
+  /// Little fits again: true once, for what is small to go on; the hint stays.
+  mutating func little() -> Bool {
+    defer { some = true }
+    return told && !some
   }
 
   /// There is room: true when the hint shown is to go.

@@ -28,6 +28,8 @@ check(!gate.failed() && !gate.failed(), "told once")
 check(gate.written(), "a write went: the hint goes")
 check(!gate.written(), "gone once")
 check(gate.failed(), "full again: told again")
+check(gate.little() && !gate.little() && gate.told, "a little room: once, and the hint stays")
+check(!gate.failed() && gate.little(), "full again meanwhile")
 
 // Asked with a file: a folder with room, one without (SMALL_DISK: a filled tmpfs, storage-full.sh), and one that is not
 // there, which says nothing about room. Nothing is left behind.

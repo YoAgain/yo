@@ -103,6 +103,7 @@ extension FriendList {
     private func cancel(_ one: Outgoing) {
       awaitingThumbnail.remove(one.id)
       preparing.removeValue(forKey: one.id)?.cancel()
+      Makings.shared.strike([one.id])
     }
   }
 
@@ -149,7 +150,7 @@ extension FriendList {
     // "Undo Before Sending" (Per Contact): the Yo waits under the ring as a photo does; a tap on it keeps it here.
     if !cameraOn && library.isEmpty, let own = friends.all.first(where: { $0.key == friend.key }), own.undoFirst {
       let (inbox, accounts, friends) = (inbox, accounts, friends)
-      run(friend, BarSendText.sentYo, seconds: own.undoSeconds) { _ in
+      run(friend, BarSendText.sentYo, seconds: own.undoSeconds) { _, _ in
         Prepared(
           send: {
             // One that waits (a request past its bucket: until its time or their yes) says so, never "Sent".
@@ -173,7 +174,7 @@ extension FriendList {
         else { sendOnceHere(item, to: friend, from: client, at: at) }
       }
     } else {
-      run(friend, BarSendText.sentPhoto, origin: origin, placeholder: camera.previewThumbnail()) { thumbnail in
+      run(friend, BarSendText.sentPhoto, origin: origin, placeholder: camera.previewThumbnail()) { id, thumbnail in
         guard let taken = await camera.photo() else {
           // Not taken (the camera stopped, or failed): told, never dropped without a word (#16).
           if !Task.isCancelled { Problems.shared.say(PhotoEncoding.unsentText(unsentPhotos.add(at: Date.now.timeIntervalSince1970))) }
@@ -181,18 +182,36 @@ extension FriendList {
         }
         guard !Task.isCancelled else { return nil }
         Perf.mark("thumb.capture.done")
+        async let noted: Void = note(id, .data(taken), .photo, to: friend, from: client, at: at)
         if let image = await Self.outgoingThumbnail(taken) { thumbnail(image) }
+        await noted
         guard !Task.isCancelled, let file = await Task.detached(operation: { MediaFile.photo(taken) }).value,
           !Task.isCancelled else { return nil }
-        return await stage(file, to: friend, from: client, at: at)
+        return await stage(file, id: id, to: friend, from: client, at: at)
       }
     }
   }
 
+  /// Written down before it is made into what goes (`Makings`): from here on it goes, whatever becomes of this Yo.
+  private func note(
+    _ id: UUID, _ source: Makings.Source, _ kind: MediaFile.Kind, to friend: Friend, from client: YoClient?, at: Date,
+    share: String? = nil
+  ) async {
+    // Tapped before the core was open (`stage` waits for it): from its account, as the outbox names it.
+    guard !Task.isCancelled, let owner = client.map({ $0.userId() }) ?? accounts.account.map({ $0.userID.map { String(format: "%02x", $0) }.joined() }) else {
+      if case .file(let url) = source { try? FileManager.default.removeItem(at: url) }
+      return
+    }
+    await Makings.shared.begin(id, owner: owner, to: friend.target, kind: kind, source: source, created: at, share: share)
+  }
+
   private func sendPicked(_ item: Pick, to friend: Friend, from client: YoClient?, at: Date, origin: CGPoint?) {
     guard let made = item.file else { return }
-    run(friend, item.isVideo ? BarSendText.sentVideo : BarSendText.sentPhoto, origin: origin) { thumbnail in
+    run(friend, item.isVideo ? BarSendText.sentVideo : BarSendText.sentPhoto, origin: origin) { id, thumbnail in
       if let image = item.thumbnail { thumbnail(image) }
+      if let original = item.original?.link() {
+        await note(id, .file(original), item.isVideo ? .video : .photo, to: friend, from: client, at: at, share: item.id.uuidString)
+      }
       // Made while it was shown: ready by now, or awaited here, under the undo ring.
       let file = await made.value
       guard !Task.isCancelled else { return nil }
@@ -201,7 +220,7 @@ extension FriendList {
         if !item.isVideo { Problems.shared.say(PhotoEncoding.unsentText(unsentPhotos.add(at: Date.now.timeIntervalSince1970))) }
         return nil
       }
-      return await stage(file, to: friend, from: client, at: at, share: item.id.uuidString)
+      return await stage(file, id: id, to: friend, from: client, at: at, share: item.id.uuidString)
     }
   }
 
@@ -336,7 +355,7 @@ extension FriendList {
 
   /// Only the prepared bytes during undo; sealing, disk storage and upload begin after it.
   func stage(
-    _ file: MediaFile, to friend: Friend, from client: YoClient?, at: Date, share: String? = nil
+    _ file: MediaFile, id: UUID, to friend: Friend, from client: YoClient?, at: Date, share: String? = nil
   ) async -> Prepared? {
     guard !Task.isCancelled else { return nil }
     // Taken right after a cold start: it waits a moment for the core of the same account, it is not lost.
@@ -350,7 +369,7 @@ extension FriendList {
     return Prepared(
       send: {
         guard client === accounts.client else { return .not }
-        let end = await outbox.sendOnce(file, to: friend.target, from: client, accounts: accounts, at: at, share: share)
+        let end = await outbox.sendOnce(file, to: friend.target, from: client, accounts: accounts, id: id, at: at, share: share)
         if end == .sent { Stats.sentYo(to: friend.name) }
         return end
       })
@@ -411,7 +430,7 @@ extension FriendList {
       Haptic.tap()
       let client = accounts.client
       let at = Date.now
-      run(friend, BarSendText.sentVideo, origin: origin, placeholder: camera.previewThumbnail()) { thumbnail in
+      run(friend, BarSendText.sentVideo, origin: origin, placeholder: camera.previewThumbnail()) { id, thumbnail in
         let recording: URL
         switch await camera.stopVideo() {
         case .file(let file): recording = file
@@ -420,16 +439,20 @@ extension FriendList {
         case .failed: return nil
         }
         Perf.mark("thumb.capture.done")
-        defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: recording) } }
-        guard !Task.isCancelled else { return nil }
-        return await withTaskCancellationHandler {
-          if let image = await Self.outgoingVideoThumbnail(recording) { thumbnail(image) }
-          guard !Task.isCancelled, let file = await MediaFile.video(recording),
-            !Task.isCancelled else { return nil }
-          return await stage(file, to: friend, from: client, at: at)
-        } onCancel: {
+        guard !Task.isCancelled else {
           try? FileManager.default.removeItem(at: recording)
+          return nil
         }
+        // The recording is the note's from here on: it stays until the outbox has the video, or it is undone.
+        let work = TemporaryFile(recording).link()
+        async let noted: Void = note(id, .file(recording), .video, to: friend, from: client, at: at)
+        if let image = await Self.outgoingVideoThumbnail(work ?? recording) { thumbnail(image) }
+        await noted
+        guard !Task.isCancelled, let work, let file = await MediaFile.video(work), !Task.isCancelled else {
+          if let work { try? FileManager.default.removeItem(at: work) }
+          return nil
+        }
+        return await stage(file, id: id, to: friend, from: client, at: at)
       }
     }
   }
@@ -438,7 +461,7 @@ extension FriendList {
   /// time), in order; `prepare` takes the photo or ends the video meanwhile. A tap on the ring keeps the whole stack.
   func run(
     _ friend: Friend, _ text: String, seconds: Double = FriendList.sendDelay, origin: CGPoint? = nil, placeholder: UIImage? = nil,
-    prepare: @escaping @MainActor (@MainActor (UIImage) -> Void) async -> Prepared?
+    prepare: @escaping @MainActor (UUID, @MainActor (UIImage) -> Void) async -> Prepared?
   ) {
     let bars = bars  // the object itself into the task, not this view's copy
     let one = Outgoing(text: text, thumbnail: placeholder, origin: origin)
@@ -460,7 +483,7 @@ extension FriendList {
           Task { await Task.yield(); flushRise() }
         }
       }
-      return await prepare { image in
+      return await prepare(one.id) { image in
         Perf.mark("thumb.thumbnail.ready")
         // Capture may finish after the undo queue has moved into sending.
         if let index = bar.sendingBatch?.items.firstIndex(where: { $0.id == one.id }) {
@@ -518,15 +541,23 @@ extension FriendList {
         for one in stack {
           let prepared = await bars.preparing.removeValue(forKey: one.id)?.value
           if bars.left.contains(key) { return }
+          // Made again later, from its note: it waits.
+          @MainActor func fails() {
+            if Makings.shared.failed(one.id, front: UIApplication.shared.applicationState != .background) {
+              says = productText(text: .waitingToSend, lang: .english)
+            } else {
+              failed = true
+            }
+          }
           guard let prepared else {
-            failed = true
+            fails()
             continue
           }
           if prepared.nothing { continue }
           switch await prepared.send() {
           case .sent: went.append(one)
           case .says(let words): says = words
-          case .not: failed = true
+          case .not: fails()
           }
         }
         // Asked while the bar still says "Sending": it goes from there to its end, never by way of "Sent".

@@ -53,7 +53,13 @@ struct MediaFile: Sendable {
   static func length(of: URL) async -> Double? { 1 }
   static func pictures(in: URL) async -> Bool? { true }
   static func fits(_: Double) -> Bool { true }
-  static func video(_ url: URL) async -> MediaFile? { (try? Data(contentsOf: url)).map { MediaFile(kind: .video, data: $0) } }
+  /// How long one is made, and whether it can be.
+  nonisolated(unsafe) static var slow = 0.0, makes = true
+  static func video(_ url: URL) async -> MediaFile? {
+    let read = try? Data(contentsOf: url)
+    try? await Task.sleep(for: .seconds(slow))
+    return makes ? read.map { MediaFile(kind: .video, data: Data("small ".utf8) + $0) } : nil
+  }
 }
 enum VideoRefusal {
   case tooLong, unreadable
@@ -83,6 +89,15 @@ enum ShareBridge {
   static func putOriginal(_ url: URL, kind: MediaFile.Kind, cut: Bool, for to: Friend, of _: String, share: String) -> Share? {
     (try? Data(contentsOf: url)).flatMap { put($0, to, share) }
   }
+  static func putEarly(_ url: URL, kind: MediaFile.Kind, cut: Bool, for to: Friend, of _: String, share: String) -> (share: Share, note: ShareNote)? {
+    if world.noRoom.contains(to.to) { return nil }
+    let place = "\(world.next()) \(to.to) \(share.split(separator: "/").last!)"
+    let share = Share(id: UUID(), data: Data(place.utf8))
+    try! FileManager.default.createDirectory(at: outbox!, withIntermediateDirectories: true)
+    try! FileManager.default.copyItem(at: url, to: media(share, in: outbox!))
+    return (share, try! ShareNote.early(note: note(share.id, in: outbox!), media: media(share, in: outbox!), text: share.data))
+  }
+  static func finish(_ early: (share: Share, note: ShareNote), with file: MediaFile?) { early.note.made(file?.data, text: early.share.data) }
   private static func put(_ data: Data, _ to: Friend, _ share: String) -> Share? {
     if world.noRoom.contains(to.to) { return nil }
     let place = "\(world.next()) \(to.to) \(share.split(separator: "/").last!)"
@@ -212,9 +227,9 @@ func appHas() -> (sent: [String], told: [Bool]) {
 }
 
 /// The same with whom it is for: "mia 1", for each friend as written.
-func appHasFor() -> (sent: [String], told: [Bool]) {
+func appHasFor(at now: Date = Date()) -> (sent: [String], told: [Bool]) {
   let files = (try? FileManager.default.contentsOfDirectory(at: ShareBridge.outbox!, includingPropertiesForKeys: nil)) ?? []
-  let notes = files.compactMap { ShareNote.claim($0) }.map { note -> (String, String) in
+  let notes = files.compactMap { ShareNote.claim($0, now: now) }.map { note -> (String, String) in
     let id = String(note.lastPathComponent.prefix { $0 != "." })
     let media = try! Data(contentsOf: ShareBridge.outbox!.appendingPathComponent("\(id).jpg"))
     return (String(decoding: try! Data(contentsOf: note), as: UTF8.self), String(decoding: media, as: UTF8.self))
@@ -389,7 +404,41 @@ enum Ends { case swiped, done, byItself }
   check(model.refused == .unreadable && app.isEmpty && told.isEmpty && world.arrived.isEmpty, "refused: \(app) \(told) \(world.arrived)")
 }
 
+/// Tapped while a video is still made small. iOS ends the process without a word: the app has it as it was shared, for each
+/// friend, once the extension's minute is over. Not ended: it goes small, once, and nothing of the first stays.
+@MainActor func checkMaking() async {
+  typealias Item = NSItemProvider
+  defer { (MediaFile.slow, MediaFile.makes) = (0, true) }
+  for (ends, makes) in [(true, true), (false, true), (false, false)] {
+    try? FileManager.default.removeItem(at: ShareBridge.container!)
+    world.begin(open: true, takes: 0, refuses: [], noRoom: [])
+    (MediaFile.slow, MediaFile.makes) = (1, makes)
+    let model = ShareModel(showTrim: { _ in }, done: {})
+    model.prepare([Item("1", .file, .movie)])
+    // One before it is here, one while it is made.
+    model.give(to: model.friends![0])
+    try? await Task.sleep(for: .milliseconds(400))
+    model.give(to: model.friends![1])
+    check(appHasFor().sent.isEmpty, "the extension is at it")
+    if ends {
+      let (app, _) = appHasFor(at: Date() + 61)
+      check(app == ["mia 1", "ben 1"], "ended: \(app)")
+    }
+    while model.sending { try? await Task.sleep(for: .milliseconds(20)) }
+    let (app, told) = appHasFor(at: Date() + 61)
+    let left = (try? FileManager.default.contentsOfDirectory(atPath: ShareBridge.outbox!.path)) ?? []
+    if ends {
+      check(world.arrived.isEmpty && app == ["mia 1", "ben 1"], "the app's, and only the app's: \(world.arrived) \(app)")
+    } else if makes {
+      check(world.arrived == ["mia", "ben"] && app.isEmpty && told.isEmpty && left.isEmpty, "made: \(world.arrived) \(app) \(told) \(left)")
+    } else {
+      check(world.arrived.isEmpty && app == ["mia 1", "ben 1"] && told.isEmpty, "not made: the app's: \(world.arrived) \(app) \(told)")
+    }
+  }
+}
+
 @MainActor func checkAll() async {
+  await checkMaking()
   await checkThree()
   await checkStopped()
   await checkRefused()

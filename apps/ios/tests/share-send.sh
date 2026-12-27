@@ -134,6 +134,32 @@ check(had == ["1"] && both.app == ["1"] && both.outcome == ShareOutcome(queued: 
 check(note.take() && appTakes(at: Date() + 61) == ["1"], "the app's after a minute")
 note.queued()
 check(!mediaThere(), "in the outbox: nothing left for the app to send")
+
+// Tapped while the extension still makes it small: it lies there as it was shared, the extension's. Ended there without a
+// word, the app has it after a minute. Made: small, with its new note, and as any other.
+let text = { (try? String(contentsOf: dir.appendingPathComponent($0), encoding: .utf8)) ?? "none" }
+func original() -> ShareNote {
+  _ = keep([])
+  let (note, media) = (dir.appendingPathComponent("1.json"), dir.appendingPathComponent("1.jpg"))
+  try! Data("large".utf8).write(to: media)
+  return try! ShareNote.early(note: note, media: media, text: Data("as shared".utf8))
+}
+note = original()
+check(appTakes().isEmpty && !note.take(), "being made: neither the app's nor to be sent")
+check(appTakes(at: Date() + 61) == ["1"] && text("1.json.app") == "as shared" && text("1.jpg") == "large", "ended: the app makes it")
+note.made(Data("small".utf8), text: Data("made".utf8))
+check(text("1.jpg") == "large" && text("1.json.app") == "as shared" && !note.take(), "too late: the app's, and only the app's")
+note = original()
+note.made(Data("small".utf8), text: Data("made".utf8))
+check(text("1.jpg") == "small" && text("1.json") == "made" && note.take(), "made: the extension sends it")
+note.queued()
+check(!mediaThere() && appTakes(at: Date() + 61).isEmpty, "and nothing is left")
+note = original()
+note.made(nil, text: nil)
+check(appTakes() == ["1"] && text("1.json.app") == "as shared", "not made: the app's at once")
+note = original()
+note.drop()
+check(!mediaThere() && appTakes(at: Date() + 61).isEmpty, "given up")
 try? FileManager.default.removeItem(at: dir)
 print("share-send: ok")
 SWIFT
