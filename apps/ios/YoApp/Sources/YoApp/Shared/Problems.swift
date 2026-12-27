@@ -12,10 +12,21 @@ import YoCore
   private(set) var text: String?
   private(set) var retry: (@MainActor () -> Void)?
   @ObservationIgnored private(set) var shown: ProductProblem?
-  @ObservationIgnored private var expiry: Task<Void, Never>?
+  @ObservationIgnored private let time = SeenTime(
+    .seconds(Problems.seconds), seen: UIApplication.shared.applicationState != .background)
 
   /// How long a problem that does not go by itself stays.
   static let seconds = 6.0
+
+  private init() {
+    for (name, seen) in [
+      (UIApplication.willEnterForegroundNotification, true), (UIApplication.didEnterBackgroundNotification, false),
+    ] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [time] _ in
+        MainActor.assumeIsolated { time.onScreen(seen) }
+      }
+    }
+  }
 
   /// Of this phone itself (its clock, its full storage): only the person can set it right.
   static func ofPhone(_ problem: ProductProblem) -> Bool { problem == .wrongClock || problem == .storageFull }
@@ -23,7 +34,7 @@ import YoCore
   /// `stays`: until `resolve`, for something that waits for it.
   func report(_ problem: ProductProblem, stays: Bool = false, retry: (@MainActor () -> Void)? = nil) {
     // Why something waits, rather than that it does.
-    if problem == .waiting, let shown, Self.ofPhone(shown), expiry == nil { return }
+    if problem == .waiting, let shown, Self.ofPhone(shown), !time.runs { return }
     if retry != nil || shown != problem { self.retry = retry }
     let message = problem == .storageFull
       ? productText(text: .storageFullIPhone, lang: .english) : productProblemText(problem: problem, lang: .english)
@@ -32,17 +43,12 @@ import YoCore
       UIAccessibility.post(notification: .announcement, argument: message)
     }
     shown = problem
-    expiry?.cancel()
-    expiry = nil
+    time.stop()
     // The full storage stays until there is room.
     if problem == .storageFull { return MediaStorage.look() }
     // These stay until the hub answers again.
     guard problem != .noConnection, problem != .serverUnreachable, !stays else { return }
-    expiry = Task {
-      try? await Task.sleep(for: .seconds(Self.seconds))
-      guard !Task.isCancelled else { return }
-      self.clear()
-    }
+    time.start { [weak self] in self?.clear() }
   }
 
   /// Words of the app's own that are no core problem (photos that could not be made, #16), for a few seconds; `stays`:
@@ -54,14 +60,9 @@ import YoCore
       UIAccessibility.post(notification: .announcement, argument: message)
     }
     shown = .failed
-    expiry?.cancel()
-    expiry = nil
+    time.stop()
     if stays { return }
-    expiry = Task {
-      try? await Task.sleep(for: .seconds(Self.seconds))
-      guard !Task.isCancelled else { return }
-      self.clear()
-    }
+    time.start { [weak self] in self?.clear() }
   }
 
   /// A core error (or any other) as the user's problem.
@@ -101,8 +102,7 @@ import YoCore
   }
 
   private func clear() {
-    expiry?.cancel()
-    expiry = nil
+    time.stop()
     text = nil
     retry = nil
     shown = nil

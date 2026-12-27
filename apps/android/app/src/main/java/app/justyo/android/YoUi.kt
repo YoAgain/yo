@@ -119,9 +119,13 @@ import uniffi.yo.usernameValid
     val first = remember(repo) { repo.state.value.forScreen() }
     val state by screen.collectAsStateWithLifecycle(first)
     val snackbar=remember { SnackbarHostState() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.error,state.notice,state.username,state.broken) {
         val message=if(state.broken || state.username == null) null else state.error ?: state.notice
-        if(message!=null) { snackbar.showSnackbar(message,withDismissAction=true);repo.clearMessage(message) }
+        if(message!=null) {
+            showSeen(lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }) { snackbar.showSnackbar(message,withDismissAction=true) }
+            repo.clearMessage(message)
+        }
     }
     Box(Modifier.fillMaxSize()) {
     Surface(Modifier.fillMaxSize(),color=Amethyst,contentColor=Color.White) {
