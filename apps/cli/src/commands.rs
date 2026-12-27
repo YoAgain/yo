@@ -840,7 +840,9 @@ fn sync(context: &Context, args: &[&str]) -> Outcome {
     }
     let events = client.sync(wait)?;
     crate::account::mark_own_device_fetched(context.config, &client);
+    crate::fetch::note(context.config);
     let mut out: Vec<Value> = events.iter().map(|e| event(e, !drain_media)).collect();
+    out.extend(crate::fetch::take_requests(context.config, false));
     out.extend(client.take_probes().iter().map(|request| probe(request, None)));
     out.extend(client.take_connect_requests().into_iter().map(|request| connect(&request)));
     let _ = client.after_sync();
@@ -1168,6 +1170,7 @@ fn sent(context: &Context, to: &str, target: &Target) -> Outcome {
     let held = |e: &OutboxEntry| e.reason == OutboxReason::RateLimited && e.request;
     if !context.listening && waiting.iter().any(held) {
         let events = context.client().maintenance();
+        crate::fetch::keep_requests(context.config, &mut context.client());
         if let Ok(events) = events {
             (context.emit)(events);
         }

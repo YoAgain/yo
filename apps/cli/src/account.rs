@@ -688,6 +688,10 @@ pub fn signout(config: &Config) -> Result<(), Failure> {
         "removed",
         "group-send.tmp",
         "group-send",
+        "fetched.tmp",
+        crate::fetch::FETCHED,
+        "requests.tmp",
+        crate::fetch::REQUESTS,
         "replaced.tmp",
         crate::commands::REPLACED,
         "recovery.tmp",
@@ -796,6 +800,34 @@ pub fn open(config: &Config) -> Result<Open, Failure> {
         }
         _ => Err(Failure::not_registered()),
     }
+}
+
+/// The account as a guest of itself (`fetch`), how many events wait in it, and the directory's lock.
+pub struct Guest {
+    pub client: Client,
+    pub held: usize,
+    pub _lock: std::fs::File,
+}
+
+/// Opens the registered account as a guest: what it receives stays in the state, and it sends nothing. None: another
+/// process has it, or its registration is not through. `over`: around its transport.
+pub fn open_guest(
+    config: &Config,
+    over: impl FnOnce(Arc<dyn Transport>) -> Arc<dyn Transport>,
+) -> Result<Option<Guest>, Failure> {
+    let Some((lock, _, key)) = lock(config, false)? else { return Ok(None) };
+    let db = database(config, key)?;
+    let (loaded, backing) = db.load_backed(&key).map_err(Failure::from)?;
+    let Loaded::Newer { word, state, records } = loaded else { return Ok(None) };
+    let held = state.events.len() + state.handed.len();
+    let transport = over(transport(config)?);
+    let (mut client, _) = Client::from_backed_snapshot_as(transport, *state, records, backing, true)?;
+    if client.is_registering() {
+        return Ok(None);
+    }
+    client.persist_to(Arc::new(DbStore::new(db, Some(word), None)), key)?;
+    configure(&mut client, config)?;
+    Ok(Some(Guest { client, held, _lock: lock }))
 }
 
 /// Registers `username` in the directory: with its account secret if it has one (the same account, a new device).
@@ -995,6 +1027,8 @@ fn record_registration(config: &Config, client: &mut Client) {
         let _ = record.cleanup(client);
         let _ = record.save(&path);
     }
+    // Nothing waits for a device just made.
+    crate::fetch::note(config);
 }
 
 /// Marks this install's recorded device as having fetched the inbox at least once.

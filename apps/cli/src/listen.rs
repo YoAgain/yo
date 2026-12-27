@@ -538,6 +538,7 @@ pub(crate) fn receive_with(
             Ok(events) => {
                 failures = 0;
                 crate::account::mark_own_device_fetched(listener.config, &listener.client());
+                crate::fetch::note(listener.config);
                 let probes = listener.client().take_probes();
                 let connects = listener.client().take_connect_requests();
                 let progress = !(events.is_empty() && probes.is_empty() && connects.is_empty());
@@ -552,6 +553,10 @@ pub(crate) fn receive_with(
                 }
                 for request in connects {
                     printed &= listener.line(&commands::connect(&request));
+                }
+                // Of a `yo send` before this one ran.
+                for request in crate::fetch::take_requests(listener.config, listener.claims.is_some()) {
+                    printed &= listener.line(&request);
                 }
                 // Its reader gone (`yo serve`): nothing saved or acknowledged, the hub hands it all out again; a
                 // claim id makes one that went out twice answered once.

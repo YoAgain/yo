@@ -11,6 +11,7 @@
 
 mod account;
 mod commands;
+mod fetch;
 mod human;
 mod jpeg;
 mod listen;
@@ -162,7 +163,10 @@ yo send NAME|USER [--photo JPEG | --media -] --as-request
               server then sees who it is from, which it never does
               otherwise. Only for one person, not for a group. An agent
               or script uses it only when the person asked for exactly
-              this, never by itself."
+              this, never by itself.
+
+If nothing here looked for an hour, it first sees whether a friend asks for a
+Yo again. What else came waits for yo sync or yo listen."
         }
         "friends" => "yo friends [list]\nyo friends add|remove NAME",
         "groups" => {
@@ -844,6 +848,7 @@ fn listen_or_print(config: &Config, command: &[String]) -> i32 {
 /// A command on the account: here, or in the listener that has the directory.
 pub fn execute(config: &Config, command: &[String]) -> Result<Value, Failure> {
     command.first().ok_or_else(|| Failure::usage(HELP))?;
+    fetch::before(config, command);
     let mut started = Instant::now();
     let id = once::needs_id(command).then(once::new_id).transpose()?;
     // Whether a listener had it and gave no answer.

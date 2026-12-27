@@ -1659,3 +1659,17 @@ fn a_host_that_comes_as_receiving_stops_gets_what_comes_after() {
     friend.yo();
     assert_eq!(now.count("message", 1, Duration::from_secs(5)), 1, "the next");
 }
+
+/// A `yo send` that reads the inbox (nothing did for an hour) leaves the word that Yos are missing to who shows events.
+#[test]
+fn a_send_does_not_swallow_that_yos_are_missing() {
+    let (_hub, yo, friend) = off_for_long(state_dir());
+    let _ = std::fs::remove_file(yo.state.join("fetched"));
+    yo.ok(&["send", friend.user_id()]);
+    assert!(yo.state.join("fetched").exists(), "it read the inbox");
+    let events = yo.ok(&["sync"]);
+    assert_eq!(missed(&events), 1, "{events}");
+    assert!(events.as_array().unwrap().iter().any(|e| e["type"] == "message"));
+    assert_eq!(missed(&yo.ok(&["sync"])), 0, "once");
+    let _ = std::fs::remove_dir_all(&yo.state);
+}
