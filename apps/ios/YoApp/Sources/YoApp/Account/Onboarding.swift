@@ -651,6 +651,7 @@ private struct SignInCard: View {
   /// A parsed recovery key (`RecoveryCode.parse`).
   let recoveryKey: (String) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(AccountStore.self) private var accounts
   @State private var synced: [SyncedAccount.Item] = SyncedAccount.all()
   @State private var removing: SyncedAccount.Item?
   @State private var height: CGFloat = 300
@@ -708,6 +709,11 @@ private struct SignInCard: View {
     .task { linkingOn = await DeviceLinking.check() }
     .fullScreenCover(isPresented: $linkingDevice) {
       LinkThisDevicePage(close: { linkingDevice = false }).appObjects()
+    }
+    .fullScreenCover(
+      item: Binding(get: { accounts.fullAccount }, set: { if $0 == nil { accounts.chooseToGo(nil) } })
+    ) {
+      FullAccountPage(devices: $0.devices, choose: accounts.chooseToGo).appObjects()
     }
     .sheet(isPresented: $scanning) {
       QRScanner { text in

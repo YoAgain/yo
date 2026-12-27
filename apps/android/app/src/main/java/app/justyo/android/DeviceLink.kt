@@ -109,7 +109,7 @@ internal class DeviceLink(private val scope: CoroutineScope, private val repo: R
                 bundle = null
                 screen = null
             } else if (repo.state.value.username == null) {
-                // Vault linking cannot pass a replacement slot; free one on the other device first.
+                // A code opens no vault by itself: one goes on the other device, or by passkey or recovery key (`throughDoor`).
                 if (e is YoException.DeviceLimit) {
                     bundle = null
                     screen = LinkScreen.Failed(context.getString(deviceLimitText(e.devices.size)))
@@ -152,6 +152,18 @@ internal suspend fun linkedMakingRoom(replacing: UByte?, check: suspend () -> Un
 /** False where the hub says the code is over (404 or 409). */
 private suspend fun codeTaken(ask: suspend () -> Unit): Boolean = try { ask(); true }
     catch (e: YoException.Refused) { if (e.status.toInt() == 404 || e.status.toInt() == 409) false else throw e }
+
+/** A sign-in through the vault's door, again in place of a device the person [chosen] while the account is full: the hub
+ *  tells its devices only once the door opened. [chooses] false (the phone's own cloud copy): it ends there. */
+internal suspend fun <T> throughDoor(chooses: Boolean, chosen: suspend (YoException.DeviceLimit) -> UByte,
+    signIn: suspend (UByte?) -> T): T {
+    var number: UByte? = null
+    while (true) {
+        val limit = try { return signIn(number) } catch (full: YoException.DeviceLimit) { full }
+        if (!chooses) throw limit
+        number = chosen(limit)
+    }
+}
 
 /** Full with fewer than 16 devices: the hub gives the place of a removed one again only after ten minutes. */
 internal fun deviceLimitText(devices: Int) = if (devices < MOST_DEVICES) R.string.md_limit_wait else R.string.md_limit_remove_other

@@ -31,6 +31,31 @@ class DeviceLimitTest {
         assertEquals((16 downTo 1).filter { it != 3 }, devicesToChoose(devices, 3u)!!.map { it.number.toInt() })
     }
 
+    /** At the most devices of an account with a vault: one is asked for only once the passkey or recovery key opened it. */
+    @Test fun aSignInThroughTheDoorGoesOnInPlaceOfTheChosenOne() = runBlocking {
+        val full = YoException.DeviceLimit(listOf(YoDevice(4u, 0uL, 0uL, "cli/1", null)))
+        val tried = mutableListOf<UByte?>()
+        var asked = 0
+        suspend fun signIn(chooses: Boolean, opens: Boolean = true, fullFor: Int = 1) = throughDoor(chooses,
+            chosen = { asked++; it.devices.first().number }) { number ->
+            tried += number
+            if (!opens) throw YoException.NotOnYo()
+            if (tried.size <= fullFor) throw full
+            "in"
+        }
+        assertEquals("in", signIn(chooses = true))
+        assertEquals(listOf(null, 4.toUByte()), tried)
+        assertEquals(1, asked)
+        tried.clear(); asked = 0
+        assertEquals("the vault was written meanwhile: asked anew", "in", signIn(chooses = true, fullFor = 2))
+        assertEquals(2, asked)
+        tried.clear(); asked = 0
+        assertTrue(runCatching { signIn(chooses = true, opens = false) }.exceptionOrNull() is YoException.NotOnYo)
+        tried.clear()
+        assertTrue(runCatching { signIn(chooses = false) }.exceptionOrNull() === full)
+        assertEquals("nobody asked", 0, asked)
+    }
+
     private class Link {
         var picked: UByte? = 2u
         val steps = mutableListOf<String>()

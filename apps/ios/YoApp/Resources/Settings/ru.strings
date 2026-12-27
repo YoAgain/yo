@@ -250,7 +250,7 @@
 "The place of a device you removed is free after 10 minutes. Try again then." = "Место удалённого устройства освобождается через 10 минут. После этого попробуйте снова.";
 "Tokyo" = "Токио";
 "You already have a recovery key. A new one replaces it." = "У вас уже есть ключ восстановления. Новый его заменит.";
-"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства и попробуйте снова.";
+"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, or sign in with your passkey or recovery key to choose one." = "В вашем аккаунте 16 устройств. Удалите одно на другом устройстве в разделе Yodentity › Устройства или войдите с ключом доступа или ключом восстановления, чтобы выбрать, какое удалить.";
 "This Device" = "Это устройство";
 "It gets your account: your name, friends and Yos. Continue only if it is in front of you." = "Оно получит ваш аккаунт: имя, друзей и Yo. Продолжайте, только если оно перед вами.";
 "This password manager or key already has a passkey for your account." = "В этом менеджере паролей или на этом ключе уже есть ключ доступа для вашего аккаунта.";

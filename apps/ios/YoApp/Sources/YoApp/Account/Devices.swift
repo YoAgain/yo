@@ -757,30 +757,7 @@ struct LinkThisDevicePage: View {
         .font(.subheadline)
         .multilineTextAlignment(.center)
         .opacity(0.85)
-      VStack(spacing: 8) {
-        ForEach(devices) { device in
-          Button { pick = device.number } label: {
-            HStack(spacing: 12) {
-              Label {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(device.name).foregroundStyle(.black)
-                  // Not `.secondary`: on this page that is a white one.
-                  Text(device.lastSeenText).font(.footnote).foregroundStyle(.black.opacity(0.6))
-                }
-              } icon: {
-                Image(systemName: device.symbol)
-              }
-              .labelStyle(Tile(device.color))
-              Spacer(minLength: 0)
-              if pick == device.number { Image(systemName: "checkmark").foregroundStyle(Color.amethyst) }
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 52)
-            .background(.white, in: .capsule)
-          }
-          .buttonStyle(.plain)
-        }
-      }
+      DevicesToGo(devices: devices, pick: $pick)
       Note(problem)
       PrimaryButton("Remove and Link", busy: busy) { Task { await replace() } }
         .disabled(pick == nil || busy)
@@ -846,7 +823,7 @@ struct LinkThisDevicePage: View {
       close()
     } catch AccountError.hub(.DeviceLimit(let devices)) {
       if got.vault != nil {
-        // Vault linking cannot pass a replacement slot; free one on the other device first.
+        // A code opens no vault by itself: one goes on the other device, or by passkey or recovery key (`FullAccountPage`).
         linked = nil
         phase = .failed(tr(DeviceLimit.text(devices.count)))
       } else {
@@ -867,6 +844,75 @@ struct LinkThisDevicePage: View {
     busy = true
     defer { busy = false }
     await register(linked, replace: pick)
+  }
+}
+
+/// The devices one of which goes for this one, one picked.
+private struct DevicesToGo: View {
+  let devices: [OwnDevice]
+  @Binding var pick: UInt8?
+
+  var body: some View {
+    VStack(spacing: 8) {
+      ForEach(devices) { device in
+        Button { pick = device.number } label: {
+          HStack(spacing: 12) {
+            Label {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(device.name).foregroundStyle(.black)
+                // Not `.secondary`: on this page that is a white one.
+                Text(device.lastSeenText).font(.footnote).foregroundStyle(.black.opacity(0.6))
+              }
+            } icon: {
+              Image(systemName: device.symbol)
+            }
+            .labelStyle(Tile(device.color))
+            Spacer(minLength: 0)
+            if pick == device.number { Image(systemName: "checkmark").foregroundStyle(Color.amethyst) }
+          }
+          .padding(.horizontal, 16)
+          .frame(minHeight: 52)
+          .background(.white, in: .capsule)
+        }
+        .buttonStyle(.plain)
+      }
+    }
+  }
+}
+
+/// A sign-in by passkey or recovery key at the account's most devices: one is chosen to go. Only once the vault's door
+/// opened (`AccountStore.fullAccount`).
+@MainActor
+struct FullAccountPage: View {
+  let devices: [OwnDevice]
+  let choose: (UInt8?) -> Void
+  @State private var pick: UInt8?
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: 16) {
+          Text("\(devices.count) Devices").font(.yo(28))
+          Text(DeviceLimit.choose(devices.count))
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            .opacity(0.85)
+          DevicesToGo(devices: devices, pick: $pick)
+          PrimaryButton("Remove and Sign In") { choose(pick) }
+            .disabled(pick == nil)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .background(Color.amethyst.ignoresSafeArea())
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button(role: .close) { choose(nil) } }
+      }
+    }
+    .foregroundStyle(.white)
+    .preferredColorScheme(.dark)
   }
 }
 

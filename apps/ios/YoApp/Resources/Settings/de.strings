@@ -248,7 +248,7 @@
 "The place of a device you removed is free after 10 minutes. Try again then." = "Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuch es dann noch mal.";
 "Tokyo" = "Tokio";
 "You already have a recovery key. A new one replaces it." = "Du hast schon einen Recovery Key. Ein neuer ersetzt ihn.";
-"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuch es dann noch mal.";
+"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, or sign in with your passkey or recovery key to choose one." = "Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte oder melde dich mit deinem Passkey oder Recovery Key an, um eines auszuwählen.";
 "This Device" = "Dieses Gerät";
 "It gets your account: your name, friends and Yos. Continue only if it is in front of you." = "Es bekommt deinen Account: Name, Freunde und Yos. Mach nur weiter, wenn es vor dir liegt.";
 "This password manager or key already has a passkey for your account." = "Dieser Passwort-Manager oder Schlüssel hat schon einen Passkey für deinen Account.";

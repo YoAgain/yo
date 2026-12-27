@@ -51,7 +51,7 @@
     <string name="md_devices">Dispositivos</string>
     <string name="md_devices_count">%1$d de 16 dispositivos</string>
     <string name="md_expired_other">Este código expirou ou já foi usado. Crie outro no dispositivo novo.</string>
-    <string name="md_limit_remove_other">Sua conta tem 16 dispositivos. Remova um no seu outro dispositivo em Yodentity › Dispositivos e tente de novo.</string>
+    <string name="md_limit_remove_other">Sua conta tem 16 dispositivos. Remova um no seu outro dispositivo em Yodentity › Dispositivos ou entre com sua chave de acesso ou chave reserva para escolher um.</string>
     <string name="md_limit_choose">Sua conta tem 16 dispositivos. Escolha um para remover; ele será desconectado.</string>
     <string name="md_remove_link">Remover e vincular</string>
     <string name="md_limit_wait">A vaga de um dispositivo removido fica livre após 10 minutos. Tente de novo depois disso.</string>

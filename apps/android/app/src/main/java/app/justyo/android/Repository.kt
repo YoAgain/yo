@@ -941,15 +941,16 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 recordRegistration(c)
                 replacedNote.over()
                 return c
-            } catch (limit: YoException.DeviceLimit) {
-                val request = Replacement(limit.devices, CompletableDeferred())
-                pendingReplacement.value = request
-                try {
-                    number = request.choice.await() ?: throw ReplacementCancelled()
-                }
-                finally { pendingReplacement.value = null }
-            }
+            } catch (limit: YoException.DeviceLimit) { number = chosenToGo(limit) }
         }
+    }
+
+    /** The account's devices shown, for the person to choose the one that goes for this phone. */
+    private suspend fun chosenToGo(limit: YoException.DeviceLimit): UByte {
+        val request = Replacement(limit.devices, CompletableDeferred())
+        pendingReplacement.value = request
+        try { return request.choice.await() ?: throw ReplacementCancelled() }
+        finally { pendingReplacement.value = null }
     }
 
     /** The person cancelled the sign-in under way: what it ends with is not told. */
@@ -1062,8 +1063,13 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         val key = vault.secret("state-key")
         // The account key stays out of the Google item until the hub said that the old path still holds (`vaultHeard`).
         vault.write("vault-mode-due", byteArrayOf(1))
+        val transport = signInTransport()
         val c = try {
-            YoClient.registerThroughDoorDb(signInTransport(), file.database(key), key, null, door, 0u, "")
+            throughDoor(chooses = door !is YoDoorSecret.Keychain, chosen = ::chosenToGo) { number ->
+                val db = file.database(key)
+                if (number == null) YoClient.registerThroughDoorDb(transport, db, key, null, door, 0u, "")
+                else YoClient.registerThroughDoorReplacingDb(transport, db, key, null, door, 0u, "", number)
+            }
         } catch (_: YoException.NotOnYo) { vault.delete("vault-mode-due"); return false }
         recordRegistration(c)
         pin(c); sessions.begin(c); vault.delete("left"); replacedNote.over()

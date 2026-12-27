@@ -51,7 +51,7 @@
     <string name="md_devices">Geräte</string>
     <string name="md_devices_count">%1$d von 16 Geräten</string>
     <string name="md_expired_other">Der Code ist abgelaufen oder wurde schon benutzt. Erstelle auf dem neuen Gerät einen neuen.</string>
-    <string name="md_limit_remove_other">Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte und versuch es dann noch mal.</string>
+    <string name="md_limit_remove_other">Dein Account hat 16 Geräte. Entferne eines auf deinem anderen Gerät unter Yodentity › Geräte oder melde dich mit deinem Passkey oder Recovery Key an, um eines auszuwählen.</string>
     <string name="md_limit_choose">Dein Account hat 16 Geräte. Wähle eines zum Entfernen; es wird abgemeldet.</string>
     <string name="md_remove_link">Entfernen und verknüpfen</string>
     <string name="md_limit_wait">Der Platz eines entfernten Geräts ist nach 10 Minuten wieder frei. Versuch es dann noch mal.</string>

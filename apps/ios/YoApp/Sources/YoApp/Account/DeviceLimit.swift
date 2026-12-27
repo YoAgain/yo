@@ -18,7 +18,24 @@ enum DeviceLimit {
   static func text(_ devices: Int) -> String {
     devices < 16
       ? trKey("The place of a device you removed is free after 10 minutes. Try again then.")
-      : trKey("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again.")
+      : trKey("Your account has 16 devices. Remove one on your other device in Yodentity › Devices, or sign in with your passkey or recovery key to choose one.")
+  }
+
+  /// A sign-in through the vault's door, again in place of a device the person `chosen` while the account is full: the
+  /// hub tells its devices only once the door opened. `chosen` nil: they gave up.
+  @MainActor static func throughDoor<Client, Devices>(
+    full: (any Error) -> Devices?, chosen: (Devices) async -> UInt8?, signIn: (UInt8?) async throws -> Client
+  ) async throws -> Client {
+    var number: UInt8?
+    while true {
+      do {
+        return try await signIn(number)
+      } catch {
+        guard let devices = full(error) else { throw error }
+        number = await chosen(devices)
+        guard number != nil else { throw CancellationError() }
+      }
+    }
   }
 
   // settings-l10n: off (the new device's linking page is the core: English)

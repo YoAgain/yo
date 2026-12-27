@@ -2733,6 +2733,206 @@ fn the_app_layer_links_by_a_v2_code_into_the_vault() {
     assert_eq!(old.own_devices().unwrap().len(), 2);
 }
 
+/// The app's transport, its connection gone from the first request of `method` to `path` on: with that one's answer
+/// lost (`arrives`), or before it left.
+struct CutAt {
+    app: App,
+    at: (&'static str, &'static str),
+    arrives: bool,
+    gone: std::sync::atomic::AtomicBool,
+}
+
+impl HttpTransport for CutAt {
+    fn opened(&self, _: String, _: String, _: u16) {}
+
+    fn request(&self, method: String, path: String, headers: Vec<yo::Header>, body: Vec<u8>) -> HttpResult {
+        use std::sync::atomic::Ordering::SeqCst;
+        let lost =
+            HttpResult { status: 0, body: Vec::new(), error: Some("connection gone".into()), headers: Vec::new() };
+        if self.gone.load(SeqCst) {
+            return lost;
+        }
+        let here = (method.as_str(), path.split('?').next().unwrap()) == self.at;
+        if here {
+            self.gone.store(true, SeqCst);
+        }
+        match (here, self.arrives) {
+            (true, false) => lost,
+            (true, true) => {
+                assert!(matches!(self.app.request(method, path, headers, body).status, 200..300), "the hub took it");
+                lost
+            }
+            _ => self.app.request(method, path, headers, body),
+        }
+    }
+}
+
+/// An account with a vault at its most devices, and its recovery key: sign-ins through that door.
+struct Full {
+    hub: TestHub,
+    old: Arc<YoClient>,
+    others: Vec<Arc<YoClient>>,
+    /// The others' files, there as long as they are.
+    _disks: Vec<Arc<Disk>>,
+    key: String,
+}
+
+impl Full {
+    fn new() -> Full {
+        yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c.yo_mut().vault = true;
+        c.yo_mut().vault_enforce = true;
+        let hub = TestHub::start_with(c, "127.0.0.1:0");
+        let old = client(&hub, &username(name_number()), "OLD", Disk::new());
+        old.set_vault_mode(yo::vault_mode(Arc::new(App(Http::new(hub.url())))).unwrap()).unwrap();
+        old.migrate_to_vault(None).unwrap();
+        let key = old.new_vault_recovery_key().unwrap();
+        let disks: Vec<_> = (2..=16).map(|_| Disk::new()).collect();
+        let mut full = Full { hub, old, others: Vec::new(), _disks: disks.clone(), key };
+        full.others = disks.iter().map(|disk| full.sign_in(full.app(), disk.db(), None).unwrap()).collect();
+        full.old.vault_sync().unwrap();
+        assert_eq!(full.numbers().len(), 16);
+        full
+    }
+
+    fn app(&self) -> Arc<App> {
+        Arc::new(App(Http::new(self.hub.url())))
+    }
+
+    /// With `replace`: in place of that device, as chosen after `DeviceLimit`.
+    fn sign_in(
+        &self,
+        app: Arc<dyn HttpTransport>,
+        db: Arc<yo::StateDb>,
+        replace: Option<u8>,
+    ) -> Result<Arc<YoClient>, yo::YoError> {
+        Self::sign_in_by(&self.key, app, db, replace)
+    }
+
+    fn sign_in_by(
+        key: &str,
+        app: Arc<dyn HttpTransport>,
+        db: Arc<yo::StateDb>,
+        replace: Option<u8>,
+    ) -> Result<Arc<YoClient>, yo::YoError> {
+        let door = yo::YoDoorSecret::RecoveryKey { key: key.to_owned() };
+        let (state_key, push) = (vec![7; 32], String::new());
+        match replace {
+            None => YoClient::register_through_door_db(app, db, state_key, None, door, 0, push),
+            Some(n) => YoClient::register_through_door_replacing_db(app, db, state_key, None, door, 0, push, n),
+        }
+    }
+
+    /// The hub's list, by number: a number that went is not given again soon.
+    fn numbers(&self) -> std::collections::BTreeSet<u8> {
+        self.old.own_devices().unwrap().iter().map(|d| d.number).collect()
+    }
+}
+
+/// A new phone at the most devices of an account with a vault: the recovery key opens the door, `DeviceLimit` tells the
+/// devices, and the chosen one goes for it. A key that opens nothing is told no device and takes no place; with the
+/// vault written while the person chooses it is asked anew, nobody gone.
+#[test]
+fn a_sign_in_through_a_door_takes_the_place_of_a_chosen_device() {
+    let full = Full::new();
+    let (old, before) = (&full.old, full.numbers());
+    let (goes, stays) = (&full.others[3], &full.others[4]);
+    let number = goes.device_number();
+
+    let wrong = yo_tests::backup::recovery_key([9; 16]);
+    let disk = Disk::new();
+    let db = disk.db();
+    let refused =
+        |replace| matches!(Full::sign_in_by(&wrong, full.app(), db.clone(), replace), Err(yo::YoError::NotOnYo));
+    assert!(refused(None) && refused(Some(number)), "no door: no devices told");
+    let Err(yo::YoError::DeviceLimit { devices }) = full.sign_in(full.app(), db.clone(), None) else {
+        panic!("16 devices")
+    };
+    assert_eq!(devices.len(), 16);
+    assert!(!db.has_state().unwrap(), "refused: nothing of it is left for a later start");
+    assert!(refused(Some(number)));
+    assert_eq!(full.numbers(), before, "nobody goes without the door");
+
+    // Written by another device meanwhile: what the refused sign-in read is of before.
+    old.set_device_name("OLD PHONE".into()).unwrap();
+    assert!(matches!(full.sign_in(full.app(), db.clone(), Some(number)), Err(yo::YoError::DeviceLimit { .. })));
+    assert_eq!(full.numbers(), before, "nobody went");
+
+    let new = full.sign_in(full.app(), db, Some(number)).unwrap();
+    assert_eq!((new.user_id(), new.has_vault(), new.in_vault()), (old.user_id(), true, true));
+    assert!(matches!(goes.sync(0), Err(yo::YoError::Replaced)));
+    for device in [old, stays, &new] {
+        device.vault_sync().unwrap();
+        let listed = device.own_devices().unwrap();
+        assert_eq!(listed.len(), 16);
+        let name = listed.iter().find(|d| d.number == old.device_number()).unwrap().name.clone();
+        assert_eq!(name.as_deref(), Some("OLD PHONE"), "the vault opens for those that stay");
+    }
+    // The key goes on opening the account.
+    assert!(matches!(full.sign_in(full.app(), Disk::new().db(), None), Err(yo::YoError::DeviceLimit { .. })));
+}
+
+/// The door opens and the chosen device goes, but then the connection does: with the registration's answer, before the
+/// vault is written, or with the vault's answer. Tried again, by signing in anew or with another one chosen, also after
+/// a restart, it goes on with the device the hub took, and no second one goes.
+#[test]
+fn a_lost_answer_removes_no_second_chosen_device() {
+    use oyip::net::{api::REGISTER, vault::VAULT};
+    let full = Full::new();
+    let mut goes = full.others.iter();
+    for (at, arrives) in [(("POST", REGISTER), true), (("PUT", VAULT), false), (("PUT", VAULT), true)] {
+        for (another, restarted) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (chosen, disk, what) = (goes.next().unwrap(), Disk::new(), (at, arrives, another, restarted));
+            let (mut db, before, number) = (disk.db(), full.numbers(), chosen.device_number());
+            assert!(matches!(full.sign_in(full.app(), db.clone(), None), Err(yo::YoError::DeviceLimit { .. })));
+            let line = Arc::new(CutAt { app: App(Http::new(full.hub.url())), at, arrives, gone: Default::default() });
+            assert!(full.sign_in(line.clone(), db.clone(), Some(number)).is_err(), "{what:?}");
+            assert!(line.gone.load(std::sync::atomic::Ordering::SeqCst), "it broke off there: {what:?}");
+            assert!(matches!(chosen.sync(0), Err(yo::YoError::Replaced)), "the chosen one went: {what:?}");
+            let mut after = full.numbers();
+            assert_eq!((after.len(), after.contains(&number)), (16, false), "{what:?}");
+            if restarted {
+                drop(db);
+                db = disk.db();
+            }
+            let new = full.sign_in(full.app(), db, another.then(|| full.old.device_number())).unwrap();
+            assert_eq!(full.numbers(), after, "no second one: {what:?}");
+            assert!(new.in_vault() && after.remove(&new.device_number()), "{what:?}");
+            assert_eq!(after, before.into_iter().filter(|n| *n != number).collect(), "the others stay: {what:?}");
+        }
+    }
+    full.old.vault_sync().unwrap();
+}
+
+/// The chosen device went while the person chose: removed by another device, so there is room, or another phone took its
+/// place, so it is asked anew. Nobody else goes for it, least of all that phone.
+#[test]
+fn a_chosen_device_gone_meanwhile_takes_no_other_with_it() {
+    let full = Full::new();
+    let limit = |db: &Arc<yo::StateDb>, replace| {
+        assert!(matches!(full.sign_in(full.app(), db.clone(), replace), Err(yo::YoError::DeviceLimit { .. })));
+    };
+    let (disks, mut there) = ([Disk::new(), Disk::new(), Disk::new()], full.numbers());
+    let [db, first, second] = [disks[0].db(), disks[1].db(), disks[2].db()];
+    let number = full.others[0].device_number();
+    limit(&db, None);
+    full.old.remove_device(number).unwrap();
+    let new = full.sign_in(full.app(), db, Some(number)).unwrap();
+    assert!(there.remove(&number) && there.insert(new.device_number()));
+    assert_eq!(full.numbers(), there, "into the room it left");
+
+    let number = full.others[1].device_number();
+    limit(&first, None);
+    limit(&second, None);
+    let quicker = full.sign_in(full.app(), first, Some(number)).unwrap();
+    assert!(there.remove(&number) && there.insert(quicker.device_number()));
+    limit(&second, Some(number));
+    assert_eq!(full.numbers(), there, "asked anew, nobody gone");
+    quicker.vault_sync().unwrap();
+}
+
 /// What the app asks before it writes a recovery key's door: whether this very key is the door already (its save's answer
 /// was lost), or another key's, set by another phone meanwhile, is there. Both only once the vault is read anew.
 #[test]

@@ -248,7 +248,7 @@
 "The place of a device you removed is free after 10 minutes. Try again then." = "Η θέση μιας συσκευής που αφαίρεσες ελευθερώνεται μετά από 10 λεπτά. Δοκίμασε ξανά τότε.";
 "Tokyo" = "Τόκιο";
 "You already have a recovery key. A new one replaces it." = "Έχεις ήδη κλειδί ανάκτησης. Ένα νέο το αντικαθιστά.";
-"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, then try again." = "Ο λογαριασμός σου έχει 16 συσκευές. Αφαίρεσε μία από την άλλη συσκευή σου στο Yodentity › Συσκευές και δοκίμασε ξανά.";
+"Your account has 16 devices. Remove one on your other device in Yodentity › Devices, or sign in with your passkey or recovery key to choose one." = "Ο λογαριασμός σου έχει 16 συσκευές. Αφαίρεσε μία από την άλλη συσκευή σου στο Yodentity › Συσκευές ή συνδέσου με το κλειδί πρόσβασης ή ανάκτησης για να διαλέξεις μία.";
 "This Device" = "Αυτή η συσκευή";
 "It gets your account: your name, friends and Yos. Continue only if it is in front of you." = "Αποκτά τον λογαριασμό σου: όνομα, φίλους και Yo. Συνέχισε μόνο αν την έχεις μπροστά σου.";
 "This password manager or key already has a passkey for your account." = "Αυτός ο διαχειριστής κωδικών πρόσβασης ή το κλειδί ασφαλείας έχει ήδη κλειδί πρόσβασης για τον λογαριασμό σου.";

@@ -367,16 +367,57 @@ impl YoClient {
         push_platform: u8,
         push_token: String,
     ) -> Result<Arc<Self>, YoError> {
+        Self::through_door(transport, db, state_key, lock, door, (push_platform, push_token), None)
+    }
+
+    /// After `DeviceLimit` of `register_through_door_db`: the same sign-in in place of the account's device `replace`,
+    /// the owner's choice. The door is opened again first; without it nobody's place is taken. `DeviceLimit` again, and
+    /// nobody gone: the vault was written meanwhile, or the refused sign-in (kept in memory) is no more; asked anew.
+    #[uniffi::constructor]
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_through_door_replacing_db(
+        transport: Arc<dyn HttpTransport>,
+        db: Arc<StateDb>,
+        state_key: Vec<u8>,
+        lock: Option<Arc<dyn StateLock>>,
+        door: YoDoorSecret,
+        push_platform: u8,
+        push_token: String,
+        replace: u8,
+    ) -> Result<Arc<Self>, YoError> {
+        Self::through_door(transport, db, state_key, lock, door, (push_platform, push_token), Some(replace))
+    }
+}
+
+impl YoClient {
+    /// `register_through_door_db`, or with `replace` in that device's place.
+    fn through_door(
+        transport: Arc<dyn HttpTransport>,
+        db: Arc<StateDb>,
+        state_key: Vec<u8>,
+        lock: Option<Arc<dyn StateLock>>,
+        door: YoDoorSecret,
+        push: (u8, String),
+        replace: Option<u8>,
+    ) -> Result<Arc<Self>, YoError> {
         let key = key_of(state_key)?;
         let door = door_of(door)?;
         // An identity bound for this network and app only: none pinned, no vault to come back to.
         let scope = vault_scope().ok_or(YoError::State)?;
-        let push = yo_core::Push { platform: push_platform, token: push_token.into_bytes().into() };
+        let push = yo_core::Push { platform: push.0, token: push.1.into_bytes().into() };
         patience::tried(transport, &db.2, |http| {
             let at_the_door = AtTheDoor(http.as_ref(), Mutex::default());
             let opened = Client::open_door(&at_the_door, &scope, &door)?;
             let vault = at_the_door.1.into_inner().unwrap_or_else(PoisonError::into_inner);
             let mut turn = first_turn(&lock)?;
+            if let Some(number) = replace {
+                // The sign-in refused before, back in the database with the choice in it: `gone_on` sends it.
+                let aside = db.aside().take_if(|refused| refused.account_secret() == opened.account_secret());
+                if let Some(mut refused) = aside.filter(|_| matches!(db.0.word(), Ok(None))) {
+                    refused.persist_to(Shared::new(&db, None, lock.clone()).store, key)?;
+                    refused.replace_on_register(number)?;
+                }
+            }
             if let Some(vault) = vault {
                 if let Some(client) = Self::gone_on(http, &db, &key, &lock, &mut turn, opened.account_secret(), &vault)?
                 {
@@ -407,9 +448,7 @@ impl YoClient {
             Ok(Self::on(client, shared))
         })
     }
-}
 
-impl YoClient {
     /// A sign-in through a door that broke off (a slow hub, the connection gone) goes on with its device: the hub may
     /// have it already, and another one would take a further place of the account's. None: there is none for this
     /// account; or another device wrote the `vault` since, which this one would write over with what it read before.

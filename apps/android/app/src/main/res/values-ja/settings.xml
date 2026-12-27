@@ -51,7 +51,7 @@
     <string name="md_devices">デバイス</string>
     <string name="md_devices_count">デバイス %1$d/16</string>
     <string name="md_expired_other">このコードは期限切れか使用済みです。新しいデバイスで作り直してください。</string>
-    <string name="md_limit_remove_other">アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除してから、もう一度お試しください。</string>
+    <string name="md_limit_remove_other">アカウントにはすでに16台のデバイスがあります。別のデバイスのYodentity › デバイスで1台削除するか、パスキーまたは復旧キーでサインインして削除する1台を選んでください。</string>
     <string name="md_limit_choose">アカウントには16台のデバイスがあります。削除する1台を選んでください。サインアウトされます。</string>
     <string name="md_remove_link">削除してリンク</string>
     <string name="md_limit_wait">削除したデバイスの枠は10分後に空きます。そのあとでもう一度お試しください。</string>

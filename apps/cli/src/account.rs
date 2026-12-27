@@ -845,7 +845,11 @@ fn not_come_through(config: &Config, db: &StateDb, error: Error) -> Failure {
         Error::DeviceLimit(devices) if devices.len() < 16 => {
             "the place of a device you removed is free after 10 minutes".to_owned()
         }
-        Error::DeviceLimit(_) => "your account has 16 devices: remove one on another device".to_owned(),
+        Error::DeviceLimit(_) => {
+            "your account has 16 devices: remove one on another device, or on a phone you sign in with \
+            your passkey or recovery key"
+                .to_owned()
+        }
         Error::State => {
             return Failure {
                 error: format!("the sign-in here did not go through: {again}"),

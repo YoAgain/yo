@@ -132,6 +132,9 @@ struct VaultPasskey: Sendable, Identifiable, Equatable {
 
 @MainActor @Observable
 final class AccountStore {
+  /// Set while a sign-in waits for the person to choose the device that goes for this one (`chooseToGo`).
+  private(set) var fullAccount: FullAccount?
+  @ObservationIgnored private var choice: CheckedContinuation<UInt8?, Never>?
   var supportUnread: UInt32 = 0 { didSet { supportRevision &+= 1 } }
   private var supportRevision: UInt64 = 0
   /// The thread goes by the install id, not the account: none yet (nothing written, or Send Crashes switched off) is
@@ -1118,7 +1121,12 @@ final class AccountStore {
           }
           // An account with a vault: through one of its doors (Oy spec 2.6).
           if let door {
-            let client = try YoClient.registerThroughDoorDb(
+            // After DeviceLimit: in place of the device the owner picked.
+            let client = try replace.map {
+              try YoClient.registerThroughDoorReplacingDb(
+                transport: transport, db: db, stateKey: key, lock: lock, door: door, pushPlatform: push.platform,
+                pushToken: push.token, replace: $0)
+            } ?? YoClient.registerThroughDoorDb(
               transport: transport, db: db, stateKey: key, lock: lock, door: door, pushPlatform: push.platform,
               pushToken: push.token)
             Hub.pin(client)
@@ -1657,10 +1665,32 @@ final class AccountStore {
   /// already on its way still counts: then the account is signed in.
   func cancelSignIn() {
     cancelled = true
+    chooseToGo(nil)
     Task.detached(priority: .userInitiated) {
       let database = try? SharedStateFile.app ? SharedStateFile.database() : StateFile.database()
       database?.stopTrying()
     }
+  }
+
+  /// An account at its most devices whose vault's door opened: the ones to choose from (`FullAccountPage`).
+  struct FullAccount: Identifiable {
+    let id = UUID()
+    let devices: [OwnDevice]
+  }
+
+  private func chosenToGo(_ devices: [YoDevice]) async -> UInt8? {
+    guard !cancelled else { return nil }
+    return await withCheckedContinuation { answer in
+      choice = answer
+      fullAccount = FullAccount(devices: OwnDevice.all(devices))
+    }
+  }
+
+  /// The person's choice, nil: none goes, and the sign-in ends.
+  func chooseToGo(_ number: UInt8?) {
+    fullAccount = nil
+    choice?.resume(returning: number)
+    choice = nil
   }
 
   func restoreWithPasskey() async throws {
@@ -1690,7 +1720,15 @@ final class AccountStore {
   ) async throws -> Bool {
     let opened: Opened
     do {
-      opened = try await register(synced?.username ?? "", secret: nil, replacing: replacing, door: door)
+      opened = try await DeviceLimit.throughDoor(
+        full: { error -> [YoDevice]? in
+          // Not for the iCloud Keychain's door, which opens without the person.
+          guard synced == nil, case AccountError.hub(.DeviceLimit(let devices)) = error else { return nil }
+          return devices
+        }, chosen: chosenToGo,
+        signIn: {
+          try await register(synced?.username ?? "", secret: nil, replacing: replacing, replace: $0, door: door)
+        })
     } catch AccountError.hub(.NotOnYo) {
       return false
     }
