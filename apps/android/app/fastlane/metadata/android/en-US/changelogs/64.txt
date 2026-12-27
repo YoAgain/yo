@@ -1,0 +1,10 @@
+Yo 1.1, fifth release candidate
+
+• Photos to many friends arrive much sooner.
+• A photo no longer waits for another friend’s.
+• Yos keep arriving when very many new people write at once.
+• A video keeps going when you leave Yo.
+• A device you remove leaves the list at once.
+• Round Trip is faster.
+
+Please test: send three photos to several friends. Send a video and leave Yo at once. Remove an old device.
