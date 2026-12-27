@@ -569,7 +569,7 @@ check(on.photos("f1") == ["a", "b", "c", "d"] && on.photos("f2") == ["a", "b"] &
 // One friend's Yo has no answer yet, another's key changed: the others go on; confirmed, theirs goes too, in order.
 on = await anew("yo f1")
 confirmed = false
-client.yo = { [on] to, id in if to == "f2", !confirmed { throw YoError.Unconfirmed }; on.yo(to, id) }
+client.yo = { @Sendable [on] to, id in if to == "f2", !confirmed { throw YoError.Unconfirmed }; on.yo(to, id) }
 for friend in friends { await pick(["p1", "p2"], friend) }
 await until("the others") { friends.dropFirst(2).allSatisfy { on.photos($0) == ["p1", "p2"] } }
 check(on.photos("f1").isEmpty && on.photos("f2").isEmpty && outbox.waiting == 4 && bar.contains("confirmNewKey"), "\(on.got) \(bar)")
@@ -590,7 +590,7 @@ check(on.photos("f1") == ["p1", "p1"] && on.uploads == ["p1@f10", "p1@f11"], "\(
 on = await anew("yo f1", "yo f2")
 nonisolated(unsafe) var named: [String] = []
 let naming = NSLock()
-client.yo = { [on] to, id in naming.withLock { named.append("\(to) \(id)") }; on.yo(to, id) }
+client.yo = { @Sendable [on] to, id in naming.withLock { named.append("\(to) \(id)") }; on.yo(to, id) }
 await pick(["p1"], "f1")
 await pick(["p1"], "f2")
 await until("their Yos are asked for") { named.count == 2 }
@@ -598,7 +598,7 @@ let (ended, before) = (outbox, on)
 outbox = line()
 try? await Task.sleep(for: .milliseconds(100))
 on = Line()
-(client.uploads, client.yo) = ({ [on] in on.upload($0) }, { [on] to, id in naming.withLock { named.append("\(to) \(id)") }; on.yo(to, id) })
+(client.uploads, client.yo) = ({ @Sendable [on] in on.upload($0) }, { @Sendable [on] to, id in naming.withLock { named.append("\(to) \(id)") }; on.yo(to, id) })
 outbox.flush(accounts: accounts)
 await until("sent by the next") { outbox.waiting == 0 }
 check(on.uploads.isEmpty && named.count == 4 && Set(named) == ["f1 p1@f10", "f2 p1@f10"], "the core knows them by that: \(named)")
@@ -626,7 +626,7 @@ check(on.photos("f1").isEmpty && outbox.waiting == 0, "\(on.got)")
 // This build too old, said to one Yo while another is on its way: that one goes once, whatever comes meanwhile.
 on = await anew("yo f1")
 nonisolated(unsafe) var tooOld = true
-client.yo = { [on] to, id in if to == "f2", tooOld { throw YoError.Refused(status: 426) }; on.yo(to, id) }
+client.yo = { @Sendable [on] to, id in if to == "f2", tooOld { throw YoError.Refused(status: 426) }; on.yo(to, id) }
 await pick(["p1"], "f1")
 await pick(["p1"], "f2")
 await until("up") { on.uploads.count == 1 }
