@@ -2489,6 +2489,15 @@ impl YoClient {
         })?
     }
 
+    /// `Bots::keep_bots`, the turn only where one is not kept yet: with nothing to write, a phone slowed down in the
+    /// background held it for seconds, and the notification service waited.
+    fn keep_bots(&self) -> Result<(), YoError> {
+        match self.look(|c| c.bots_to_keep().is_empty())? {
+            true => Ok(()),
+            false => Ok(self.with(|c| c.keep_bots())??),
+        }
+    }
+
     /// Process-local settings: neither the turn nor the database.
     #[track_caller]
     fn configure<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<T, YoError> {
@@ -3122,7 +3131,7 @@ impl YoClient {
 
     /// Writes a change of the friends, blocks or settings to the hub now, not with the inbox's next answer.
     pub fn write_storage(&self) -> Result<(), YoError> {
-        self.with(|c| c.keep_bots())??;
+        self.keep_bots()?;
         shared::write_storage(self).map(drop)
     }
 
@@ -3148,16 +3157,10 @@ impl YoClient {
             told = self.acknowledge_inbox()?;
         }
         let rest = match told {
-            true => self
-                .with(|c| c.keep_bots())
-                .and_then(|kept| kept.map_err(Into::into))
-                .and_then(|()| shared::maintenance(self, parts)),
+            true => self.keep_bots().and_then(|()| shared::maintenance(self, parts)),
             // The core's maintenance would tell the hub again, under the turn. A look at the inbox does not, and what is
             // due after it comes with the next one: the Yos show all the same.
-            false => self
-                .with(|c| c.keep_bots())
-                .and_then(|kept| kept.map_err(Into::into))
-                .and_then(|()| self.receive_round(0, false, parts)),
+            false => self.keep_bots().and_then(|()| self.receive_round(0, false, parts)),
         };
         received.extend(rest?);
         // What the maintenance queued (receipts, a profile key for contacts).

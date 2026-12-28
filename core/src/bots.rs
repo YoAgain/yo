@@ -27,7 +27,9 @@ pub trait Bots {
     fn services(&self) -> Services;
     /// Whether `user` is a bot, as this device found or another one of the account kept.
     fn knows_bot(&self, user: &str) -> bool;
-    /// Puts the friends this device knows as bots into the storage, for the account's other devices.
+    /// The friends this device knows as bots that the storage does not name yet.
+    fn bots_to_keep(&self) -> Vec<String>;
+    /// Puts them into the storage, for the account's other devices.
     fn keep_bots(&mut self) -> Result<()>;
     /// `friends` with what `services` adds: the "/", and a service's name where the list has none.
     fn with_bots(&self, friends: Vec<oy_client::storage::FriendInfo>) -> Vec<Friend>;
@@ -53,14 +55,17 @@ impl Bots for Client {
         self.known_bot(user) || self.services().contains_key(user)
     }
 
-    fn keep_bots(&mut self) -> Result<()> {
+    fn bots_to_keep(&self) -> Vec<String> {
         let services = self.services();
-        let new: Vec<String> = self
-            .friends()
+        self.friends()
             .into_iter()
             .map(|friend| friend.user)
             .filter(|user| self.known_bot(user) && !services.contains_key(user))
-            .collect();
+            .collect()
+    }
+
+    fn keep_bots(&mut self) -> Result<()> {
+        let new = self.bots_to_keep();
         if new.is_empty() {
             return Ok(());
         }
