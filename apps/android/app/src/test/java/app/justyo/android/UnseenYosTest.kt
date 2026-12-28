@@ -99,6 +99,15 @@ class UnseenYosTest {
         assertEquals(600L, yos.all().last().at)
     }
 
+    /** Yo ended before anybody looked: a friend's Yos stay on their bar, however many another sent after them. */
+    @Test fun manyOfAnotherTakeNobodysPlace() {
+        val yos = of(yo("mia", 1), yo("mia", 2), yo("group:g", 3))
+        for (at in 4L..5_000L) yos.add(yo("many", at))
+        assertEquals(setOf("mia", "group:g", "many"), yos.killed().targets())
+        assertEquals("the newest of each", listOf(2L, 3L, 5_000L), yos.killed().all().groupBy { it.target }.values.map { it.last().at }.sorted())
+        assertEquals("no more is saved for it", 500, yos.all().size)
+    }
+
     /** A group left here, on another device, or this account taken out of it: its bar is gone, its Yos wait for nobody. */
     @Test fun withoutABarNobodyWaitsForThem() {
         val mia = Friend(name = "Mia", color = 0, user = "a"); val group = Friend(name = "Team", color = 1, group = "g")
