@@ -905,8 +905,8 @@ fn not_come_through(config: &Config, db: &StateDb, error: Error) -> Failure {
             "the place of a device you removed is free after 10 minutes".to_owned()
         }
         Error::DeviceLimit(_) => {
-            "your account has 16 devices: remove one on another device, or on a phone you sign in with \
-            your passkey or recovery key"
+            "your account has 16 devices: remove one on another device; without one at hand, sign in on a phone with \
+            your passkey or recovery key (it takes the freed place, so remove one more there)"
                 .to_owned()
         }
         Error::State => {

@@ -243,7 +243,7 @@ pub fn render(kind: &str, value: &Value) -> String {
         "stateless" => {
             format!("Stateless: {}", if value["stateless"] == true { "on" } else { "off (yo stateless on)" })
         }
-        "vault" => if value["vault"] == true { "The account has a vault" } else { "The account has no vault" }.into(),
+        "vault" => if value["vault"] == true { "The account has a vault" } else { "No vault on this device" }.into(),
         "sync" => {
             let lines: Vec<String> = list(value)
                 .iter()

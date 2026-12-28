@@ -20,6 +20,10 @@ pub const NOT_CONNECTED: &str = "not connected";
 pub const LINK_GONE: &str = "this link expired or was used: start again on the new device";
 pub const LINK_USED: &str = "this link was already used: start again on the new device";
 
+/// A hub that keeps vaults only takes a device out with a new vault key, which a device outside the vault cannot make.
+const OUTSIDE_VAULT: &str = "this device isn't in your account's vault yet: open Yo on your other device, then try \
+    again. No other device left: yo signout, then yo signin --recovery-key";
+
 pub fn no_device(number: u8) -> String {
     format!("no device {number}; see yo devices")
 }
@@ -391,8 +395,21 @@ fn run_command(context: &Context, command: &[String]) -> Outcome {
         }
         ["devices", "remove", number] => {
             let number: u8 = number.parse().map_err(|_| Failure::usage("usage: yo devices remove N"))?;
-            context.client().remove_device(number).map_err(|e| match e {
+            let mut client = context.client();
+            let mut removed = client.remove_device(number);
+            let outside = |client: &Client, removed: &Result<(), yo_core::Error>| {
+                matches!(removed, Err(yo_core::Error::Refused(409))) && !client.has_vault()
+            };
+            if outside(&client, &removed) {
+                // Let in by the other device since, or asks it to now.
+                client.vault_sync()?;
+                if client.has_vault() {
+                    removed = client.remove_device(number);
+                }
+            }
+            removed.map_err(|e| match e {
                 yo_core::Error::Refused(404) => Failure::new(no_device(number)),
+                yo_core::Error::Refused(409) if !client.has_vault() => Failure::new(OUTSIDE_VAULT),
                 other => other.into(),
             })?;
             Ok(json!({ "removed": number }))
