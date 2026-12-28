@@ -335,6 +335,12 @@ impl Listener<'_> {
         }
     }
 
+    /// One command from the control socket, counted as running when it came.
+    fn command(&self, stream: UnixStream) {
+        self.serve(stream);
+        self.running.fetch_sub(1, Ordering::SeqCst);
+    }
+
     /// One command from the control socket, its answer back.
     fn serve(&self, stream: UnixStream) {
         let mut line = String::new();
@@ -455,10 +461,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
                 }
                 listener.begun.fetch_add(1, Ordering::SeqCst);
                 let listener = &listener;
-                scope.spawn(move || {
-                    listener.serve(stream);
-                    listener.running.fetch_sub(1, Ordering::SeqCst);
-                });
+                scope.spawn(move || listener.command(stream));
             }
         });
         let (user, username) = {
@@ -1503,6 +1506,43 @@ mod tests {
             assert_eq!(client.lock().unwrap().outbox_view().iter().map(|e| e.count).sum::<usize>(), 1);
             let _ = std::fs::remove_dir_all(&config.state);
         }
+    }
+
+    /// A friend's new key the hub had not heard of yet: with a listener on, its long poll begun before, the Yo goes after
+    /// seconds and not with the end of the poll; a friend's new key that stays refused is not tried on and on.
+    #[test]
+    fn a_yo_refused_too_early_goes_while_the_long_poll_is_on() {
+        let hub = yo_tests::TestHub::start();
+        let someone = |http| yo_tests::register(http, &yo_tests::username(yo_tests::name_number()), None);
+        let mut alice = someone(yo_tests::Http::new(hub.url()));
+        let http = yo_tests::Http::new(hub.url());
+        let mut bob = someone(http.clone());
+        let (a_name, a_id) = (alice.username().unwrap().to_owned(), alice.user_id().to_owned());
+        bob.send(&a_name, Content::Yo).unwrap();
+        alice.sync(0).unwrap();
+        alice.send(bob.user_id(), Content::Yo).unwrap();
+        bob.sync(0).unwrap();
+        alice.sync(0).unwrap();
+        let (client, config, out) = (Mutex::new(bob), test_config("early"), Mutex::new(None));
+        let listener = test_listener(&client, &config, &out);
+        let deliver = oyip::net::api::deliver_path(&yo_tests::user_id(&a_id));
+        (0..2).for_each(|_| http.fault(&deliver, yo_tests::Fault::Answer(403)));
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        (&ours).write_all(format!("{}\n", json!(["send", a_name])).as_bytes()).unwrap();
+        let began = Instant::now();
+        listener.command(theirs);
+        assert_eq!(client.lock().unwrap().waiting(), 0, "{:?}", client.lock().unwrap().outbox_view());
+        assert!((2..15).contains(&began.elapsed().as_secs()), "{:?}", began.elapsed());
+        let yos = alice.sync(0).unwrap().iter().filter(|e| matches!(e, Event::Message { .. })).count();
+        assert_eq!(yos, 1);
+        // Always refused: a few tries, then the long poll's.
+        (0..50).for_each(|_| http.fault(&deliver, yo_tests::Fault::Answer(403)));
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        (&ours).write_all(format!("{}\n", json!(["send", a_name])).as_bytes()).unwrap();
+        let began = Instant::now();
+        listener.command(theirs);
+        assert!(client.lock().unwrap().waiting() > 0 && began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
+        let _ = std::fs::remove_dir_all(&config.state);
     }
 
     /// A Yo the hub refuses for good leaves the outbox: it was not sent, though nothing waits.
