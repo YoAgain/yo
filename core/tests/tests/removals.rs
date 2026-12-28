@@ -245,3 +245,49 @@ fn a_removal_under_way_never_takes_the_next_device_with_the_number() {
     account.others[1].sync(0).expect("the new one stays");
     assert_eq!(account.numbers().len(), 2);
 }
+
+/// With the vault in force the hub takes a removal only from a device in it (`409 vault`). One from before that no other
+/// device has let in yet says what to do, not only that it failed: Yo opened on the other device, and the next try goes.
+/// With that one gone, a new device signed in by the recovery key takes it out.
+#[test]
+fn a_device_not_in_the_vault_yet_is_told_to_open_the_other_one() {
+    yo::set_vault_scope("127.0.0.1".into(), "yo".into()).unwrap();
+    for other_gone in [false, true] {
+        let mut c = oy_hub::config::Config::for_tests();
+        c.yo_mut().add_devices = true;
+        c.yo_mut().vault = true;
+        c.yo_mut().vault_enforce = true;
+        let hub = TestHub::start_with(c, "127.0.0.1:0");
+        let (name, line) = (username(name_number()), Line::new(&hub));
+        let disks = [Disk::new(), Disk::new(), Disk::new(), Disk::new()];
+        let phone = sign_up(line.clone(), &disks[0], &name, None);
+        let old = sign_up(line.clone(), &disks[1], &name, Some(phone.account_secret()));
+        let late = sign_up(line.clone(), &disks[2], &name, Some(phone.account_secret()));
+        phone.set_vault_mode(yo::vault_mode(line.clone()).unwrap()).unwrap();
+        phone.migrate_to_vault(None).unwrap();
+        let key = phone.new_vault_recovery_key().unwrap();
+        assert!(phone.has_vault() && !late.has_vault(), "the test's point");
+
+        let device = |number| late.own_devices().unwrap().into_iter().find(|d| d.number == number).unwrap();
+        let (old, other) = (device(old.device_number()), device(phone.device_number()));
+        for _ in 0..2 {
+            let taken = late.take_out_device(old.number, old.created_at_ms).unwrap();
+            let YoTakenOut::Listed { problem } = taken else { panic!("not in the vault: {taken:?}") };
+            let told = yo::product_problem_text(problem, yo_ui::Language::English);
+            assert_eq!(told, "Open Yo on Your Other Device");
+        }
+        if other_gone {
+            let (door, push) = (yo::YoDoorSecret::RecoveryKey { key }, String::new());
+            let new =
+                YoClient::register_through_door_db(line, disks[3].db(), vec![7; 32], None, door, 0, push).unwrap();
+            for device in [&old, &other] {
+                assert_eq!(new.take_out_device(device.number, device.created_at_ms).unwrap(), YoTakenOut::Gone);
+            }
+            continue;
+        }
+        phone.vault_sync().unwrap();
+        assert_eq!(late.take_out_device(old.number, old.created_at_ms).unwrap(), YoTakenOut::Gone, "let in: it goes");
+        assert!(late.has_vault());
+        assert_eq!(late.own_devices().unwrap().len(), 2);
+    }
+}
