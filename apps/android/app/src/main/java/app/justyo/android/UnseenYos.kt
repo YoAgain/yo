@@ -3,13 +3,15 @@ package app.justyo.android
 import org.json.JSONObject
 import uniffi.yo.ListKind
 
-/** A Yo on `target`'s bar (`Friend.target`), sent by `user` at `at`; `name`: the sender's, for a member not on the list. */
-internal data class UnseenYo(val id: String, val target: String, val user: String, val at: Long, val kind: ListKind, val name: String?) {
+/** A Yo on `target`'s bar (`Friend.target`), sent by `user` at `at`; `name`: the sender's, for a member not on the list.
+ *  `more`: how many earlier ones of theirs there it counts for too, of very many (`UnseenYos`). */
+internal data class UnseenYo(val id: String, val target: String, val user: String, val at: Long, val kind: ListKind, val name: String?,
+                             val more: Int = 0) {
     fun json(): JSONObject = JSONObject().put("id", id).put("target", target).put("user", user).put("at", at)
-        .put("kind", kind.name).put("name", name)
+        .put("kind", kind.name).put("name", name).put("more", more.takeIf { it > 0 })
     companion object {
         fun from(j: JSONObject) = UnseenYo(j.getString("id"), j.getString("target"), j.getString("user"), j.getLong("at"),
-            ListKind.entries.firstOrNull { it.name == j.optString("kind") } ?: ListKind.YO, j.stringOrNull("name"))
+            ListKind.entries.firstOrNull { it.name == j.optString("kind") } ?: ListKind.YO, j.stringOrNull("name"), j.optInt("more"))
     }
 }
 
@@ -60,7 +62,21 @@ internal class UnseenYos {
 
     @Synchronized fun add(yo: UnseenYo) {
         yos.putIfAbsent(yo.id, yo)
-        if (yos.size > MOST) forget { it.id == yos.keys.first() }
+        if (yos.size > MOST) makeRoom()
+    }
+    /** Who sent the most to one bar gives the room: their two oldest there become one that counts for both. So nobody's
+     *  Yo goes because others sent many. With one of each sender a group's oldest goes; the newest of a bar always stays. */
+    private fun makeRoom() {
+        val most = yos.values.groupBy { it.target to it.user }.values.maxBy { it.size }
+        val gone = if (most.size > 1) {
+            val (old, next) = most
+            yos[next.id] = next.copy(more = (next.more + old.more + 1).coerceAtMost(COUNTED))
+            old.id
+        } else {
+            val newest = yos.values.associate { it.target to it.id }.values.toSet()
+            yos.keys.firstOrNull { it !in newest } ?: return
+        }
+        forget { it.id == gone }
     }
     @Synchronized fun restore(kept: List<UnseenYo>) = kept.forEach(::add)
     @Synchronized fun all(): List<UnseenYo> = yos.values.toList()
@@ -92,6 +108,9 @@ internal class UnseenYos {
 
     companion object {
         const val SEEN_MS = 1_000L
+        /** Kept one by one; more only where more bars than that have one. */
         private const val MOST = 500
+        /** The most one counts for: each is put on its bar again at the start. */
+        const val COUNTED = 10_000
     }
 }

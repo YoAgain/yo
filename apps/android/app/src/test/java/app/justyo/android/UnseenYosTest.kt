@@ -108,6 +108,32 @@ class UnseenYosTest {
         assertEquals("no more is saved for it", 500, yos.all().size)
     }
 
+    /** The bar says how many: those not kept one by one are counted, also after a second restart. */
+    @Test fun ofVeryManyEachIsCounted() {
+        val yos = of(yo("mia", 1), yo("mia", 2))
+        for (at in 1L..3_000L) yos.add(yo("many", at))
+        val again = UnseenYos().also { it.restore(yos.all().map { yo -> UnseenYo.from(org.json.JSONObject(yo.json().toString())) }) }
+        again.add(yo("many", 3_001))
+        fun count(target: String) = again.all().filter { it.target == target }.sumOf { 1 + it.more }
+        assertEquals(2, count("mia")); assertEquals(3_001, count("many"))
+        for (at in 4_000L..20_000L) again.add(yo("many", at))
+        assertEquals("the start stays short", UnseenYos.COUNTED + 498, count("many"))
+        assertTrue(again.seen("many"))
+        assertEquals(setOf("mia"), again.targets())
+    }
+
+    /** A large group, one Yo of each member: its own oldest go. With more bars than places each keeps its newest. */
+    @Test fun theNewestOfEachBarStays() {
+        val yos = of(yo("mia", 1))
+        for (at in 1L..800L) yos.add(yo("group:g", at).copy(user = "member $at"))
+        assertEquals(500, yos.all().size)
+        assertEquals(setOf("mia", "group:g"), yos.targets())
+        assertEquals(800L, yos.all().last().at)
+        for (at in 1L..700L) yos.add(yo("friend $at", at))
+        assertEquals("one of each", 702, yos.all().size)
+        assertEquals(702, yos.killed().targets().size)
+    }
+
     /** A group left here, on another device, or this account taken out of it: its bar is gone, its Yos wait for nobody. */
     @Test fun withoutABarNobodyWaitsForThem() {
         val mia = Friend(name = "Mia", color = 0, user = "a"); val group = Friend(name = "Team", color = 1, group = "g")

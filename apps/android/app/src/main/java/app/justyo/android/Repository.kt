@@ -454,8 +454,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         // In one call: each hands back the whole list, and one per Yo kept the app from opening for up to a minute.
         present { time -> all(time, yos.flatMap { yo ->
             val friend = friends.getValue(yo.target)
-            listOfNotNull(strangerNamed(yo.user, yo.name, yo.user in users),
-                ListChange.Received(friend.key, yo.kind, yo.id, yo.user.takeIf { friend.group != null }))
+            fun received(kind: ListKind) = ListChange.Received(friend.key, kind, yo.id, yo.user.takeIf { friend.group != null })
+            listOfNotNull(strangerNamed(yo.user, yo.name, yo.user in users)) + List(yo.more) { received(ListKind.YO) } + received(yo.kind)
         }) }
     }
     private fun listFriends() {
