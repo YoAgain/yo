@@ -111,11 +111,12 @@ enum StuckOffline {
     let now = Date()
     guard OfflineReportLimit.allow(&sent, now: now) else { return }
     defaults.set(sent.map(\.timeIntervalSince1970), forKey: sentKey)
-    let payload = [
+    var payload = [
       "uuid": UUID().uuidString, "domain": "StuckOffline", "code": kind, "place": "Availability",
       "app": AppUpdate.header, "os": ProcessInfo.processInfo.operatingSystemVersionString, "model": Diagnostics.model,
       "details": episode.details(kind: kind, now: now, running: running),
     ]
+    if episode.noNetwork { payload["severity"] = "expected" }
     guard let json = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
     Diagnostics.append(String(decoding: json, as: UTF8.self), kind: "error",
       epoch: defaults.string(forKey: "diagnostics.generation"))

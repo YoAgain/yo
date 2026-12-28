@@ -26,6 +26,12 @@ enum AppExits {
     return ends.count == 1 ? "ended in its turn: \(ends[0].who)" : ""
   }
 
+  /// Which process a crash report is of, and MetricKit's time for it: a killed extension has no frame of Yo's.
+  static func crashed(_ bundle: String, from: Date, to: Date) -> String {
+    let stamp = Date.ISO8601FormatStyle()
+    return "\(bundle), \(from.formatted(stamp)) to \(to.formatted(stamp))"
+  }
+
   /// The notes still to come up: those of a time not told yet.
   static func left(_ notes: [String], after told: Date) -> [String] {
     notes.filter { note in parsed(note).map { $0.at > told } ?? false }

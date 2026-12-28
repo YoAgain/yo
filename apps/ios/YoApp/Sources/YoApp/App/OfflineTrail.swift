@@ -113,6 +113,9 @@ struct OfflineEpisode: Codable, Equatable {
     return actions
   }
 
+  /// The phone has no network (flight mode, no reception): "Offline" is right, counted but no problem of Yo's.
+  var noNetwork: Bool { network == "none" }
+
   /// Found saved at launch: the app ended (force-quit or killed) during an episode long enough to matter.
   var worthReportingAfterRelaunch: Bool { shown >= Self.saveAfter }
 

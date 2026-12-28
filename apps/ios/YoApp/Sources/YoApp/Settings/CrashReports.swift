@@ -95,7 +95,8 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
     let reports = payloads.flatMap { payload in
       (payload.crashDiagnostics ?? []).map { crash in
         (String(describing: payload.timeStampBegin) + String(describing: payload.timeStampEnd)
-          + SHA256.hash(data: crash.jsonRepresentation()).map { String(format: "%02x", $0) }.joined(), Self.text(crash))
+          + SHA256.hash(data: crash.jsonRepresentation()).map { String(format: "%02x", $0) }.joined(),
+          Self.text(crash, from: payload.timeStampBegin, to: payload.timeStampEnd))
       }
     }
     guard !reports.isEmpty else { return }
@@ -133,9 +134,10 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
   }
 
   /// Crash code metadata and sanitized stack details, within the hub's 60 KiB cap.
-  nonisolated private static func text(_ crash: MXCrashDiagnostic) -> String {
+  nonisolated private static func text(_ crash: MXCrashDiagnostic, from: Date, to: Date) -> String {
     let meta = crash.metaData
     var payload = ["uuid": UUID().uuidString, "app": "ios/" + meta.applicationBuildVersion, "os": meta.osVersion, "model": meta.deviceType,
+      "place": AppExits.crashed(meta.bundleIdentifier, from: from, to: to),
       "exception": "\(crash.exceptionType.map { "\($0)" } ?? "-")/\(crash.exceptionCode.map { "\($0)" } ?? "-")/\(crash.signal.map { "\($0)" } ?? "-")",
       "termination": String((crash.terminationReason ?? "").prefix(2000)),
       "frames": frames(crash.callStackTree.jsonRepresentation()).joined(separator: "\n"),

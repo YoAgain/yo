@@ -378,6 +378,15 @@ final class SharedAccess: @unchecked Sendable {
     }
   }
 
+  struct Held: Equatable { let place: String, code: String, expected: Bool }
+
+  /// The report of a turn held long: one problem per step of the core, as each keeps only its newest text (an older
+  /// build's took a newer one's). A sign-in's is expected: about ten requests in a row, and nobody waits for it yet.
+  static func heldReport(budget: TimeInterval, requests: Int, step: String) -> Held {
+    Held(place: "held over \(Int(heldLong)) s" + (step.isEmpty ? "" : " at \(step)"),
+      code: requests == 0 ? "no request" : "many requests", expected: budget > requestBudget)
+  }
+
   func finish() {
     let (held, requests, slowest) = gate.withLock {
       (acquired ? ProcessInfo.processInfo.systemUptime - began : 0, self.requests, self.slowest)
@@ -387,8 +396,9 @@ final class SharedAccess: @unchecked Sendable {
       Self.log("turn held long", 0, report: false)
       #if os(iOS)
       if slowest.seconds <= Self.heldLong / 2 {
-        CountedErrors.record(domain: "SharedAccess", place: "held over \(Int(Self.heldLong)) s",
-          code: requests == 0 ? "no request" : "many requests", expected: false,
+        let story = story  // ends the step under way: `longest` counts it
+        let report = Self.heldReport(budget: budget, requests: requests, step: gate.withLock { longest.name })
+        CountedErrors.record(domain: "SharedAccess", place: report.place, code: report.code, expected: report.expected,
           details: "held \(Int(held)) s on \(kind), \(story), \(requests) requests, slowest \(Int(slowest.seconds)) s "
             + slowest.place + (made.isEmpty ? "" : ": " + made))
       }
