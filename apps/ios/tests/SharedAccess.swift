@@ -258,4 +258,16 @@ close(waitingFile)
 SharedAccess.hold = { expire in expire(); return {} }
 precondition(SharedAccess.take(url) == nil, "expiry while beginning a task never takes the flock")
 precondition(isFree())
+// A turn held long is a report of its own by the step it was at, so another build's never takes its text; a sign-in's many
+// requests keep nobody waiting.
+let held = SharedAccess.heldReport(budget: SharedAccess.requestBudget, requests: 5, step: "lib.rs:3354 waits for lib.rs:12")
+precondition(held == .init(place: "held over 5 s at lib.rs:3354 waits for lib.rs:12", code: "many requests", expected: false))
+let still = SharedAccess.heldReport(budget: SharedAccess.requestBudget, requests: 0, step: "")
+precondition(still == .init(place: "held over 5 s", code: "no request", expected: false))
+precondition(SharedAccess.heldReport(budget: SharedAccess.signInBudget, requests: 10, step: "lib.rs:1").expected, "a sign-in")
+
+// A crash report says which process it was (an extension's has no frame of Yo) and in which time.
+precondition(AppExits.crashed("app.justyo.ios.notify", from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 86400))
+  == "app.justyo.ios.notify, 1970-01-01T00:00:00Z to 1970-01-02T00:00:00Z")
+
 print("Shared access: refused time, expiry, request budget, waiters first, disk fencing, request cancellation, extension reuse and contention passed")

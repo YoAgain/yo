@@ -53,6 +53,10 @@ precondition(found == episode && found.running.map(\.text) == ["GET v1/inbox wai
 
 // The report's text: the facts first, then the trail with each event's age, then what is still under way.
 clock.now += 10
+precondition(!episode.noNetwork, "a network, and no answer: a problem")
+var plane = episode
+plane.network = "none"
+precondition(plane.noNetwork, "the phone has no network: Offline is right, no problem of Yo's")
 let text = episode.details(kind: "relaunched", now: clock.now, running: trail.running)
 let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
 precondition(lines[0].hasPrefix("relaunched: Offline 35 s on screen since 2027-01-15T08:00:02Z"), String(lines[0]))
