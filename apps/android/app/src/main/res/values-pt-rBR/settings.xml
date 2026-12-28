@@ -65,6 +65,8 @@
     <string name="md_remove_message">Ele será desconectado e não poderá enviar nem receber Yos até ser vinculado de novo.</string>
     <string name="md_remove_title">Remover %1$s?</string>
     <string name="md_not_removed">%1$s não foi removido</string>
+    <string name="md_not_removed_open_other">%1$s não foi removido porque este dispositivo ainda não pode remover outros. Abra o Yo no seu outro dispositivo e tente de novo. Se você não o tem mais, entre em um dispositivo novo com sua chave de acesso ou chave reserva e remova %1$s por lá.</string>
+    <string name="md_open_other_device">Abra o Yo no seu outro dispositivo</string>
     <string name="md_still_signed_in">Não removido, ainda conectado</string>
     <string name="md_still_removing">Ainda removendo %1$s</string>
     <string name="md_scan">Escanear</string>

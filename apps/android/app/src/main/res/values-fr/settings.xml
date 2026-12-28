@@ -65,6 +65,8 @@
     <string name="md_remove_message">Il sera déconnecté et ne pourra plus envoyer ni recevoir de Yos avant d’être à nouveau associé.</string>
     <string name="md_remove_title">Retirer %1$s ?</string>
     <string name="md_not_removed">%1$s n’a pas été retiré</string>
+    <string name="md_not_removed_open_other">%1$s n’a pas été retiré, car cet appareil ne peut pas encore en retirer d’autres. Ouvre Yo sur ton autre appareil, puis réessaie. Si tu ne l’as plus, connecte-toi sur un nouvel appareil avec ta clé d’accès ou ta clé de secours et retires-y %1$s.</string>
+    <string name="md_open_other_device">Ouvre Yo sur ton autre appareil</string>
     <string name="md_still_signed_in">Non retiré, toujours connecté</string>
     <string name="md_still_removing">Retrait en cours : %1$s</string>
     <string name="md_scan">Scanner</string>

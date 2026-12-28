@@ -65,6 +65,8 @@
     <string name="md_remove_message">Αποσυνδέεται και δεν μπορεί να στείλει ή να λάβει Yo μέχρι να συνδεθεί ξανά.</string>
     <string name="md_remove_title">Αφαίρεση «%1$s»;</string>
     <string name="md_not_removed">Δεν αφαιρέθηκε: %1$s</string>
+    <string name="md_not_removed_open_other">Δεν αφαιρέθηκε: %1$s. Αυτή η συσκευή δεν μπορεί ακόμη να αφαιρέσει άλλες. Άνοιξε το Yo στην άλλη συσκευή σου και δοκίμασε ξανά. Αν δεν την έχεις πια, συνδέσου σε μια νέα συσκευή με το κλειδί πρόσβασης ή ανάκτησης και αφαίρεσε εκεί: %1$s.</string>
+    <string name="md_open_other_device">Άνοιξε το Yo στην άλλη συσκευή σου</string>
     <string name="md_still_signed_in">Δεν αφαιρέθηκε, παραμένει συνδεδεμένη</string>
     <string name="md_still_removing">Αφαιρείται ακόμη: %1$s</string>
     <string name="md_scan">Σάρωση</string>

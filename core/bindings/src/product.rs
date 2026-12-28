@@ -115,6 +115,7 @@ pub enum Text {
     ShowOrSaveKey,
     StorageFull,
     StorageFullIPhone,
+    OpenOtherDevice,
 }
 
 /// Why a user action did not happen: the one red banner's words (`product_problem_text`).
@@ -132,6 +133,7 @@ pub enum Problem {
     WrongClock,
     Failed,
     StorageFull,
+    OpenOtherDevice,
 }
 
 #[uniffi::export]

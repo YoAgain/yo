@@ -5,6 +5,8 @@
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@はあなたにYoを送れなくなり、あなたのアカウントを忘れます。あとで再接続できます。";
 "%@ this month" = "今月 %@";
 "%@ wasn’t removed" = "%@を削除できませんでした";
+"%1$@ wasn’t removed because this device can’t remove others yet. Open Yo on your other device, then try again. If you no longer have it, sign in on a new device with your passkey or recovery key and remove %1$@ there." = "このデバイスではまだほかのデバイスを削除できないため、%1$@を削除できませんでした。別のデバイスでYoを開いてから、もう一度お試しください。そのデバイスが手元にない場合は、新しいデバイスでパスキーまたは復旧キーを使ってサインインし、そこで%1$@を削除してください。";
+"Open Yo on Your Other Device" = "別のデバイスでYoを開いてください";
 "%@, done" = "%@、完了";
 "%@, test Yo to Yo roundtrip" = "%@、YoからYoへの往復をテスト";
 "%@, Yo to Yo roundtrip: %@" = "%1$@、YoからYoへの往復：%2$@";

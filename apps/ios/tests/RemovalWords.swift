@@ -23,8 +23,8 @@ func tr(_ key: String, _ name: String = "") -> String {
 func check(_ ok: Bool, _ what: String) {
   if !ok { print("FAILED \(what)"); exit(1) }
 }
-func words(_ problem: ProductProblem?) -> String {
-  RemovedDevices.words(YoRemovalFailed(removal: YoRemoval(name: "TABLET"), problem: problem))
+func words(_ problem: ProductProblem?, banner: Bool = false) -> String {
+  RemovedDevices.words(YoRemovalFailed(removal: YoRemoval(name: "TABLET"), problem: problem), banner: banner)
 }
 
 let line = /^"((?:[^"\\]|\\.)*)" = "((?:[^"\\]|\\.)*)";$/
@@ -41,6 +41,9 @@ for path in [nil] + CommandLine.arguments.dropFirst().map(Optional.some) {
   check(told.contains("TABLET") && !told.contains("%"), "\(code): \(told)")
   // Open Yo there and try again, and what to do with that one gone: sentences, in this language.
   let sentences = told.split { ".。".contains($0) }.count
+  // The banner has one line.
+  let short = words(.openOtherDevice, banner: true)
+  check(short == words(nil) + ": " + tr("Open Yo on Your Other Device") && short.count < 80, "\(code): \(short)")
   check(sentences >= 3 && said.insert(told).inserted, "\(code) does not say what to do: \(told)")
 }
 print("removal-words: ok")

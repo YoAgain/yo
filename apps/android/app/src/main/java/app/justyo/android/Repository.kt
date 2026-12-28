@@ -211,7 +211,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             read = { vault.read(RemovedDevices.KEY)?.decodeToString() },
             write = { saved -> if (saved == null) vault.delete(RemovedDevices.KEY) else vault.write(RemovedDevices.KEY, saved.encodeToByteArray()) },
             say = { failed, retry ->
-                val text = notRemoved(context, failed)
+                val text = notRemoved(context, failed, banner = true)
                 removalTold?.takeIf { it != text }?.let(Problems::unsay)
                 removalTold = text
                 Problems.say(text, stays = true, retry)
@@ -2916,9 +2916,13 @@ internal fun nameDue(kept: YoFriend, row: Friend, placeholder: String): Boolean 
 fun String.hexBytes() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 fun ByteArray.sha256Hex(): String = java.security.MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
-/** What Devices or, with it closed, the banner says of a removal that did not happen. */
-internal fun notRemoved(context: Context, failed: YoRemovalFailed): String {
+/** What Devices or, with it closed, the [banner] says of a removal that did not happen: the page has room for what to do. */
+internal fun notRemoved(context: Context, failed: YoRemovalFailed, banner: Boolean = false): String {
     val what = context.getString(R.string.md_not_removed, failed.removal.name)
+    if (failed.problem == ProductProblem.OPEN_OTHER_DEVICE) {
+        return if (banner) "$what: ${context.getString(R.string.md_open_other_device)}"
+        else context.getString(R.string.md_not_removed_open_other, failed.removal.name)
+    }
     return failed.problem?.let { "$what: ${productProblemText(it, Words)}" } ?: what
 }
 

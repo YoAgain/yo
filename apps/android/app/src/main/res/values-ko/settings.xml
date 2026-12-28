@@ -65,6 +65,8 @@
     <string name="md_remove_message">로그아웃되며 다시 연결할 때까지 Yo를 보내거나 받을 수 없어요.</string>
     <string name="md_remove_title">%1$s을(를) 제거할까요?</string>
     <string name="md_not_removed">%1$s 제거 안 됨</string>
+    <string name="md_not_removed_open_other">이 기기에서는 아직 다른 기기를 제거할 수 없어서 %1$s 제거가 안 됐어요. 다른 기기에서 Yo를 연 다음 다시 시도해 주세요. 그 기기가 더 이상 없다면 새 기기에서 패스키 또는 복구 키로 로그인한 뒤 거기서 %1$s 기기를 제거하세요.</string>
+    <string name="md_open_other_device">다른 기기에서 Yo를 열어 주세요</string>
     <string name="md_still_signed_in">제거 안 됨, 아직 로그인됨</string>
     <string name="md_still_removing">제거하는 중: %1$s</string>
     <string name="md_scan">스캔</string>

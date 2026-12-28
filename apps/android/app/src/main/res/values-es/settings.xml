@@ -65,6 +65,8 @@
     <string name="md_remove_message">Se cerrará su sesión y no podrá enviar ni recibir Yos hasta que se vuelva a vincular.</string>
     <string name="md_remove_title">¿Quitar %1$s?</string>
     <string name="md_not_removed">No se quitó %1$s</string>
+    <string name="md_not_removed_open_other">No se quitó %1$s porque este dispositivo aún no puede quitar otros. Abre Yo en tu otro dispositivo e inténtalo de nuevo. Si ya no lo tienes, inicia sesión en un dispositivo nuevo con tu llave de acceso o clave de recuperación y quita %1$s allí.</string>
+    <string name="md_open_other_device">Abre Yo en tu otro dispositivo</string>
     <string name="md_still_signed_in">No se quitó, su sesión sigue abierta</string>
     <string name="md_still_removing">Todavía se está quitando %1$s</string>
     <string name="md_scan">Escanear</string>

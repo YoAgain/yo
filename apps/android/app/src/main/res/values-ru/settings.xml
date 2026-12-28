@@ -65,6 +65,8 @@
     <string name="md_remove_message">Устройство выйдет из аккаунта и не сможет отправлять и получать Yo, пока его снова не привяжут.</string>
     <string name="md_remove_title">Удалить %1$s?</string>
     <string name="md_not_removed">Не удалено: %1$s</string>
+    <string name="md_not_removed_open_other">Не удалено: %1$s. Это устройство пока не может удалять другие. Откройте Yo на другом своём устройстве и попробуйте снова. Если его у вас больше нет, войдите на новом устройстве с ключом доступа или ключом восстановления и удалите %1$s там.</string>
+    <string name="md_open_other_device">Откройте Yo на другом своём устройстве</string>
     <string name="md_still_signed_in">Не удалено, вход ещё активен</string>
     <string name="md_still_removing">Ещё удаляется: %1$s</string>
     <string name="md_scan">Сканировать</string>

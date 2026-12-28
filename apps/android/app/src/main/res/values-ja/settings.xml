@@ -65,6 +65,8 @@
     <string name="md_remove_message">サインアウトされ、再びリンクするまでYoの送受信ができなくなります。</string>
     <string name="md_remove_title">%1$sを削除しますか？</string>
     <string name="md_not_removed">%1$sを削除できませんでした</string>
+    <string name="md_not_removed_open_other">このデバイスではまだほかのデバイスを削除できないため、%1$sを削除できませんでした。別のデバイスでYoを開いてから、もう一度お試しください。そのデバイスが手元にない場合は、新しいデバイスでパスキーまたは復旧キーを使ってサインインし、そこで%1$sを削除してください。</string>
+    <string name="md_open_other_device">別のデバイスでYoを開いてください</string>
     <string name="md_still_signed_in">未削除・サインイン中</string>
     <string name="md_still_removing">削除中: %1$s</string>
     <string name="md_scan">スキャン</string>

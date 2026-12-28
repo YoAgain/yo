@@ -65,6 +65,8 @@
     <string name="md_remove_message">Das Gerät wird abgemeldet und kann keine Yos senden oder empfangen, bis es wieder verknüpft ist.</string>
     <string name="md_remove_title">%1$s entfernen?</string>
     <string name="md_not_removed">%1$s wurde nicht entfernt</string>
+    <string name="md_not_removed_open_other">%1$s wurde nicht entfernt, weil dieses Gerät noch keine anderen entfernen kann. Öffne Yo auf deinem anderen Gerät und versuche es dann erneut. Wenn du es nicht mehr hast, melde dich auf einem neuen Gerät mit deinem Passkey oder Recovery Key an und entferne %1$s dort.</string>
+    <string name="md_open_other_device">Öffne Yo auf deinem anderen Gerät</string>
     <string name="md_still_signed_in">Nicht entfernt, noch angemeldet</string>
     <string name="md_still_removing">%1$s wird noch entfernt</string>
     <string name="md_scan">Scannen</string>

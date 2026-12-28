@@ -88,15 +88,20 @@ final class RemovedDevices {
     if waiting.isEmpty { go() } else { pause?.cancel() }
   }
 
-  private static func words(_ failed: YoRemovalFailed) -> String {
+  /// `banner`: one line; the page has room for what to do.
+  private static func words(_ failed: YoRemovalFailed, banner: Bool = false) -> String {
     let what = tr("%@ wasn’t removed", failed.removal.name)
+    if failed.problem == .openOtherDevice {
+      if banner { return what + ": " + tr(ProductText.openOtherDevice.english) }
+      return tr("%1$@ wasn’t removed because this device can’t remove others yet. Open Yo on your other device, then try again. If you no longer have it, sign in on a new device with your passkey or recovery key and remove %1$@ there.", failed.removal.name)
+    }
     return failed.problem.map { what + ": " + productProblemText(problem: $0, lang: .english) } ?? what
   }
 
   /// With the page closed: the banner over the list, until it is tapped (then it is tried again) or the page shows it.
   private func tell() {
     guard let removals, let last = removals.untold().last else { return }
-    let text = Self.words(last)
+    let text = Self.words(last, banner: true)
     banner = text
     Problems.shared.say(text, stays: true) { [weak self] in
       guard let self, let removals = self.removals else { return }

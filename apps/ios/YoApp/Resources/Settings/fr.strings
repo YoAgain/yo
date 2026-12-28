@@ -5,6 +5,8 @@
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "%@ ne pourra plus t’envoyer de Yo et oubliera ton compte. Tu pourras le reconnecter plus tard.";
 "%@ this month" = "%@ ce mois-ci";
 "%@ wasn’t removed" = "%@ n’a pas été retiré";
+"%1$@ wasn’t removed because this device can’t remove others yet. Open Yo on your other device, then try again. If you no longer have it, sign in on a new device with your passkey or recovery key and remove %1$@ there." = "%1$@ n’a pas été retiré, car cet appareil ne peut pas encore en retirer d’autres. Ouvre Yo sur ton autre appareil, puis réessaie. Si tu ne l’as plus, connecte-toi sur un nouvel appareil avec ta clé d’accès ou ta clé de secours et retires-y %1$@.";
+"Open Yo on Your Other Device" = "Ouvre Yo sur ton autre appareil";
 "%@, done" = "%@, terminé";
 "%@, test Yo to Yo roundtrip" = "%@, tester l’aller-retour Yo à Yo";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, aller-retour Yo à Yo : %2$@";

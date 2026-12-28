@@ -34,15 +34,35 @@ impl YoClient {
             Some(false) => return Ok(YoTakenOut::Gone),
             None => return Ok(YoTakenOut::Unknown),
         }
-        let problem = match self.remove_device(number) {
-            Ok(()) => return Ok(YoTakenOut::Gone),
-            Err(error) => product_problem_of(&own(error)?),
-        };
+        let Some(problem) = self.not_removed(number)? else { return Ok(YoTakenOut::Gone) };
         Ok(match listed()? {
             Some(true) => YoTakenOut::Listed { problem },
             Some(false) => YoTakenOut::Gone,
             None => YoTakenOut::Unknown,
         })
+    }
+}
+
+impl YoClient {
+    /// `remove_device`, and why it failed. The core names no more than the status of a refusal; a `409` to a device
+    /// without the vault is the hub's `409 vault` (Oy spec 2.6): only a device in it takes one out. It looks then whether
+    /// another device has let it in, and else offers itself anew, to be let in once Yo is opened there.
+    fn not_removed(&self, number: u8) -> Result<Option<Problem>, YoError> {
+        let try_it = || match self.remove_device(number) {
+            Ok(()) => Ok(None),
+            Err(error) => own(error).map(Some),
+        };
+        let mut refused = try_it()?;
+        if matches!(refused, Some(YoError::Refused { status: 409 })) && !self.has_vault() {
+            if let Err(error) = self.vault_sync() {
+                own(error)?;
+            }
+            if !self.has_vault() {
+                return Ok(Some(Problem::OpenOtherDevice));
+            }
+            refused = try_it()?;
+        }
+        Ok(refused.as_ref().map(product_problem_of))
     }
 }
 

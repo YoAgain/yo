@@ -1638,7 +1638,7 @@ internal class RowActions {
     ) {
         Box(Modifier.size(7.dp).background(Color.Red, CircleShape))
         val style = TextStyle(fontFamily = YoFont, fontSize = 16.sp, color = Color.Black)
-        Text(text, maxLines = 1, style = style)
+        Text(text, Modifier.weight(1f, fill = false), maxLines = 2, style = style)
         // The dots in a box of their own width: the word stays where it is while they come and go.
         if (offline) Box(Modifier.padding(start = 0.dp).width(18.dp).offset(x = (-6).dp).clearAndSetSemantics {}) { Text(".".repeat(dots), maxLines = 1, style = style) }
     }

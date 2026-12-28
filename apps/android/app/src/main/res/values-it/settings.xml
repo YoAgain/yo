@@ -65,6 +65,8 @@
     <string name="md_remove_message">Verrà disconnesso e non potrà inviare né ricevere Yo finché non sarà di nuovo collegato.</string>
     <string name="md_remove_title">Rimuovere %1$s?</string>
     <string name="md_not_removed">%1$s non è stato rimosso</string>
+    <string name="md_not_removed_open_other">%1$s non è stato rimosso perché questo dispositivo non può ancora rimuoverne altri. Apri Yo sull’altro dispositivo e riprova. Se non lo hai più, accedi su un nuovo dispositivo con la passkey o la chiave di recupero e rimuovi %1$s da lì.</string>
+    <string name="md_open_other_device">Apri Yo sull’altro dispositivo</string>
     <string name="md_still_signed_in">Non rimosso, ancora connesso</string>
     <string name="md_still_removing">Rimozione in corso: %1$s</string>
     <string name="md_scan">Scansiona</string>

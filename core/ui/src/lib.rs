@@ -147,6 +147,7 @@ copy! {
     ShowOrSaveKey => ("Show or Save Recovery Key", "Recovery Key anzeigen oder sichern"),
     StorageFull => ("Phone Storage Full · Free Up Space", "Telefonspeicher voll · Speicher freigeben"),
     StorageFullIPhone => ("iPhone Storage Full · Free Up Space", "iPhone-Speicher voll · Speicher freigeben"),
+    OpenOtherDevice => ("Open Yo on Your Other Device", "Öffne Yo auf deinem anderen Gerät"),
 }
 
 /// Why a user action did not happen, for the one red banner at the top (every action reports through it, none fails
@@ -174,6 +175,9 @@ pub enum Problem {
     /// A photo or video could not be written: the phone's storage is full. The apps tell it once and take it away
     /// when a write goes through again (iOS says "iPhone": `Text::StorageFullIPhone`).
     StorageFull,
+    /// This device is not in the account's vault yet, so it takes no other one out: a device that is in it lets it in
+    /// once Yo is opened there.
+    OpenOtherDevice,
 }
 
 impl Problem {
@@ -190,6 +194,7 @@ impl Problem {
             Self::WrongClock => Text::CheckDateTime,
             Self::Failed => Text::SomethingWentWrong,
             Self::StorageFull => Text::StorageFull,
+            Self::OpenOtherDevice => Text::OpenOtherDevice,
         }
         .get(lang)
     }
@@ -999,5 +1004,7 @@ mod tests {
         assert_eq!(Problem::StorageFull.text(German), "Telefonspeicher voll · Speicher freigeben");
         assert_eq!(Text::StorageFullIPhone.get(English), "iPhone Storage Full · Free Up Space");
         assert_eq!(Text::StorageFullIPhone.get(German), "iPhone-Speicher voll · Speicher freigeben");
+        assert!(!Problem::OpenOtherDevice.passing());
+        assert_eq!(Problem::OpenOtherDevice.text(English), "Open Yo on Your Other Device");
     }
 }

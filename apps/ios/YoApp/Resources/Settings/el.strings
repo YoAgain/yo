@@ -5,6 +5,8 @@
 "%@ can’t Yo you any more and forgets your account. You can connect it again later." = "Η υπηρεσία %@ δεν μπορεί πια να σου στέλνει Yo και ξεχνά τον λογαριασμό σου. Μπορείς να τη συνδέσεις ξανά αργότερα.";
 "%@ this month" = "%@ αυτόν τον μήνα";
 "%@ wasn’t removed" = "Δεν αφαιρέθηκε: %@";
+"%1$@ wasn’t removed because this device can’t remove others yet. Open Yo on your other device, then try again. If you no longer have it, sign in on a new device with your passkey or recovery key and remove %1$@ there." = "Δεν αφαιρέθηκε: %1$@. Αυτή η συσκευή δεν μπορεί ακόμη να αφαιρέσει άλλες. Άνοιξε το Yo στην άλλη συσκευή σου και δοκίμασε ξανά. Αν δεν την έχεις πια, συνδέσου σε μια νέα συσκευή με το κλειδί πρόσβασης ή ανάκτησης και αφαίρεσε εκεί: %1$@.";
+"Open Yo on Your Other Device" = "Άνοιξε το Yo στην άλλη συσκευή σου";
 "%@, done" = "%@, ολοκληρώθηκε";
 "%@, test Yo to Yo roundtrip" = "%@, δοκιμή μετάβασης-επιστροφής Yo σε Yo";
 "%@, Yo to Yo roundtrip: %@" = "%1$@, μετάβαση-επιστροφή Yo σε Yo: %2$@";
