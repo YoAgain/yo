@@ -64,6 +64,9 @@ internal class UploadRace(private val again: () -> Unit) {
             lines.close()
         }
     }
+    /** Nothing left the phone for so long that it hangs, and nobody gave it up ([Unanswered.Upload]): its place in the queue
+     *  is wanted by others. */
+    val silent = kotlinx.coroutines.CompletableDeferred<Unit>()
     val stopped get() = first.over
     /** Not wanted any more: both end. */
     @Synchronized fun stop() { done = true; first.end(); beside?.end() }

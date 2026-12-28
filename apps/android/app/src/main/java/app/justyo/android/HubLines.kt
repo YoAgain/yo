@@ -202,7 +202,10 @@ internal class Unanswered(
      *
      *  The same goes up beside it, once ([race]), when next to nothing left and the hub answers quickly on new
      *  connections: back in front, where the connection from before is most likely dead, after [raceMs]; else after twice
-     *  that and what may be on its way. While that one runs nothing is given up here. */
+     *  that and what may be on its way. While that one runs nothing is given up here.
+     *
+     *  Silent beyond the time after which it would be lost here, and still there (Yo not in front, no hub to ask, the
+     *  second hangs too): others may have its place ([UploadRace.silent]). Not sooner: what leaves of theirs hides its silence. */
     inner class Upload(
         private val call: Call, private val line: OkHttpClient, private val node: Boolean,
         private val quietMs: Long = 10_000, private val againMs: Long = 3_000,
@@ -221,6 +224,8 @@ internal class Unanswered(
         private var ask = 0L
         private var before = 0L
         private val start = looks.first().second
+        /** Since when less than [QUIET] left, whoever's, and what had left by then. */
+        private var still = looks.first()
         /** What had left when Yo was last seen behind; null once it sent again in front. */
         private var away: Long? = null
         /** The time in ns for what left and may not be there yet: no more than a line's buffers hold. */
@@ -250,6 +255,8 @@ internal class Unanswered(
             val (at, now) = clock() to sent()
             // Not told by this Android: nothing is known, nothing is done.
             if (now < 0) return
+            if (now - still.second >= QUIET) still = at to now
+            else if (at - still.first >= TimeUnit.MILLISECONDS.toNanos(2 * quietMs + againMs) + onItsWay(now)) race?.silent?.complete(Unit)
             looks.addLast(at to now)
             if (!front()) away = now else if (away?.let { now - it >= SILENT } == true) away = null
             if (raced(at, now)) { next = later(raceMs / 25); return }

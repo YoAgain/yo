@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -108,6 +107,15 @@ data class UndoStack(
 
 /** From here on an upload goes up alone (bytes): a video, or a photo of many details. */
 private const val LARGE = 1_000_000L
+
+/** [work] in a place of [own]. Once [silent] it goes on in [spare]'s, if that is free or as it gets free, and its own is the
+ *  next one's. */
+private suspend fun inPlace(own: Semaphore, spare: Semaphore, silent: Deferred<Unit>, work: suspend () -> Unit) = coroutineScope {
+    own.acquire()
+    var place = own
+    val moves = launch { silent.await(); spare.acquire(); place = spare; own.release() }
+    try { work() } finally { withContext(NonCancellable) { moves.cancelAndJoin() }; place.release() }
+}
 
 internal data class OutgoingPreview(val id: String, val video: Boolean)
 
@@ -646,6 +654,8 @@ class MediaQueue(
             val uploading = java.util.concurrent.ConcurrentHashMap<String, UploadRace>()
             // One large one at a time: halves of three help nobody on a slow line. Small ones go beside it.
             val large = Semaphore(1); val small = Semaphore(2)
+            // For one that hangs. A single one: where nothing gets through they are not all begun, each in memory.
+            val spare = Semaphore(1)
             // One whose pick is at the hub already: nothing is uploaded, so it waits for no upload.
             val there = Semaphore(1)
             // Those that have left the phone: only their answer is still to come.
@@ -664,11 +674,11 @@ class MediaQueue(
                         })
                         uploading[item.id] = race; uploads = true
                         launch(Dispatchers.IO) {
-                            try { (if (item.share?.let { it in picksThere } == true) there else if (item.media.size.toLong() >= LARGE) large else small).withPermit {
-                                if(c !== client() || version != generation || race.stopped) return@withPermit
+                            try { inPlace(if (item.share?.let { it in picksThere } == true) there else if (item.media.size.toLong() >= LARGE) large else small, spare, race.silent) {
+                                if(c !== client() || version != generation || race.stopped) return@inPlace
                                 val network = networks; val renewal = renewals
                                 try {
-                                    val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@withPermit
+                                    val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@inPlace
                                     // The second try beside it is always an upload of its own ([again]): if that one is there first, its Yo names [media].
                                     var shared: uniffi.yo.SharedUpload? = null; var events = emptyList<YoEvent>()
                                     val before = left()
