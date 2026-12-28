@@ -125,7 +125,6 @@ fn a_yo_to_somebody_new_that_waits_is_never_sent() {
         waits(&scene.yo.ok(&["send", &name]));
         assert!(scene.waiting() > 0, "{}", limit.0);
         waits(&scene.yo.ok(&["--json", "send", &format!("@{}", name.to_lowercase())]));
-        waits(&scene.yo.ok(&["send", &name, "--as-request"]));
         waits(&scene.yo.ok(&["send", scene.alice.user_id()]));
         let mut command = scene.yo.command();
         command.args(["send", &name]).env("NO_COLOR", "1");
@@ -139,7 +138,7 @@ fn a_yo_to_somebody_new_that_waits_is_never_sent() {
         scene.unlimited(limit);
         scene.yo.ok(&["sync", "--wait", "1"]);
         scene.yo.ok(&["sync"]);
-        assert_eq!(scene.seen(), 5, "{}: each once", limit.0);
+        assert_eq!(scene.seen(), 4, "{}: each once", limit.0);
         assert_eq!(scene.yo.ok(&["send", &name]), json!({ "sent": true }));
         assert_eq!(scene.seen(), 1, "{}", limit.0);
     }

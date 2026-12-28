@@ -4316,6 +4316,87 @@ fn a_send_waits_where_nobody_can_know() {
     assert!(a.send_waits(to_b()).is_some());
 }
 
+/// Blocking says nothing to the blocked one (core/SPEC.md 3.3): whatever they do, their app is told what it is told of a
+/// friend whose phone is off. One Yo or many, a photo, without a network, days later, over a restart.
+#[test]
+fn a_block_looks_like_a_phone_that_is_off() {
+    use yo::{SendTarget, YoUndelivered};
+    const HOUR: u64 = 60 * 60 * 1000;
+    let steps = |blocked: bool| -> Vec<String> {
+        let hub = TestHub::start();
+        let n = name_number();
+        let ha = Http::new(hub.url());
+        let a = shared_client(Arc::new(App(ha.clone())), &Disk::new(), &username(n), Some("ALICE"));
+        let b = client(&hub, &username(n + 1), "BOB", Disk::new());
+        a.send(SendTarget::Contact { id: username(n + 1) }, MessageKind::Yo).unwrap();
+        drain(&b);
+        b.accept(a.user_id()).unwrap();
+        drain(&a);
+        drain(&b);
+        if blocked {
+            b.set_blocked(a.user_id(), true).unwrap();
+            b.maintenance().unwrap();
+        }
+        let skew = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let clock = skew.clone();
+        a.core_for_tests(|c| {
+            c.set_clock(Arc::new(move || {
+                let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+                since.as_millis() as u64 + clock.load(std::sync::atomic::Ordering::Relaxed)
+            }))
+        });
+        let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
+        let mut all = Vec::new();
+        let look = |when: &str, all: &mut Vec<String>| {
+            let to_b = SendTarget::Contact { id: b.user_id() };
+            let (waits, held) = (a.send_waits(to_b).map(|w| w.text), a.request_held(b.user_id()));
+            let counts = (a.waiting(), a.waiting_unheld(), a.outbox_goes(), a.unsent_yos(), a.unsure());
+            all.push(format!("{when}: {waits:?} {held} {counts:?} {:?}", kept.users().len()));
+        };
+        let send = |when: &str, kind: MessageKind, all: &mut Vec<String>| {
+            let sent = a.send(SendTarget::Contact { id: b.user_id() }, kind).map(|events| events.len());
+            all.push(format!("{when}: {sent:?}"));
+            look(when, all);
+        };
+        let turn = |when: &str, all: &mut Vec<String>| {
+            for _ in 0..3 {
+                let events = a.sync(0).unwrap_or_default();
+                let told = events.iter().filter(|e| matches!(e, YoEvent::NotSent { .. })).count();
+                all.push(format!("{when}: {} events, {told} not sent", events.len()));
+                kept.took(events, a.clone(), 1);
+                let _ = a.after_sync();
+            }
+            look(when, all);
+        };
+        for i in 0..14 {
+            send(&format!("Yo {i}"), MessageKind::Yo, &mut all);
+        }
+        send("photo", a_photo(1), &mut all);
+        turn("read", &mut all);
+        let hub_at = std::mem::replace(&mut *ha.base.write().unwrap(), "http://127.0.0.1:9".into());
+        send("offline", MessageKind::Yo, &mut all);
+        turn("offline", &mut all);
+        *ha.base.write().unwrap() = hub_at;
+        a.core_for_tests(|c| c.pass_time_for_tests(2 * 60_000));
+        turn("network", &mut all);
+        for hours in [1, 22, 2, 24, 31 * 24] {
+            skew.fetch_add(hours * HOUR, std::sync::atomic::Ordering::Relaxed);
+            a.core_for_tests(|c| c.pass_time_for_tests(hours * HOUR));
+            turn(&format!("{hours} h on"), &mut all);
+            send(&format!("{hours} h on"), MessageKind::Yo, &mut all);
+        }
+        let got = drain(&b).iter().filter(|e| matches!(e, YoEvent::Message { .. })).count();
+        assert_eq!(got == 0, blocked, "{got}");
+        all
+    };
+    let (off, blocked) = (steps(false), steps(true));
+    assert!(off.iter().any(|s| s.starts_with("offline: Some")), "a network that is gone is told: {off:#?}");
+    for (blocked, off) in blocked.iter().zip(&off) {
+        assert_eq!(blocked, off);
+    }
+    assert_eq!(blocked.len(), off.len());
+}
+
 /// A friend's key is gone and no new one comes (they blocked someone, their app is away): a Yo waits a day, then it is
 /// over and told once. The bar's line stays over a restart; "Send as Request" gets the Yo there and ends it, and so does
 /// a later Yo the hub took, never one that only waits.

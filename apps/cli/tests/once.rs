@@ -344,64 +344,107 @@ fn parted(hub: &TestHub) -> (Yo, String, Client) {
     (yo, me, alice)
 }
 
-#[test]
-fn a_yo_goes_as_a_request_only_when_told_so_and_once() {
-    let hub = TestHub::start();
-    // Never by itself: it waits for their key.
-    let (yo, _, alice) = parted(&hub);
-    let waits = yo.ok(&["send", alice.user_id()]);
-    assert_eq!((&waits["sent"], &waits["waiting"]), (&json!(false), &json!("their_key")), "{waits}");
-    let _ = std::fs::remove_dir_all(&yo.state);
-
-    // Told so, under one id however often: once.
-    let (yo, me, mut alice) = parted(&hub);
-    let request = json!({ "id": "one", "command": ["send", alice.user_id(), "--as-request"] });
-    let listener = listening(&yo, None);
-    let socket = control_socket(&yo.state);
-    for _ in 0..3 {
-        let stream = UnixStream::connect(&socket).unwrap();
-        writeln!(&stream, "{request}").unwrap();
-        let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["out"]["sent"], true, "{line}");
-    }
-    drop(listener);
-    assert_eq!(seen(&mut alice, &me, None).len(), 1);
-    let _ = std::fs::remove_dir_all(&yo.state);
-
-    // Its process killed between the save and the word that it may go as a request, or later: once too.
-    for step in ["before the save", "after the save", "the hub has it", "carried out"] {
-        let (yo, me, mut alice) = parted(&hub);
-        let (code, answer) = killed_at(&yo, step, false, &["send", "--as-request", alice.user_id()]);
-        assert_eq!((code, &answer["sent"]), (0, &json!(true)), "killed at {step:?}: {answer}");
-        assert_eq!(seen(&mut alice, &me, None).len(), 1, "killed at {step:?}");
-        let _ = std::fs::remove_dir_all(&yo.state);
-    }
+/// A friend of `yo`'s account, each with the other's key.
+fn friend(hub: &TestHub, yo: &Yo, me: &str) -> Client {
+    let mut friend = someone(hub);
+    yo.ok(&["friends", "add", friend.user_id()]);
+    yo.ok(&["send", friend.user_id()]);
+    assert_eq!(seen(&mut friend, me, None).len(), 1);
+    friend.accept(me).unwrap();
+    friend.send(me, Content::Yo).unwrap();
+    yo.ok(&["sync", "--wait", "2"]);
+    friend
 }
 
+/// Everything a command shows: its exit code, what it prints and what it says beside it.
+fn shown(yo: &Yo, args: &[&str]) -> (Option<i32>, String, String) {
+    let out = yo.command().args(args).output().unwrap();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+/// A Yo that waits for a friend's new key says what one to a friend whose device is off says, word for word: whoever
+/// blocks somebody changes the key and never tells them, so a word of the wait would tell of the block (core/SPEC.md 3.3).
 #[test]
-fn a_groups_yo_is_no_request_nor_is_one_a_friends_key_takes() {
-    let mut config = oy_hub::config::Config::for_tests();
-    config.limits.requests_per_pair = 3;
-    let hub = TestHub::start_with(config, "127.0.0.1:0");
+fn a_yo_to_who_blocked_the_account_looks_like_one_to_a_device_that_is_off() {
+    let hub = TestHub::start();
     let (yo, me) = account(&hub);
-    let mut alice = someone(&hub);
-    let group = yo.ok(&["groups", "create", "Duo", alice.user_id()]);
-    let to = format!("group:{}", group["group"].as_str().unwrap());
-    let (code, answer) = yo.run(&["send", &to, "--as-request"]);
-    assert_eq!(code, 2, "{answer}");
-    assert!(answer["error"].as_str().unwrap().contains("for one person"), "{answer}");
-    assert_eq!(yo.ok(&["status"])["waiting"], 0);
-    // Between friends whose keys work the option changes nothing: sealed, so no limit on requests holds it.
-    yo.ok(&["send", alice.user_id()]);
-    alice.sync(1).unwrap();
-    alice.acknowledge_events();
-    alice.accept(&me).unwrap();
-    alice.send(&me, Content::Yo).unwrap();
-    yo.ok(&["sync", "--wait", "2"]);
-    for i in 0..6 {
-        assert_eq!(yo.ok(&["send", alice.user_id(), "--as-request"])["sent"], true, "Yo {i}");
+    let (off, mut blocks) = (friend(&hub, &yo, &me), friend(&hub, &yo, &me));
+    // What waits here by itself goes first.
+    yo.ok(&["sync"]);
+    let status = shown(&yo, &["status"]);
+    assert_eq!(serde_json::from_str::<Value>(&status.1).unwrap()["waiting"], 0, "{status:?}");
+    blocks.set_blocked(&me, true).unwrap();
+    blocks.maintenance().unwrap();
+
+    let on_a_terminal = |args: &[&str]| {
+        let mut command = yo.command();
+        command.args(args).env("NO_COLOR", "1");
+        let mut terminal = Terminal::open(command, 100, 24);
+        assert_eq!(terminal.process.exit_within(Duration::from_secs(60)), Some(0));
+        terminal.wait_for("\n");
+        std::thread::sleep(Duration::from_millis(200));
+        terminal.written()
+    };
+    let human = on_a_terminal(&["status"]);
+    // More than the hub takes of requests to one person: none of these is one.
+    for i in 0..12 {
+        let (to_off, to_blocks) = (shown(&yo, &["send", off.user_id()]), shown(&yo, &["send", blocks.user_id()]));
+        assert_eq!(to_off, (Some(0), "{\"sent\":true}\n".into(), String::new()), "Yo {i}");
+        assert_eq!(to_blocks, to_off, "Yo {i}");
+        assert_eq!(shown(&yo, &["status"]), status, "Yo {i}");
     }
-    assert_eq!(seen(&mut alice, &me, None).len(), 6);
+    let named = |who: &Client| on_a_terminal(&["send", who.user_id()]).replace(&who.user_id().to_uppercase(), "THEM");
+    let said = named(&off);
+    assert!(said.contains("Sent Yo"), "{said}");
+    assert_eq!(named(&blocks), said);
+    assert_eq!(on_a_terminal(&["status"]), human);
+
+    // The same from a listener, and asked again under the same id.
+    let listener = listening(&yo, None);
+    let ask = |id: &str, to: &str| {
+        let stream = UnixStream::connect(control_socket(&yo.state)).unwrap();
+        writeln!(&stream, "{}", json!({ "id": id, "command": ["send", to] })).unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        line.replace(id, "ID")
+    };
+    for _ in 0..2 {
+        let answer = ask("off", off.user_id());
+        assert!(answer.contains("\"sent\":true"), "{answer}");
+        assert_eq!(ask("blocks", blocks.user_id()), answer);
+    }
+    let waiting = |yo: &Yo| yo.ok(&["status"])["waiting"].clone();
+    assert_eq!(waiting(&yo), 0);
+    drop(listener);
+
+    // It is no more than looks: nothing came to who blocked, and it still waits here.
+    assert_eq!(echoes(&mut blocks, &me, None, QUIET).len(), 0);
+
+    // Without a network neither is sent, and both say so.
+    hub.stop();
+    let (to_off, to_blocks) = (yo.run(&["send", off.user_id()]), yo.run(&["send", blocks.user_id()]));
+    assert_eq!(to_off.1["sent"], false, "{to_off:?}");
+    assert_eq!(to_blocks, to_off);
+    assert_eq!(waiting(&yo), 2);
     let _ = std::fs::remove_dir_all(&yo.state);
+}
+
+/// Both made a new key and could not tell: the Yo waits, says no word of it and never goes as a request by itself or by
+/// an option, which would show that something waits (and tell the hub who writes). Its process killed: the same.
+#[test]
+fn a_yo_that_waits_for_a_key_never_goes_as_a_request() {
+    let hub = TestHub::start();
+    for step in [None, Some("after the save"), Some("the hub has it")] {
+        let (yo, me, mut alice) = parted(&hub);
+        let (code, answer) = match step {
+            None => yo.run(&["send", alice.user_id()]),
+            Some(step) => killed_at(&yo, step, false, &["send", alice.user_id()]),
+        };
+        assert_eq!((code, &answer), (0, &json!({ "sent": true })), "{step:?}");
+        let (code, answer) = yo.run(&["send", alice.user_id(), "--as-request"]);
+        assert_eq!(code, 2, "no such option: {answer}");
+        assert_eq!(echoes(&mut alice, &me, None, QUIET).len(), 0, "{step:?}");
+        let _ = std::fs::remove_dir_all(&yo.state);
+    }
 }
