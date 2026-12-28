@@ -1749,3 +1749,72 @@ fn serve_takes_the_networks_name_with_a_request() {
     let events = person.ok(&["sync", "--wait", "2"]);
     assert!(events.to_string().contains(served.yo.ok(&["whoami"])["user"].as_str().unwrap()), "{events}");
 }
+
+/// A device that is not in the account's vault yet cannot remove another where the hub keeps vaults only (`409 vault`):
+/// it says what to do, and both ways it names work.
+#[test]
+fn a_device_outside_the_vault_says_how_to_remove_another() {
+    let hub = vaults_only();
+    let holder = Yo::new(&hub);
+    let name = format!("Out{}", name_number());
+    holder.ok(&["register", &name]);
+    // Devices of before the vault.
+    let beside = || {
+        let yo = Yo::new(&hub);
+        std::fs::create_dir_all(&yo.state).unwrap();
+        std::fs::copy(holder.state.join("account"), yo.state.join("account")).unwrap();
+        yo.ok(&["register", &name]);
+        yo
+    };
+    let (outside, first, second) = (beside(), beside(), beside());
+    let number = |yo: &Yo| {
+        let devices = yo.ok(&["devices"]);
+        devices.as_array().unwrap().iter().find(|d| d["this"] == true).unwrap()["number"].to_string()
+    };
+    let (first, second) = (number(&first), number(&second));
+    let key = holder.ok(&["recovery", "rotate"])["recovery_key"].as_str().unwrap().to_owned();
+    assert_eq!(holder.ok(&["vault", "migrate"])["migrated"], "Made");
+
+    let (code, said) = outside.run(&["devices", "remove", &first]);
+    let text = said["error"].as_str().unwrap();
+    assert_eq!((code, said["retryable"].as_bool()), (1, Some(false)), "{said}");
+    assert!(text.contains("open Yo on your other device, then try again"), "{said}");
+    assert!(text.contains("yo signout, then yo signin --recovery-key"), "{said}");
+    assert_eq!(holder.ok(&["devices"]).as_array().unwrap().len(), 4, "none removed");
+
+    // The other device opened Yo: nothing else is needed here.
+    holder.ok(&["sync"]);
+    assert_eq!(outside.ok(&["devices", "remove", &first])["removed"].to_string(), first);
+    assert_eq!(holder.ok(&["devices"]).as_array().unwrap().len(), 3);
+
+    // No other device: signed out and in again with the Recovery Key.
+    outside.ok(&["signout", "--yes"]);
+    outside.ok(&["signin", "--recovery-key", &key]);
+    outside.ok(&["devices", "remove", &second]);
+    assert!(outside.ok(&["devices"]).as_array().unwrap().iter().all(|d| d["number"].to_string() != second));
+}
+
+/// An account with 16 devices: a phone signed in to make room takes the place itself, so one more has to go.
+#[test]
+fn a_sign_in_to_a_full_account_says_that_a_phone_takes_a_place_too() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    config.yo_mut().add_devices = true;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
+    let yo = Yo::new(&hub);
+    let name = format!("Full{}", name_number());
+    yo.ok(&["register", &name]);
+    let key = yo.ok(&["recovery", "rotate"])["recovery_key"].as_str().unwrap().to_owned();
+    yo.ok(&["vault", "migrate"]);
+    let secret: [u8; 32] = std::fs::read(yo.state.join("account")).unwrap().try_into().unwrap();
+    for _ in 2..=16 {
+        Client::register_username(Http::new(hub.url()), &name, Some(secret), None, Push::none()).unwrap();
+    }
+    let new = Yo::new(&hub);
+    let (code, said) = new.run(&["signin", "--recovery-key", &key]);
+    let text = said["error"].as_str().unwrap();
+    assert_eq!(code, 1, "{said}");
+    assert!(text.contains("16 devices: remove one on another device"), "{said}");
+    assert!(text.contains("it takes the freed place, so remove one more there"), "{said}");
+    assert!(text.ends_with("then yo signin again"), "{said}");
+}

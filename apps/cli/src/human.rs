@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(render("unblock", &json!({ "blocked": false })), "Unblocked");
         assert_eq!(render("stateless", &json!({ "stateless": true })), "Stateless: on");
         assert!(render("stateless", &json!({ "stateless": false })).starts_with("Stateless: off"));
-        assert_eq!(render("vault", &json!({ "vault": false, "doors": [] })), "The account has no vault");
+        assert_eq!(render("vault", &json!({ "vault": false, "doors": [] })), "No vault on this device");
         assert_eq!(render("sync", &json!([])), "Nothing new");
         assert_eq!(render("sync", &json!([{ "type": "profile", "user": "5811d23b0b" }])), "Nothing new");
         let events = json!([
