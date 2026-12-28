@@ -290,7 +290,7 @@ fn without_a_network_a_send_says_what_it_said() {
 }
 
 /// Nobody ever reads here: past the bound a send reads no more. What is held stays, the rest waits at the hub, and a
-/// `yo sync` gives all of it.
+/// `yo sync` gives all of it. The send says so once an hour, beside its answer.
 #[test]
 fn a_send_holds_no_more_than_so_many() {
     let mut machine = Machine::new();
@@ -300,19 +300,30 @@ fn a_send_holds_no_more_than_so_many() {
         let before = machine.way.requests.load(SeqCst);
         let mut command = machine.yo.command();
         command.args(["send", &alice]).env("YO_HELD", "3");
-        assert!(command.output().unwrap().status.success());
-        machine.way.requests.load(SeqCst) - before
+        let out = command.output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), json!({ "sent": true }));
+        (machine.way.requests.load(SeqCst) - before, String::from_utf8(out.stderr).unwrap())
     };
     let alone = machine.requests();
     machine.write(3);
-    assert!(send(&machine) > alone);
+    let (requests, said) = send(&machine);
+    assert!(requests > alone && said.is_empty(), "{said}");
     machine.write(2);
-    assert_eq!(send(&machine), alone, "three are held: nothing is read");
+    let (requests, said) = send(&machine);
+    assert_eq!(requests, alone, "three are held: nothing is read");
+    assert_eq!(said, "yo: 3 messages wait here unread, so yo send fetches no more: run yo sync\n");
+    let again = machine.yo.command().args(["send", &alice]).env("YO_HELD", "3").output().unwrap();
+    assert!(again.status.success() && again.stderr.is_empty(), "not with every Yo");
+    machine.an_hour_later();
+    let quiet = machine.yo.command().args(["-q", "send", &alice]).env("YO_HELD", "3").output().unwrap();
+    assert!(quiet.status.success() && quiet.stderr.is_empty(), "nothing with --quiet");
     let times = machine.synced();
     assert_eq!(times.len(), 5);
     assert!(times.is_sorted());
     machine.write(1);
-    assert!(send(&machine) > alone, "read again");
+    let (requests, said) = send(&machine);
+    assert!(requests > alone && said.is_empty(), "read again: {said}");
     assert_eq!(machine.synced().len(), 1);
 }
 
