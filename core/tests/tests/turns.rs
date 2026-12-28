@@ -308,6 +308,24 @@ fn an_inbox_is_acknowledged_without_the_turn() {
     }
 }
 
+/// The other process on the state never waits for a look at the bots: only one not kept yet takes a turn. (A phone in the
+/// background held a turn with nothing to do in it for 10 s.) The storage's own look at what is due takes one either way.
+#[test]
+fn bots_kept_already_take_no_turn() {
+    let hub = TestHub::start();
+    let (a, b) = friends(&hub);
+    let turns = || {
+        a.client.write_storage().unwrap();
+        a.turns.since().0.len()
+    };
+    turns();
+    let none = turns();
+    a.client.core_for_tests(|c| c.note_bot(&b.client.user_id(), true)).unwrap();
+    let new = turns();
+    assert!(new > none, "a new bot is written: {new} turns, {none} without one");
+    assert_eq!((none, turns()), (1, 1), "nothing to keep: the storage's turn only, before and after");
+}
+
 /// An ack that did not arrive goes again, one refused for its time is signed anew at once, and no Yo comes twice.
 #[test]
 fn an_ack_that_fails_goes_again_and_no_yo_comes_twice() {
