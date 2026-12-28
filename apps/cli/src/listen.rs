@@ -7,7 +7,7 @@ use crate::{Failure, FAILED, GONE};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -64,6 +64,8 @@ pub(crate) struct Listener<'a> {
     pub(crate) under_way: crate::once::UnderWay,
     /// Held while `deliver_held` runs.
     pub(crate) delivering: Mutex<()>,
+    /// Whether `keys_soon` is on.
+    pub(crate) trying: AtomicBool,
 }
 
 impl yo_core::shared::Locked for Listener<'_> {
@@ -339,6 +341,20 @@ impl Listener<'_> {
     fn command(&self, stream: UnixStream) {
         self.serve(stream);
         self.running.fetch_sub(1, Ordering::SeqCst);
+        self.keys_soon();
+    }
+
+    /// After a command: a Yo that waits for a friend's new key goes when that is worth its next try (the core says when),
+    /// not only once the long poll begun before it ends. One at a time, and only for tries sooner than that.
+    pub(crate) fn keys_soon(&self) {
+        let due = || self.client().key_due().filter(|ms| *ms < WAIT_S * 1000);
+        while due().is_some() && !self.trying.swap(true, Ordering::SeqCst) {
+            while let Some(ms) = due() {
+                std::thread::sleep(Duration::from_millis(ms));
+                yo_core::shared::deliver_left(self);
+            }
+            self.trying.store(false, Ordering::SeqCst);
+        }
     }
 
     /// One command from the control socket, its answer back.
@@ -434,6 +450,7 @@ pub fn listen(config: &Config, opened: Opened, args: &[String]) -> i32 {
         held: Mutex::default(),
         under_way: Default::default(),
         delivering: Default::default(),
+        trying: Default::default(),
         manual_ack,
         drain: drain_media.then_some(drain),
         running: AtomicUsize::new(0),
@@ -878,6 +895,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
 
         // Round 1: receive Alice's Yo and persist it so its inbox id is queued for POST /v1/inbox/ack in round 2.
@@ -974,6 +992,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
 
         // Alice sends a fresh Yo; round 1 receives and saves it, queueing a delivery receipt for Alice in round 2.
@@ -1070,6 +1089,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
 
         // Alice sends a Yo; maintenance_shared receives it and queues a receipt delivered outside the lock.
@@ -1152,6 +1172,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
 
         alice.send_yo(&bot_user).unwrap();
@@ -1218,6 +1239,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
 
         // 1) 401 on POST /v1/inbox/ack: ack_waiting retries once with a fresh signature and drains the ack.
@@ -1393,6 +1415,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
 
         http.fault("/v1/inbox", yo_tests::Fault::Answer(410));
@@ -1467,6 +1490,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         }
     }
 
@@ -1668,6 +1692,7 @@ mod tests {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
 
         let begun = listener.begun.load(Ordering::SeqCst);

@@ -354,6 +354,7 @@ impl Table {
             held: Mutex::default(),
             under_way: Default::default(),
             delivering: Default::default(),
+            trying: Default::default(),
         };
         // Which listener is the one now (a later one takes over): its connection's number, changed and compared only
         // with `out` locked, which is its. Whether the long poll runs, and whether it closes.
@@ -423,6 +424,8 @@ impl Table {
                             }
                             let _ = stream.set_write_timeout(Some(REQUEST_TIME));
                             let _ = (&stream).write_all(format!("{line}\n").as_bytes());
+                            drop(stream);
+                            listener.keys_soon();
                         });
                     }
                     // Older than the one now, its request only read later: it does not take over, and is let go.
