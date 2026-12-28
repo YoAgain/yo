@@ -58,6 +58,13 @@ pub fn for_hub(url: &str) -> Option<&'static Pins> {
     PINS.iter().find(|p| p.host == host)
 }
 
+/// The known hub whose trust roots all of `roots` are: its network, whatever address it is reached at (a service's
+/// `127.0.0.1`). A hub of other roots gives no sender a certificate that holds here.
+pub fn network_of(roots: &[[u8; 32]]) -> Option<&'static str> {
+    let pinned = |pins: &Pins, root: &[u8; 32]| pins.trust_roots.iter().any(|pin| *pin == oyip::b64(root));
+    PINS.iter().find(|pins| !roots.is_empty() && roots.iter().all(|root| pinned(pins, root))).map(|pins| pins.host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::host;

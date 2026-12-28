@@ -30,12 +30,14 @@ fn app_header() -> String {
     format!("yo/cli/{BUILD} {}", crate::VERSION)
 }
 
-/// Where the account lives and how its hub is reached: flags, else the environment (`YO_STATE`, `YO_HUB`,
+/// Where the account lives and how its hub is reached: flags, else the environment (`YO_STATE`, `YO_HUB`, `YO_NETWORK`,
 /// `YO_TRUST_ROOTS`, `YO_ZK_PARAMS`; lists comma separated). `YO_RECOVERY_LOOKUPS` only from the environment.
 #[derive(Clone)]
 pub struct Config {
     pub state: PathBuf,
     pub hub: Option<String>,
+    /// The network's name where the hub's host is not it (`--network`, `YO_NETWORK`; else known by its trust roots).
+    pub network: Option<String>,
     /// The hub's sender-certificate trust roots (spec 4.1): without one no sealed Yo opens.
     pub trust_roots: Vec<[u8; 32]>,
     /// The hub's zkgroup public params (spec 3.4): without them no group.
@@ -53,7 +55,8 @@ pub struct Config {
 pub const HUB_KEY: &str = "--hub-key";
 
 /// The flags of the account and its hub, each with a value.
-pub const FLAGS: &[&str] = &["--state", "--profile", "--hub", HUB_KEY, "--trust-root", "--zk-params", "--ohttp-key"];
+pub const FLAGS: &[&str] =
+    &["--state", "--profile", "--hub", "--network", HUB_KEY, "--trust-root", "--zk-params", "--ohttp-key"];
 
 /// `$XDG_DATA_HOME/yo`, else `~/.local/share/yo`.
 pub fn default_state() -> Option<String> {
@@ -111,6 +114,7 @@ impl Config {
                 .unwrap_or_default()
         };
         let (mut state, mut hub) = (env("YO_STATE"), env("YO_HUB"));
+        let mut network = env("YO_NETWORK");
         let mut profile = env("YO_PROFILE");
         let (mut trust_roots, mut zk, mut roots_given) = (Vec::new(), env("YO_ZK_PARAMS"), false);
         let mut i = 0;
@@ -122,6 +126,7 @@ impl Config {
                 "--state" => state = Some(value),
                 "--profile" => profile = Some(value),
                 "--hub" => hub = Some(value),
+                "--network" => network = Some(value),
                 HUB_KEY => {} // from before, ignored (`main` says so)
                 "--trust-root" => (roots_given, _) = (true, trust_roots.push(key32("--trust-root", &value)?)),
                 "--zk-params" => zk = Some(value),
@@ -136,6 +141,19 @@ impl Config {
             trust_roots =
                 list("YO_TRUST_ROOTS").iter().map(|k| key32("YO_TRUST_ROOTS", k)).collect::<Result<_, _>>()?;
         }
+        let network = match (network.map(|name| name.trim().to_ascii_lowercase()), pins) {
+            // A known hub is its own network, whatever a script's environment says of another.
+            (Some(name), Some(pins)) if name != pins.host => {
+                return Err(Failure::usage(format!("--network: {} is a network of its own", pins.host)));
+            }
+            (Some(name), _) => {
+                yo_core::vault::VaultScope::new(&name, "yo")
+                    .map_err(|_| Failure::usage("--network NAME: the hub's public host, such as hub.justyo.app"))?;
+                Some(name)
+            }
+            (None, Some(_)) => None,
+            (None, None) => crate::pins::network_of(&trust_roots).map(str::to_owned),
+        };
         // A known hub (live or dev) without pins given: those the apps pin.
         if let Some(pins) = pins {
             if trust_roots.is_empty() {
@@ -164,8 +182,9 @@ impl Config {
             .or_else(default_state)
             .ok_or_else(|| Failure::usage("no account folder: use --state DIR or YO_STATE"))?;
         let hub = Some(hub.trim_end_matches('/').to_owned());
+        let state = state.into();
         let config =
-            Config { state: state.into(), hub, trust_roots, zk_params, recovery_lookups, ohttp_keys, small_envelopes };
+            Config { state, hub, network, trust_roots, zk_params, recovery_lookups, ohttp_keys, small_envelopes };
         Ok((config, &args[i..]))
     }
 
@@ -747,16 +766,20 @@ fn configure(client: &mut Client, config: &Config) -> Result<(), Failure> {
     if let Some(scope) = vault_scope(config) {
         client.set_vault_scope(scope);
     }
-    let host = config.hub.as_deref().and_then(crate::pins::host);
-    client.allow_vault_remake(host.as_deref() == Some(crate::pins::TEST_NETWORK));
+    client.allow_vault_remake(network(config).as_deref() == Some(crate::pins::TEST_NETWORK));
     Ok(())
 }
 
-/// The network (the hub's host, as the apps pin it) and the app an account identity is bound to (Oy spec 2.6): an
-/// identity bound for another is none here. None (no host of `a-z 0-9 . -`, e.g. an IPv6 address): no vault.
+/// The network's name: the one given, else the hub's host. A service reaches the hub of its own node at `127.0.0.1`,
+/// which is no network's name.
+fn network(config: &Config) -> Option<String> {
+    config.network.clone().or_else(|| config.hub.as_deref().and_then(crate::pins::host))
+}
+
+/// The network (as the apps pin it) and the app an account identity is bound to (Oy spec 2.6): an identity bound for
+/// another is none here. None (no name of `a-z 0-9 . -`, e.g. an IPv6 address): no vault.
 pub(crate) fn vault_scope(config: &Config) -> Option<yo_core::vault::VaultScope> {
-    let host = config.hub.as_deref().and_then(crate::pins::host)?;
-    yo_core::vault::VaultScope::new(&host, "yo").ok()
+    yo_core::vault::VaultScope::new(&network(config)?, "yo").ok()
 }
 
 /// Opens the registered account; a registration under way when it stopped is finished first.
@@ -1143,6 +1166,7 @@ mod tests {
         Config {
             state: PathBuf::new(),
             hub: Some(hub),
+            network: None,
             trust_roots: Vec::new(),
             zk_params: None,
             recovery_lookups: None,

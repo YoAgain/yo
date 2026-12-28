@@ -782,6 +782,7 @@ mod tests {
         Config {
             state: dir,
             hub: None,
+            network: None,
             trust_roots: Vec::new(),
             zk_params: None,
             recovery_lookups: None,

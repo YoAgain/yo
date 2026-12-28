@@ -1,8 +1,8 @@
 //! yo: a Yo account on the command line. On a terminal it speaks to a person (text, `yo tui`); piped or with
 //! `--json` every command prints one JSON value and `yo listen` one JSON line per event. Bots drive it (README.md).
 //!
-//!   yo [--profile NAME] [--state DIR] [--hub URL] [--trust-root KEY]… [--zk-params PARAMS] [--ohttp-key CONFIG]…
-//!      [--json] [--quiet] [--no-color] COMMAND …
+//!   yo [--profile NAME] [--state DIR] [--hub URL] [--network NAME] [--trust-root KEY]… [--zk-params PARAMS]
+//!      [--ohttp-key CONFIG]… [--json] [--quiet] [--no-color] COMMAND …
 //!
 //! Every request goes wrapped (Oblivious HTTP, spec 4.1) to the hub's pinned OHTTP key.
 //!
@@ -108,6 +108,8 @@ FLAGS
       --profile NAME  Another account, by a name you choose (YO_PROFILE)
       --state DIR     Account folder (YO_STATE); wins over --profile
       --hub URL       Hub (YO_HUB; default https://hub.justyo.app)
+      --network NAME  The hub's public host, if --hub is another address
+                      of it (YO_NETWORK)
       --trust-root K…, --zk-params P, --ohttp-key C…
                       Keys to pin (built in for known hubs)
   -h, --help          Show help
@@ -338,7 +340,7 @@ const HELP_EXIT: &str = "Exit codes:
 
 const HELP_ENV: &str = "Environment (a flag wins over its variable):
   YO_PROFILE, YO_STATE  The account, as --profile and --state
-  YO_HUB                The hub, as --hub
+  YO_HUB, YO_NETWORK    The hub, as --hub and --network
   YO_TRUST_ROOTS, YO_ZK_PARAMS, YO_OHTTP_KEYS
                         Keys to pin, several with commas (one YO_ZK_PARAMS)
   YO_JSON=1             JSON output, as --json

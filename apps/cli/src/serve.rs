@@ -40,8 +40,9 @@ const TICK: Duration = Duration::from_millis(200);
 /// How long a request may take to arrive.
 const REQUEST_TIME: Duration = Duration::from_secs(10);
 /// The environment a request may give an account: the hub and its pins, as `yo` reads them (`Config::parse`).
-const ENV: [&str; 7] = [
+const ENV: [&str; 8] = [
     "YO_HUB",
+    "YO_NETWORK",
     "YO_HUB_KEYS", // from before, ignored: a service host may still send it
     "YO_TRUST_ROOTS",
     "YO_ZK_PARAMS",
