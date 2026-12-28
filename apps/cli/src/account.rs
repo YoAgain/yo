@@ -1113,6 +1113,32 @@ mod tests {
         assert_eq!((name, build.split('/').next(), version), (Some("yo"), Some("cli"), Some(crate::VERSION)));
     }
 
+    /// The network of an account's identity: the hub's host; at another address (a service's `127.0.0.1`) that of the
+    /// known hub whose trust roots are given. One of roots of its own is named by its host as ever.
+    #[test]
+    fn the_network_is_known_by_its_trust_roots() {
+        let scope = |hub: &str, roots: &[&str]| {
+            let (hub, roots) = (hub.to_owned(), roots.join(","));
+            let var = |name: &str| match name {
+                "YO_HUB" => Some(hub.clone()),
+                "YO_TRUST_ROOTS" => Some(roots.clone()),
+                "YO_STATE" => Some("/nowhere".into()),
+                _ => None,
+            };
+            let (config, _) = Config::parse_with(&[], &var).unwrap();
+            vault_scope(&config).unwrap().network
+        };
+        let own = oyip::b64(&yo_tests::trust_root());
+        for pins in crate::pins::PINS {
+            assert_eq!(scope("http://127.0.0.1:8080", pins.trust_roots), pins.host);
+            assert_eq!(scope("http://127.0.0.1:8080", &pins.trust_roots[..1]), pins.host, "from before a new one");
+            assert_eq!(scope("http://127.0.0.1:8080", &[pins.trust_roots[0], &own]), "127.0.0.1", "not its alone");
+            assert_eq!(scope(&format!("https://{}", pins.host), &[&own]), pins.host);
+        }
+        assert_eq!(scope("http://127.0.0.1:8080", &[&own]), "127.0.0.1");
+        assert_eq!(scope("http://127.0.0.1:8080", &[]), "127.0.0.1");
+    }
+
     fn at(hub: String) -> Config {
         Config {
             state: PathBuf::new(),

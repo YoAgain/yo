@@ -1673,3 +1673,79 @@ fn a_send_does_not_swallow_that_yos_are_missing() {
     assert_eq!(missed(&yo.ok(&["sync"])), 0, "once");
     let _ = std::fs::remove_dir_all(&yo.state);
 }
+
+/// A hub that keeps vaults only (`vault_enforce`): a lookup of an account with one brings its identity.
+fn vaults_only() -> TestHub {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.yo_mut().vault = true;
+    config.yo_mut().add_devices = true;
+    config.yo_mut().vault_enforce = true;
+    TestHub::start_with(config, "127.0.0.1:0")
+}
+
+/// A person with a vault, who knows the hub by its public name (here `localhost`), and their user id.
+fn with_a_vault(hub: &TestHub) -> (Yo, String) {
+    let person = Yo { hub: hub.url().replace("127.0.0.1", "localhost"), ..Yo::new(hub) };
+    let user = person.ok(&["register", &format!("Vlt{}", name_number())])["user"].as_str().unwrap().to_owned();
+    person.ok(&["recovery", "rotate"]);
+    assert_eq!(person.ok(&["vault", "migrate"])["migrated"], "Made");
+    (person, user)
+}
+
+fn yos_of(events: &serde_json::Value) -> usize {
+    events.as_array().unwrap().iter().filter(|e| e["type"] == "message" && e["content"] == "yo").count()
+}
+
+/// A service talks to the hub of its own node at `127.0.0.1`, people under its public name, which their identities are
+/// bound to: told the network's name (`YO_NETWORK`, `--network`) it answers an account with a vault. Without it the
+/// identity is another network's, and nothing goes.
+#[test]
+fn a_service_at_its_nodes_own_address_answers_an_account_with_a_vault() {
+    let hub = vaults_only();
+    let (person, user) = with_a_vault(&hub);
+    let service = Yo::new(&hub);
+    let name = format!("Svc{}", name_number());
+    service.ok(&["register", &name]);
+    person.ok(&["add", &name]);
+    assert_eq!(person.ok(&["send", &name])["sent"], true);
+    assert_eq!(yos_of(&service.ok(&["sync", "--wait", "1"])), 0, "no name given: not even shown");
+    let (code, said) = service.run(&["send", &user]);
+    assert!(code != 0 || said["sent"] == false, "no name given: {said}");
+    assert_eq!(yos_of(&person.ok(&["sync", "--wait", "1"])), 0);
+
+    let named = |args: &[&str]| {
+        let out = service.command().env("YO_NETWORK", "localhost").args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(person.ok(&["send", &name])["sent"], true);
+    let came = named(&["sync", "--wait", "2"]);
+    assert_eq!(yos_of(&came), 1, "{came} {}", named(&["status"]));
+    assert_eq!(named(&["send", &user])["sent"], true);
+    assert!(yos_of(&person.ok(&["sync", "--wait", "2"])) >= 1, "the answer is there");
+    assert_eq!(service.ok(&["--network", "localhost", "send", &user])["sent"], true);
+    assert_eq!(yos_of(&person.ok(&["sync", "--wait", "2"])), 1);
+}
+
+/// The same through `yo serve`, which holds the services' accounts of a node: the name comes with the request.
+#[test]
+fn serve_takes_the_networks_name_with_a_request() {
+    let hub = vaults_only();
+    let (person, user) = with_a_vault(&hub);
+    let root = Served::root();
+    let yo = Yo { state: root.join("account"), hub: hub.url() };
+    yo.ok(&["register", &format!("Svc{}", name_number())]);
+    let served = Served::start(root, yo, "");
+    let mut env: serde_json::Map<String, serde_json::Value> = (served.yo.command().get_envs())
+        .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), serde_json::json!(v?.to_str()?))))
+        .filter(|(k, _)| k != "YO_STATE" && k != "YO_BIN")
+        .collect();
+    env.insert("YO_NETWORK".into(), serde_json::json!("localhost"));
+    let mut host = served.connect();
+    let request = serde_json::json!({ "state": served.yo.state, "env": env, "command": ["send", user] });
+    std::io::Write::write_all(&mut host.0.get_ref(), format!("{request}\n").as_bytes()).unwrap();
+    let answer = host.next(Duration::from_secs(20)).unwrap();
+    assert!(answer.to_string().contains("\"sent\":true"), "{answer}");
+    let events = person.ok(&["sync", "--wait", "2"]);
+    assert!(events.to_string().contains(served.yo.ok(&["whoami"])["user"].as_str().unwrap()), "{events}");
+}
