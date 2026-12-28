@@ -65,6 +65,10 @@ pub fn before(config: &Config, command: &[String]) {
     let until = Instant::now() + WITHIN;
     let Ok(Some(guest)) = account::open_guest(config, |transport| Arc::new(Until { transport, until })) else { return };
     let account::Guest { mut client, held, _lock } = guest;
+    // With it a friend's request to send again waits too: only who runs this can end that.
+    if held >= most() && !crate::mode().quiet {
+        eprintln!("yo: {held} messages wait here unread, so yo send fetches no more: run yo sync");
+    }
     client.read_inbox_for(WITHIN);
     let read = read(config, &mut client, held, until);
     // Tells the hub what is saved here; not told, it comes again and is known.
