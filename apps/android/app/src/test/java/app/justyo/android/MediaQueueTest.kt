@@ -408,6 +408,87 @@ class MediaQueueTest {
         assertEquals("each once", listOf(1, 2, 3), core.asked.sorted())
     }
 
+    /** The [first] uploads to begin (friends' begin in any order) hang until [over], each looked at as on a phone
+     *  ([Unanswered.Upload], its times a hundredth) with Yo not in front, where nobody gives them up. [leaves]: the bytes that
+     *  left the phone so far. */
+    private inner class Hanging(private val first: Int, private val leaves: () -> Long = { 0 }) {
+        val over = CountDownLatch(1); val begun = CopyOnWriteArrayList<Int>()
+        private val up = java.util.concurrent.atomic.AtomicInteger(); val most = java.util.concurrent.atomic.AtomicInteger()
+        private val lines = HubLines { okhttp3.OkHttpClient() }
+        private val looks = app.justyo.android.Unanswered(lines, front = { false }, there = { false }, ready = { })
+        val core = Core("A", upload = { photo ->
+            val hangs = synchronized(begun) { begun += photo; begun.size <= first }
+            most.accumulateAndGet(up.incrementAndGet(), ::maxOf)
+            if (hangs) {
+                val call = lines.up.newCall(okhttp3.Request.Builder().url("http://127.0.0.1/").build())
+                val watch = looks.Upload(call, lines.up, true, 100, 30, UploadRace.current.get()!!.race, 50, sent = leaves)
+                try { over.await() } finally { watch.end() }
+            }
+            up.decrementAndGet()
+        }) { }
+        init { sessions.begin(core) }
+        /** All but those that hang went. */
+        suspend fun othersWent(photos: IntRange) {
+            until("the others went") { photos.count { queue.went("$it") == true } == photos.count() - first }
+            assertTrue("those hang", begun.take(first).none { it in core.asked })
+        }
+        suspend fun allWent(photos: IntRange) {
+            over.countDown()
+            until("all went") { photos.all { queue.went("$it") == true } }
+            assertEquals("each up once", photos.toList(), begun.sorted()); assertEquals("each sent once", photos.toList(), core.asked.sorted())
+        }
+    }
+
+    /** Two small ones hang, silent: the others go meanwhile. */
+    @Test fun smallOnesThatHangHoldUpNoOther() = runBlocking {
+        val hang = Hanging(2)
+        line("A", 1, 2, 3, 4, uploaded = false, targets = listOf("a", "b", "c", "d"))
+        queue.wake()
+        hang.othersWent(1..4)
+        hang.allWent(1..4)
+    }
+
+    @Test fun aLargeOneThatHangsHoldsUpNoOther() = runBlocking {
+        val hang = Hanging(1)
+        line("A", 1, 2, 3, uploaded = false, targets = listOf("a", "b", "c"), sizes = listOf(9_000_000, 3_000_000, 2_000_000))
+        queue.wake()
+        hang.othersWent(1..3)
+        hang.allWent(1..3)
+    }
+
+    /** What still leaves is only slow: nothing is put on its line. */
+    @Test fun oneOnlySlowKeepsItsPlace() = runBlocking {
+        val began = System.nanoTime()
+        val hang = Hanging(5) { (System.nanoTime() - began) / 1_000_000 * (2 * QUIET / 100) }
+        line("A", 1, 2, 3, 4, 5, uploaded = false, targets = listOf("a", "b", "c", "d", "e"), sizes = listOf(1, 1, 9_000_000, 9_000_000, 1))
+        queue.wake()
+        until("they are on their way") { hang.begun.size == 3 }
+        delay(1_500); assertEquals("two small, one large", 3, hang.begun.size)
+        hang.allWent(1..5)
+    }
+
+    /** Nothing gets through: one more begins, not all of them, with their videos in memory. */
+    @Test fun ofManyThatHangOnlyOneMoreBegins() = runBlocking {
+        val hang = Hanging(8)
+        line("A", 1, 2, 3, 4, 5, 6, 7, 8, uploaded = false, targets = (1..8).map { "f$it" }, sizes = List(8) { if (it < 4) 9_000_000 else 1 })
+        queue.wake()
+        until("they are on their way") { hang.begun.size >= 3 }
+        delay(1_500); assertTrue("the hub takes 4: ${hang.most}", hang.most.get() <= 4)
+        hang.allWent(1..8)
+        assertTrue("the hub takes 4: ${hang.most}", hang.most.get() <= 4)
+    }
+
+    /** Its place is another's, not its turn: what comes after it to the same friend still waits for it. */
+    @Test fun whatIsBehindOneThatHangsStillWaits() = runBlocking {
+        val hang = Hanging(1)
+        line("A", 1, 2, 3, uploaded = false, targets = listOf("a", "a", "a"))
+        queue.wake()
+        until("it is on its way") { hang.begun.size == 1 }
+        delay(1_000); assertEquals(listOf(1), hang.begun); assertEquals(emptyList<Int>(), hang.core.asked)
+        hang.allWent(1..3)
+        assertEquals("in order", listOf(1, 2, 3), hang.core.asked)
+    }
+
     /** What each friend got, in order, over a line on which `slow` hangs until [free]. The core uploads one at a time per pick;
      *  the same pick twice to one friend is an upload of its own. */
     private inner class SlowLine(private val slow: String, private val items: List<Pair<String, String>>) : YoClient(NoHandle) {
