@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # The library's photo encoding (PhotoEncoding.swift, #16) on Linux: at most two at once, all of them done, one that
-# fails retried once, and the words for those that could not be made.
+# fails retried once, the words for those that could not be made, and what goes has even sides (MediaFile.swift).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+media="$here/../YoApp/Sources/YoApp/Shared/MediaFile.swift"
+grep -q 'evenSides(white.width, white.height)' "$media" || { echo "MediaFile.photo: sides not made even"; exit 1; }
+{ echo "enum Sides {"; sed -n '/static func evenSides/,/^  }/p' "$media"; echo "}"; } > "$tmp/Sides.swift"
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 final class Count: @unchecked Sendable {
@@ -49,9 +52,12 @@ do {
   var unsent = UnsentPhotos()
   check(unsent.add(at: 100) == 1 && unsent.add(at: 101) == 2 && unsent.add(at: 109) == 3, "one send")
   check(unsent.add(at: 130) == 1, "a later send starts again")
-  print("Photo encoding: two at once, all made, retried once, failures told passed")
+  // Both sides even, a row less at most: Android opens no HEIC with an odd one (a 3:2 photo is 2048x1367).
+  check(Sides.evenSides(2048, 1367) == (2048, 1366) && Sides.evenSides(1367, 2048) == (1366, 2048), "odd")
+  check(Sides.evenSides(2048, 1536) == (2048, 1536) && Sides.evenSides(1, 3) == (1, 2), "even, or one pixel")
+  print("Photo encoding: two at once, all made, retried once, failures told, even sides passed")
 }
 SWIFT
 swiftc -module-cache-path "$tmp/modules" -swift-version 6 "$here/../YoApp/Sources/YoApp/Shared/PhotoEncoding.swift" \
-  "$tmp/main.swift" -o "$tmp/check"
+  "$tmp/Sides.swift" "$tmp/main.swift" -o "$tmp/check"
 "$tmp/check"
