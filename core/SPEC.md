@@ -255,7 +255,8 @@ keys and blocking are OyIP's (§3.3). In Yo:
 - "Requests from strangers" (storage `ro`, §4.3) is on by default. Off, clients drop strangers and unjoined groups
   silently.
 - Blocking is local and says nothing to the blocked sender: with no group in common they see what they see of a friend
-  whose phone is off, whatever they send and however often (§3.2).
+  whose phone is off, whatever they send and however often (§3.2). What they write meanwhile is never shown, not after
+  the block is taken back either (OyIP §3.3, Blocking); only what was written within a minute before that may be.
 
 ### 3.4 Groups
 
