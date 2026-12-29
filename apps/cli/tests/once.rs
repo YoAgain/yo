@@ -430,15 +430,26 @@ fn a_yo_to_who_blocked_the_account_looks_like_one_to_a_device_that_is_off() {
     let _ = std::fs::remove_dir_all(&yo.state);
 }
 
-/// Both made a new key and could not tell: they find each other by themselves, and no Yo goes as a request, neither by
-/// itself nor by an option: more arrive than the hub takes of requests. Its process killed: the same.
+/// Signed requests the hub counted, of all senders (spec 3.3: only those name one).
+fn requests(db: &std::path::Path) -> i64 {
+    let db = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    db.query_row("SELECT coalesce(sum(n), 0) FROM stat_request", [], |row| row.get(0)).unwrap()
+}
+
+/// Both made a new key and could not tell: the Yo says no word of it and never goes as a request, by itself or by an
+/// option, which would show that something waits and tell the hub who writes. Its process killed: the same.
 #[test]
-fn a_yo_to_a_friend_with_a_new_key_never_goes_as_a_request() {
+fn a_yo_that_waits_for_a_key_never_goes_as_a_request() {
+    let dir = std::env::temp_dir().join(format!("yo-requests-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("hub.db");
     let mut config = oy_hub::config::Config::for_tests();
-    config.limits.requests_per_pair = 3;
+    config.db_path = db.to_str().unwrap().into();
     let hub = TestHub::start_with(config, "127.0.0.1:0");
     for step in [None, Some("after the save"), Some("the hub has it")] {
-        let (yo, me, mut alice) = parted(&hub);
+        let (yo, _, mut alice) = parted(&hub);
+        // The hub has her new key: only that one, or a request, is taken.
+        alice.maintenance().unwrap();
         let (code, answer) = match step {
             None => yo.run(&["send", alice.user_id()]),
             Some(step) => killed_at(&yo, step, false, &["send", alice.user_id()]),
@@ -446,10 +457,17 @@ fn a_yo_to_a_friend_with_a_new_key_never_goes_as_a_request() {
         assert_eq!((code, &answer), (0, &json!({ "sent": true })), "{step:?}");
         let (code, answer) = yo.run(&["send", alice.user_id(), "--as-request"]);
         assert_eq!(code, 2, "no such option: {answer}");
-        for i in 0..5 {
-            assert_eq!(yo.ok(&["send", alice.user_id()]), json!({ "sent": true }), "{step:?}, Yo {i}");
-        }
-        assert_eq!(echoes(&mut alice, &me, None, QUIET).len(), 6, "{step:?}");
+        yo.ok(&["sync"]);
+        assert_eq!(requests(&db), 0, "{step:?}");
         let _ = std::fs::remove_dir_all(&yo.state);
     }
+    // One to somebody new is one: the count counts.
+    let (yo, _) = account(&hub);
+    let mut new = someone(&hub);
+    new.sync(0).unwrap();
+    new.maintenance().unwrap();
+    yo.ok(&["send", new.user_id()]);
+    assert_eq!(requests(&db), 1);
+    let _ = std::fs::remove_dir_all(&yo.state);
+    let _ = std::fs::remove_dir_all(&dir);
 }
