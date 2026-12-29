@@ -2369,8 +2369,8 @@ fn chance(seed: u64) {
         println!("STUCK to the end; a vault sync {synced:?}, then {:?}", after.as_ref().map(Vec::len));
         show(after.unwrap_or_default(), false);
     }
-    // Who was refused meanwhile waits its minute, then sends again.
-    let waits = |c: &YoClient| c.core_for_tests(|c| c.waiting()) > 0;
+    // Who was refused meanwhile waits its minute, then sends again; what waits for a friend's key alone is told nobody.
+    let waits = |c: &YoClient| c.core_for_tests(|c| c.waiting().max(c.unsent_for_tests())) > 0;
     // Both of its clocks.
     let later_by = |c: &YoClient, minutes: u64| {
         let later = move || yo_core::wall_ms() + minutes * 61_000;
