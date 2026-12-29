@@ -56,6 +56,8 @@ android {
         manifestPlaceholders["yoAppLabel"] = "Yo"
         minSdk = 33
         targetSdk = 37
+        // Photos through Android's own decoders and encoders, on an emulator: how to run it says the class.
+        testInstrumentationRunner = "app.justyo.android.PhotosOnDevice"
         versionCode = yoVersionCode
         versionName = yoVersionName
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -115,6 +117,7 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
     sourceSets["main"].java.directories.add("build/generated/yo")
+    sourceSets["androidTest"].assets.directories.add("src/test/resources/photos")
     sourceSets["main"].jniLibs.directories.add("build/rustJniLibs")
     packaging { jniLibs { useLegacyPackaging = true } }
     lint { warningsAsErrors = true; abortOnError = true }

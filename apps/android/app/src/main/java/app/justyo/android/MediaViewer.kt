@@ -1,7 +1,6 @@
 package app.justyo.android
 
 import android.animation.ValueAnimator
-import android.graphics.ImageDecoder
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -19,7 +18,6 @@ import uniffi.yo.productHoldZoom
 import kotlin.math.roundToInt
 import android.media.AudioManager
 import android.media.MediaPlayer
-import java.nio.ByteBuffer
 import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.PredictiveBackHandler
@@ -125,14 +123,7 @@ sealed interface MediaTouch {
             if(item.video) {
                 video=withContext(Dispatchers.IO) { File(context.cacheDir,"view-${UUID.randomUUID()}.mp4").also { it.writeBytes(bytes);files+=it } }
             } else {
-                bitmap=withContext(Dispatchers.IO) {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
-                        val scale = minOf(1.0, 2048.0 / maxOf(info.size.width, info.size.height))
-                        decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1),
-                            (info.size.height * scale).toInt().coerceAtLeast(1))
-                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    }
-                }
+                bitmap=withContext(Dispatchers.IO) { decodePhoto(bytes, 2048.0) }
                 audio.shows(video = false, soundTrack = false, muted = muted)
                 ready=true
             }
