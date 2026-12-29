@@ -1035,15 +1035,8 @@ fn read(path: &str, max: usize) -> Result<Vec<u8>, Failure> {
 
 /// A Yo, with a photo from a file or a received photo or video sealed anew. No video from a file: the CLI could check
 /// neither its length nor take out its metadata (spec 3.2).
-///
-/// `AS_REQUEST`: what then waits for their key goes as a request, which names this account to the server (the person's
-/// choice after `not_sent`). With a key that works it goes sealed all the same.
 fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
-    let (as_request, args) = as_request(args);
     let target = Target::parse(to);
-    if as_request && matches!(target, Target::Group(_)) {
-        return Err(Failure::usage(format!("{AS_REQUEST} is for one person: a group's Yo cannot go as a request")));
-    }
     if !context.listening && matches!(target, Target::Group(_)) {
         crate::account::refresh_group_send_if_due(context.config, context.client);
     }
@@ -1059,7 +1052,7 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
                 .ok_or_else(|| Failure::usage("--media: not a media reference from an event"))?;
             resend(context, to, content)?
         }
-        _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -] [--as-request]")),
+        _ => return Err(Failure::usage("usage: yo send TO [--photo JPEG | --media -]")),
     };
     let count = |target: &Target| waits(&context.client(), target).iter().map(|e| e.count).sum::<usize>();
     let failed = |error: yo_core::Error| match crate::gone(&error) {
@@ -1088,10 +1081,6 @@ fn send(context: &Context, to: &str, args: &[&str]) -> Outcome {
         Err(error) if crate::gone(&error) && count() <= before => return Err(maybe_arrived(error.into())),
         Err(error) => return Err(error.into()),
     }
-    if as_request {
-        request_waiting(context, &target)?;
-        return sent_after_its_round(context, &target);
-    }
     sent(context, &target)
 }
 
@@ -1101,46 +1090,6 @@ fn person(context: &Context, target: &Target) -> yo_core::Result<Target> {
         Target::User(to) => shared::user_for(&Sending(context), to).map(Target::User),
         Target::Group(_) => Ok(target.clone()),
     }
-}
-
-/// `sent`, not while the listener's round has it: a round may take it only after `while_under_way` looked, so that is
-/// asked again, for 10 s at most.
-fn sent_after_its_round(context: &Context, target: &Target) -> Outcome {
-    let started = std::time::Instant::now();
-    loop {
-        while_under_way(context, target, || started.elapsed().as_secs() < 10);
-        let said = sent(context, target)?;
-        if said["waiting"] != waiting_reason(OutboxReason::Sending) || started.elapsed().as_secs() >= 10 {
-            return Ok(said);
-        }
-    }
-}
-
-/// The option that lets a Yo go as a request.
-pub const AS_REQUEST: &str = "--as-request";
-
-/// Whether the option is there, and the others.
-fn as_request<'a, 'b>(args: &'b [&'a str]) -> (bool, &'b [&'a str]) {
-    match args {
-        [rest @ .., last] if *last == AS_REQUEST => (true, rest),
-        _ => (false, args),
-    }
-}
-
-/// What waits for one person goes as a request, now or with the next delivery: only a device gone for good is an error.
-fn request_waiting(context: &Context, target: &Target) -> Result<(), Failure> {
-    let mut client = context.client();
-    let Some(user) = waits(&client, target).first().map(|e| e.user.clone()) else { return Ok(()) };
-    let sent = client.send_as_request(&user);
-    drop(client);
-    match sent.map_err(Failure::from) {
-        Ok(events) => (context.emit)(events),
-        Err(failure) if failure.code == crate::GONE => {
-            return Err(if waits(&context.client(), target).is_empty() { maybe_arrived(failure) } else { failure })
-        }
-        Err(_) => {}
-    }
-    Ok(())
 }
 
 /// A command whose id was saved by a run before, which gave no answer: never carried out again. What waits goes now, and
@@ -1158,11 +1107,6 @@ pub fn done_before(context: &Context, command: &[String], became: Became) -> Out
                 Err(error) if crate::gone(&error) => return Err(error.into()),
                 Err(error) => unnamed = Some(error),
             }
-        }
-        // Queued, but its process may have ended before it was let go as a request.
-        let words: Vec<&str> = command.iter().map(String::as_str).collect();
-        if words[0] == "send" && as_request(&words).0 {
-            request_waiting(context, &target)?;
         }
         deliver_waiting(context)?;
         while_under_way(context, &target, || {
@@ -1208,7 +1152,8 @@ fn deliver_waiting(context: &Context) -> Result<(), Failure> {
 /// when if the hub said (a request past the hub's limit, `429`, spec 4.1; no answer; their inbox full): it goes by
 /// itself later, with the next command, a sync or the listener, and once only, so a script need not send it again. A
 /// request held while its target may have added this account reads the inbox once first: their key waits there (sent
-/// when they added or answered, spec 3.3), and with it what waits goes at once, as a friend's.
+/// when they added or answered, spec 3.3), and with it what waits goes at once, as a friend's. What waits for a friend's
+/// new key alone is not among it (`Client::outbox_view`): it is said to be sent, as to a device that is off.
 fn sent(context: &Context, target: &Target) -> Outcome {
     let mut waiting = waits(&context.client(), target);
     // Tried, and the hub took it neither for them nor for this account's other devices, for no reason of theirs: a
@@ -1272,16 +1217,15 @@ fn waits(client: &Client, target: &Target) -> Vec<OutboxEntry> {
     view
 }
 
-/// Why something waits in the outbox, as `send` says it.
+/// Why something waits in the outbox, as `send` says it. No word of a friend's key: that may be a block (spec 3.3).
 fn waiting_reason(reason: OutboxReason) -> &'static str {
     match reason {
         OutboxReason::Sending => "sending",
         OutboxReason::Next => "next",
         OutboxReason::RateLimited => "rate_limited",
-        OutboxReason::TheirKey => "their_key",
         OutboxReason::Roster => "roster",
         OutboxReason::InboxFull => "inbox_full",
-        OutboxReason::Offline => "offline",
+        OutboxReason::Offline | OutboxReason::TheirKey => "offline",
         OutboxReason::Blocked => "blocked",
         OutboxReason::Unconfirmed => "unconfirmed",
         OutboxReason::Outdated => "outdated",

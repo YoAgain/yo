@@ -2141,8 +2141,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** A tap on "Not Delivered" asks, and sends nothing by itself. */
     fun askUndelivered(friend: Friend) { mutable.update { it.copy(undelivered = friend) } }
     fun undeliveredSeen() { mutable.update { it.copy(undelivered = null) } }
-    /** The person's choice: what nobody got goes again, plain Yos as one; `asRequest`: signed, so the hub sees who sends. */
-    suspend fun sendAgain(friend: Friend, asRequest: Boolean) {
+    /** The person's choice: what nobody got goes again, plain Yos as one. */
+    suspend fun sendAgain(friend: Friend) {
         val c = client ?: return
         val user = friend.user ?: return
         click()
@@ -2158,7 +2158,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             showUndelivered()
             val events = again.events.toMutableList()
             // What fails here goes later from the outbox. Should it end again, it comes back with its event.
-            if (again.queued) try { events += if (asRequest) c.sendAsRequest(user) else c.deliver() }
+            if (again.queued) try { events += c.deliver() }
                 catch (e: YoException.Replaced) { throw e } catch (_: YoException) { }
             if (c !== client) return
             val error = again.error

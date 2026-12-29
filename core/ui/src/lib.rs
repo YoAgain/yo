@@ -429,12 +429,11 @@ pub fn notification_summary_line(
     line
 }
 
-/// The question behind "Not Delivered". The same whatever the reason, and none is hinted at: it may be a block.
+/// The question behind "Not Delivered". The same whatever the reason, and none is hinted at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Undelivered {
     pub title: String,
     pub text: String,
-    pub as_request: String,
     pub again: String,
     pub cancel: String,
 }
@@ -442,11 +441,7 @@ pub struct Undelivered {
 pub fn undelivered_question(name: &str) -> Undelivered {
     Undelivered {
         title: Text::NotDelivered.get(Language::English).into(),
-        text: format!(
-            "Your Yo to {name} couldn’t be delivered. Sending it as a request may help. Yo’s server will see that this \
-             request is from you."
-        ),
-        as_request: "Send as Request".into(),
+        text: format!("Your Yo to {name} couldn’t be delivered."),
         again: "Try Again".into(),
         cancel: "Cancel".into(),
     }

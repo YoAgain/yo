@@ -277,8 +277,7 @@ struct FriendList: View {
     .alert(
       undelivered?.words.title ?? "", isPresented: $undelivered.isPresent, presenting: undelivered
     ) { asked in
-      Button(asked.words.asRequest) { sendAgain(asked, asRequest: true) }.accessibilityIdentifier("undelivered.request")
-      Button(asked.words.again) { sendAgain(asked, asRequest: false) }.accessibilityIdentifier("undelivered.again")
+      Button(asked.words.again) { sendAgain(asked) }.accessibilityIdentifier("undelivered.again")
       Button(asked.words.cancel, role: .cancel) {}.accessibilityIdentifier("undelivered.cancel")
     } message: { asked in
       Text(asked.words.text)

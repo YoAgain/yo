@@ -328,7 +328,8 @@ fn a_blocked_contact_loses_sealed_delivery_at_once_the_others_keep_it() {
         a.sync(0).unwrap();
         a.after_sync().unwrap();
     }
-    assert_eq!((a.outbox_view().len(), a.dropped()), (1, 0), "it waits: {:?}", a.drop_reasons());
+    assert_eq!((a.unsent_for_tests(), a.dropped()), (1, 0), "it waits: {:?}", a.drop_reasons());
+    assert_eq!((a.outbox_view(), a.waiting(), a.request_held(b.user_id())), (vec![], 0, false), "and nothing says so");
     assert_eq!(kinds(&ha, &b).0, signed, "never signed instead");
     assert_eq!(yos(&b.sync(0).unwrap(), &a), 0);
     // C back: the inbox brings the new key, and the waiting Yo goes, sealed.
@@ -367,8 +368,8 @@ fn a_contact_without_the_new_key_waits_for_it_and_is_never_signed() {
     c.send_yo(&pb).unwrap();
     c.sync(0).unwrap();
     c.after_sync().unwrap();
-    assert_eq!((c.waiting(), c.dropped()), (1, 0), "{:?}", c.drop_reasons());
-    assert!(c.request_held(b.user_id()) && c.waiting_unheld() == 0, "B's row says it, no banner");
+    assert_eq!((c.unsent_for_tests(), c.dropped()), (1, 0), "{:?}", c.drop_reasons());
+    assert!(!c.request_held(b.user_id()) && c.waiting() == 0, "nothing says it: it could be a block");
     assert_eq!(yos(&b.sync(0).unwrap(), &c), 0);
     // C's inbox takes it again: the key comes, and the Yo goes by itself, sealed, once.
     assert!(!hb.faults.lock().unwrap().is_empty(), "refused until now");
@@ -474,8 +475,11 @@ fn a_contact_that_missed_the_new_key_gets_it_again_and_all_that_waited_goes() {
     for _ in 0..15 {
         b.send_yo(&pa).unwrap();
     }
-    assert_eq!((b.waiting(), b.dropped()), (15, 0), "{:?}", b.drop_reasons());
-    assert!(kinds(&hb, &a).1 - sealed <= 2, "the refused key is not tried for each");
+    assert_eq!((b.unsent_for_tests(), b.dropped()), (15, 0), "{:?}", b.drop_reasons());
+    assert!(
+        kinds(&hb, &a).1 - sealed <= 15 + 2,
+        "asked for once with each new one, so it is known that the hub is there"
+    );
     let mut shown = 0;
     for _ in 0..3 {
         b.sync(0).unwrap();
@@ -544,7 +548,7 @@ fn a_second_stale_key_drops_nothing() {
         a.set_blocked(other.user_id(), true).unwrap();
         shown += yos(&a.maintenance().unwrap(), &b);
         b.send_yo(&pa).unwrap();
-        assert_eq!((b.waiting() > 0, b.dropped()), (true, 0), "refused: {:?}", b.drop_reasons());
+        assert_eq!((b.unsent_for_tests() > 0, b.dropped()), (true, 0), "refused: {:?}", b.drop_reasons());
         b.sync(0).unwrap();
         b.after_sync().unwrap();
     }
@@ -599,7 +603,7 @@ fn warm_send_recovers_a_rotated_access_key() {
         let case = format!("lost update: {lost_update}, refused: {refusal:?}");
         let mut shown = yos(&b.sync(0).unwrap(), &a);
         if lost_update || refusal.is_some() {
-            assert_eq!((a.waiting(), shown), (1, 0), "{case}: it waits");
+            assert_eq!((a.unsent_for_tests(), shown), (1, 0), "{case}: it waits");
             later(&mut a, 2 * HOUR);
             later(&mut b, 2 * HOUR);
             for _ in 0..3 {
@@ -609,7 +613,7 @@ fn warm_send_recovers_a_rotated_access_key() {
                 shown += yos(&b.sync(0).unwrap(), &a);
             }
         }
-        assert_eq!((a.waiting(), a.dropped()), (0, 0), "{case}: {:?}", a.drop_reasons());
+        assert_eq!((a.unsent_for_tests(), a.dropped()), (0, 0), "{case}: {:?}", a.drop_reasons());
         assert_eq!(shown, 1, "{case}: once");
         assert_eq!(kinds(&ha, &b).0, signed, "{case}: never signed");
     }

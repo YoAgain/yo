@@ -2868,12 +2868,6 @@ impl YoClient {
         Ok(Some(all))
     }
 
-    /// "Send as Request" (spec 3.3): what waits for `user` (id) goes signed, so the hub learns who writes to them. Only
-    /// after the person chose it: `YoUndelivered::queue_again` first, then this.
-    pub fn send_as_request(&self, user: String) -> Result<Vec<YoEvent>, YoError> {
-        Ok(self.hand_after(self.with(|c| c.send_as_request(&user))??))
-    }
-
     /// Uploads a sealed photo or video for its Yo to `target`: the chat or the group's sessions opened first if
     /// needed, the upload without the client. What opening received.
     pub fn upload_media_to(

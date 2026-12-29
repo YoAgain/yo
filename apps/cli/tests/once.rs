@@ -430,11 +430,13 @@ fn a_yo_to_who_blocked_the_account_looks_like_one_to_a_device_that_is_off() {
     let _ = std::fs::remove_dir_all(&yo.state);
 }
 
-/// Both made a new key and could not tell: the Yo waits, says no word of it and never goes as a request by itself or by
-/// an option, which would show that something waits (and tell the hub who writes). Its process killed: the same.
+/// Both made a new key and could not tell: they find each other by themselves, and no Yo goes as a request, neither by
+/// itself nor by an option: more arrive than the hub takes of requests. Its process killed: the same.
 #[test]
-fn a_yo_that_waits_for_a_key_never_goes_as_a_request() {
-    let hub = TestHub::start();
+fn a_yo_to_a_friend_with_a_new_key_never_goes_as_a_request() {
+    let mut config = oy_hub::config::Config::for_tests();
+    config.limits.requests_per_pair = 3;
+    let hub = TestHub::start_with(config, "127.0.0.1:0");
     for step in [None, Some("after the save"), Some("the hub has it")] {
         let (yo, me, mut alice) = parted(&hub);
         let (code, answer) = match step {
@@ -444,7 +446,10 @@ fn a_yo_that_waits_for_a_key_never_goes_as_a_request() {
         assert_eq!((code, &answer), (0, &json!({ "sent": true })), "{step:?}");
         let (code, answer) = yo.run(&["send", alice.user_id(), "--as-request"]);
         assert_eq!(code, 2, "no such option: {answer}");
-        assert_eq!(echoes(&mut alice, &me, None, QUIET).len(), 0, "{step:?}");
+        for i in 0..5 {
+            assert_eq!(yo.ok(&["send", alice.user_id()]), json!({ "sent": true }), "{step:?}, Yo {i}");
+        }
+        assert_eq!(echoes(&mut alice, &me, None, QUIET).len(), 6, "{step:?}");
         let _ = std::fs::remove_dir_all(&yo.state);
     }
 }

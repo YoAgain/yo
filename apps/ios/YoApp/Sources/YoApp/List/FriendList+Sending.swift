@@ -273,12 +273,12 @@ extension FriendList {
     var tooSoon: Bool { Date.now.timeIntervalSince(came) * 1000 < Double(productQuestionGuardMs()) }
   }
 
-  func sendAgain(_ asked: Undelivered, asRequest: Bool) {
+  func sendAgain(_ asked: Undelivered) {
     guard !asked.tooSoon else { return }
     Haptic.sendClick()
     let friend = asked.friend
     Task {
-      let said = await inbox.sendAgain(friend, asRequest: asRequest, accounts: accounts, friends: friends)
+      let said = await inbox.sendAgain(friend, accounts: accounts, friends: friends)
       if let said { showSent(to: friend, said, thenOnTop: said == BarSendText.sentYo) }
     }
   }

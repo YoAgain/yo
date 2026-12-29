@@ -156,16 +156,9 @@ fn usage(name: &str) -> Option<&'static str> {
         "send" => {
             "yo send NAME|USER|group:ID [--photo JPEG]
 yo send NAME|USER|group:ID --media -
-yo send NAME|USER [--photo JPEG | --media -] --as-request
 
 --media -     Passes a photo or video on: its reference (\"ref\", from
               yo listen) on stdin.
---as-request  After yo listen said \"not_sent\": sends the Yo to them as a
-              request, with whatever else still waits for them. Yo's
-              server then sees who it is from, which it never does
-              otherwise. Only for one person, not for a group. An agent
-              or script uses it only when the person asked for exactly
-              this, never by itself.
 
 If nothing here looked for an hour, it first sees whether a friend asks for a
 Yo again. What else came waits for yo sync or yo listen."
@@ -196,10 +189,8 @@ long time, or too many new people wrote at once. Whose is not known.
 --drain-media  For a bot that needs no photos: each is fetched and thrown
                away, never opened.
 
-\"not_sent\" says that a Yo was given up and did not arrive: their key had
-changed and the new one never came. No reason is known. To send it all the
-same: yo send NAME --as-request (see yo help send first, as Yo's server
-then sees who it is from; an agent asks the person)."
+\"not_sent\" says that a Yo was given up and did not arrive. No reason is
+known."
         }
         "sync" | "inbox" => {
             "yo sync [--wait S] [--drain-media]
@@ -654,16 +645,6 @@ fn is_target(word: &str) -> bool {
             && word.trim_start_matches('@').chars().all(|c| c.is_alphanumeric() || "_.-".contains(c)))
 }
 
-/// A send's `--as-request`, wherever it stands but as the name of a file, taken out: whether it was there.
-fn without_as_request(mut args: Vec<&str>) -> (Vec<&str>, bool) {
-    let sends = args.first().is_some_and(|c| *c == "send" || !VERBS.contains(c) && is_target(c));
-    let at = (1..args.len()).find(|&i| sends && args[i] == commands::AS_REQUEST && args[i - 1] != "--photo");
-    if let Some(at) = at {
-        args.remove(at);
-    }
-    (args, at.is_some())
-}
-
 /// The commands of v1 (`friends add`, `services list`, `yo NAME`) as the verbs a listener runs (the old ones, which
 /// stay for bots); the account and system commands here.
 fn dispatch(config: &Config, command: &[String]) -> i32 {
@@ -672,7 +653,6 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
     let stateless = command.first().is_some_and(|c| c == "signin") && command.iter().any(|w| w == "--stateless");
     let args: Vec<&str> = command.iter().map(String::as_str).filter(|w| !(stateless && *w == "--stateless")).collect();
     let words = |w: &[&str]| -> Vec<String> { w.iter().map(|s| s.to_string()).collect() };
-    let (args, as_request) = without_as_request(args);
     let internal: Vec<String> = match args.as_slice() {
         ["help", "output"] => return text(HELP_OUTPUT),
         ["help", "exit-codes"] => return text(HELP_EXIT),
@@ -767,10 +747,8 @@ fn dispatch(config: &Config, command: &[String]) -> i32 {
         [name, rest @ ..] if !VERBS.contains(name) && is_target(name) => {
             [vec!["send".to_string(), name.to_string()], words(rest)].concat()
         }
-        _ if as_request => words(&args),
         _ => command.to_vec(),
     };
-    let internal = if as_request { [internal, words(&[commands::AS_REQUEST])].concat() } else { internal };
     let kind = internal.first().cloned().unwrap_or_default();
     if kind == "listen" {
         return listen_or_print(config, &internal);
@@ -1160,27 +1138,6 @@ mod tests {
         for wrong in [&[][..], &["--human"], &["anna", "ben"], &["anna", "--humn"]] {
             assert_eq!(name_and_flags(wrong), None, "{wrong:?}");
         }
-    }
-
-    #[test]
-    fn a_send_takes_as_request_anywhere_and_no_other_command_does() {
-        for words in ["send anna --as-request", "send --as-request anna", "anna --as-request"] {
-            let (rest, asked) = without_as_request(words.split(' ').collect());
-            assert!(asked && !rest.contains(&"--as-request") && rest.contains(&"anna"), "{words}");
-        }
-        let photo = without_as_request(vec!["send", "--as-request", "--photo", "x.jpg", "anna"]);
-        assert_eq!(photo, (vec!["send", "--photo", "x.jpg", "anna"], true));
-        for words in
-            [vec!["send", "anna"], vec!["send", "anna", "--photo", "--as-request"], vec!["add", "--as-request"]]
-        {
-            assert_eq!(without_as_request(words.clone()), (words, false));
-        }
-        let help = command_help("send").unwrap();
-        assert!(
-            help.contains("server then sees who it is from") && help.contains("only when the person asked"),
-            "{help}"
-        );
-        assert!(command_help("listen").unwrap().contains("--as-request"));
     }
 
     #[test]

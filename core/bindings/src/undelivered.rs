@@ -31,7 +31,7 @@ pub struct YoUndelivered {
     file: Arc<dyn UndeliveredFile>,
 }
 
-/// What `queue_again` did: then `deliver` or `send_as_request`. The `error` is of the first that did not go, or of
+/// What `queue_again` did: then `deliver`. The `error` is of the first that did not go, or of
 /// one that waits for their key or update (`product_wait_of`).
 #[derive(uniffi::Record)]
 pub struct QueuedAgain {

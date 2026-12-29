@@ -218,18 +218,21 @@ learn nothing of it.
 | 11 Probe, 12 ProbeReply | Adopted; the apps' round-trip check in Settings probes the service `PING` (§3.5). |
 | 13 Sync | Adopted: Read (Seen, above) and StorageChanged. |
 
-- **Not delivered.** A Yo to a contact that waited until its end (OyIP §3.3, `Event::NotSent`) turns the contact's bar
+- **Not delivered.** A Yo to a contact that waited until its end (OyIP §4.1, `Event::NotSent`) turns the contact's bar
   to "Not Delivered", without push, sound or banner and always in the same words: the app names no reason and hints at
-  none. A tap asks and sends nothing by itself: "Send as Request" (signed, so the hub sees who sends), "Try Again"
-  (sealed, it waits again) or "Cancel" (the line stays). Plain Yos go again as one, photos and videos each. The line
-  goes with the choice, with a later Yo the hub took, and with the contact removed or blocked. The phone keeps for it
-  only what the Yos carried, sealed: of a photo or video the reference and key of the hub's file, 20 a contact, 28 days.
-- **When a wait ends.** For a friend's new key after 24 h, for a group's endorsement after 3 days (OyIP §3.3, §3.4). For
-  a limit, a full inbox or a sender certificate only after 30 days (OyIP §4.1). A plain Yo's line is kept 28 days from
-  that end. Known limit: a photo or video that waited so long is gone at the hub, so its bar says nothing.
+  none. A tap asks and sends nothing by itself: "Try Again" or "Cancel" (the line stays). Plain Yos go again as one,
+  photos and videos each. The line goes with the choice, with a later Yo the hub took, and with the contact removed or
+  blocked. The phone keeps for it only what the Yos carried, sealed: of a photo or video the reference and key of the
+  hub's file, 20 a contact, 28 days.
+- **A Yo that waits for a friend's new key alone** says "Sent Yo", as one to a phone that is off, and nothing of it is
+  told later: not on the bar, in a notification, by the command line, in a count or an exit code. It could be a block
+  (§3.3). After 24 h it ends, unsaid (OyIP §3.3). Removing the friend and adding them again asks for the key.
+- **When a wait ends.** For a group's endorsement after 3 days (OyIP §3.4). For a limit, a full inbox or a sender
+  certificate only after 30 days (OyIP §4.1). A plain Yo's line is kept 28 days from that end. Known limit: a photo or
+  video that waited so long is gone at the hub, so its bar says nothing.
 - **In a group** the sender is not told that one member did not get a Yo: the event says so, the apps show nothing yet.
-- What the hub has not taken yet says "Waiting to Send" everywhere (list, watches, widgets, Siri), never "Sent". A Yo
-  still on its way after half a second says "Sending" in the list.
+- What else the hub has not taken yet says "Waiting to Send" everywhere (list, watches, widgets, Siri), never "Sent". A
+  Yo still on its way after half a second says "Sending" in the list.
 - **Yo Not Sent Yet.** One silent notification on this phone, 15 minutes after the app was left, while a Yo, photo or
   video of the person's own waits for this phone to send it. It names nobody, comes once for each, never while one may be
   on its way, and goes once all is sent. On the iPhone only for what the app itself keeps, not for what waits in the core's
@@ -251,7 +254,8 @@ keys and blocking are OyIP's (§3.3). In Yo:
 - Clients MUST attach the profile key (`With` 7) to every Yo to contacts and joined members.
 - "Requests from strangers" (storage `ro`, §4.3) is on by default. Off, clients drop strangers and unjoined groups
   silently.
-- Blocking is local and says nothing to the blocked sender.
+- Blocking is local and says nothing to the blocked sender: with no group in common they see what they see of a friend
+  whose phone is off, whatever they send and however often (§3.2).
 
 ### 3.4 Groups
 

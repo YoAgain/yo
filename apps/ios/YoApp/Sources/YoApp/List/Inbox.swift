@@ -791,9 +791,8 @@ final class Inbox {
     }
   }
 
-  /// "Not Delivered", decided: what nobody got goes again, plain Yos as one; `asRequest`: signed, so the hub sees who
-  /// sends. What its bar says then; nil: nothing was left to send (a tap before this one, another device).
-  func sendAgain(_ friend: Friend, asRequest: Bool, accounts: AccountStore, friends: Friends) async -> String? {
+  /// "Not Delivered", decided: what nobody got goes again, plain Yos as one. What its bar says then; nil: nothing was left to send (a tap before this one, another device).
+  func sendAgain(_ friend: Friend, accounts: AccountStore, friends: Friends) async -> String? {
     let failed = productText(text: .notSent, lang: .english)
     guard let user = friend.user, let client = accounts.client else { return failed }
     do { try await ready(client, accounts) } catch {
@@ -808,7 +807,7 @@ final class Inbox {
         if again.queued {
           // In the outbox: what fails here goes later from there. Should it end again, it comes back with its event.
           do {
-            events += try asRequest ? client.sendAsRequest(user: user) : client.deliver()
+            events += try client.deliver()
           } catch YoError.Replaced { throw YoError.Replaced } catch {}
         }
         return (

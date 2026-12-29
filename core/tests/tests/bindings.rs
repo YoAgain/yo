@@ -4397,44 +4397,18 @@ fn a_block_looks_like_a_phone_that_is_off() {
     assert_eq!(blocked.len(), off.len());
 }
 
-/// A friend's key is gone and no new one comes (they blocked someone, their app is away): a Yo waits a day, then it is
-/// over and told once. The bar's line stays over a restart; "Send as Request" gets the Yo there and ends it, and so does
-/// a later Yo the hub took, never one that only waits.
+/// The hub takes nothing of A's for B for a month: then a Yo is over and told once. The bar's line stays over a restart;
+/// "Try Again" gets the Yo there and ends it, and so does a later Yo the hub took, never one that only waits.
 #[test]
-fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
+fn a_yo_nobody_got_is_told_and_goes_again_once_chosen() {
     use yo::{SendTarget, YoUndelivered};
-    const DAY: u64 = 24 * 60 * 60 * 1000;
     let hub = TestHub::start();
-    let n = name_number();
-    let (pa, pb, px) = (username(n), username(n + 1), username(n + 2));
-    let (ha, hb) = (Http::new(hub.url()), Http::new(hub.url()));
-    let a = shared_client(Arc::new(App(ha.clone())), &Disk::new(), &pa, Some("ALICE"));
-    let b = shared_client(Arc::new(App(hb.clone())), &Disk::new(), &pb, Some("BOB"));
-    let x = client(&hub, &px, "MALLORY", Disk::new());
+    let (a, b, skew, ha) = apart(&hub);
     let to_b = || SendTarget::Contact { id: b.user_id() };
-    for (other, name) in [(&a, &pb), (&x, &pb)] {
-        other.send(SendTarget::Contact { id: name.clone() }, MessageKind::Yo).unwrap();
-        drain(&b);
-        b.accept(other.user_id()).unwrap();
-        drain(other);
-        drain(&b);
-    }
-    let lost = |on: bool| {
-        hb.faults.lock().unwrap().clear();
-        if on {
-            for _ in 0..40 {
-                hb.fault(&oyip::net::api::deliver_path(&yo_tests::user_id(&a.user_id())), yo_tests::Fault::Answer(507));
-            }
-        }
-    };
-    // B's new key does not reach A.
-    lost(true);
-    b.set_blocked(x.user_id(), true).unwrap();
     a.send(to_b(), MessageKind::Yo).unwrap();
     a.send(to_b(), MessageKind::Yo).unwrap();
     let paper = Paper::new();
     let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
-    let skew = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let clock = skew.clone();
     let now = move || {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
@@ -4447,9 +4421,8 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
         told
     };
     assert_eq!(round(&a, &kept), 0);
-    assert!(a.send_waits(to_b()).is_some() && kept.users().is_empty(), "it waits for their key");
-    a.core_for_tests(|c| c.set_clock(Arc::new(now.clone())));
-    skew.store(DAY + 60_000, std::sync::atomic::Ordering::Relaxed);
+    assert!(a.send_waits(to_b()).is_some() && kept.users().is_empty(), "it waits");
+    skew.store(A_MONTH, std::sync::atomic::Ordering::Relaxed);
     let told: usize = (0..3).map(|_| round(&a, &kept)).sum();
     assert_eq!(told, 2);
     assert!(a.send_waits(to_b()).is_none());
@@ -4469,12 +4442,13 @@ fn a_yo_nobody_got_is_told_and_goes_as_a_request_once_chosen() {
     kept.sent(b.user_id());
     round(&a, &kept);
     assert_eq!(kept.users(), [b.user_id()]);
-    // Chosen: it goes signed, B gets it and B's next Yo brings the key.
+    // Chosen: it goes, and with it the later one.
     let before = drain(&b).len();
     let again = kept.queue_again(b.user_id(), a.clone()).unwrap();
     assert!(again.queued && again.error.is_none() && kept.users().is_empty(), "the outbox has it");
-    assert!(kept.queue_again(b.user_id(), a.clone()).is_none(), "a second tap sends and signs nothing");
-    a.send_as_request(b.user_id()).unwrap();
+    assert!(kept.queue_again(b.user_id(), a.clone()).is_none(), "a second tap sends nothing");
+    lets_go(&ha);
+    a.deliver().unwrap();
     round(&a, &kept);
     assert!(a.send_waits(to_b()).is_none() && kept.users().is_empty(), "the hub has it");
     let yos = |e: &&YoEvent| matches!(e, YoEvent::Message { user, .. } if *user == a.user_id());
@@ -4562,27 +4536,29 @@ fn friends(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomi
     (a, b, skew)
 }
 
-/// And nothing A sends reaches B, whose new key is lost on the way.
-fn apart(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomic::AtomicU64>) {
-    let (a, b, skew, hb) = befriended(hub);
-    let x = client(hub, &username(name_number()), "MALLORY", Disk::new());
-    x.send(yo::SendTarget::Contact { id: b.username().unwrap() }, MessageKind::Yo).unwrap();
-    drain(&b);
-    b.accept(x.user_id()).unwrap();
-    for _ in 0..40 {
-        hb.fault(&oyip::net::api::deliver_path(&yo_tests::user_id(&a.user_id())), yo_tests::Fault::Answer(507));
+/// And nothing A sends to B gets to the hub until `lets_go`.
+fn apart(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomic::AtomicU64>, Arc<Http>) {
+    let (a, b, skew, ha) = befriended(hub);
+    for _ in 0..200 {
+        ha.fault(&oyip::net::api::deliver_path(&yo_tests::user_id(&b.user_id())), yo_tests::Fault::Answer(503));
     }
-    b.set_blocked(x.user_id(), true).unwrap();
-    (a, b, skew)
+    (a, b, skew, ha)
 }
+
+fn lets_go(ha: &Http) {
+    ha.faults.lock().unwrap().clear();
+}
+
+/// Longer than anything waits.
+const A_MONTH: u64 = 30 * 24 * 60 * 60 * 1000 + 60_000;
 
 #[allow(clippy::type_complexity)]
 fn befriended(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::atomic::AtomicU64>, Arc<Http>) {
     let n = name_number();
     let (pa, pb) = (username(n), username(n + 1));
-    let hb = Http::new(hub.url());
-    let a = shared_client(Arc::new(App(Http::new(hub.url()))), &Disk::new(), &pa, Some("ALICE"));
-    let b = shared_client(Arc::new(App(hb.clone())), &Disk::new(), &pb, Some("BOB"));
+    let ha = Http::new(hub.url());
+    let a = shared_client(Arc::new(App(ha.clone())), &Disk::new(), &pa, Some("ALICE"));
+    let b = shared_client(Arc::new(App(Http::new(hub.url()))), &Disk::new(), &pb, Some("BOB"));
     a.send(yo::SendTarget::Contact { id: pb }, MessageKind::Yo).unwrap();
     drain(&b);
     b.accept(a.user_id()).unwrap();
@@ -4596,7 +4572,7 @@ fn befriended(hub: &TestHub) -> (Arc<YoClient>, Arc<YoClient>, Arc<std::sync::at
             since.as_millis() as u64 + clock.load(std::sync::atomic::Ordering::Relaxed)
         }))
     });
-    (a, b, skew, hb)
+    (a, b, skew, ha)
 }
 
 fn a_photo(n: u8) -> MessageKind {
@@ -4609,17 +4585,17 @@ fn a_photo(n: u8) -> MessageKind {
 fn a_later_yo_that_ended_unheard_keeps_the_photo() {
     use yo::{SendTarget, YoUndelivered};
     let hub = TestHub::start();
-    let (a, b, skew) = apart(&hub);
+    let (a, b, skew, _) = apart(&hub);
     let to_b = || SendTarget::Contact { id: b.user_id() };
     let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
     let ended = YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 1, kind: a_photo(1) };
     kept.took(vec![ended], a.clone(), 1);
     a.send(to_b(), MessageKind::Yo).unwrap();
     kept.sent(b.user_id());
-    a.sync(0).unwrap(); // it waits for their key from here on
+    a.sync(0).unwrap();
     kept.took(Vec::new(), a.clone(), 1);
     assert_eq!(kept.users(), [b.user_id()], "it waits");
-    skew.store(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
+    skew.store(A_MONTH, std::sync::atomic::Ordering::Relaxed);
     let told: Vec<_> =
         (0..3).flat_map(|_| a.sync(0).unwrap()).filter(|e| matches!(e, YoEvent::NotSent { .. })).collect();
     assert!(told.len() == 1 && a.send_waits(to_b()).is_none());
@@ -4648,7 +4624,7 @@ fn a_later_yo_that_ended_unheard_keeps_the_photo() {
 fn an_older_yo_heard_of_late_ends_nothing() {
     use yo::YoUndelivered;
     let hub = TestHub::start();
-    let (a, b, _) = apart(&hub);
+    let (a, b, ..) = apart(&hub);
     let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
     kept.took(
         vec![YoEvent::NotSent { user: b.user_id(), group: None, sent_at_ms: 20, kind: a_photo(1) }],
@@ -4768,15 +4744,15 @@ fn a_widgets_tap_is_known_until_the_core_forgets_it() {
     assert_eq!(got, 2);
 }
 
-/// A photo whose wait ended goes again: it is not taken for one that arrived. Sealed or as a request, once.
+/// A photo whose wait ended goes again, once: it is not taken for one that arrived.
 #[test]
 fn a_photo_nobody_got_arrives_once_sent_again() {
     use yo::{SendTarget, YoUndelivered};
     let hub = TestHub::start();
-    let (a, b, skew) = apart(&hub);
+    let (a, b, skew, ha) = apart(&hub);
     a.send(SendTarget::Contact { id: b.user_id() }, a_photo(1)).unwrap();
-    a.sync(0).unwrap(); // it waits for their key from here on
-    skew.store(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
+    a.sync(0).unwrap();
+    skew.store(A_MONTH, std::sync::atomic::Ordering::Relaxed);
     let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
     for _ in 0..3 {
         kept.took(a.sync(0).unwrap(), a.clone(), 1);
@@ -4784,7 +4760,8 @@ fn a_photo_nobody_got_arrives_once_sent_again() {
     assert!(kept.contents(b.user_id()) == [a_photo(1)] && a.waiting() == 0);
     let again = kept.queue_again(b.user_id(), a.clone()).unwrap();
     assert!(again.queued && again.error.is_none() && a.waiting() > 0 && kept.users().is_empty());
-    a.send_as_request(b.user_id()).unwrap();
+    lets_go(&ha);
+    a.deliver().unwrap();
     assert!(kept.queue_again(b.user_id(), a.clone()).is_none());
     // Its event was never acknowledged. Over an hour later something of another one goes, and the core forgets the number.
     let other = client(&hub, &username(name_number()), "CAROL", Disk::new());
@@ -4832,14 +4809,14 @@ fn an_older_yo_is_settled_by_the_one_sent_again_though_yo_ended_in_it() {
 fn settled_by_the_one_sent_again(newer_acknowledged: bool, ends: bool) {
     use yo::{SendTarget, YoUndelivered};
     let hub = TestHub::start();
-    let (a, b, skew) = apart(&hub);
+    let (a, b, skew, _) = apart(&hub);
     let (user, paper) = (b.user_id(), Paper::new());
     for _ in 0..2 {
         a.send(SendTarget::Contact { id: user.clone() }, MessageKind::Yo).unwrap();
         a.sync(0).unwrap();
         skew.fetch_add(1000, std::sync::atomic::Ordering::Relaxed);
     }
-    skew.fetch_add(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
+    skew.fetch_add(A_MONTH, std::sync::atomic::Ordering::Relaxed);
     let kept = YoUndelivered::new(None, a.user_id(), paper.clone(), 0);
     let told: Vec<_> =
         (0..3).flat_map(|_| a.sync(0).unwrap()).filter(|e| matches!(e, YoEvent::NotSent { .. })).collect();
@@ -4896,7 +4873,7 @@ fn settled_by_the_one_sent_again(newer_acknowledged: bool, ends: bool) {
 fn its_own_note_heard_of_late_ends_no_yo() {
     use yo::{SendTarget, YoUndelivered};
     let hub = TestHub::start();
-    let (a, b, skew) = apart(&hub);
+    let (a, b, skew, _) = apart(&hub);
     let user = b.user_id();
     let kept = YoUndelivered::new(None, a.user_id(), Paper::new(), 0);
     kept.took(
@@ -4907,7 +4884,7 @@ fn its_own_note_heard_of_late_ends_no_yo() {
     let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     a.send(SendTarget::Contact { id: user.clone() }, MessageKind::Yo).unwrap();
     a.sync(0).unwrap();
-    skew.store(24 * 60 * 60 * 1000 + 60_000, std::sync::atomic::Ordering::Relaxed);
+    skew.store(A_MONTH, std::sync::atomic::Ordering::Relaxed);
     for _ in 0..3 {
         kept.took(a.sync(0).unwrap(), a.clone(), 1);
         a.core_for_tests(|c| c.acknowledge_only(|_| true));

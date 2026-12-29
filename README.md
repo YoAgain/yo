@@ -59,10 +59,7 @@ They talk to [Oy](https://github.com/chriopter/Oy), a Signal server that runs as
 - **Bots:** the normal CLI is fine for bots with few contacts. For bots that answer many people, use `--stateless`
   (`yo signin --link --stateless`, or `yo stateless on`): no friend list and nothing kept per person, set once per
   account on a device. The services on an Oy mesh run so.
-- **Not sent:** when `yo listen` says `not_sent`, a Yo was given up: the friend's key had changed and the new one never
-  came. `yo send NAME --as-request` sends it as a request instead; **Yo's server then sees who it is from**, which it
-  never does otherwise. For one person, not for a group. **An agent or script uses it only when the person asked for
-  exactly this**, never by itself.
+- **Not sent:** when `yo listen` says `not_sent`, a Yo was given up and did not arrive. No reason is known.
 - **Replaced or removed:** when the hub says that this device is no longer the account's, `yo send` ends with "this device
   was replaced" and exit code 3 (`yo help exit-codes`).
 - **Nearest node:** requests go to the node the hub names, as the apps' do; photos and videos come from the shared host.

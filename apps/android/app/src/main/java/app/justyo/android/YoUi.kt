@@ -226,8 +226,7 @@ import uniffi.yo.usernameValid
         title = { Text(words.title) },
         text = { Text(words.text) },
         confirmButton = { Column(horizontalAlignment = Alignment.End) {
-            choice(words.asRequest, "undelivered.request") { repo.command { sendAgain(friend, asRequest = true) } }
-            choice(words.again, "undelivered.again") { repo.command { sendAgain(friend, asRequest = false) } }
+            choice(words.again, "undelivered.again") { repo.command { sendAgain(friend) } }
             choice(words.cancel, "undelivered.cancel") {}
         } })
 }

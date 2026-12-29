@@ -257,7 +257,6 @@ pub struct WidgetFriend {
 pub struct Undelivered {
     pub title: String,
     pub text: String,
-    pub as_request: String,
     pub again: String,
     pub cancel: String,
 }
