@@ -45,9 +45,19 @@ struct MediaFile: Sendable {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
   }
 
-  /// A `sized` picture as it goes: on white where it has alpha, HEIC without metadata.
+  /// The sides a photo goes with, each even, a row less at most: Android opens no HEIC with an odd side ("Couldn't open
+  /// this photo or video"), as a 3:2 one made 2048x1367 has.
+  static func evenSides(_ width: Int, _ height: Int) -> (width: Int, height: Int) {
+    (width > 1 ? width & ~1 : width, height > 1 ? height & ~1 : height)
+  }
+
+  /// A `sized` picture as it goes: on white where it has alpha, both sides even, HEIC without metadata.
   static func photo(_ sized: CGImage) -> MediaFile? {
-    guard let image = onWhite(sized) else { return failed() }
+    guard let white = onWhite(sized) else { return failed() }
+    let even = evenSides(white.width, white.height)
+    guard let image = even == (white.width, white.height) ? white
+      : white.cropping(to: CGRect(x: 0, y: 0, width: even.width, height: even.height))
+    else { return failed() }
     let out = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(out, UTType.heic.identifier as CFString, 1, nil)
     else { return failed() }
