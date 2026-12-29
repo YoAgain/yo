@@ -297,7 +297,7 @@ are OyIP's (§3.4). In Yo:
   swiped away; on the iPhone the background time iOS allows, the rest once Yo is open again.
 - A phone whose storage is full keeps the account and every Yo, says so until there is room, and goes on by itself then.
 - A group Yo is a type 1 with `With` 6; one blob serves them all. It creates no direct chat. When the hub names
-  `group_send: true` in `/.well-known/yo-hub` (`[apps.yo.group_send]`), groups from 5 members on (4 other accounts whose
+  `group_send: true` in `/.well-known/yo-hub` (`[apps.yo.group_send]`), groups from 20 members on (19 other accounts whose
   devices read them) send it encrypted once with a sender key over `POST /v1/group-send` (OyIP §3.4); otherwise, for
   members without the key, and on a `404` (which turns `group_send` off at once), each account gets a pairwise delivery.
   Apps and the CLI check `/.well-known/yo-hub` at start, once a day while running, and on a hub change, and save the

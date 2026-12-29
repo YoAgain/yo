@@ -346,6 +346,7 @@ fn group_send_falls_back_to_pairwise_on_404() {
         take(c);
     }
     p[0].set_group_send(true).unwrap();
+    p[0].set_least_at_once_for_tests(4);
     assert!(p[0].group_send());
     // First send distributes sender keys pairwise; second attempts `/v1/group-send`, gets 404, turns off and falls back.
     p[0].send_group(&id, Content::Yo).unwrap();
