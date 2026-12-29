@@ -342,6 +342,50 @@ fn a_blocked_contact_loses_sealed_delivery_at_once_the_others_keep_it() {
     assert_eq!(kinds(&hc, &b).0, signed, "never signed");
 }
 
+/// Who blocks never sees what was written meanwhile, not after the block is taken back either (core/SPEC.md 3.3), as with
+/// Signal: Yos and a photo. What is written after it comes at once, and the sender can tell none of it.
+#[test]
+fn what_was_written_while_blocked_never_comes() {
+    let hub = TestHub::start();
+    let (mut a, ha, _) = account(&hub, "ALICE");
+    let (mut b, _, pb) = account(&hub, "BOB");
+    friends(&mut a, &mut b, &pb);
+    let (me, to) = (a.user_id().to_owned(), b.user_id().to_owned());
+    let (signed, _) = kinds(&ha, &b);
+    // The hub's time goes on as it does: the phones' clocks are behind it instead.
+    b.set_clock_skew(-240_000);
+    b.set_blocked(&me, true).unwrap();
+    b.maintenance().unwrap();
+    b.set_clock_skew(0);
+    a.set_clock_skew(-120_000);
+    for _ in 0..3 {
+        a.send_yo(&to).unwrap();
+    }
+    let media = yo_core::Media { id: [1; 16], key: [2; 32], sha256: [3; 32], size: 9, width: 1, height: 1 };
+    a.send(&to, Content::Photo(media)).unwrap();
+    settle(&mut [&mut a]);
+    assert_eq!((a.unsent_for_tests(), a.waiting(), a.outbox_view()), (4, 0, vec![]), "they wait, and nothing says so");
+    assert_eq!(yos(&b.sync(0).unwrap(), &a), 0);
+
+    b.set_blocked(&me, false).unwrap();
+    b.maintenance().unwrap();
+    a.set_clock_skew(0);
+    let shown = |events: &[Event]| events.iter().filter(|e| matches!(e, Event::Message { .. })).count();
+    let mut came = 0;
+    let mut told = Vec::new();
+    for _ in 0..3 {
+        told.extend(a.sync(0).unwrap());
+        a.after_sync().unwrap();
+        came += shown(&b.sync(0).unwrap());
+        b.after_sync().unwrap();
+    }
+    assert_eq!((came, a.unsent_for_tests(), a.waiting(), a.dropped()), (0, 0, 0, 0), "{:?}", a.drop_reasons());
+    assert!(!told.iter().any(|e| matches!(e, Event::NotSent { .. })), "{told:?}");
+    a.send_yo(&to).unwrap();
+    assert_eq!(shown(&b.sync(0).unwrap()), 1, "the first one after it");
+    assert_eq!(kinds(&ha, &b).0, signed, "never signed");
+}
+
 /// A new key that does not reach a contact (C's inbox full for a while): the hub is told it after the contacts, so C's
 /// Yo with the old one is still taken. It is told a minute later all the same (someone is blocked): from then on C's
 /// Yo waits for the key, never signed instead (that would name C), and goes by itself once it is here.
