@@ -1550,22 +1550,34 @@ mod tests {
         let (client, config, out) = (Mutex::new(bob), test_config("early"), Mutex::new(None));
         let listener = test_listener(&client, &config, &out);
         let deliver = oyip::net::api::deliver_path(&yo_tests::user_id(&a_id));
-        (0..2).for_each(|_| http.fault(&deliver, yo_tests::Fault::Answer(403)));
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        (&ours).write_all(format!("{}\n", json!(["send", a_name])).as_bytes()).unwrap();
-        let began = Instant::now();
-        listener.command(theirs);
-        assert_eq!(client.lock().unwrap().waiting(), 0, "{:?}", client.lock().unwrap().outbox_view());
-        assert!((2..15).contains(&began.elapsed().as_secs()), "{:?}", began.elapsed());
-        let yos = alice.sync(0).unwrap().iter().filter(|e| matches!(e, Event::Message { .. })).count();
-        assert_eq!(yos, 1);
+        let refused = || (0..50).for_each(|_| http.fault(&deliver, yo_tests::Fault::Answer(403)));
+        let send = || {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            (&ours).write_all(format!("{}\n", json!(["send", a_name])).as_bytes()).unwrap();
+            let began = Instant::now();
+            listener.command(theirs);
+            began.elapsed()
+        };
+        let mut yos = || alice.sync(0).unwrap().iter().filter(|e| matches!(e, Event::Message { .. })).count();
+        // The hub hears of the key a second later. That the Yo waits is told nowhere: it may be a block.
+        refused();
+        let took = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_secs(1));
+                let client = client.lock().unwrap();
+                assert_eq!((client.waiting(), client.outbox_diagnosis().len()), (0, 1), "it waits, untold");
+                assert!(client.key_due().is_some(), "and the listener is told when to try");
+                http.faults.lock().unwrap().clear();
+            });
+            send()
+        });
+        assert_eq!((yos(), client.lock().unwrap().outbox_diagnosis().len()), (1, 0), "{took:?}");
+        assert!((2..15).contains(&took.as_secs()), "{took:?}");
         // Always refused: a few tries, then the long poll's.
-        (0..50).for_each(|_| http.fault(&deliver, yo_tests::Fault::Answer(403)));
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        (&ours).write_all(format!("{}\n", json!(["send", a_name])).as_bytes()).unwrap();
-        let began = Instant::now();
-        listener.command(theirs);
-        assert!(client.lock().unwrap().waiting() > 0 && began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
+        refused();
+        let took = send();
+        assert!(took.as_secs() < 60, "{took:?}");
+        assert_eq!((yos(), client.lock().unwrap().outbox_diagnosis().len()), (0, 1), "{took:?}");
         let _ = std::fs::remove_dir_all(&config.state);
     }
 
