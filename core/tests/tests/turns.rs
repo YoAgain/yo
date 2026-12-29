@@ -1685,6 +1685,8 @@ fn plain(http: &Http, method: &str, path: &str, headers: Vec<yo::Header>, body: 
 
 /// A line that fails now and then (the request lost, or its answer), and ends with the process.
 struct Chance {
+    /// In how many of a hundred requests the hub names a time an hour off.
+    wrong_time: u64,
     meddler: Arc<Meddler>,
     http: Arc<Http>,
     disk: Arc<Disk>,
@@ -1824,8 +1826,10 @@ impl HttpTransport for Chance {
                 none("its answer lost")
             }
             // The phone's clock is off, or the hub's: refused with a time, a wrong one now and then.
-            8..11 if headers.iter().any(|h| h.name.eq_ignore_ascii_case(oyip::net::request::HEADER_SIGNATURE)) => {
-                let off = if chance == 8 { 3_600_000 } else { 0 };
+            at if (8..10 + self.wrong_time).contains(&at)
+                && headers.iter().any(|h| h.name.eq_ignore_ascii_case(oyip::net::request::HEADER_SIGNATURE)) =>
+            {
+                let off = if chance < 8 + self.wrong_time { 3_600_000 } else { 0 };
                 let body = oyip::net::request::clock_body(yo_core::wall_ms() + off);
                 HttpResult { status: 401, body, error: None, headers: Vec::new() }
             }
@@ -1980,16 +1984,26 @@ impl Pal {
 /// storage and is removed, which gives the vault a new key. Every Yo is shown once and only once.
 #[test]
 fn whatever_ends_when_every_yo_comes_once() {
+    chances(1);
+}
+
+/// The same with a hub that often names a wrong time: nothing noted by it (the end of a block) may take a Yo of later.
+#[test]
+fn whatever_ends_when_the_hub_names_a_wrong_time() {
+    chances(16);
+}
+
+fn chances(wrong_time: u64) {
     let runs = std::env::var("YO_TURN_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(3u64);
     for run in 0..runs {
         let seed = std::env::var("YO_TURN_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or_else(random_u64) + run;
         let seed = seed.wrapping_mul(2) | 1;
         println!("seed {seed}");
-        chance(seed);
+        chance(seed, wrong_time);
     }
 }
 
-fn chance(seed: u64) {
+fn chance(seed: u64, wrong_time: u64) {
     use std::collections::BTreeMap;
     use std::sync::atomic::Ordering::SeqCst;
     let mut config = oy_hub::config::Config::for_tests();
@@ -2012,6 +2026,7 @@ fn chance(seed: u64) {
         trace.note(format!("{who} opens, dies after {left}"));
         let calm = Calm::new(true.into());
         let line = Arc::new(Chance {
+            wrong_time,
             meddler: meddler.clone(),
             http: Http::unrecorded(hub.url()),
             disk: disk.clone(),
@@ -2379,7 +2394,9 @@ fn chance(seed: u64) {
             c.set_clock(Arc::new(later));
         });
     };
-    for minute in 1..=3 {
+    // The app's from the third on: a new key goes to the hub up to two minutes after it went to friends, and who was
+    // refused just before tries again a minute later.
+    for minute in 1..=5 {
         let late: Vec<&YoClient> = writers.iter().map(|(w, _)| &*w.client).filter(|c| waits(c)).collect();
         if late.is_empty() {
             break;
@@ -2394,7 +2411,7 @@ fn chance(seed: u64) {
                 later_by(one, minute);
                 _ = one.maintenance();
             }
-            if minute == 3 {
+            if minute >= 3 {
                 later_by(&app, minute);
             }
             show(app.maintenance().unwrap(), false);
