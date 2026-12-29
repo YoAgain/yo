@@ -1791,7 +1791,9 @@ fn a_device_outside_the_vault_says_how_to_remove_another() {
     outside.ok(&["signout", "--yes"]);
     outside.ok(&["signin", "--recovery-key", &key]);
     outside.ok(&["devices", "remove", &second]);
-    assert!(outside.ok(&["devices"]).as_array().unwrap().iter().all(|d| d["number"].to_string() != second));
+    let left = outside.ok(&["devices"]);
+    let left: Vec<String> = left.as_array().unwrap().iter().map(|d| d["number"].to_string()).collect();
+    assert!(!left.is_empty() && !left.contains(&second), "{left:?}");
 }
 
 /// An account with 16 devices: a phone signed in to make room takes the place itself, so one more has to go.
