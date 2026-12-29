@@ -1,0 +1,9 @@
+Yo 1.1, sixth release candidate
+
+• Android opens some iPhone photos it could not open before.
+• A photo or video that hangs no longer holds up the others.
+• Very many Yos from one friend no longer push out the others.
+• If a device can’t be removed, Yo says why and what to do.
+• "Send as Request" is gone.
+
+Please test: send photos between iPhone and Android. Send a video on a bad connection. Remove an old device.
