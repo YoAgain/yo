@@ -342,6 +342,36 @@ fn a_blocked_contact_loses_sealed_delivery_at_once_the_others_keep_it() {
     assert_eq!(kinds(&hc, &b).0, signed, "never signed");
 }
 
+/// A Yo that waits for a friend's new key is kept for 24 h (core/SPEC.md 3.2), then it ends, and nothing says so: it may
+/// be a block. Until then it waits.
+#[test]
+fn a_yo_that_waits_for_a_key_ends_after_a_day_untold() {
+    let hub = TestHub::start();
+    let (mut a, _, _) = account(&hub, "ALICE");
+    let (mut b, _, pb) = account(&hub, "BOB");
+    friends(&mut a, &mut b, &pb);
+    b.set_blocked(a.user_id(), true).unwrap();
+    b.maintenance().unwrap();
+    a.send_yo(b.user_id()).unwrap();
+    settle(&mut [&mut a]);
+    for (hours, waits) in [(0, 1), (23, 1), (25, 0)] {
+        later(&mut a, hours * HOUR);
+        let mut told = Vec::new();
+        for _ in 0..3 {
+            told.extend(a.sync(0).unwrap());
+            a.after_sync().unwrap();
+        }
+        assert_eq!(a.unsent_for_tests(), waits, "after {hours} h");
+        assert_eq!(
+            (a.waiting(), a.outbox_view(), a.dropped()),
+            (0, vec![], 0),
+            "after {hours} h: {:?}",
+            a.drop_reasons()
+        );
+        assert!(!told.iter().any(|e| matches!(e, Event::NotSent { .. })), "after {hours} h: {told:?}");
+    }
+}
+
 /// Who blocks never sees what was written meanwhile, not after the block is taken back either (core/SPEC.md 3.3), as with
 /// Signal: Yos and a photo. What is written after it comes at once, and the sender can tell none of it.
 #[test]
