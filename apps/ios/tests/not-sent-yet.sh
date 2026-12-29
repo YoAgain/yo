@@ -14,7 +14,9 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) {
 /// The phone: its list outlives Yo.
 @MainActor final class Phone {
   var time = Date(timeIntervalSince1970: 1_000_000)
-  var pending: Date?, shown = false, plans = 0, answers = true, slow = 0.0
+  var pending: Date?, shown = false, plans = 0, answers = true, slow = 0.0, patience = 10.0
+  /// Plans asked for; plans and removals not done yet.
+  var asked = 0, busy = 0
   /// Background time asked for, and given back.
   var holds = 0, ends = 0
   let file = FileManager.default.temporaryDirectory.appendingPathComponent("not-sent-yet-\(UUID().uuidString).json")
@@ -24,14 +26,20 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) {
   }
   var system: NotSentYet.System {
     .init(plan: { [self] in
+      (asked, busy) = (asked + 1, busy + 1)
       if slow > 0 { try? await Task.sleep(for: .seconds(slow)) }
-      (pending, plans) = (time + $0, plans + 1)
+      (pending, plans, busy) = (time + $0, plans + 1, busy - 1)
     }, planned: { [self] in
       while !answers { try? await Task.sleep(for: .milliseconds(5)); if Task.isCancelled { return true } }
       return pending != nil
     }, remove: { [self] in
       // Later, as iOS does.
-      Task { try? await Task.sleep(for: .milliseconds(10)); if answers { (pending, shown) = (nil, false) } }
+      busy += 1
+      Task {
+        try? await Task.sleep(for: .milliseconds(10))
+        if answers { (pending, shown) = (nil, false) }
+        busy -= 1
+      }
     }, hold: { [self] in
       holds += 1
       return { [self] in ends += 1 }
@@ -39,18 +47,32 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) {
   }
   /// Yo, begun.
   func app(_ waits: @escaping () -> Set<String>?) -> NotSentYet {
-    let yo = NotSentYet(file: file, patience: 0.3, now: { [self] in time })
+    let yo = NotSentYet(file: file, patience: patience, now: { [self] in time })
     (yo.system, yo.waiting) = (system, [waits])
     return yo
   }
 }
-@MainActor func rest(_ seconds: Double = 0.08) async { try? await Task.sleep(for: .seconds(seconds)) }
+/// Counted in short sleeps, not by the clock: on a busy machine the whole process may stand still for longer than any wait.
+@MainActor func until(_ what: String, sleeps: Int = 1000, line: Int = #line, _ done: () -> Bool) async {
+  for _ in 0..<sleeps where !done() { try? await Task.sleep(for: .milliseconds(5)) }
+  check(done(), what, line: line)
+}
+/// 80 ms, and until Yo has given back all background time and the phone has done all it was asked for: within half a second.
+@MainActor func rest(line: Int = #line) async {
+  for _ in 0..<16 { try? await Task.sleep(for: .milliseconds(5)) }
+  var calm = 0
+  await until("still at work", sleeps: 100, line: line) {
+    calm = phone.holds == phone.ends && phone.busy == 0 ? calm + 1 : 0
+    return calm > 2
+  }
+}
 @MainActor final class Line { var ids: Set<String> = [] }
 
 var phone = Phone(), line = Line()
 var yo = phone.app { line.ids }
-@MainActor func anew(_ ids: Set<String>) async {
+@MainActor func anew(_ ids: Set<String>, patience: Double = 10) async {
   (phone, line) = (Phone(), Line())
+  phone.patience = patience
   line.ids = ids
   yo = phone.app { [line] in line.ids }
   yo.back()
@@ -124,19 +146,21 @@ for (failed, again) in [(true, true), (nil as Bool?, false), (false, false)] {
 await anew(["a"])
 phone.slow = 0.05
 yo.left()
-await rest(0.02)
+await until("asked for") { phone.asked == 1 }
 await yo.before("a")
 check(phone.pending == nil && phone.plans == 1, "none, though it was asked for")
+await rest()
 // Yo ends in the middle of a try: none, also at its next start in the background, where nobody looked at what waits.
 yo = phone.app { ["a", "z"] }
 yo.left()
-await rest(0.1)
+await rest()
 check(phone.pending == phone.time + 900, "only for what was known")
 await yo.before("a")
 check(phone.pending == nil, "gone before a try there too")
+await rest()
 yo = phone.app { ["z"] }
 yo.left()
-await rest(0.1)
+await rest()
 check(phone.pending == nil, "not for what was not known")
 
 // It went, was cancelled, or its account left: none.
@@ -150,23 +174,23 @@ check(phone.pending == nil, "nothing waits any more")
 await anew(["a"])
 phone.slow = 0.05
 yo.left()
-await rest(0.02)
+await until("asked for") { phone.asked == 1 }
 yo.forget()
-await rest(0.15)
+await rest()
 check(phone.pending == nil && !FileManager.default.fileExists(atPath: phone.file.path), "signed out")
 // iOS does not answer: a Yo does not wait for good, and it is taken back later.
-await anew(["a"])
+await anew(["a"], patience: 1)
 yo.left()
 await rest()
 phone.answers = false
 let began = ContinuousClock.now
 await yo.before("a")
-check(.now - began < .seconds(2), "goes on")
+check(.now - began < .seconds(5), "goes on")
 phone.answers = true
 yo.tried("a", failed: nil)
 line.ids = []
 yo.changed()
-await rest(0.2)
+await rest()
 check(phone.pending == nil, "taken back then")
 // iOS ended Yo, and it begins again in the background.
 @MainActor func again(_ waits: @escaping () -> Set<String>?) async {
@@ -185,7 +209,7 @@ for shown in [false, true] {
   await again { ["a"] }
   check(shown ? phone.shown : phone.pending != nil, "it waits still")
   await again { [] }
-  check(phone.pending == nil && !phone.shown, "nothing waits: gone, shown \\(shown)")
+  check(phone.pending == nil && !phone.shown, "nothing waits: gone, shown \(shown)")
 }
 // Failed for certain, in front: known after the next start too. Ended in a try: nobody knows.
 await anew(["a"])
@@ -197,25 +221,27 @@ await yo.before("a")
 await again { [] }
 check(!yo.isSure("a") && !yo.isSure("a", untried: true), "ended in a try")
 // Ended while it was taken back, its time over: it was never shown, so another may come.
-await anew(["a"])
+await anew(["a"], patience: 1)
 yo.left()
 await rest()
 let front = phone.time
 phone.time += 14.9 * 60
-let kept = try! Data(contentsOf: phone.file)
+@MainActor func there() -> Bool { String(decoding: try! Data(contentsOf: phone.file), as: UTF8.self).contains(#""there":true"#) }
+check(there(), "planned")
 phone.answers = false
 Task { [yo] in await yo.before("a") }
-await rest(0.35)
+await until("noted before it is taken back") { !there() }
 let ended = try! Data(contentsOf: phone.file)
+check(phone.pending != nil, "not taken back yet")
 (phone.answers, phone.pending) = (true, nil)
 yo = phone.app { [] }
-check(ended != kept, "noted before it is taken back")
 try! ended.write(to: phone.file)
 phone.time = front + 20 * 60
 yo = phone.app { [line] in line.ids }
 yo.back()
 await rest()
 await yo.before("a")
+await rest()
 yo.tried("a", failed: true)
 yo.left()
 await rest()
