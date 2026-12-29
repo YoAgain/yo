@@ -1547,6 +1547,13 @@ mod tests {
         alice.send(bob.user_id(), Content::Yo).unwrap();
         bob.sync(0).unwrap();
         alice.sync(0).unwrap();
+        // Each has the other's key, as after the apps' next round: what goes before that is a request.
+        for _ in 0..2 {
+            for client in [&mut alice, &mut bob] {
+                client.maintenance().unwrap();
+                client.sync(0).unwrap();
+            }
+        }
         let (client, config, out) = (Mutex::new(bob), test_config("early"), Mutex::new(None));
         let listener = test_listener(&client, &config, &out);
         let deliver = oyip::net::api::deliver_path(&yo_tests::user_id(&a_id));
