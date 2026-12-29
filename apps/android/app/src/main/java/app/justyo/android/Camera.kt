@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -387,7 +388,10 @@ object MediaFiles {
         val source=ImageDecoder.createSource(context.contentResolver,uri)
         val bitmap=ImageDecoder.decodeBitmap(source) { decoder,info,_ ->
             val ratio=minOf(1.0,PhotoLongSide/maxOf(info.size.width,info.size.height))
-            decoder.setTargetSize((info.size.width*ratio).toInt().coerceAtLeast(1),(info.size.height*ratio).toInt().coerceAtLeast(1))
+            val width=(info.size.width*ratio).toInt().coerceAtLeast(1);val height=(info.size.height*ratio).toInt().coerceAtLeast(1)
+            decoder.setTargetSize(width,height)
+            // Both sides even, a row less at most, as the iPhone sends: Android 16 opens no HEIC with an odd one.
+            decoder.crop=Rect(0,0,evenSide(width),evenSide(height))
             decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired=true
         }.also(::flattenOnWhite)
