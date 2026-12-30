@@ -35,6 +35,10 @@ struct HeldMedia: View {
   @State private var player: AVPlayer?
   /// The showing video has a sound track.
   @State private var soundTrack = false
+  /// The showing video has moved: only now its picture shows, it counts as seen and its time runs.
+  @State private var played = false
+  /// It has not for a moment: a spinner says so.
+  @State private var slow = false
   /// The showing photo in full, read from its file (the list keeps only a small thumbnail).
   @State private var full: UIImage?
   /// The screen's frame (the picture fills it) and the zoom the held finger asks for.
@@ -77,8 +81,9 @@ struct HeldMedia: View {
               Color.clear
                 .overlay {
                   GeometryReader { box in
-                    if current.video != nil, let player {
-                      PlayerLayer(player: player, screen: box.size)
+                    if current.video != nil {
+                      // Never a still of it: one not seen yet would show for as long as a finger rests.
+                      if let player { PlayerLayer(player: player, screen: box.size).opacity(played ? 1 : 0) }
                     } else if let photo = full ?? current.photo {
                       Image(uiImage: photo).resizable()
                         .aspectRatio(contentMode: ViewerFit.fills(photo.size, box.size) ? .fill : .fit)
@@ -95,6 +100,7 @@ struct HeldMedia: View {
           .ignoresSafeArea()
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { screen = $0 }
           .allowsHitTesting(false)
+        if current.video != nil, slow, !played { ProgressView().controlSize(.large).tint(.white) }
         VStack(alignment: .leading, spacing: 10) {
           TimelineView(.animation(minimumInterval: 1.0 / 120, paused: since == nil)) { timeline in
             let running = progress(at: timeline.date)
@@ -179,8 +185,8 @@ struct HeldMedia: View {
       player?.pause()
       ViewerSound.giveBack()
     }
-    .accessibilityAction(named: "Previous") { go(to: index - 1) }
-    .accessibilityAction(named: "Next") { go(to: index + 1) }
+    .accessibilityAction(named: "Previous") { leave(to: index - 1) }
+    .accessibilityAction(named: "Next") { leave(to: index + 1) }
     .accessibilityAction(.escape) { finished() }
   }
 
@@ -198,7 +204,7 @@ struct HeldMedia: View {
         if moved.height > 90 && moved.height > abs(moved.width) { return swipedAway() }
         withAnimation(.snappy(duration: 0.25)) { pulled = 0 }
         guard quick, abs(moved.width) < 20, abs(moved.height) < 20 else { return }
-        go(to: drag.startLocation.x < width / 3 ? index - 1 : index + 1)
+        leave(to: drag.startLocation.x < width / 3 ? index - 1 : index + 1)
       }
   }
 
@@ -230,15 +236,23 @@ struct HeldMedia: View {
     return min(1, (ran + (since.map { date.timeIntervalSince($0) } ?? 0)) / seconds)
   }
 
+  /// Tapped on or back: gone as if viewed, a video that has not moved too.
+  private func leave(to next: Int) {
+    if seconds != nil, queue.indices.contains(index) { shows(queue[index]) }
+    go(to: next)
+  }
+
   private func go(to next: Int) {
     index = max(0, next)
     seconds = nil
+    played = false
+    slow = false
     ran = 0
     since = nil
     round += 1
   }
 
-  /// Reported as seen only once it shows: one closed while loading stays. Past the last: closed.
+  /// Reported as seen only once it shows (a video: once it moves, `run`): one closed before stays. Past the last: closed.
   private func load() async {
     guard index < queue.count else { return finished() }
     let current = queue[index]
@@ -269,13 +283,14 @@ struct HeldMedia: View {
     guard !Task.isCancelled else { return }
     soundTrack = sounds
     if !ViewerAudio.takes(video: true, soundTrack: sounds, muted: muted) { ViewerSound.giveBack() }
-    shows(current)
     // A video is 10 s at most (spec 3.2): a longer one, from a sender that ignores it, is cut there. The bar runs over
     // its real length, not the sender's word.
     seconds = length > 0 ? min(length, Self.longestVideo) : photoSeconds
   }
 
   static let longestVideo = MediaFile.longestVideo + 0.5
+  /// So long a video waits for the system to give it the audio, and so long for it to move, in seconds.
+  static let audioWait = 1.0, playWait = 4.0
 
   /// At most 2048 px on the longer side, whatever the sender said (spec 3.2: the receiver checks the bytes).
   nonisolated static func fitted(_ file: URL) -> UIImage? {
@@ -299,14 +314,42 @@ struct HeldMedia: View {
     }
     if ViewerAudio.takes(video: player != nil, soundTrack: soundTrack, muted: muted) {
       // Before it plays, so its first moment is heard with the ringer switch on silent; again after the background.
-      await withCheckedContinuation { taken in ViewerSound.take { taken.resume() } }
+      // The system can take long (a call, headphones that connect): then it plays without waiting on.
+      let (waiting, taken) = AsyncStream.makeStream(of: Never.self)
+      ViewerSound.take { taken.finish() }
+      let limit = Task { try? await Task.sleep(for: .seconds(Self.audioWait)); taken.finish() }
+      for await _ in waiting {}
+      limit.cancel()
       guard !Task.isCancelled else { return }
+    }
+    if let player, !played {
+      let moves = await moves(player)
+      guard !Task.isCancelled else { return }
+      // Not seen: it stays on its bar for another try, and those after it still show.
+      guard moves else { return go(to: index + 1) }
+      played = true
+      shows(queue[index])
     }
     since = .now
     player?.play()
     try? await Task.sleep(for: .seconds(max(0, seconds - ran)))
     guard !Task.isCancelled else { return }
     go(to: index + 1)
+  }
+
+  /// Plays it: whether it does, by its own clock.
+  private func moves(_ player: AVPlayer) async -> Bool {
+    let from = player.currentTime().seconds
+    let began = Date.now
+    player.play()
+    while !Task.isCancelled {
+      if player.currentTime().seconds > from { return true }
+      let waited = Date.now.timeIntervalSince(began)
+      if waited > Self.playWait { return false }
+      if waited > 0.4 && !slow { slow = true }
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    return false
   }
 }
 

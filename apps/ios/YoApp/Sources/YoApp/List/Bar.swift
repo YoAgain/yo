@@ -429,16 +429,19 @@ struct RowButton: View {
   private static let ring = 56.0
   private var signSide: CGFloat { 40 * rowMetrics.fontScale }  // the sign at the words' own size
 
-  /// Nothing downloaded yet: the sign shows it loading, and a finger on it opens nothing (`FriendList.see`).
+  /// Nothing downloaded yet: a spinner instead of the sign, and a finger on it does nothing (`FriendList.see`).
   private var loading: Bool { !media.isEmpty && media.allSatisfy { $0.pending != nil } }
 
   /// "📷" or "🎥" while media waits unseen: a finger on it shows them; only the sign takes the touch.
   @ViewBuilder private var sign: some View {
     if !mediaSign.isEmpty {
-      Text(mediaSign)
-        .font(.system(size: rowMetrics.font))  // as tall as the words
-        .opacity(loading ? 0.35 : 1)
-        .overlay { if loading { ProgressView().controlSize(.small).tint(.white) } }
+      ZStack {
+        if loading {
+          ProgressView().tint(.white)
+        } else {
+          Text(mediaSign).font(.system(size: rowMetrics.font))  // as tall as the words
+        }
+      }
         .frame(width: signSide, height: signSide)
         .scaleEffect(viewing ? 0.88 : 1)
         .contentShape(.rect.inset(by: -10))  // easy to hit
