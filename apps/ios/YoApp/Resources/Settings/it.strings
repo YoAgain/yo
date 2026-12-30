@@ -292,7 +292,6 @@
 "You won’t get their Yos." = "Non riceverai più i suoi Yo.";
 "Your account is protected by an account key that only your devices hold." = "Il tuo account è protetto da una chiave che hanno solo i tuoi dispositivi.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "Il tuo account non è protetto. Configura dei metodi di recupero per accedervi.";
-"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "La chiave dell’account è nel Portachiavi iCloud, così gli altri tuoi dispositivi Apple possono accedere a Yo.";
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Contatti, gruppi e impostazioni restano sul server di Yo, crittografati con una chiave derivata da quella dell’account, così un nuovo dispositivo li ritrova. Yo, foto e video non hanno backup.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Il tuo gestore di password non lo supporta. Prova il Portachiavi iCloud.";
 "Your recovery key isn’t on this device." = "La chiave di recupero non è su questo dispositivo.";
@@ -319,5 +318,7 @@
 "Open" = "Apri";
 "Open %@?" = "Aprire %@?";
 "Connects Yo with IFTTT." = "Collega Yo a IFTTT.";
+"Saved in this device’s keychain" = "Nel portachiavi di questo dispositivo";
 "Sends back what you send." = "Rimanda ciò che invii.";
 "Thinks for a moment, then answers with a picture." = "Ci pensa un attimo e risponde con un’immagine.";
+"Yo keeps a key to your account in this device’s keychain. With iCloud Keychain turned on, your other Apple devices can sign in to Yo." = "Yo conserva una chiave del tuo account nel portachiavi di questo dispositivo. Con il Portachiavi iCloud attivo, gli altri tuoi dispositivi Apple possono accedere a Yo.";

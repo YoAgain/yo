@@ -25,7 +25,7 @@ struct RecoveryHelpSheet: View {
             .foregroundStyle(.secondary)
           item(
             "key.icloud.fill", tr("iCloud Keychain"),
-            tr("Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo."))
+            tr("Yo keeps a key to your account in this device’s keychain. With iCloud Keychain turned on, your other Apple devices can sign in to Yo."))
           item(
             "faceid", tr("Passkey"),
             tr("Optionally, back up your account key with a passkey. Face ID or your password manager unlocks it on a new device."))

@@ -290,7 +290,6 @@
 "You won’t get their Yos." = "이 사람의 Yo를 받지 않게 돼요.";
 "Your account is protected by an account key that only your devices hold." = "내 계정은 내 기기만 가진 계정 키로 보호돼요.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "계정이 보호되지 않았어요. 계정에 들어갈 수 있도록 복구 방법을 설정하세요.";
-"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "계정 키가 iCloud 키체인에 저장되어 있어 다른 Apple 기기에서도 Yo에 로그인할 수 있어요.";
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "연락처, 그룹, 설정은 계정 키에서 만든 키로 암호화되어 Yo 서버에 보관되므로 새 기기에서 다시 찾을 수 있어요. Yo, 사진, 동영상은 백업되지 않아요.";
 "Your password manager can’t do this. Try iCloud Keychain." = "사용 중인 비밀번호 관리자는 지원하지 않아요. iCloud 키체인을 사용해 보세요.";
 "Your recovery key isn’t on this device." = "복구 키가 이 기기에 없어요.";
@@ -317,5 +316,7 @@
 "Open" = "열기";
 "Open %@?" = "%@ 열까요?";
 "Connects Yo with IFTTT." = "Yo를 IFTTT와 연결해요.";
+"Saved in this device’s keychain" = "이 기기의 키체인에 저장됨";
 "Sends back what you send." = "보낸 것을 그대로 돌려보내요.";
 "Thinks for a moment, then answers with a picture." = "잠시 생각한 뒤 그림으로 답해요.";
+"Yo keeps a key to your account in this device’s keychain. With iCloud Keychain turned on, your other Apple devices can sign in to Yo." = "Yo는 계정 키를 이 기기의 키체인에 보관해요. iCloud 키체인이 켜져 있으면 다른 Apple 기기에서도 Yo에 로그인할 수 있어요.";

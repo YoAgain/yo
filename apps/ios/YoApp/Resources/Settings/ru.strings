@@ -296,7 +296,6 @@
 "You won’t get their Yos." = "Вы больше не получите Yo от этого контакта.";
 "Your account is protected by an account key that only your devices hold." = "Аккаунт защищён ключом, который есть только у ваших устройств.";
 "Your account isn’t secured. Set up recovery methods to access your account." = "Аккаунт не защищён. Настройте способы восстановления, чтобы не потерять доступ.";
-"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "Ключ аккаунта хранится в Связке ключей iCloud, поэтому другие ваши устройства Apple могут войти в Yo.";
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "Контакты, группы и настройки хранятся на сервере Yo и зашифрованы ключом, созданным из ключа аккаунта, чтобы новое устройство их нашло. В копию не входят Yo, фото и видео.";
 "Your password manager can’t do this. Try iCloud Keychain." = "Ваш менеджер паролей так не умеет. Попробуйте Связку ключей iCloud.";
 "Your recovery key isn’t on this device." = "Ключа восстановления нет на этом устройстве.";
@@ -323,5 +322,7 @@
 "Open" = "Открыть";
 "Open %@?" = "Открыть %@?";
 "Connects Yo with IFTTT." = "Связывает Yo с IFTTT.";
+"Saved in this device’s keychain" = "В связке ключей этого устройства";
 "Sends back what you send." = "Отправляет обратно то, что вы прислали.";
 "Thinks for a moment, then answers with a picture." = "Немного думает и отвечает картинкой.";
+"Yo keeps a key to your account in this device’s keychain. With iCloud Keychain turned on, your other Apple devices can sign in to Yo." = "Yo хранит ключ к аккаунту в связке ключей этого устройства. Если Связка ключей iCloud включена, другие ваши устройства Apple могут войти в Yo.";

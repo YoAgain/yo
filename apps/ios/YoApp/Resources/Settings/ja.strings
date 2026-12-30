@@ -290,7 +290,6 @@
 "You won’t get their Yos." = "この相手からのYoは届かなくなります。";
 "Your account is protected by an account key that only your devices hold." = "あなたのアカウントは、あなたのデバイスだけが持つアカウントキーで保護されています。";
 "Your account isn’t secured. Set up recovery methods to access your account." = "アカウントが保護されていません。アカウントにアクセスできるよう復旧方法を設定してください。";
-"Your account key is saved in iCloud Keychain, so your other Apple devices can sign in to Yo." = "アカウントキーはiCloudキーチェーンに保存されているので、ほかのAppleデバイスでもYoにサインインできます。";
 "Your contacts, groups and settings are kept on Yo’s server, encrypted with a key made from your account key, so a new device finds them again. Yos, photos and videos aren’t backed up." = "連絡先、グループ、設定は、アカウントキーから作られたキーで暗号化されてYoのサーバーに保管され、新しいデバイスで復元されます。Yo、写真、ビデオはバックアップされません。";
 "Your password manager can’t do this. Try iCloud Keychain." = "お使いのパスワードマネージャーは対応していません。iCloudキーチェーンをお試しください。";
 "Your recovery key isn’t on this device." = "復旧キーはこのデバイスにありません。";
@@ -317,5 +316,7 @@
 "Open" = "開く";
 "Open %@?" = "%@を開きますか？";
 "Connects Yo with IFTTT." = "YoとIFTTTをつなぎます。";
+"Saved in this device’s keychain" = "このデバイスのキーチェーンに保存済み";
 "Sends back what you send." = "送ったものをそのまま返します。";
 "Thinks for a moment, then answers with a picture." = "少し考えてから画像で答えます。";
+"Yo keeps a key to your account in this device’s keychain. With iCloud Keychain turned on, your other Apple devices can sign in to Yo." = "Yoはアカウントのキーをこのデバイスのキーチェーンに保存します。iCloudキーチェーンがオンなら、ほかのAppleデバイスでもYoにサインインできます。";

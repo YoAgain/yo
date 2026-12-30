@@ -354,9 +354,19 @@ struct AccountSecurityPage: View {
           }
           .accessibilityIdentifier("security.passkey")
         }
-        // Follows the iCloud Keychain in iOS Settings; Yo has no switch of its own for it.
-        Toggle(isOn: .constant(accounts.keychainRecoveryActive && keychainOpens)) {
-          Label(tr("iCloud Keychain"), systemImage: "icloud.fill").labelStyle(Tile(.amethyst))
+        // Yo has no switch of its own for it. On says what Yo knows: it is saved in this device's keychain; whether iOS
+        // takes it to iCloud no app is told.
+        let inKeychain = accounts.keychainRecoveryActive && keychainOpens
+        Toggle(isOn: .constant(inKeychain)) {
+          Label {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(tr("iCloud Keychain"))
+              if inKeychain { Text(tr("Saved in this device’s keychain")).font(.footnote).foregroundStyle(.secondary) }
+            }
+          } icon: {
+            Image(systemName: "icloud.fill")
+          }
+          .labelStyle(Tile(.amethyst))
         }
         .disabled(true)
         .accessibilityIdentifier("security.keychainRecovery")

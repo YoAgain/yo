@@ -1703,8 +1703,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             }
             media.wake(); repeater.now()
             command { remake() }
-            // Back from Android Settings with a screen lock or Google's backup turned on: the cloud copy follows at once.
-            if (state.value.backupMissing || state.value.cloudOpens == null) syncItemAgain()
+            // Back from Android Settings with a screen lock or Google's backup turned on or off: the cloud copy follows at once.
+            if (state.value.run { backupMissing || cloudOpens == null || googleBackup && synced.missing() != null }) syncItemAgain()
         } else {
             listen()
             // A Yo that waits here was the listener's to show; nothing else wakes Yo for it now.
