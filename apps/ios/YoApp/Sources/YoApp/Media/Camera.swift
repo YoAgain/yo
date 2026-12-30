@@ -77,6 +77,8 @@ final class Camera: NSObject, @unchecked Sendable {
   private var microphone: AVCaptureDeviceInput?
   /// The photos asked for, one at a time; a capture is under way until its last callback (`didFinishCaptureFor`).
   private var photos = PhotoLine<CheckedContinuation<Data?, Never>>()
+  /// Why the capture under way gave no photo: reported only if nobody gets one (`didFinishCaptureFor`).
+  private var photoFailure: NSError?
   private var movie: CheckedContinuation<Recorded, Never>?
   /// A video that ended before the name was let go (the length limit; nothing captured, cut off before its first
   /// frame); `stopVideo()` hands it over then.
@@ -515,16 +517,11 @@ extension Camera: AVCaptureMetadataOutputObjectsDelegate {
 
 extension Camera: AVCapturePhotoCaptureDelegate {
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-    if let error = error as NSError? {
-      if Recorded.photoExpected(error) {
-        CountedErrors.record(domain: error.domain, place: "Camera.photoOutput", code: String(error.code), expected: true)
-      } else {
-        Diagnostics.record(error)
-      }
-    }
+    let failure = error as NSError?
     let data = photo.fileDataRepresentation()
     let id = photo.resolvedSettings.uniqueID
     queue.async { [self] in
+      photoFailure = failure
       if let data { photos.came(id)?.resume(returning: data) }
     }
   }
@@ -536,7 +533,17 @@ extension Camera: AVCapturePhotoCaptureDelegate {
     let id = resolvedSettings.uniqueID
     let stopped = error.map(Recorded.photoExpected) ?? false
     queue.async { [self] in
-      photos.over(id, again: !stopped, at: ProcessInfo.processInfo.systemUptime)?.resume(returning: nil)
+      let told = photos.over(id, again: !stopped, at: ProcessInfo.processInfo.systemUptime)
+      // Taken again, nothing is lost yet: counted only. Reported once somebody is left without a photo.
+      if let failure = photoFailure {
+        if told == nil || Recorded.photoExpected(failure) {
+          CountedErrors.record(domain: failure.domain, place: "Camera.photoOutput", code: Diagnostics.code(of: failure), expected: true)
+        } else {
+          Diagnostics.record(failure)
+        }
+      }
+      photoFailure = nil
+      told?.resume(returning: nil)
       nextPhoto()
     }
   }
