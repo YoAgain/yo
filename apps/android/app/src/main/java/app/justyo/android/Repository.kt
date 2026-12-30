@@ -125,6 +125,8 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             HubTrail.ended = { token, outcome -> stuck.trail.ended(token, outcome) }
         }
     }
+    /** The way to the hub of a sign-up's [step], which nobody waits on for long. */
+    internal fun signUpLine(step: String) = SignUpLine(transport, step, renew = transport::renew, gaveUp = { stuck.signUp(it) })
     val sessions = Sessions<YoClient>()
     private val client: YoClient? get() = sessions.now?.client
     /** 0: signed out. */
@@ -901,7 +903,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             require(usernameValid(name)) { context.getString(R.string.valid_name) }
             val pendingName = registrationKey(name)
             val secret = vault.secret(pendingName)
-            val c = registerCore(name, secret, attest)
+            val c = registerCore(name, secret, attest, new = true)
             pin(c); sessions.begin(c); vault.delete("left")
             mutable.update { it.copy(username = c.username() ?: name, friends = emptyList(), broken = false) }
             persist(); vault.delete(pendingName)
@@ -956,19 +958,22 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
      * be lost now.
      */
     private suspend fun registerCore(name: String, account: ByteArray, attest: YoAttest? = null,
-        replace: UByte? = null, seed: ByteArray? = null, storageKey: ByteArray? = null): YoClient {
+        replace: UByte? = null, seed: ByteArray? = null, storageKey: ByteArray? = null, new: Boolean = false): YoClient {
         if (cancelled) throw CancellationException()
         val key = vault.secret("state-key")
         vault.write("vault-mode-due", byteArrayOf(1))
         var number = replace
-        val transport = signInTransport()
+        val line = if (new) signUpLine("register") else null
+        val transport = SignInTransport(line ?: transport) { signInCancelled }
         while (true) {
             try {
                 val db = file.database(key)
+                line?.start()
                 // After DeviceLimit: the saved registration finishes in place of the device the owner picked.
                 val c = number?.let { YoClient.registerReplacingDb(transport, db, key, null, account, it) }
                     ?: YoClient.registerUsernameDb(transport, db, key, null, name, account,
                         seed, storageKey, null, 0u, "", attest)
+                line?.done()
                 recordRegistration(c)
                 replacedNote.over()
                 return c
@@ -1677,7 +1682,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             connection.hub.foreground(); connection.show()
             notifications.unsent(false); YoWork.cancelUnsent(context)
             // The hub's connections may be gone (the phone slept, the network moved on).
-            transport.foreground(true) { online.trySend(Unit) }
+            transport.foreground(true, welcome = client == null && !state.value.loading) { online.trySend(Unit) }
             client?.let { c -> scope.launch(Dispatchers.IO) { removed.open(c.userId()) } }
             online.trySend(Unit) // a wait grown in the background (the connection kept) ends here
         } else {

@@ -160,12 +160,16 @@ class HubTransport(
         HubTrail.note?.invoke("connections dropped")
         if (now) runCatching { lines.forget() } else offMain { lines.forget() }
     }
-    /** Yo in front or not. Coming there: the look from before ends (`HubLines.opened`); asked anew at once by [ready]. */
-    fun foreground(on: Boolean, ready: () -> Unit = {}) {
+    /** Yo in front or not. Coming there: the look from before ends (`HubLines.opened`); asked anew at once by [ready].
+     *  [welcome]: nobody is signed in, so no look finds out that the connections died meanwhile: all new, Cronet's too. */
+    fun foreground(on: Boolean, welcome: Boolean = false, ready: () -> Unit = {}) {
         val back = on && !lines.front
         lines.inFront(on)
-        if (back) lines.opened(ready)
+        if (back) { if (welcome) lines.changed(ready) else lines.opened(ready) }
     }
+    /** Nothing came for a sign-up ([SignUpLine]): what starts after this goes on new connections, as after a tap on
+     *  "Offline" OkHttp's for a minute. */
+    fun renew() { if (lines.renew()) HubTrail.note?.invoke("connections replaced: sign-up") }
     /** Another network (`HubLines.changed`). */
     fun networkChanged(ready: () -> Unit) { HubTrail.note?.invoke("connections replaced"); lines.changed(ready) }
     /** No network (`HubLines.lost`). */

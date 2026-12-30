@@ -254,7 +254,8 @@ import uniffi.yo.usernameValid
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(s.error) { if (s.error != null) lifecycle.withStateAtLeast(Lifecycle.State.RESUMED) { repo.replacedSeen() } }
-    val field = remember(repo) { YoNameField(repo.transport) }
+    val line = remember(repo) { repo.signUpLine("name check") }
+    val field = remember(line) { YoNameField(line) }
     var sequence by remember(field) { mutableStateOf(name.takeIf { it.isNotEmpty() }?.let { field.typed(it, repo.ownsPendingRegistration(it)) }) }
     var state by remember(field) { mutableStateOf(field.state()) }
     var registrationRefusal by remember { mutableStateOf<YoNamePhase?>(null) }
@@ -305,7 +306,9 @@ import uniffi.yo.usernameValid
             }
         }
     }
-    fun checkAnew() {
+    /** [asked]: by the person; else once more by itself, in the same time. */
+    fun checkAnew(asked: Boolean = true) {
+        if (asked) line.start()
         sequence = field.checkAnew(name, repo.ownsPendingRegistration(name))
         state = field.state()
     }
@@ -333,6 +336,7 @@ import uniffi.yo.usernameValid
         if (seq != sequence || name != checked) return@LaunchedEffect
         val result = withContext(Dispatchers.IO) { field.check(seq) }
         if (sequence == seq && name == checked) {
+            if (result.phase == YoNamePhase.OFFLINE && result.decided == null && line.again()) return@LaunchedEffect checkAnew(asked = false)
             state = result
             result.decided?.let { finish(it) }
             checkAgain()
@@ -367,6 +371,7 @@ import uniffi.yo.usernameValid
                 name = value
                 registrationRefusal = null
                 repo.clearError()
+                line.start()
                 sequence = field.typed(value, repo.ownsPendingRegistration(value))
                 state = field.state()
             }

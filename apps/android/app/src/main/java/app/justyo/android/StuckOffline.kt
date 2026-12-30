@@ -242,17 +242,29 @@ class StuckOffline(context: Context, private val crashes: CrashReports, private 
         if (OfflineEpisode.Action.REPORT in actions) report(current, "running", trail.running())
     }
 
+    /** A sign-up given up without an answer ([SignUpLine]): [how] it went, and the way to the hub before. Without any
+     *  network nothing is wrong. */
+    @Synchronized fun signUp(how: String) {
+        trail.note("gave up, $how")
+        if (network == "none") return
+        val now = System.currentTimeMillis()
+        val episode = OfflineEpisode(now, opened = opened, network = network, trail = trail.entries())
+        queue("SignUp", how.substringBefore(':'), "Onboarding", episode.details(how, now, trail.running()), now)
+    }
+
+    private fun report(episode: OfflineEpisode, kind: String, running: List<OfflineTrail.Entry>) =
+        System.currentTimeMillis().let { queue("StuckOffline", kind, "Connection", episode.details(kind, it, running), it) }
+
     /** Into the crash reports' queue (sent as the Send Crashes choice says), at most 3 a day. Queued off this object's
      *  lock: the crash reports hold theirs over a request, whose answer comes back here (`Connection`). */
-    private fun report(episode: OfflineEpisode, kind: String, running: List<OfflineTrail.Entry>) {
-        val now = System.currentTimeMillis()
+    private fun queue(domain: String, code: String, place: String, details: String, now: Long) {
         val sent = preferences.getString("sent", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toMutableList()
         if (!OfflineReportLimit.allow(sent, now)) return
         preferences.edit(commit = true) { putString("sent", sent.joinToString(",")) }
         val report = JSONObject()
             .put("uuid", UUID.randomUUID().toString()).put("app", BuildConfig.YO_APP).put("os", "Android ${Build.VERSION.SDK_INT}")
-            .put("model", "Android").put("domain", "StuckOffline").put("code", kind).put("place", "Connection")
-            .put("details", episode.details(kind, now, running)).toString()
+            .put("model", "Android").put("domain", domain).put("code", code).put("place", place)
+            .put("details", details).toString()
         scope.launch(Dispatchers.IO) {
             crashes.queueError(report)
             try { crashes.flush() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
