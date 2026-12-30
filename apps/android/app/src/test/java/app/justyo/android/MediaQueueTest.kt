@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,13 +44,18 @@ class MediaQueueTest {
         override fun sendWaits(target: SendTarget) =
             if (waits) ProductWait(ProductText.WAITING_TO_SEND, ProductText.WAITING_TO_SEND, true) else null
         override fun userId() = user.also { looks++ }
+        /** Uploaded for the devices known now: a friend's new one finds it gone. */
+        val counted = CopyOnWriteArrayList<Int>()
         override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
-            upload(media.id.first().toInt()); return emptyList()
+            counted += media.id.first().toInt(); upload(media.id.first().toInt()); return emptyList()
         }
-        /** What each pick was uploaded as: the first chat's (`uploadMediaShared`). */
+        /** What each pick was uploaded as: the first chat's (`uploadMediaShared`). Again to the same chat it is uploaded again. */
         val shares = ConcurrentHashMap<String, YoMedia>()
-        override fun uploadMediaShared(target: SendTarget, share: String, media: YoMedia, ciphertext: ByteArray) =
-            SharedUpload(shares.computeIfAbsent(share) { upload(media.id.first().toInt()); media }, emptyList())
+        private val given = ConcurrentHashMap.newKeySet<Pair<String, SendTarget>>()
+        override fun uploadMediaShared(target: SendTarget, share: String, media: YoMedia, ciphertext: ByteArray): SharedUpload {
+            if (!given.add(share to target)) { upload(media.id.first().toInt()); return SharedUpload(media, emptyList()) }
+            return SharedUpload(shares.computeIfAbsent(share) { upload(media.id.first().toInt()); media }, emptyList())
+        }
         override fun send(target: SendTarget, kind: MessageKind): List<YoEvent> {
             val photo = (kind as MessageKind.Photo).media.id.first().toInt()
             asked += photo
@@ -94,6 +100,8 @@ class MediaQueueTest {
         override fun sendWaits(target: SendTarget) = null
         override fun userId() = "A"
         override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> = emptyList()
+        override fun uploadMediaShared(target: SendTarget, share: String, media: YoMedia, ciphertext: ByteArray) =
+            SharedUpload(media, uploadMediaTo(target, media, ciphertext))
         override fun send(target: SendTarget, kind: MessageKind): List<YoEvent> { sent += target; return emptyList() }
         override fun close() = Unit
     }
@@ -337,6 +345,12 @@ class MediaQueueTest {
         val core = object : Core("A", answer = { }) {
             override fun uploadMediaShared(target: SendTarget, share: String, media: YoMedia, ciphertext: ByteArray): SharedUpload {
                 val way = checkNotNull(UploadRace.current.get()); val friend = (target as SendTarget.Contact).id
+                if (way.second) {
+                    assertFalse("not in line behind the first", share == "pick")
+                    own += friend
+                    if (!second) throw YoException.Network("gone")
+                    return SharedUpload(media, emptyList())
+                }
                 // Only the first friend's hangs, once.
                 if (friend != "one" || again.getAndIncrement() > 0) return super.uploadMediaShared(target, share, media, ciphertext)
                 way.race.begin(UploadRace.Lines(okhttp3.OkHttpClient(), okhttp3.OkHttpClient()))
@@ -345,12 +359,6 @@ class MediaQueueTest {
                 if (first) return super.uploadMediaShared(target, share, media, ciphertext)
                 assertEquals("ended for the one that is there", second, way.over)
                 throw YoException.Network("ended")
-            }
-            override fun uploadMediaTo(target: SendTarget, media: YoMedia, ciphertext: ByteArray): List<YoEvent> {
-                assertTrue("only beside the first", UploadRace.current.get()?.second == true)
-                own += (target as SendTarget.Contact).id
-                if (!second) throw YoException.Network("gone")
-                return emptyList()
             }
         }
         sessions.begin(core)
@@ -370,6 +378,17 @@ class MediaQueueTest {
         else assertEquals("one upload for both", 1, core.asked.toSet().size)
         until("nothing kept") { kept.names().none { it.startsWith("out-") } }
     }
+    /** Whatever it is, however it was picked: its number of fetches is named once its Yo is with the hub, which only then
+     *  names a friend's new device. Never uploaded for those known before. */
+    @Test fun nothingIsUploadedForTheDevicesKnownBefore() = runBlocking {
+        val core = Core("A", answer = { }); sessions.begin(core)
+        line("A", 1, 2, 3, uploaded = false, targets = listOf("one", "group:g", "one"))
+        queue.wake()
+        until("all went") { said.count { it == "sent" } == 3 }
+        assertEquals("not for a number", emptyList<Int>(), core.counted)
+        assertEquals("each open, none shared", setOf("1", "2", "3"), core.shares.keys)
+    }
+
     @Test fun aSecondTryBesideASharedUploadIsThereFirst() = besideShared(first = false, second = true)
     @Test fun aSecondTryAndTheSharedUploadAreBothThere() = besideShared(first = true, second = true)
     @Test fun aSecondTryFailsAndTheSharedUploadIsThere() = besideShared(first = true, second = false)

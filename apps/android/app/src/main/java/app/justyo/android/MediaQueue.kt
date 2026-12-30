@@ -672,7 +672,7 @@ class MediaQueue(
                     val under = HashSet(uploading.keys)  // not toSet(): it throws where the only one ends meanwhile
                     for (item in uploadsToBegin(gate.withLock { outgoing }.filter { it.owner == c.userId() && it.stands.due(now) }, under, picksThere, off)) {
                         val race = UploadRace(again = {
-                            val received = c.uploadMediaTo(sendTarget(item.target), item.media, checkNotNull(vault.read("out-${item.id}")))
+                            val received = c.uploadMediaShared(sendTarget(item.target), "${item.id}/2", item.media, checkNotNull(vault.read("out-${item.id}"))).events
                             if (received.isNotEmpty()) scope.launch { absorb(c, received) }
                         })
                         uploading[item.id] = race; uploads = true
@@ -682,18 +682,19 @@ class MediaQueue(
                                 val network = networks; val renewal = renewals
                                 try {
                                     val data=gate.withLock { if(version == generation) vault.read("out-${item.id}") else null } ?: return@inPlace
-                                    // The second try beside it is always an upload of its own ([again]): if that one is there first, its Yo names [media].
-                                    var shared: uniffi.yo.SharedUpload? = null; var events = emptyList<YoEvent>()
+                                    // Also one for a single friend goes as a pick (its id): how many fetches it is for is named once its Yo
+                                    // is there. A new device of theirs is only heard of then, and would find an upload for those known before gone.
+                                    // The second try beside it is a pick of its own ([again]): if that one is there first, its Yo names [media].
+                                    var shared: uniffi.yo.SharedUpload? = null
                                     val before = left()
                                     val leaves = launch {
                                         while (left() - before < item.media.size.toLong()) delay(50)
                                         off += item.id; nudge.trySend(Unit)
                                     }
                                     try { race.run {
-                                        val own = item.share?.let { c.uploadMediaShared(sendTarget(item.target), it, item.media, data) }
-                                        events = own?.events ?: c.uploadMediaTo(sendTarget(item.target), item.media, data); shared = own
+                                        shared = c.uploadMediaShared(sendTarget(item.target), item.share ?: item.id, item.media, data)
                                     } } finally { leaves.cancel() }
-                                    absorb(c, events)
+                                    absorb(c, shared?.events.orEmpty())
                                     // Only what the hub has as this pick's: not a second try's own.
                                     if (shared != null && version == generation) item.share?.let { picksThere += it }
                                     gate.withLock {
