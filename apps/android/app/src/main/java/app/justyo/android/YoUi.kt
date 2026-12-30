@@ -52,7 +52,6 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -1327,9 +1326,8 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
                             contentColor = Color.White,
                             elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
                             modifier = Modifier.clearAndSetSemantics {
-                                this.contentDescription = uiResources.getString(R.string.ui_settings)
-                                // What the red dot stands for.
-                                if (s.dots.isNotEmpty()) stateDescription = s.dots.joinToString { uiResources.getString(it) }
+                                // With what the red dot stands for.
+                                this.contentDescription = (listOf(R.string.ui_settings) + s.dots).joinToString { uiResources.getString(it) }
                                 role = androidx.compose.ui.semantics.Role.Button
                                 onClick { profile = true; true }
                             },
