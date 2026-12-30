@@ -1,0 +1,5 @@
+Yo 1.1, seventh release candidate
+
+• Videos start at once, and only count as seen once they play.
+
+Please test with music playing and with headphones.
