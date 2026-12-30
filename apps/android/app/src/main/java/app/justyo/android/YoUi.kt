@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -1327,6 +1328,8 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
                             elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
                             modifier = Modifier.clearAndSetSemantics {
                                 this.contentDescription = uiResources.getString(R.string.ui_settings)
+                                // What the red dot stands for.
+                                if (s.dots.isNotEmpty()) stateDescription = s.dots.joinToString { uiResources.getString(it) }
                                 role = androidx.compose.ui.semantics.Role.Button
                                 onClick { profile = true; true }
                             },
@@ -1336,9 +1339,9 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
                                 Text("o", Modifier.alignByBaseline(), style = TextStyle(fontFamily = YoFont, fontSize = 23.sp))
                             }
                         }
-                        // The red dot, over the glass and not through it: the account is not backed up (Settings ›
-                        // Account Recovery says why), or the Yo team answered in the support chat (Send Feedback).
-                        if (s.backupMissing || s.supportUnread) RedDot(Modifier.align(Alignment.TopEnd).offset((-2).dp, 2.dp))
+                        // The red dot, over the glass and not through it: the account has no way back (Settings ›
+                        // Security), or the Yo team answered in the support chat (Send Feedback).
+                        if (s.dots.isNotEmpty()) RedDot(Modifier.align(Alignment.TopEnd).offset((-2).dp, 2.dp))
                     }
                 }
                 val cameraButton: @Composable () -> Unit = {

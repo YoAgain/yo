@@ -246,6 +246,11 @@ check(!store.needsWayBack, "a locked phone is no missing item")
 (SyncedAccount.locked, SyncedAccount.items) = (false, [:])
 await store.readWaysBack()
 check(store.needsWayBack, "taken out of the keychain")
+SyncedAccount.items[me] = SyncedItem(door: Data([3]), signedOut: true)
+await store.readWaysBack()
+check(!store.needsWayBack, "signed out on another iPhone it still opens the account")
+SyncedAccount.items = [:]
+await store.readWaysBack()
 for own in [YoVaultDoor(kind: 2, id: Data([1]), createdMs: 1), YoVaultDoor(kind: 1, id: Data("k".utf8), createdMs: 1, confirmed: true)] {
   store.client!.doors = [own]
   await store.refreshVault()
@@ -257,6 +262,15 @@ check(store.needsWayBack, "a key nobody saved")
 store = phone { ($0.inVault, $0.hasVault) = (true, false) }
 await store.readWaysBack(settled: true)
 check(!store.needsWayBack, "its vault is not here yet: not known")
+store = phone { ($0.inVault, $0.hasVault, $0.account) = (true, false, Account(byCode: true)) }
+await store.readWaysBack(settled: true)
+check(store.needsWayBack, "no vault is made for it: a key that is nowhere is no way back")
+store = phone(before)
+store.client!.doors = []
+await store.readWaysBack(settled: true)
+check(!store.needsWayBack, "the passkey of before the vault still opens its backup")
+store.inVault = true
+check(store.needsWayBack, "that backup is gone")
 
 // "Only this device" is for the only one there is: not beside others, nor where their number is not known.
 @MainActor func nudge(_ devices: Int?, _ status: YoBackupStatus = .onlyThisDevice) -> WaysBack.Nudge {

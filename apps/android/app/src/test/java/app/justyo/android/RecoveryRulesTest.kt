@@ -49,14 +49,42 @@ class RecoveryRulesTest {
         assertTrue("no vault", before.recoveryKeyOn)
         val moved = before.showing(true, listOf(door(1), door(3)))
         assertFalse("moved, not confirmed", moved.recoveryKeyOn)
-        assertTrue(moved.recoveryNeedsAttention)
+        assertFalse(moved.hasOwnWay)
         val confirmed = moved.showing(true, listOf(door(1, confirmed = true), door(3)))
         assertTrue("confirmed, here or on another device", confirmed.recoveryKeyOn)
         assertFalse("turned off on another device", confirmed.showing(true, listOf(door(1), door(3))).recoveryKeyOn)
         assertFalse("no key at all", confirmed.showing(true, listOf(door(3))).recoveryKeyOn)
         assertFalse("not read yet", AppState(hasVault = true, secured = true, recoverySaved = true).recoveryKeyOn)
-        assertFalse("a passkey is enough", moved.showing(true, listOf(door(1), door(2))).recoveryNeedsAttention)
+        assertTrue("a passkey is enough", moved.showing(true, listOf(door(1), door(2))).hasOwnWay)
         assertTrue("the passkey of before stays known without a vault", before.copy(recoveryPasskey = true).showing(false, emptyList()).recoveryPasskey)
+    }
+
+    /** The one rule of the red dot, on the Yo button and in Settings: no way back at all. */
+    @Test fun theDotIsOnlyForAnAccountWithNoWayBack() {
+        val none = AppState(username = "mia", hasVault = true, cloudOpens = false)
+        assertTrue("no way back at all", none.needsWayBack)
+        assertFalse("Google's copy is one", none.copy(cloudOpens = true).needsWayBack)
+        assertFalse("a passkey is one", none.showing(true, listOf(door(2))).needsWayBack)
+        assertFalse("a key the person has is one", none.showing(true, listOf(door(1, confirmed = true))).needsWayBack)
+        assertTrue("a key nobody saved is none", none.showing(true, listOf(door(1))).needsWayBack)
+        assertFalse("without a vault too", AppState(secured = true, recoverySaved = true, cloudOpens = false).needsWayBack)
+        assertFalse("not read yet: no flash at the start", AppState(username = "mia").needsWayBack)
+        val before = none.copy(passkeyBefore = true)
+        assertFalse("a passkey of before the vault still opens its backup", before.showing(true, listOf(door(3))).needsWayBack)
+        assertTrue("its door taken over and then removed", before.showing(true, listOf(door(2))).showing(true, emptyList()).needsWayBack)
+        val missing = none.showing(true, listOf(door(2))).copy(googleBackup = true, backedUp = false)
+        assertTrue(missing.backupMissing)
+        assertFalse("a missing Google copy alone is no dot", missing.needsWayBack)
+        assertTrue("turned off by choice, with nothing else", none.copy(googleBackup = false, backedUp = false).needsWayBack)
+    }
+
+    /** One dot on the button, for either of two reasons: TalkBack tells which. */
+    @Test fun theButtonsDotSaysWhatItIsFor() {
+        val quiet = AppState(cloudOpens = true)
+        assertEquals(emptyList<Int>(), quiet.dots)
+        assertEquals(listOf(R.string.unread_reply), quiet.copy(supportUnread = true).dots)
+        assertEquals(listOf(R.string.recovery_needs_attention), quiet.copy(cloudOpens = false).dots)
+        assertEquals(listOf(R.string.recovery_needs_attention, R.string.unread_reply), quiet.copy(cloudOpens = false, supportUnread = true).dots)
     }
 
     @Test fun onlyAKeySavedOnItsScreenHereIsConfirmedByItself() {

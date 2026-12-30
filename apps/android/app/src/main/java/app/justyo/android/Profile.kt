@@ -99,9 +99,8 @@ internal data class Setting(
     val checked: Boolean? = null,
     /** A checkbox instead of a switch: a choice among many. */
     val checkbox: Boolean = false,
-    val badge: Boolean = false,
-    /** The red dot without a number (an unread support reply). */
-    val dot: Boolean = false,
+    /** The red dot, by what TalkBack says of it: the account has no way back, or an unread support reply. */
+    val dot: Int? = null,
     val good: Boolean? = null,
     val danger: Boolean = false,
     val enabled: Boolean = true,
@@ -141,7 +140,7 @@ internal fun SettingRow(row: Setting, shapes: ListItemShapes) {
     val leading: (@Composable () -> Unit)? = row.leading ?: row.icon?.let { icon -> {
         Box(Modifier.size(LeadingSide), contentAlignment = Alignment.Center) { Icon(icon, null) }
     } }
-    val hasTrailing = row.checked != null || row.value != null || row.badge || row.dot || row.good != null || row.action != null
+    val hasTrailing = row.checked != null || row.value != null || row.dot != null || row.good != null || row.action != null
     val trailing: (@Composable () -> Unit)? = row.trailing ?: if (!hasTrailing) null else { {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             row.value?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -150,8 +149,7 @@ internal fun SettingRow(row: Setting, shapes: ListItemShapes) {
                 Icon(if (ok) Icons.Default.CheckCircle else Icons.Default.ErrorOutline, null, Modifier.size(18.dp),
                     tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             }
-            if (row.badge) AttentionBadge()
-            if (row.dot) RedDot()
+            row.dot?.let { RedDot(label = it) }
             row.action?.let { (icon, label) -> IconButton(onClick = { row.onAction?.invoke() }, enabled = row.enabled,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)) { Icon(icon, label) } }
             if (row.checked != null) { if (row.checkbox) Checkbox(row.checked, onCheckedChange = null, enabled = row.enabled) else Switch(row.checked, onCheckedChange = null, enabled = row.enabled) }
@@ -184,16 +182,18 @@ internal fun fitCheck(text: String): (androidx.compose.ui.text.TextLayoutResult)
     }
 }
 
-/** The red "1" of something to do (iOS's badge); TalkBack says what it means rather than "1". */
-@Composable private fun AttentionBadge() {
-    val label = stringResource(R.string.needs_attention)
-    Badge(Modifier.clearAndSetSemantics { contentDescription = label }) { Text("1") }
-}
+/** What a red dot on the way to Security stands for, if there is one. */
+private val AppState.wayBackDot get() = R.string.recovery_needs_attention.takeIf { needsWayBack }
+private val AppState.supportDot get() = R.string.unread_reply.takeIf { supportUnread }
 
-/** The red dot of an unread support reply (and, on the Yo button, a missing backup): iOS's system red, opaque,
- *  with a thin white ring so it stands apart from the coloured rows behind the button. */
-@Composable internal fun RedDot(modifier: Modifier = Modifier) {
-    Box(modifier.size(12.dp).background(Color.White, CircleShape).padding(1.5.dp).background(Color(0xFFFF3B30), CircleShape))
+/** All the Yo button's dot stands for, for TalkBack. */
+internal val AppState.dots get() = listOfNotNull(wayBackDot, supportDot)
+
+/** The one red dot, of an account without a way back and of an unread support reply: iOS's system red, opaque,
+ *  with a thin white ring so it stands apart from the coloured rows behind the button. [label]: what TalkBack says. */
+@Composable internal fun RedDot(modifier: Modifier = Modifier, label: Int? = null) {
+    val said = label?.let { stringResource(it) }
+    Box((if (said == null) modifier else modifier.clearAndSetSemantics { contentDescription = said }).size(12.dp).background(Color.White, CircleShape).padding(1.5.dp).background(Color(0xFFFF3B30), CircleShape))
 }
 
 @Composable internal fun Note(text: String) {
@@ -502,7 +502,9 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                     shown == "Account" -> {
                         Section(null, null,
                             Setting(stringResource(R.string.md_security), Icons.Default.Shield,
-                                badge = s.recoveryNeedsAttention, good = if (s.recoveryNeedsAttention) null else true,
+                                dot = s.wayBackDot,
+                                // Only for a way of the person's own: with the cloud copy alone neither the dot nor the check mark.
+                                good = if (s.hasOwnWay) true else null,
                                 onClick = { open("Security") }),
                         )
                         Section(null, null,
@@ -535,7 +537,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                             stringResource(ways?.nudge ?: if (passkeysOffered()) R.string.md_security_footer else R.string.md_security_footer_key),
                             // On opens the key's screen, saved there; off makes the saved key stop working.
                             // While on, the eye left of the switch opens the key's screen again, to show or save it.
-                            Setting(stringResource(R.string.settings_recovery_key), Icons.Default.Key, badge = s.recoveryNeedsAttention, checked = keyOn,
+                            Setting(stringResource(R.string.settings_recovery_key), Icons.Default.Key, dot = s.wayBackDot, checked = keyOn,
                                 supporting = if (RecoveryRules.keyNotConfirmed(s.hasVault, vaultDoors.any { it.kind.toInt() == 1 }, keyOn))
                                     stringResource(R.string.ways_not_confirmed) else null,
                                 action = when {
@@ -571,7 +573,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                                 })
                             },
                             // Spec "Key material only in an end-to-end encrypted cloud": on only with a screen lock and Google's backup on.
-                            if (BuildConfig.FLOSS) null else Setting(stringResource(R.string.google_backup_row), Icons.Default.Cloud, checked = copyOpens, badge = s.backupMissing,
+                            if (BuildConfig.FLOSS) null else Setting(stringResource(R.string.google_backup_row), Icons.Default.Cloud, checked = copyOpens,
                                 // There, but opening nothing any more: no switch here changes that.
                                 enabled = copyOpens || !s.backedUp,
                                 supporting = when {
@@ -642,7 +644,7 @@ private val HalfPages = setOf("Profile", "Account", "Blocked", "Security", "Pass
                             Setting(stringResource(R.string.about_and_licenses), Icons.Default.Info, rowVersion(), onClick = { open("Licenses") }),
                         )
                         Section(null, null,
-                            Setting(stringResource(R.string.md_feedback), Icons.Default.Forum, dot = s.supportUnread, onClick = { open("Contact Us") }))
+                            Setting(stringResource(R.string.md_feedback), Icons.Default.Forum, dot = s.supportDot, onClick = { open("Contact Us") }))
                     }
                     shown == "Status" -> StatusPage(model, s, connected) { open(it) }
                     shown == "Crash Reports" -> {
@@ -1143,7 +1145,7 @@ private fun inviteCard(context: Context, name: String, code: InviteCode): Bitmap
             value = services?.takeIf { it > 0 }?.toString(), onClick = { open("Services") }))
     Section(null, null,
         Setting(stringResource(R.string.settings_add_friends), Icons.Default.PersonAddAlt, onClick = addFriends),
-        Setting(stringResource(R.string.md_about), Icons.AutoMirrored.Filled.Help, dot = s.supportUnread, onClick = { open("Help") }))
+        Setting(stringResource(R.string.md_about), Icons.AutoMirrored.Filled.Help, dot = s.supportDot, onClick = { open("Help") }))
 }
 
 /** The first page at half height: the rows at their own height, the card in the room they leave, but never less than
@@ -1184,10 +1186,10 @@ private val CompactCard = 48.dp + 32.dp + 12.dp
                     style = TextStyle(fontFamily = YoFont, fontSize = name, color = MaterialTheme.colorScheme.onSurface),
                     maxLines = 1, softWrap = false,
                     // The smallest step as at the default text size: with large text the name had no room left
-                    // beside the badge and the code button and was cut ("H3M").
+                    // beside the dot and the code button and was cut ("H3M").
                     autoSize = TextAutoSize.StepBased(minFontSize = with(LocalDensity.current) { 13.dp.toSp() }, maxFontSize = name),
                 )
-                if (s.recoveryNeedsAttention) AttentionBadge()
+                s.wayBackDot?.let { RedDot(label = it) }
             }
             FilledTonalIconButton(onClick = onCode) { Icon(Icons.Default.QrCode, stringResource(R.string.md_my_code)) }
         }
@@ -1725,7 +1727,7 @@ private val AppIcons = listOf<Pair<String?, Int>>(null to R.string.icon_default,
     }
 }
 
-/** The recovery key (iOS RecoveryKeySheet), from the red badge and the account page: save it, show it. */
+/** The recovery key (iOS RecoveryKeySheet), from the account page: save it, show it. */
 /** `onDone`: Done once the key is kept, when it leads somewhere else than `onClose` (the ✕). */
 @Composable fun RecoverySheet(model: YoViewModel, s: AppState, onClose: () -> Unit, onDone: () -> Unit = onClose) {
     val res = LocalResources.current

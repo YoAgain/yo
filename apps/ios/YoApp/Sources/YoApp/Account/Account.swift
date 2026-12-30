@@ -291,7 +291,8 @@ final class AccountStore {
   var needsWayBack: Bool { RecoveryRules.needsWayBack(keychain: keychainHas, own: hasOwnWay) }
 
   /// A way back the person has themselves, on any phone: a passkey or a recovery key they saved.
-  var hasOwnWay: Bool { (hasVault ? !vaultPasskeys.isEmpty : passkeyBefore) || recoveryKeyOn }
+  /// One of before the vault too, as long as its backup is there (`hasWayBack`).
+  var hasOwnWay: Bool { (hasVault ? hasWayBack : passkeyBefore) || recoveryKeyOn }
 
   /// The recovery key can bring the account back, and the person has it: the switch and the dot alike.
   var recoveryKeyOn: Bool {
@@ -300,30 +301,43 @@ final class AccountStore {
       here: recoveryKeyHere)
   }
 
-  /// What `needsWayBack` rests on of the keychain, read off the screens: whether the iCloud Keychain item opens the account
-  /// (nil: not known yet) and whether the recovery key of an account without a vault is on this phone.
+  /// What `needsWayBack` rests on of the keychain, read off the main thread: whether the iCloud Keychain item opens the
+  /// account (nil: not known yet) and whether the recovery key of an account without a vault is on this phone.
   private var keychainHas: Bool?
   private var recoveryKeyHere = true
 
   /// `settled`: the vault's step is through, so an item that is not there now is none. Before, its door may be about to
   /// come, and nothing is said.
   func readWaysBack(settled: Bool = false) async {
-    guard let account, let client else { return }
-    let here = await Task.detached(priority: .utility) { RecoveryWords.load() != nil }.value
-    // Not readable now (locked) is not none.
-    var readable = true
-    do { _ = try SyncedAccount.read(account.userID) } catch { readable = false }
-    let opens = await keychainOpens()
-    guard client === self.client, account.userID == self.account?.userID else { return }
+    guard let account, let client, let secret else { return }
+    let id = account.userID
+    // Not readable now (locked) is not none: what was known stays.
+    guard
+      let (here, item) = await Task.detached(priority: .utility, operation: { () -> (Bool, SyncedItem?)? in
+        do { return (try RecoveryWords.read().saved != nil, try SyncedAccount.read(id)) } catch { return nil }
+      }).value
+    else { return }
+    // Signed out on another iPhone the item is still there, and the Sign In card has it.
+    var opens = false
+    if let item, !SyncedAccount.needsSave(id) {
+      let door = syncedItemDoor(item: item)
+      let current = try? await Hub.run {
+        door.map { client.keychainDoorCurrent(secret: $0) } ?? (item.accountKey == secret && !client.vaultEnforced())
+      }
+      guard let current else { return }
+      opens = current
+    }
+    guard client === self.client, self.account?.userID == id else { return }
     recoveryKeyHere = here
-    // In a vault that is not here yet its passkeys and key are not known.
-    guard opens || readable && (settled || keychainHas != nil) && (hasVault || !inVault) else { return }
-    keychainHas = opens
+    // In a vault that is not here yet its passkeys and key are not known; none is made where the backup of before opens
+    // without a key here (`vaultStep`), and then this is all there is.
+    let vaultKnown = hasVault || !inVault || account.secured && !here
+    if opens || (settled || keychainHas != nil) && vaultKnown { keychainHas = opens }
   }
 
   func declinePasskey() { passkeyTurnedOff = true }
 
-  /// Skipped or turned off on purpose: not asked for again (no badge, no guide).
+  /// Skipped or turned off on purpose: not asked for again (no guide).
   private(set) var passkeyTurnedOff: Bool = UserDefaults.standard.bool(forKey: "passkey.turnedOff") {
     didSet { UserDefaults.standard.set(passkeyTurnedOff, forKey: "passkey.turnedOff") }
   }
@@ -831,7 +845,7 @@ final class AccountStore {
   func saveSyncedAgain() async {
     guard let account, client != nil else { return }
     let due = SyncedAccount.doorDue(account.userID)
-    guard due || SyncedAccount.needsSave(account.userID) else { return }
+    guard due || SyncedAccount.needsSave(account.userID) || keychainHas == nil else { return }
     // Not heard from the hub yet: asked now, the account key waits for it.
     if inVault || due || !DeviceLinking.heard { await vaultStep() }
     if self.account == account, let secret { saveSynced(account, secret) }
@@ -957,11 +971,14 @@ final class AccountStore {
     guard client === self.client, DeviceLinking.askedAt != before else { return }
     let groupSend = DeviceLinking.groupSend == true
     let mode: YoVaultMode = DeviceLinking.enforce == true ? .enforced : (DeviceLinking.vault == true ? .dryRun : .notShown)
+    let wasInVault = inVault
     if mode == .enforced { inVault = true }
     _ = try? await Hub.run {
       try client.setGroupSend(on: groupSend)
       if mode != .notShown { try client.setVaultMode(mode: mode) }
     }
+    // The old path went off just now: the iCloud Keychain's account key opens nothing any more, its door goes in.
+    if inVault, !wasInVault { await vaultStep() }
   }
 
   /// The vault (Oy spec 2.6): the one-time migration where the hub offers it (`notOffered` elsewhere: nothing
@@ -975,7 +992,8 @@ final class AccountStore {
       saveSynced(account, secret)
     }
     keychainRevision += 1  // its door may be saved now
-    await readWaysBack(settled: true)
+    // Signed out meanwhile: the next account's own step tells of it. The hub not heard: the item may still wait for it.
+    if client === self.client { await readWaysBack(settled: DeviceLinking.heard) }
   }
 
   /// One step of `vaultStep` on the client it began with: nil when it failed. Throws once that is no longer the
@@ -1365,7 +1383,7 @@ final class AccountStore {
 
   /// At the start: a key staged here that the hub does not have yet (shared by an app before this one, or its save's
   /// answer lost) is saved, if this is the account's only device and none can be replaced. In any doubt nothing happens
-  /// until the next start; the badge stays, the person may never have seen it.
+  /// until the next start; the red dot stays, the person may never have seen it.
   private func rescueWords() async {
     guard let client else { return }
     try? await backupTurn {

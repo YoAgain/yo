@@ -75,7 +75,6 @@
     <string name="md_security_footer">復旧キーかパスキーがあれば、新しいデバイスでアカウントを復旧できます。</string>
     <string name="md_security_footer_key">復旧キーがあれば、新しいデバイスでアカウントを復旧できます。</string>
     <string name="md_this_device">このデバイス</string>
-    <string name="needs_attention">確認が必要</string>
     <string name="no_blocked_contacts">ブロック中の連絡先なし</string>
     <string name="no_contacts">連絡先なし</string>
     <string name="no_contacts_yet">連絡先はまだありません。</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Yoを開いて送信してください。</string>
     <string name="device_replaced">アカウントは別のデバイスで使用されています。</string>
     <string name="device_removed_inactive">このデバイスは長期間使用されていなかったため、削除されました。別のデバイスからもう一度リンクしてください。</string>
+    <string name="recovery_needs_attention">アカウントの復旧に確認が必要です</string>
     <string name="replaced_unsent">送信されなかったYo：%1$d件</string>
+    <string name="unread_reply">Yoチームからの未読の返信</string>
 </resources>

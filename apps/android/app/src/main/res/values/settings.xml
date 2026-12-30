@@ -76,7 +76,6 @@
     <string name="md_security_footer">The recovery key or a passkey brings your account back on a new phone.</string>
     <string name="md_security_footer_key">The recovery key brings your account back on a new phone.</string>
     <string name="md_this_device">This Device</string>
-    <string name="needs_attention">Needs attention</string>
     <string name="no_blocked_contacts">No Blocked Contacts</string>
     <string name="no_contacts">No Contacts</string>
     <string name="no_contacts_yet">No contacts yet.</string>
@@ -311,5 +310,7 @@
     <string name="unsent_note_text">Open Yo to send it.</string>
     <string name="device_replaced">Your account is in use on another device.</string>
     <string name="device_removed_inactive">This device was removed because it wasn\'t used for a long time. Link it again from your other device.</string>
+    <string name="recovery_needs_attention">Account recovery needs attention</string>
     <string name="replaced_unsent">Yos not sent: %1$d.</string>
+    <string name="unread_reply">Unread reply from the Yo team</string>
 </resources>

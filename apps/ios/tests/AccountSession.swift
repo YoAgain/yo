@@ -173,6 +173,7 @@ func retryLater(error: YoError) -> Bool { if case .Save = error { true } else { 
   var client: YoClient?, secret: Data?
   var opening = false, broken = false, brokenNeedsKey = false, updating = false, updateStalled = false, brokenWhy = "", hubDown = false
   func hubTook() {}
+  var keychainHas: Bool?, recoveryKeyHere = true
   var reopening: Task<Bool, Never>?
   var inVault = false, hasVault = true, vaultPasskeys: [VaultPasskey] = [], vaultRecoveryKeyConfirmed = false
   var restored = false, storageRead = false, friendsSeeded = false, wordsSaved = true, storing: Task<Void, Never>?

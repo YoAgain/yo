@@ -75,7 +75,6 @@
     <string name="md_security_footer">복구 키나 패스키로 새 휴대전화에서 계정을 복구할 수 있어요.</string>
     <string name="md_security_footer_key">복구 키로 새 휴대전화에서 계정을 복구할 수 있어요.</string>
     <string name="md_this_device">이 기기</string>
-    <string name="needs_attention">확인 필요</string>
     <string name="no_blocked_contacts">차단한 연락처 없음</string>
     <string name="no_contacts">연락처 없음</string>
     <string name="no_contacts_yet">아직 연락처가 없어요.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Yo를 열어 보내세요.</string>
     <string name="device_replaced">계정이 다른 기기에서 사용 중이에요.</string>
     <string name="device_removed_inactive">오랫동안 사용하지 않아 이 기기가 제거됐어요. 다른 기기에서 다시 연결하세요.</string>
+    <string name="recovery_needs_attention">계정 복구를 확인해야 해요</string>
     <string name="replaced_unsent">전송되지 않은 Yo: %1$d개</string>
+    <string name="unread_reply">읽지 않은 Yo 팀 답장</string>
 </resources>

@@ -75,7 +75,6 @@
     <string name="md_security_footer">A chave reserva ou uma chave de acesso recupera sua conta num celular novo.</string>
     <string name="md_security_footer_key">A chave reserva recupera sua conta num celular novo.</string>
     <string name="md_this_device">Este dispositivo</string>
-    <string name="needs_attention">Precisa de atenção</string>
     <string name="no_blocked_contacts">Nenhum contato bloqueado</string>
     <string name="no_contacts">Nenhum contato</string>
     <string name="no_contacts_yet">Ainda não há contatos.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Abra o Yo para enviar.</string>
     <string name="device_replaced">Sua conta está em uso em outro dispositivo.</string>
     <string name="device_removed_inactive">Este dispositivo foi removido porque ficou muito tempo sem uso. Vincule-o de novo pelo seu outro dispositivo.</string>
+    <string name="recovery_needs_attention">A recuperação da conta precisa de atenção</string>
     <string name="replaced_unsent">Yos não enviados: %1$d.</string>
+    <string name="unread_reply">Resposta não lida da equipe Yo</string>
 </resources>

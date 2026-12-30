@@ -75,7 +75,6 @@
     <string name="md_security_footer">La clave de recuperación o una llave de acceso recupera tu cuenta en un teléfono nuevo.</string>
     <string name="md_security_footer_key">La clave de recuperación recupera tu cuenta en un teléfono nuevo.</string>
     <string name="md_this_device">Este dispositivo</string>
-    <string name="needs_attention">Requiere atención</string>
     <string name="no_blocked_contacts">Sin contactos bloqueados</string>
     <string name="no_contacts">Sin contactos</string>
     <string name="no_contacts_yet">Aún no hay contactos.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Abre Yo para enviarlo.</string>
     <string name="device_replaced">Tu cuenta se está usando en otro dispositivo.</string>
     <string name="device_removed_inactive">Este dispositivo se quitó porque llevaba mucho tiempo sin usarse. Vincúlalo de nuevo desde tu otro dispositivo.</string>
+    <string name="recovery_needs_attention">La recuperación de la cuenta requiere atención</string>
     <string name="replaced_unsent">Yos no enviados: %1$d.</string>
+    <string name="unread_reply">Respuesta sin leer del equipo de Yo</string>
 </resources>

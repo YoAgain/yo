@@ -220,6 +220,7 @@ let accountKey = Data([42])
   var passkeyNone = false, passkeySettled = false
   func refreshVault() async {}
   func readWaysBack(settled: Bool = false) async {}
+  var keychainHas: Bool? = true
   func addAuthKeys() async {}
   func leave() async {}
   func restoreThroughDoor(_ door: YoDoorSecret, synced: SyncedItem, replacing: Account?) async throws -> Bool { false }

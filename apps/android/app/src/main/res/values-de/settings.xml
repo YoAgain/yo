@@ -75,7 +75,6 @@
     <string name="md_security_footer">Der Recovery Key oder ein Passkey bringt deinen Account auf ein neues Telefon zurück.</string>
     <string name="md_security_footer_key">Der Recovery Key bringt deinen Account auf ein neues Telefon zurück.</string>
     <string name="md_this_device">Dieses Gerät</string>
-    <string name="needs_attention">Bitte prüfen</string>
     <string name="no_blocked_contacts">Keine blockierten Kontakte</string>
     <string name="no_contacts">Keine Kontakte</string>
     <string name="no_contacts_yet">Noch keine Kontakte.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Öffne Yo, um es zu senden.</string>
     <string name="device_replaced">Dein Account wird auf einem anderen Gerät genutzt.</string>
     <string name="device_removed_inactive">Dieses Gerät wurde entfernt, weil es lange nicht genutzt wurde. Verknüpfe es über dein anderes Gerät neu.</string>
+    <string name="recovery_needs_attention">Wiederherstellung bitte prüfen</string>
     <string name="replaced_unsent">Nicht gesendete Yos: %1$d.</string>
+    <string name="unread_reply">Ungelesene Antwort vom Yo-Team</string>
 </resources>

@@ -76,7 +76,7 @@ import XCTest
       }
       let account = try rowsInOrder(accountIds)
       account[1].tap()
-      // With the red badge the row opens the recovery key's screen itself, and the page waits until it is saved.
+      // With the red dot the row opens the recovery key's screen itself, and the page waits until it is saved.
       var checked = accountIds
       if app.staticTexts["Keep it safe. It brings your account back."].waitForExistence(timeout: 2) {
         closeScreen()

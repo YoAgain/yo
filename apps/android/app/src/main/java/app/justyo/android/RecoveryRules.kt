@@ -41,6 +41,10 @@ internal object RecoveryRules {
     fun keyOn(vault: Boolean, confirmed: Boolean, secured: Boolean, saved: Boolean): Boolean =
         if (vault) confirmed else secured && saved
 
+    /** The red dot "secure your account": the platform's own copy ([cloud]) opens nothing and the person has no way back
+     *  of their [own]. Not known yet ([cloud] null) is no "no": no dot flashes at the start or as an account begins. */
+    fun needsWayBack(cloud: Boolean?, own: Boolean): Boolean = cloud == false && !own
+
     /** Whether the vault has a recovery key ([door]) that nobody said they have: told beside its switch, which is off. */
     fun keyNotConfirmed(vault: Boolean, door: Boolean, on: Boolean): Boolean = vault && door && !on
 

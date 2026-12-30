@@ -140,18 +140,23 @@ data class AppState(
     val busy: Boolean = false, val error: String? = null, val update: Boolean = false,
     val broken: Boolean = false, val brokenBy: String? = null, val secured: Boolean = false, val recovery: String? = null,
     /** iOS `wordsSaved`: false after "Turn Off Recovery Key" until the new key is saved; `recoveryPasskey`: the passkey
-     *  still opens the backup then (no red badge, as iOS's `recoveryNeedsAttention`). */
+     *  still opens the backup then (no red dot, `needsWayBack`). */
     val recoverySaved: Boolean = true, val recoveryPasskey: Boolean = false,
     /** With the vault: its note that the person has the recovery key (`showing`). */
     val recoveryConfirmed: Boolean = false,
     /** Whether this device holds the account's vault (Oy spec 2.6). */
     val hasVault: Boolean = false,
     /** `updating`: an old install signs in again ("Yo is updating…"). `googleBackup`: wanted in Google's cloud;
-     *  `backedUp`: it is there, end-to-end encrypted (else the red dot on the menu). */
+     *  `backedUp`: it is there, end-to-end encrypted. */
     val updating: Boolean = false,
     /** An unfinished registration waits for the hub (no network, or it is busy): why, for the page. */
     val waiting: String? = null,
     val googleBackup: Boolean = !BuildConfig.FLOSS, val backedUp: Boolean = !BuildConfig.FLOSS,
+    /** Whether Google's cloud copy is there and opens the account (`ownCopyOpens`; F-Droid: never); null: not known yet
+     *  (just started, or signing in), and nothing is said of it. */
+    val cloudOpens: Boolean? = null,
+    /** A passkey of before the vault that is no door of it: it still opens the backup of before, as long as that is there. */
+    val passkeyBefore: Boolean = false,
     /** Why it is not there: no screen lock, or Google's device backup is off (Block Store's cloud copy rides on it). */
     val backupMissingReason: CloudMissing? = null,
     val media: List<Received> = emptyList(),
@@ -198,11 +203,14 @@ data class AppState(
     /** What the list and the screens over it draw: without the counters and clocks every Yo and every sync change
      *  (stats, last sync). A Yo then recomposes the list once, not three or four times (each 4-16 ms on the A34). */
     fun forScreen() = copy(sent = 0, received = 0, byFriend = emptyMap(), lastSent = emptyMap(), lastReceived = emptyMap(), lastSync = null)
-    /** Wanted in Google's cloud but not there (no screen lock, or Google's backup off): the red dot. Turned off by choice is no warning. */
+    /** Wanted in Google's cloud but not there (no screen lock, or Google's backup off): tried again in front. */
     val backupMissing: Boolean get() = googleBackup && !backedUp
-    /** The red 1 (iOS `recoveryNeedsAttention`): neither a passkey nor a saved recovery key can bring the account back. */
-    val recoveryNeedsAttention: Boolean get() = !recoveryPasskey && !recoveryKeyOn
-    /** The recovery key can bring the account back, and the person has it: the switch and the badge alike. */
+    /** A way back the person has themselves, on any phone: a passkey or a recovery key they saved. */
+    val hasOwnWay: Boolean get() = recoveryPasskey || passkeyBefore || recoveryKeyOn
+    /** The one rule of the red dot "secure your account" (iOS `needsWayBack`), on the Yo button and along the way in
+     *  Settings: nothing at all brings the account back, not Google's cloud copy either. */
+    val needsWayBack: Boolean get() = RecoveryRules.needsWayBack(cloud = cloudOpens, own = hasOwnWay)
+    /** The recovery key can bring the account back, and the person has it: the switch and the dot alike. */
     val recoveryKeyOn: Boolean get() = RecoveryRules.keyOn(hasVault, recoveryConfirmed, secured, recoverySaved)
     /** What the ways back rest on (`WaysBack`): any of it changed, and Security reads them again. The vault here, its
      *  recovery key and passkeys, this phone's own cloud copy, and the devices. */
@@ -212,7 +220,7 @@ data class AppState(
         if (!vault) return copy(hasVault = false, recoveryConfirmed = false)
         val key = doors.firstOrNull { it.kind.toInt() == 1 }
         return copy(hasVault = true, secured = secured || key != null, recoveryConfirmed = key?.confirmed == true,
-            recoveryPasskey = doors.any { it.kind.toInt() == 2 })
+            recoveryPasskey = doors.any { it.kind.toInt() == 2 }, passkeyBefore = passkeyBefore && doors.none { it.kind.toInt() == 2 })
     }
 }
 

@@ -75,7 +75,6 @@
     <string name="md_security_footer">Ключ восстановления или ключ доступа вернёт аккаунт на новом телефоне.</string>
     <string name="md_security_footer_key">Ключ восстановления вернёт аккаунт на новом телефоне.</string>
     <string name="md_this_device">Это устройство</string>
-    <string name="needs_attention">Требует внимания</string>
     <string name="no_blocked_contacts">Нет заблокированных</string>
     <string name="no_contacts">Нет контактов</string>
     <string name="no_contacts_yet">Контактов пока нет.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Откройте Yo, чтобы отправить.</string>
     <string name="device_replaced">Ваш аккаунт используется на другом устройстве.</string>
     <string name="device_removed_inactive">Это устройство удалено, потому что им долго не пользовались. Привяжите его снова с другого своего устройства.</string>
+    <string name="recovery_needs_attention">Восстановление аккаунта требует внимания</string>
     <string name="replaced_unsent">Не отправлено Yo: %1$d.</string>
+    <string name="unread_reply">Непрочитанный ответ команды Yo</string>
 </resources>

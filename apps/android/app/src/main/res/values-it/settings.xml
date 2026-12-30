@@ -75,7 +75,6 @@
     <string name="md_security_footer">La chiave di recupero o una passkey recupera l’account su un nuovo telefono.</string>
     <string name="md_security_footer_key">La chiave di recupero recupera l’account su un nuovo telefono.</string>
     <string name="md_this_device">Questo dispositivo</string>
-    <string name="needs_attention">Richiede attenzione</string>
     <string name="no_blocked_contacts">Nessun contatto bloccato</string>
     <string name="no_contacts">Nessun contatto</string>
     <string name="no_contacts_yet">Ancora nessun contatto.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Apri Yo per inviarlo.</string>
     <string name="device_replaced">Il tuo account è in uso su un altro dispositivo.</string>
     <string name="device_removed_inactive">Questo dispositivo è stato rimosso perché non veniva usato da molto tempo. Collegalo di nuovo dall’altro dispositivo.</string>
+    <string name="recovery_needs_attention">Il recupero dell’account richiede attenzione</string>
     <string name="replaced_unsent">Yo non inviati: %1$d.</string>
+    <string name="unread_reply">Risposta non letta dal team Yo</string>
 </resources>

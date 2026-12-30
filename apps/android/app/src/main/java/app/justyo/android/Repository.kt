@@ -236,7 +236,10 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
     /** The doors after the hub's vault is read (another device may have added or removed a passkey); offline: the
      *  copy here. */
     internal suspend fun syncedVaultDoors(): List<YoVaultDoor> = accountTurn.withLock {
-        client?.takeIf { it.hasVault() }?.let { c -> runCatching { c.vaultSync() }; showVault(c); c.vaultDoors() }.orEmpty()
+        client?.takeIf { it.hasVault() }?.let { c -> runCatching { c.vaultSync() }; showVault(c)
+            // This phone's door may be gone since.
+            if (state.value.cloudOpens != null) cloudOpens(c, ownCopyOpens(), settled = true, sure = true)
+            c.vaultDoors() }.orEmpty()
     }
     /** `user`: the account the passkey was made for; a sign-out or another account meanwhile writes nothing. */
     internal suspend fun addPasskeyDoor(prf: ByteArray, credential: ByteArray, name: String, user: ByteArray) = accountTurn.withLock {
@@ -691,7 +694,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             scope.launch(Dispatchers.IO) {
                 vaultStep(restored)
                 // A key made here that the hub does not have yet (shared, perhaps): saved, if none can be replaced. In
-                // any doubt nothing happens until the next start; the badge stays, the person may never have seen it.
+                // any doubt nothing happens until the next start; the red dot stays, the person may never have seen it.
                 // Before the Google item, which may take its time.
                 runCatching { saveRecovery(null, rescue = restored) }
                 syncItem()
@@ -1077,6 +1080,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         if (code != null) vault.write("recovery", code.toByteArray()) else vault.delete("recovery")
         mutable.update { it.copy(username = c.username() ?: item.username, secured = code != null,
             // It came along, nobody saw it here: not saved until it is shown (an update keeps what was known).
+            recoveryPasskey = passkeyBackup,
             recovery = code, recoverySaved = code == null || it.updating && it.recoverySaved, broken = false, friends = emptyList()) }
         persist(); refresh(); consumeInvite(); listen(); Push.register(context)
         syncItemOnceHeard()
@@ -1147,7 +1151,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
                 true
             }
         }
-        if (due == true) runCatching { syncItem() }
+        if (due == true) runCatching { syncItem(settled = false) }
     }
 
     /** A passkey only this phone knows of before the vault is here, which does not take it over. */
@@ -1244,7 +1248,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             if (c === client && c.hasVault()) {
                 val before = vault.read("keychain-door")
                 runCatching { keepDoor(c) }
-                if (vault.read("keychain-door")?.contentEquals(before) == false) syncItem()
+                if (vault.read("keychain-door")?.contentEquals(before) == false) syncItem(settled = false)
                 runCatching { confirmSavedKey(c) }
                 if (vault.has(PASSKEY_NONE)) {
                     val devices = if (made is YoMigrated.Made) runCatching { c.ownDevices().size }.getOrNull() else null
@@ -1258,10 +1262,11 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
         }
     }
 
-    /** The synced item for this account now: its key, the recovery key and how the backup opens. */
-    private fun syncItem() {
-        if (BuildConfig.FLOSS) return
+    /** The synced item for this account now: its key, the recovery key and how the backup opens. [settled]: the vault's
+     *  step is through, so a copy that is not there now is none; before, its door may be about to come (`cloudOpens`). */
+    private fun syncItem(settled: Boolean = true) {
         val c = client ?: return
+        if (BuildConfig.FLOSS) { cloudOpens(c, false, settled, sure = true); return }
         // With the vault the recovery key is in no item (issue #20); the item still says there is one.
         val vaulted = c.hasVault()
         // Not one still to be saved, made for its screen where only the passkey opens the backup.
@@ -1281,16 +1286,31 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             storedIsDoor, c.inVault() || vault.has("vault-mode-due"), state.value.googleBackup)
         // Signed out while it was put together: it may hold what is the next account's.
         if (c !== client) return
-        val cloud = written != null && runCatching { synced.write(written, state.value.googleBackup) }.getOrDefault(false)
+        val writing = if (written == null) null else runCatching { synced.write(written, state.value.googleBackup) }
+        val cloud = writing?.getOrNull() == true
         // The item written without the recovery key: nothing left to take out of it (issue #20).
         if (cloud && written?.recoveryKey == null) sessions.ifNow(c) { vault.delete("recovery-item-due") }
         val missing = if (cloud || !state.value.googleBackup) null else synced.missing()
         sessions.ifNow(c) { mutable.update { it.copy(backedUp = cloud, backupMissingReason = missing) } }
+        cloudOpens(c, ownCopyOpens(), settled, sure = read.isSuccess && writing?.isFailure != true)
+    }
+
+    /** Block Store gave no answer the last time either. */
+    @Volatile private var unsureBefore = false
+
+    /** For the red dot (`AppState.needsWayBack`). No "no" yet: in a vault that is not here (its passkeys and key are not
+     *  known), before the hub was heard (the item waits for it), and the first time Block Store gives no answer (not
+     *  [sure]; a phone without Google Play never does). Asked again in front (`active`). */
+    private fun cloudOpens(c: YoClient, opens: Boolean, settled: Boolean, sure: Boolean) {
+        val before = vault.has(PASSKEY_BEFORE) && c.hasVault() && !c.inVault()
+        val known = opens || settled && (sure || unsureBefore) && (c.hasVault() || !c.inVault()) && !vault.has("vault-mode-due")
+        if (settled) unsureBefore = !sure
+        sessions.ifNow(c) { mutable.update { it.copy(passkeyBefore = before, cloudOpens = if (known) opens else it.cloudOpens) } }
     }
 
     /** After a registration by the account key: what may go in now, the rest once the vault's step is through. */
     private fun syncItemOnceHeard() {
-        syncItem()
+        syncItem(settled = false)
         scope.launch(Dispatchers.IO) { syncItemAgain() }
     }
 
@@ -1684,7 +1704,7 @@ class Repository(private val context: Context, ownerScope: CoroutineScope) {
             media.wake(); repeater.now()
             command { remake() }
             // Back from Android Settings with a screen lock or Google's backup turned on: the cloud copy follows at once.
-            if (state.value.backupMissing) syncItemAgain()
+            if (state.value.backupMissing || state.value.cloudOpens == null) syncItemAgain()
         } else {
             listen()
             // A Yo that waits here was the listener's to show; nothing else wakes Yo for it now.

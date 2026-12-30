@@ -75,7 +75,6 @@
     <string name="md_security_footer">Το κλειδί ανάκτησης ή ένα κλειδί πρόσβασης επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο.</string>
     <string name="md_security_footer_key">Το κλειδί ανάκτησης επαναφέρει τον λογαριασμό σου σε νέο τηλέφωνο.</string>
     <string name="md_this_device">Αυτή η συσκευή</string>
-    <string name="needs_attention">Θέλει προσοχή</string>
     <string name="no_blocked_contacts">Καμία αποκλεισμένη επαφή</string>
     <string name="no_contacts">Καμία επαφή</string>
     <string name="no_contacts_yet">Καμία επαφή ακόμη.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Άνοιξε το Yo για να σταλεί.</string>
     <string name="device_replaced">Ο λογαριασμός σου χρησιμοποιείται σε άλλη συσκευή.</string>
     <string name="device_removed_inactive">Αυτή η συσκευή αφαιρέθηκε επειδή δεν χρησιμοποιήθηκε για πολύ καιρό. Σύνδεσέ την ξανά από την άλλη συσκευή σου.</string>
+    <string name="recovery_needs_attention">Η ανάκτηση λογαριασμού θέλει προσοχή</string>
     <string name="replaced_unsent">Yo που δεν στάλθηκαν: %1$d.</string>
+    <string name="unread_reply">Μη αναγνωσμένη απάντηση από την ομάδα του Yo</string>
 </resources>

@@ -214,15 +214,16 @@ extension AccountStore {
   }
 
   /// The ways back into the account (Oy spec 2.6): the vault's doors and the nudge; none without a vault.
+  /// Whether iCloud is signed in iOS tells only an app with the iCloud capability (Apple QA1935), which Yo does not need:
+  /// this iPhone’s own item counts, as for the red dot.
   func waysBack() async -> WaysBack? {
     guard let client else { return nil }
-    let cloud = FileManager.default.ubiquityIdentityToken != nil
     let own = await keychainOpens()
     let door = ownDoor
     let aside = account.flatMap { try? SyncedAccount.doorAside($0.userID) }
     return try? await Hub.run { () -> WaysBack? in
       guard client.hasVault() else { return nil }
-      let status = client.backupStatus(cloudSignedIn: cloud && own)
+      let status = client.backupStatus(cloudSignedIn: own)
       var devices: Int?
       if case .onlyThisDevice = status { devices = try? client.ownDevices().count }
       return WaysBack(client.vaultDoors(), status,

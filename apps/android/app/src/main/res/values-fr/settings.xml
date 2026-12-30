@@ -75,7 +75,6 @@
     <string name="md_security_footer">La clé de secours ou une clé d’accès permet de récupérer ton compte sur un nouveau téléphone.</string>
     <string name="md_security_footer_key">La clé de secours permet de récupérer ton compte sur un nouveau téléphone.</string>
     <string name="md_this_device">Cet appareil</string>
-    <string name="needs_attention">Action requise</string>
     <string name="no_blocked_contacts">Aucun contact bloqué</string>
     <string name="no_contacts">Aucun contact</string>
     <string name="no_contacts_yet">Pas encore de contacts.</string>
@@ -310,5 +309,7 @@
     <string name="unsent_note_text">Ouvre Yo pour l’envoyer.</string>
     <string name="device_replaced">Ton compte est utilisé sur un autre appareil.</string>
     <string name="device_removed_inactive">Cet appareil a été retiré car il n’a pas été utilisé depuis longtemps. Associe-le à nouveau depuis ton autre appareil.</string>
+    <string name="recovery_needs_attention">Récupération du compte à vérifier</string>
     <string name="replaced_unsent">Yos non envoyés : %1$d.</string>
+    <string name="unread_reply">Réponse non lue de l’équipe Yo</string>
 </resources>
