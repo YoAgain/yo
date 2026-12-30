@@ -1155,7 +1155,7 @@ final class AccountStore {
   private func register(
     _ username: String, secret: Data?, legacySeed: Data? = nil, legacyStorageKey: Data? = nil,
     replacing: Account? = nil, attest: YoAttest? = nil, replace: UInt8? = nil, door: YoDoorSecret? = nil,
-    linked: YoLinked? = nil
+    linked: YoLinked? = nil, line: SignUpLine? = nil
   ) async throws -> Opened {
     // A second tap while signing in: the person is told to wait.
     guard !registering, account == replacing else { throw Diagnostics.expected(AccountError.busy) }
@@ -1167,13 +1167,14 @@ final class AccountStore {
     }
     await deleting?.value  // the signed-out state goes first
     guard !cancelled else { throw CancellationError() }
-    let transport = Hub.transport
+    let transport: any HttpTransport = line ?? Hub.transport
     let push = Push.shared.registration
     // Beside an account shown (an old install's update) nothing is set aside.
     let unlocked = replacing == nil && UIApplication.shared.isProtectedDataAvailable
     do {
       // Its answers are kept with the state: made again after iOS took its time, it is the same device.
-      let opened = try await SignInStep.run(cancelled: { self.cancelled }) { try await Hub.run {
+      let opened = try await SignInStep.run(cancelled: { self.cancelled || line?.over == true }) { try await Hub.run {
+        line?.start()
         let make = { (db: StateDb, key: Data, lock: StateLock?) in
           // Linked by v2 into an account with a vault: the device takes its place in the vault (Oy spec 2.5, 2.6).
           if let linked {
@@ -1215,6 +1216,7 @@ final class AccountStore {
           let key = try StateKey.make()
           client = try make(StateFile.database(), key, nil)
         }
+        line?.done()
         Self.ownDevice.onRegistered(
           userID: client.userId(), deviceKey: client.deviceKey())
         return Opened(client)
@@ -1230,7 +1232,8 @@ final class AccountStore {
     } catch YoError.Refused(let status) where status == 429 {
       throw AccountError.tooMany
     } catch let error as YoError {
-      throw AccountError.hub(error)
+      // Given up here for want of an answer: the connection, nothing that interrupted Yo.
+      throw AccountError.hub(line?.over == true ? .Network(message: "no answer in time") : error)
     } catch is Keychain.Failure {
       throw AccountError.keychain
     }
@@ -1241,7 +1244,8 @@ final class AccountStore {
     cancelled = false
     let opened: Opened
     do {
-      opened = try await register(username, secret: NewAccountKey.secret(for: username), attest: attest)
+      opened = try await register(username, secret: NewAccountKey.secret(for: username), attest: attest,
+        line: StuckOffline.signUpLine("register"))
     } catch is Keychain.Failure {
       throw AccountError.keychain
     } catch AccountError.taken {

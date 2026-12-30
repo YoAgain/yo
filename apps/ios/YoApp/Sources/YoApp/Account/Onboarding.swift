@@ -25,6 +25,8 @@ struct Onboarding: View {
   /// The silent look for an iCloud Keychain account happens once, not each time the welcome comes back.
   @State private var looked = false
   @State private var nameField: YoNameField?
+  /// The name field's way to the hub.
+  @State private var line: SignUpLine?
   @State private var nameState: YoNameState?
   @State private var sequence: UInt64?
   @State private var registrationRefusal: YoNamePhase?
@@ -149,8 +151,9 @@ struct Onboarding: View {
     .task {
       // A new field each time the welcome comes (back from Link Device over it, too): what still runs for the one
       // before reaches only that.
-      let field = YoNameField(transport: Hub.transport)
-      nameField = field
+      let line = StuckOffline.signUpLine("name check")
+      let field = YoNameField(transport: line)
+      (self.line, nameField) = (line, field)
       if !name.isEmpty {
         sequence = field.typed(text: name, ownKey: NewAccountKey.has(name))
         nameState = field.state()
@@ -165,6 +168,7 @@ struct Onboarding: View {
       guard (try? await Task.sleep(for: .milliseconds(300))) != nil, sequence == seq, name == checked else { return }
       let result = await Task.detached { field.check(seq: seq) }.value
       guard !Task.isCancelled, nameField === field, sequence == seq, name == checked else { return }
+      if result.phase == .offline, result.decided == nil, line?.again() == true { return askAnew(field) }
       nameState = result
       if let decision = result.decided { finish(decision) }
       checkAgain()
@@ -250,6 +254,7 @@ struct Onboarding: View {
     name = value
     registrationRefusal = nil
     problem = nil
+    line?.start()
     sequence = nameField.typed(text: value, ownKey: NewAccountKey.has(value))
     nameState = nameField.state()
   }
@@ -269,6 +274,12 @@ struct Onboarding: View {
   }
 
   private func checkAnew(_ field: YoNameField) {
+    line?.start()
+    askAnew(field)
+  }
+
+  /// Once more by itself too, in the same time.
+  private func askAnew(_ field: YoNameField) {
     sequence = field.checkAnew(text: name, ownKey: NewAccountKey.has(name))
     nameState = field.state()
   }

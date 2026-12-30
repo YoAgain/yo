@@ -104,15 +104,34 @@ enum StuckOffline {
     }
   }
 
+  /// The way to the hub of a sign-up's `step`, which nobody waits on for long.
+  static func signUpLine(_ step: String) -> SignUpLine {
+    SignUpLine(Hub.transport, step: step, renew: HubTransport.renew) { how in Task { @MainActor in signUp(how) } }
+  }
+
+  /// A sign-up given up without an answer: `how` it went, and the way to the hub before.
+  private static func signUp(_ how: String) {
+    trail.note("gave up, \(how)")
+    var episode = OfflineEpisode(since: Date())
+    (episode.opened, episode.network, episode.trail) = (opened, Reconnect.network, trail.entries)
+    // Without any network nothing is wrong.
+    guard !episode.noNetwork else { return }
+    report(episode, kind: how, running: trail.running, domain: "SignUp",
+      code: String(how.prefix { $0 != ":" }), place: "Onboarding")
+  }
+
   /// Into the diagnostics queue (sent as the person's Send Crashes choice says), at most 3 a day.
-  private static func report(_ episode: OfflineEpisode, kind: String, running: [OfflineTrail.Entry]) {
+  private static func report(
+    _ episode: OfflineEpisode, kind: String, running: [OfflineTrail.Entry], domain: String = "StuckOffline",
+    code: String? = nil, place: String = "Availability"
+  ) {
     let defaults = UserDefaults.standard
     var sent = (defaults.array(forKey: sentKey) as? [Double] ?? []).map { Date(timeIntervalSince1970: $0) }
     let now = Date()
     guard OfflineReportLimit.allow(&sent, now: now) else { return }
     defaults.set(sent.map(\.timeIntervalSince1970), forKey: sentKey)
     var payload = [
-      "uuid": UUID().uuidString, "domain": "StuckOffline", "code": kind, "place": "Availability",
+      "uuid": UUID().uuidString, "domain": domain, "code": code ?? kind, "place": place,
       "app": AppUpdate.header, "os": ProcessInfo.processInfo.operatingSystemVersionString, "model": Diagnostics.model,
       "details": episode.details(kind: kind, now: now, running: running),
     ]

@@ -142,8 +142,14 @@ enum HubTrail {
   nonisolated(unsafe) static var ended: (@Sendable (Int, String) -> Void)?
 }
 
+/// A transport one request of which can be given less time than its own.
+protocol TimedTransport: HttpTransport {
+  /// `limit`: seconds until it ends as lost, whatever it waits for.
+  func request(method: String, path: String, headers: [Header], body: Data, limit: TimeInterval?) -> HttpResult
+}
+
 /// Blocking HTTP for the core (which runs off the main actor, `Hub.run`).
-final class HubTransport: HttpTransport {
+final class HubTransport: TimedTransport {
   /// After a 426 nothing more is sent by this process; retry loops stop on `unsupported`.
   private static let tooOld = Atomic<Bool>(false)
   /// The hub answered a request (the app ends its "No Connection" banner, `Problems`); nil in the extensions.
@@ -310,6 +316,11 @@ final class HubTransport: HttpTransport {
     HubTrail.note?("reconnect: sessions \(generation)")
   }
 
+  /// Nothing came for a sign-up (`SignUpLine`): what starts after this goes on new sessions.
+  static func renew() {
+    if sessions.renew(from: sessions.generation) { HubTrail.note?("connections replaced: sign-up") }
+  }
+
   /// Out of front: the inbox's wait is cut off, not carried open into the suspension.
   static func dropPolls() {
     for task in polls.withLock({ polls in defer { polls.removeAll() }; return polls }) { task.cancel() }
@@ -383,6 +394,11 @@ final class HubTransport: HttpTransport {
   }
 
   func request(method: String, path: String, headers: [Header], body: Data) -> HttpResult {
+    request(method: method, path: path, headers: headers, body: body, limit: nil)
+  }
+
+  /// `limit`: seconds until it ends as lost, whatever it waits for (`SignUpLine`).
+  func request(method: String, path: String, headers: [Header], body: Data, limit: TimeInterval?) -> HttpResult {
     // A request wrapped in Oblivious HTTP (the core's `use_hub`): its connection and the request inside, for this app
     // only and never sent. Timeouts, turns and marks go by the request inside.
     let line = headers.first(where: { $0.name == "yo-ohttp-line" })?.value
@@ -447,6 +463,7 @@ final class HubTransport: HttpTransport {
       request.timeoutInterval = followUps.timeout(request.timeoutInterval)
     }
     defer { if page { followUps?.inboxAnswered() } }
+    if let limit { request.timeoutInterval = min(request.timeoutInterval, limit) }
     let task = Self.sessions.task(request, anonymous: anonymous)
     let diagnosticUpload = Noise.ownUpload(path)
     let attestation = route == "/v1/attest" || route == "/v1/attest/challenge"
@@ -506,7 +523,7 @@ final class HubTransport: HttpTransport {
     // Never waits for good: past its timeout and a margin the task is cancelled (its answer then comes as an error);
     // one that still says nothing is a failure here, and the caller tries again.
     var cut = false
-    if done.wait(timeout: .now() + request.timeoutInterval + 10) == .timedOut {
+    if done.wait(timeout: .now() + (limit ?? request.timeoutInterval + 10)) == .timedOut {
       cut = true
       task.cancel()
       _ = done.wait(timeout: .now() + 5)
