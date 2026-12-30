@@ -996,13 +996,14 @@ struct FriendList: View {
     Button { settings = true } label: {
       // Y and o drawn apart, the o tucked under the Y's right arm, so the glass button stays round.
       HStack(alignment: .lastTextBaseline, spacing: -5) {
-        Text("Y").font(.yo(29))
-        Text("o").font(.yo(23))
+        // Not with the text size, like the camera's symbol: the button keeps its size.
+        Text("Y").font(.custom("Montserrat-Bold", fixedSize: 29))
+        Text("o").font(.custom("Montserrat-Bold", fixedSize: 23))
       }
       .fixedSize()
       .frame(width: 32, height: 32)
     }
-      .overlay(alignment: .topTrailing) { if !dots.isEmpty { RedDot().offset(x: 4, y: -2) } }
+      .overlay(alignment: .topTrailing) { if !dots.isEmpty { RedDot().offset(x: 2, y: -2) } }
       .accessibilityLabel("Settings")
       .accessibilityValue(dots.joined(separator: ", "))
   }

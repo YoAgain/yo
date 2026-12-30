@@ -1325,16 +1325,20 @@ private fun DeviceLinkedRow(onClick: () -> Unit, onDismiss: () -> Unit) {
                             containerColor = glassTint,
                             contentColor = Color.White,
                             elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                            modifier = Modifier.clearAndSetSemantics {
+                            // As large as the camera's, whatever the text size: a button only has a least size, and wide
+                            // letters made it oval.
+                            modifier = Modifier.size(56.dp).clearAndSetSemantics {
                                 // With what the red dot stands for.
                                 this.contentDescription = (listOf(R.string.ui_settings) + s.dots).joinToString { uiResources.getString(it) }
                                 role = androidx.compose.ui.semantics.Role.Button
                                 onClick { profile = true; true }
                             },
                         ) {
+                            val density = androidx.compose.ui.platform.LocalDensity.current
+                            fun letter(size: Int) = TextStyle(fontFamily = YoFont, fontSize = with(density) { size.dp.toSp() })
                             Row(horizontalArrangement = Arrangement.spacedBy((-5).dp)) {
-                                Text("Y", Modifier.alignByBaseline(), style = TextStyle(fontFamily = YoFont, fontSize = 29.sp))
-                                Text("o", Modifier.alignByBaseline(), style = TextStyle(fontFamily = YoFont, fontSize = 23.sp))
+                                Text("Y", Modifier.alignByBaseline(), style = letter(29))
+                                Text("o", Modifier.alignByBaseline(), style = letter(23))
                             }
                         }
                         // The red dot, over the glass and not through it: the account has no way back (Settings ›

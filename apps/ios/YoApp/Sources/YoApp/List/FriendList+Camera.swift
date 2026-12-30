@@ -158,6 +158,18 @@ extension FriendList {
         .opacity(cameraOn ? 1 : 0).allowsHitTesting(cameraOn).accessibilityHidden(!cameraOn)
       }
     }
+    .frame(width: Self.barButton, height: Self.barButton)
+  }
+
+  /// The bar gives a button more room beside its label than above it, the more the larger the text: the Yo button came out
+  /// oval (52 × 48), at the largest text the camera button too. Of a fixed size both are round (dev/sim/round_buttons.py).
+  private static let barButton: CGFloat = 38
+
+  /// A symbol as the bar draws it at the usual text size. By its name alone the bar enlarges it with the text, past any
+  /// frame around it.
+  private static func barSymbol(_ name: String) -> UIImage {
+    UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium, scale: .large))
+      ?? UIImage()
   }
 
   /// Media from the library chosen (loading or here): the taps send it, the camera's own controls are gone.
@@ -233,13 +245,17 @@ extension FriendList {
         } else if cameraOn || (!sheetUp && viewing == nil && videoTrim == nil) { cameraSwitched(!cameraOn) }
       }
     } label: {
-      Label(cameraOn ? "Close Camera" : "Camera",
-            systemImage: cameraOn ? "xmark" : "camera.fill")
+      Label {
+        Text(cameraOn ? "Close Camera" : "Camera")
+      } icon: {
+        Image(uiImage: Self.barSymbol(cameraOn ? "xmark" : "camera.fill"))
+      }
     }
     .font(.system(size: 30))
     .background {
       if cameraPrepared { Image(systemName: "xmark").font(.system(size: 30)).hidden() }
     }
+    .frame(width: Self.barButton, height: Self.barButton)
   }
 
   func openCamera(generation: Int) async {
