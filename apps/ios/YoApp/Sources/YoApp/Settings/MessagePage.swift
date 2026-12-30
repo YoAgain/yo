@@ -1,21 +1,6 @@
 import SwiftUI
 import YoCore
 
-/// The red dot of an unread reply from the Yo team: on the Yo button and Send Feedback, until the chat
-/// is opened (a dot, not a count: one reply or three, the way there is the same).
-@MainActor
-struct SupportBadge: View {
-  /// What VoiceOver says: the list's English, Settings' own language from Settings.
-  var label = "Unread reply from the Yo team"  // l10n: core (the list's)
-  @Environment(AccountStore.self) private var accounts
-  var body: some View {
-    if accounts.supportUnread > 0 {
-      Circle().fill(.red).frame(width: 10, height: 10)
-        .accessibilityLabel(label)
-    }
-  }
-}
-
 @MainActor
 struct MessagePage: View {
   @Environment(AccountStore.self) private var accounts

@@ -83,7 +83,6 @@ struct SettingsView: View {
   @Environment(AccountStore.self) private var accounts
   @Environment(Inbox.self) private var inbox
 
-  @State private var hasRecoveryKey = true
   @State private var currentIconName = UIApplication.shared.alternateIconName
   enum Page: Hashable, Identifiable {
     case account, security, help, status, contacts, code, licenses, appIcon, look, devices, services, scan
@@ -122,7 +121,6 @@ struct SettingsView: View {
           Section {
             NavigationLink(value: Page.account) {
               let name = Text(account.username).font(.yo(26, relativeTo: .title2)).lineLimit(1)
-              let badge = accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey)
               // This account's own code, for a friend to scan (scanning is in Add Friends and Devices › Add Device).
               let code = YourCodeButton {
                 YourCodePage.prepare(name: account.username, client: accounts.client)
@@ -133,7 +131,7 @@ struct SettingsView: View {
               HStack(spacing: 14) {
                 Avatar(name: account.username, size: 56)
                 name.minimumScaleFactor(0.5)
-                if badge { RecoveryBadge() }
+                if accounts.needsWayBack { RedDot(label: tr("Account recovery needs attention")) }
                 Spacer(minLength: 0)
                 code
               }
@@ -271,16 +269,7 @@ struct SettingsView: View {
     .task(
       id: "\(accounts.account?.username ?? "")/\(accounts.account?.secured == true)/\(accounts.wordsSaved)/"
         + "\(accounts.hasVault)/\(accounts.vaultHasRecoveryKey)"
-    ) {
-      // With the vault the key is on no phone (issue #20): its door says whether there is one.
-      if accounts.hasVault {
-        hasRecoveryKey = accounts.vaultHasRecoveryKey
-        return
-      }
-      let available = await Task.detached(priority: .utility) { RecoveryWords.load() != nil }.value
-      guard !Task.isCancelled else { return }
-      hasRecoveryKey = available
-    }
+    ) { await accounts.readWaysBack() }
   }
 
   /// Look: the app icon, Settings' language and the bars' sides.
@@ -321,11 +310,11 @@ struct SettingsView: View {
       case .account:
         if let account = accounts.account {
           AccountPage(
-            account: account, hasRecoveryKey: hasRecoveryKey, dismissSettings: { dismiss() },
+            account: account, dismissSettings: { dismiss() },
             openSheet: { sheet = $0 }, showingDelete: $showingDeleteAccount)
         }
       case .security:
-        if let account = accounts.account { AccountSecurityPage(account: account, hasRecoveryKey: hasRecoveryKey) }
+        if let account = accounts.account { AccountSecurityPage(account: account) }
       case .appIcon: AppIconPage()
       case .look: lookPage
       case .devices: DevicesPage()

@@ -31,6 +31,9 @@ final class YoClient: @unchecked Sendable {
   var offline = false
   func hasVault() -> Bool { true }
   func inVault() -> Bool { false }
+  var enforced = false
+  func vaultEnforced() -> Bool { enforced }
+  func keychainDoorCurrent(secret: Data) -> Bool { doors.contains { $0.kind == 3 && $0.id == secret } }
   func vaultSync() throws {}
   func vaultDoors() -> [YoVaultDoor] { doors }
   func confirmDoor(kind: UInt8) throws {
@@ -56,7 +59,7 @@ enum BackupRecord { static let prfSalt = Data([0]) }
 struct Kept { var mayBeHeld = false; var saved: String?; var staged: String? }
 /// The hub answered this run.
 enum DeviceLinking { static let heard = true }
-enum RecoveryWords { static func read() throws -> Kept { Kept() }; static func delete() {} }
+enum RecoveryWords { static func read() throws -> Kept { Kept() }; static func delete() {}; static func load() -> String? { nil } }
 /// The iCloud Keychain and the note of what is not in it yet: neither is observed, as on an iPhone.
 struct SyncedItem { var accountKey = Data(), door: Data?, signedOut: Bool? = false }
 func syncedItemDoor(item: SyncedItem) -> Data? { item.door }
@@ -66,7 +69,12 @@ enum SyncedAccount {
   static func dropRecoveryKey(_: Data, inVault: Bool) {}
   static func needsSave(_ user: Data) -> Bool { pending.contains(user) }
   static func doorDue(_: Data) -> Bool { false }
-  static func load(_ user: Data) -> SyncedItem? { items[user] }
+  static func load(_ user: Data) -> SyncedItem? { try? read(user) }
+  nonisolated(unsafe) static var locked = false
+  static func read(_ user: Data) throws -> SyncedItem? {
+    if locked { throw Locked() }
+    return items[user]
+  }
   static func save(_ account: Account, secret: Data, onlyIfMissing: Bool = false, inVault: Bool) {
     if items[account.userID]?.door != nil { pending.remove(account.userID) } else { pending.insert(account.userID) }
   }
@@ -211,6 +219,44 @@ for _ in 1...2 {
 }
 SyncedAccount.items = [:]
 SyncedAccount.pending = []
+
+// The one red dot: only an account with no way back at all, and not before that is known.
+let me = Data([1])
+store = phone { $0.client!.doors = [] }
+check(!store.needsWayBack, "a flash at the start")
+await store.readWaysBack()
+check(!store.needsWayBack, "the vault's step is still to come")
+await store.readWaysBack(settled: true)
+check(store.needsWayBack, "no way back at all")
+SyncedAccount.items[me] = SyncedItem(accountKey: Data([9]))
+await store.readWaysBack()
+check(!store.needsWayBack && !store.hasOwnWay, "the iCloud Keychain has it, and nothing says the person has a way of their own")
+store.client!.enforced = true
+await store.readWaysBack()
+check(store.needsWayBack, "the account key alone opens nothing once the vault holds")
+SyncedAccount.items[me] = SyncedItem(door: Data([3]))
+await store.readWaysBack()
+check(store.needsWayBack, "a door taken out since")
+store.client!.doors = [keychain]
+await store.readWaysBack()
+check(!store.needsWayBack, "its door opens it")
+SyncedAccount.locked = true
+await store.readWaysBack()
+check(!store.needsWayBack, "a locked phone is no missing item")
+(SyncedAccount.locked, SyncedAccount.items) = (false, [:])
+await store.readWaysBack()
+check(store.needsWayBack, "taken out of the keychain")
+for own in [YoVaultDoor(kind: 2, id: Data([1]), createdMs: 1), YoVaultDoor(kind: 1, id: Data("k".utf8), createdMs: 1, confirmed: true)] {
+  store.client!.doors = [own]
+  await store.refreshVault()
+  check(!store.needsWayBack && store.hasOwnWay, "a way of their own, kind \(own.kind)")
+}
+store.client!.doors = [key("k", made: 1)]
+await store.refreshVault()
+check(store.needsWayBack, "a key nobody saved")
+store = phone { ($0.inVault, $0.hasVault) = (true, false) }
+await store.readWaysBack(settled: true)
+check(!store.needsWayBack, "its vault is not here yet: not known")
 
 // "Only this device" is for the only one there is: not beside others, nor where their number is not known.
 @MainActor func nudge(_ devices: Int?, _ status: YoBackupStatus = .onlyThisDevice) -> WaysBack.Nudge {

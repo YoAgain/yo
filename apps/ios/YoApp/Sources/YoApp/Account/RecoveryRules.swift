@@ -31,6 +31,10 @@ enum RecoveryRules {
     vault ? confirmed : secured && saved && here
   }
 
+  /// The red dot "secure your account": the iCloud Keychain does not have the account and the person has no way back of
+  /// their `own`. Not known yet (`keychain` nil) is no "no": no dot flashes at the start or as an account begins.
+  static func needsWayBack(keychain: Bool?, own: Bool) -> Bool { keychain == false && !own }
+
   /// Whether the vault has a recovery key (`door`) that nobody said they have: told beside its switch, which is off.
   static func keyNotConfirmed(vault: Bool, door: Bool, on: Bool) -> Bool { vault && door && !on }
 

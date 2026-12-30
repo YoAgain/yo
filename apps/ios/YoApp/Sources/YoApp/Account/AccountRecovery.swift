@@ -2,14 +2,14 @@ import SwiftUI
 import UIKit
 import YoCore
 
-struct RecoveryBadge: View {
+/// The one red dot, of an account without a way back and of an unread support reply (a dot, not a count: the way there
+/// is the same). `label`: what VoiceOver says; nil on the Yo button, which says it itself.
+struct RedDot: View {
+  var label: String?
   var body: some View {
-    Text("1")
-      .font(.system(size: 13, weight: .regular))
-      .foregroundStyle(.white)
-      .frame(minWidth: 20, minHeight: 20)
-      .background(.red, in: .capsule)
-      .accessibilityLabel(tr("Account recovery needs attention"))
+    Circle().fill(.red).frame(width: 10, height: 10)
+      .accessibilityLabel(label ?? "")
+      .accessibilityHidden(label == nil)
   }
 }
 

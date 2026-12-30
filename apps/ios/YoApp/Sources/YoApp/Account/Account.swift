@@ -208,6 +208,7 @@ final class AccountStore {
 
   private func use(_ opened: Opened) {
     client = opened.client
+    keychainHas = nil
     secret = opened.secret
     inVault = opened.inVault
     // Known at once: the recovery screens may open before the first `refreshVault`.
@@ -282,6 +283,42 @@ final class AccountStore {
     RecoveryRules.hasWayBack(
       vault: hasVault, inVault: inVault, passkeys: vaultPasskeys.count, recoveryKey: vaultRecoveryKeyConfirmed,
       passkeyBefore: passkeyBefore, passkeyTaken: passkeyTaken, secured: account?.secured == true)
+  }
+
+  /// The one rule of the red dot "secure your account" (Android `needsWayBack`), on the Yo button and along the way in
+  /// Settings: nothing at all brings the account back. iOS tells no app whether the iCloud Keychain is switched on: an
+  /// item that is in it and opens the account counts, so where it is off no dot shows, and nothing says "Is Set Up".
+  var needsWayBack: Bool { RecoveryRules.needsWayBack(keychain: keychainHas, own: hasOwnWay) }
+
+  /// A way back the person has themselves, on any phone: a passkey or a recovery key they saved.
+  var hasOwnWay: Bool { (hasVault ? !vaultPasskeys.isEmpty : passkeyBefore) || recoveryKeyOn }
+
+  /// The recovery key can bring the account back, and the person has it: the switch and the dot alike.
+  var recoveryKeyOn: Bool {
+    RecoveryRules.keyOn(
+      vault: hasVault, confirmed: vaultRecoveryKeyConfirmed, secured: account?.secured == true, saved: wordsSaved,
+      here: recoveryKeyHere)
+  }
+
+  /// What `needsWayBack` rests on of the keychain, read off the screens: whether the iCloud Keychain item opens the account
+  /// (nil: not known yet) and whether the recovery key of an account without a vault is on this phone.
+  private var keychainHas: Bool?
+  private var recoveryKeyHere = true
+
+  /// `settled`: the vault's step is through, so an item that is not there now is none. Before, its door may be about to
+  /// come, and nothing is said.
+  func readWaysBack(settled: Bool = false) async {
+    guard let account, let client else { return }
+    let here = await Task.detached(priority: .utility) { RecoveryWords.load() != nil }.value
+    // Not readable now (locked) is not none.
+    var readable = true
+    do { _ = try SyncedAccount.read(account.userID) } catch { readable = false }
+    let opens = await keychainOpens()
+    guard client === self.client, account.userID == self.account?.userID else { return }
+    recoveryKeyHere = here
+    // In a vault that is not here yet its passkeys and key are not known.
+    guard opens || readable && (settled || keychainHas != nil) && (hasVault || !inVault) else { return }
+    keychainHas = opens
   }
 
   func declinePasskey() { passkeyTurnedOff = true }
@@ -938,6 +975,7 @@ final class AccountStore {
       saveSynced(account, secret)
     }
     keychainRevision += 1  // its door may be saved now
+    await readWaysBack(settled: true)
   }
 
   /// One step of `vaultStep` on the client it began with: nil when it failed. Throws once that is no longer the
@@ -1645,6 +1683,7 @@ final class AccountStore {
       SyncedAccount.dropRecoveryKey(id, inVault: inVault)
     }
     await refreshVault()
+    if linked.vault != nil { await readWaysBack(settled: true) }  // else its vault's step does
   }
 
   /// Given up: a registration saved but not answered goes, then its device at the hub if it got there (asked once, in
@@ -1754,6 +1793,7 @@ final class AccountStore {
     // The item of before (the dry run keeps it) without a recovery key, after `adopt` saved it (issue #20).
     SyncedAccount.dropRecoveryKey(id, inVault: inVault)
     await refreshVault()
+    await readWaysBack(settled: true)
     return true
   }
 
@@ -2155,6 +2195,8 @@ final class AccountStore {
     client = nil
     secret = nil
     inVault = false
+    keychainHas = nil
+    recoveryKeyHere = true
     hasVault = false
     vaultPasskeys = []
     vaultRecoveryKeyConfirmed = false

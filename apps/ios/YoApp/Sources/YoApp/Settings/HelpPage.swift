@@ -4,6 +4,7 @@ import YoCore
 
 @MainActor
 struct HelpPage: View {
+  @Environment(AccountStore.self) private var accounts
   @State private var showingFeedback = false
   static var marketingVersion: String {
     Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -57,7 +58,7 @@ struct HelpPage: View {
           } label: {
             HStack {
               Label(tr("Feedback"), systemImage: "envelope.fill").labelStyle(Tile(.blue))
-              SupportBadge(label: tr("Unread reply from the Yo team"))
+              if accounts.supportUnread > 0 { RedDot(label: tr("Unread reply from the Yo team")) }
             }
           }
         }

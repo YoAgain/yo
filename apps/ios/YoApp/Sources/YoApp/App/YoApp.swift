@@ -172,6 +172,7 @@ struct YoApp: App {
       Task {
         await accounts?.removed.again()
         await accounts?.saveSyncedAgain()
+        await accounts?.readWaysBack()  // iCloud switched on or off in Settings
       }
     }
     Reconnect.inbox = { inbox.reconnect() }

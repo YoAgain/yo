@@ -1002,8 +1002,15 @@ struct FriendList: View {
       .fixedSize()
       .frame(width: 32, height: 32)
     }
-      .overlay(alignment: .topTrailing) { SupportBadge().offset(x: 4, y: -2) }
+      .overlay(alignment: .topTrailing) { if !dots.isEmpty { RedDot().offset(x: 4, y: -2) } }
       .accessibilityLabel("Settings")
+      .accessibilityValue(dots.joined(separator: ", "))
+  }
+
+  /// What the Yo button's red dot stands for: the account has no way back, the Yo team answered, or both.
+  private var dots: [String] {
+    (accounts.needsWayBack ? ["Account recovery needs attention"] : [])  // l10n: core (the list's)
+      + (accounts.supportUnread > 0 ? ["Unread reply from the Yo team"] : [])  // l10n: core (the list's)
   }
 }
 

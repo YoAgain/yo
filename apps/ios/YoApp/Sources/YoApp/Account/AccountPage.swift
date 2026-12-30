@@ -6,7 +6,6 @@ import YoCore
 @MainActor
 struct AccountPage: View {
   let account: Account
-  let hasRecoveryKey: Bool
   var dismissSettings: () -> Void
   /// Opens a full page as its own sheet over the half sheet.
   var openSheet: (SettingsView.Page) -> Void
@@ -27,13 +26,13 @@ struct AccountPage: View {
     Form {
       Section {
         // Backup and the ways back on a new phone, on a page of their own; the row says whether they are in place.
-        // With the red badge it opens the recovery key's screen itself.
-        // Always the Security page (Recovery Key, Passkey); the badge says the account isn't secured yet.
+        // Always the Security page (Recovery Key, Passkey); the red dot says the account has no way back at all. "Is Set Up"
+        // only for a way of the person's own: whether iCloud Keychain is on iOS does not say, so nothing does here.
         NavigationLink(value: SettingsView.Page.security) {
           LabeledContent {
-            if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) {
-              RecoveryBadge()
-            } else {
+            if accounts.needsWayBack {
+              RedDot(label: tr("Account recovery needs attention"))
+            } else if accounts.hasOwnWay {
               Image(systemName: Check.ok.symbol).foregroundStyle(Check.ok.color).accessibilityLabel(tr("Is Set Up"))
             }
           } label: {
@@ -92,7 +91,7 @@ struct AccountPage: View {
             Text(tr("Your recovery key was not saved. If you shared it, it won’t bring your account back."))
           } else if !accounts.hasWayBack {
             Text(tr("Your account isn’t secured. Set up recovery methods to access your account."))
-          } else if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) {
+          } else if !accounts.hasOwnWay {
             Text(tr("Check that you still have your recovery key."))
           }
         }
@@ -151,7 +150,7 @@ struct AccountPage: View {
       ).systemAppearance().appObjects()
     }
     .navigationDestination(isPresented: $showingSecurity) {
-      AccountSecurityPage(account: account, hasRecoveryKey: hasRecoveryKey)
+      AccountSecurityPage(account: account)
     }
     .task { await accounts.refreshVault() }
   }
@@ -254,7 +253,6 @@ struct AccountPage: View {
 @MainActor
 struct AccountSecurityPage: View {
   let account: Account
-  let hasRecoveryKey: Bool
   @Environment(AccountStore.self) private var accounts
   @Environment(\.scenePhase) private var scenePhase
   @State private var syncFailed = false
@@ -278,11 +276,12 @@ struct AccountSecurityPage: View {
 
   private func readWays() async {
     keychainOpens = await accounts.keychainOpens()
+    await accounts.readWaysBack()
     ways = await accounts.waysBack()
   }
 
   var body: some View {
-    let keySaved = accounts.recoveryKeyOn(hasRecoveryKey: hasRecoveryKey)
+    let keySaved = accounts.recoveryKeyOn
     let passkeyOn = accounts.hasVault ? !accounts.vaultPasskeys.isEmpty : (account.byPasskey && account.passkeyAuth == true)
     Form {
       Section {
@@ -308,7 +307,7 @@ struct AccountSecurityPage: View {
               Image(systemName: "key.fill")
             }
             .labelStyle(Tile(.amethyst))
-            if accounts.recoveryNeedsAttention(hasRecoveryKey: hasRecoveryKey) { RecoveryBadge() }
+            if accounts.needsWayBack { RedDot(label: tr("Account recovery needs attention")) }
             // While on, the eye left of the switch opens the key's screen again, to show or save it. With the vault
             // the key is on no phone (issue #20): the screen makes a new one instead, shown once.
             if keySaved {
@@ -458,23 +457,5 @@ struct AccountSecurityPage: View {
         if !Passkeys.isCancellation(error) { problem = Problems.words(for: error) }
       }
     }
-  }
-}
-
-extension AccountStore {
-  /// Neither a saved recovery key nor the passkey can bring the account back: the badge asks for the key, which
-  /// alone is enough.
-  func recoveryNeedsAttention(hasRecoveryKey: Bool) -> Bool {
-    let passkeyOn = hasVault
-      ? !vaultPasskeys.isEmpty
-      : (account?.byPasskey == true && account?.passkeyAuth == true)
-    return !passkeyOn && !recoveryKeyOn(hasRecoveryKey: hasRecoveryKey)
-  }
-
-  /// The recovery key can bring the account back, and the person has it: the switch and the badge alike.
-  func recoveryKeyOn(hasRecoveryKey: Bool) -> Bool {
-    RecoveryRules.keyOn(
-      vault: hasVault, confirmed: vaultRecoveryKeyConfirmed, secured: account?.secured == true, saved: wordsSaved,
-      here: hasRecoveryKey)
   }
 }
