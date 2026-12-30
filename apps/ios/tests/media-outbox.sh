@@ -38,7 +38,10 @@ final class YoClient: @unchecked Sendable {
   func userId() -> String { "me" }
   func contact(user: String) throws -> YoContact? { YoContact(user: user) }
   func groups() throws -> [(id: String, left: Bool)] { [] }
+  /// Uploaded for the devices known now: a friend's new one finds it gone.
+  nonisolated(unsafe) var counted: [String] = []
   func uploadMediaTo(target: String, media: YoMedia, ciphertext: Data) throws -> [YoEvent] {
+    counted.append(String(decoding: media.id, as: UTF8.self))
     try uploads(String(decoding: media.id, as: UTF8.self))
     return []
   }
@@ -57,7 +60,7 @@ final class YoClient: @unchecked Sendable {
         sharing.withLock { _ = shares[share]!.to.insert(target) }
         return (there.media, [])
       }
-      _ = try uploadMediaTo(target: target, media: media, ciphertext: ciphertext)
+      try uploads(String(decoding: media.id, as: UTF8.self))
       if there == nil { sharing.withLock { shares[share] = (media, [target]) } }
       return (media, [])
     }
@@ -65,7 +68,7 @@ final class YoClient: @unchecked Sendable {
   /// Each Yo with its friend, beside `sends`.
   nonisolated(unsafe) var yo: ((String, String) throws -> Void)?
   func send(target: String, kind: MessageKind) throws -> [YoEvent] {
-    guard case .photo(let media) = kind else { return [] }
+    let media = switch kind { case .photo(let media), .video(let media, _): media }
     let photo = String(decoding: media.id, as: UTF8.self)
     if let yo { try yo(target, photo); return [] }
     asked.append(photo)
@@ -178,6 +181,20 @@ ManifestSeal.read = false
 let first = await camera("0", outbox)
 check(first == .sent && client.asked == ["0"], "the first photo after a sign-in: \(first)")
 client.asked = []
+
+// Whatever it is and however it was picked: its number of fetches is named once its Yo is with the hub, which only then
+// names a friend's new device. Never uploaded for those known before.
+check(await camera("n1", outbox) == .sent, "a photo of the camera")
+let film = MediaFile(kind: .video, data: Data("n2".utf8), width: 1, height: 1, durationMs: 9)
+check(await outbox.sendOnce(film, to: "a", from: client, accounts: accounts, at: .now) == .sent, "a video of the camera")
+check(await outbox.sendOnce(photo("n3"), to: "group:g", from: client, accounts: accounts, at: .now) == .sent, "to a group")
+check(await outbox.sendOnce(photo("n4"), to: "a", from: client, accounts: accounts, at: .now, share: "n") == .sent, "picked")
+check(client.asked == ["n1", "n2", "n3", "n4"] && client.shares.count == 5, "each open, none shared: \(client.asked) \(client.shares.count)")
+// Waited here until its number was named: a new upload, open as well.
+client.sends = { if $0 == "n5" { throw YoError.MediaClosed } }
+check(await camera("n5", outbox) == .sent && client.asked.last == "n5+", "again: \(client.asked)")
+check(client.counted.isEmpty, "uploaded for a number of devices: \(client.counted)")
+(client.asked, client.sends, client.shares) = ([], { _ in }, [:])
 
 // One pick for three friends: uploaded once, and each one's Yo names that.
 nonisolated(unsafe) var uploaded: [String] = []

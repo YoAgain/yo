@@ -886,9 +886,9 @@ final class MediaOutbox {
         let target = sendTarget(to: item.to)
         var via: StoredMedia?
         let events: [YoEvent] = try UploadSent.during(off) {
-          guard let share = item.share else {
-            return try client.uploadMediaTo(target: target, media: media, ciphertext: ciphertext)
-          }
+          // Also one for a single friend: how many fetches it is for is named once its Yo is there. A new device of theirs
+          // is only heard of then, and would find an upload for those known before gone.
+          let share = item.share ?? item.id.uuidString
           let shared = try client.uploadMediaShared(target: target, share: share, media: media, ciphertext: ciphertext)
           via = StoredMedia(shared.media)
           return shared.events
