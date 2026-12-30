@@ -8,11 +8,14 @@ enum MediaType { case audio }
 /// What the next player does: `after` it was told to play so many seconds it moves (nil: never).
 final class AVPlayer {
   nonisolated(unsafe) static var after: Double? = 0.05
+  nonisolated(unsafe) static var length = 0.3
   private let after = AVPlayer.after
   var isMuted = false
   private var ran = 0.0, since: Date?
   init(url: URL) {}
-  func play() { if since == nil { since = Date() } }
+  /// iOS lets nothing play (a call).
+  nonisolated(unsafe) static var refused = false
+  func play() { if since == nil, !Self.refused { since = Date() } }
   func pause() { ran = currentTime().seconds; since = nil }
   func currentTime() -> Time {
     guard let after, let since else { return Time(seconds: ran) }
@@ -22,7 +25,7 @@ final class AVPlayer {
 struct AVURLAsset {
   enum Length { case duration }
   init(url: URL) {}
-  func load(_: Length) async throws -> Time { Time(seconds: 0.3) }
+  func load(_: Length) async throws -> Time { Time(seconds: AVPlayer.length) }
   func loadTracks(withMediaType _: MediaType) async throws -> [Int] { [1] }
 }
 enum ViewerSound {
@@ -46,7 +49,7 @@ enum MediaFile { static let longestVideo = 10.0 }
   var at: [Double] = []
   let began = Date()
   var index = 0, round = 0, seconds: Double?, ran = 0.0, since: Date?
-  var held = false, away = false, muted = false, soundTrack = false, played = false, slow = false
+  var held = false, away = false, interrupted = false, muted = false, soundTrack = false, played = false, slow = false
   var player: AVPlayer?
   var full: Int?
   nonisolated static func fitted(_: URL) -> Int? { 1 }
@@ -121,6 +124,33 @@ nonisolated(unsafe) var failed = false
     one.held = false
     await paused.value
     check(one.closed && one.seen == ["v1"], "let go: it runs on to its end")
+
+    // Stopped by iOS, 0.1 s after it moved.
+    func stopped(refused: Double, interrupted: Bool) async -> (Viewer, Double, Bool) {
+      let one = Viewer("v1")
+      let shown = Task { await one.show(until: 8) }
+      while !one.played { try? await Task.sleep(for: .milliseconds(5)) }
+      try? await Task.sleep(for: .milliseconds(100))
+      let since = Date()
+      AVPlayer.refused = refused > 0
+      one.interrupted = interrupted
+      one.player?.pause()
+      if refused > 0 {
+        try? await Task.sleep(for: .seconds(min(refused, 6)))
+        AVPlayer.refused = false
+      }
+      let gone = one.closed
+      await shown.value
+      return (one, Date().timeIntervalSince(since), gone)
+    }
+    AVPlayer.length = 1.5
+    var (cut, took, gone) = await stopped(refused: 0, interrupted: false)
+    check(cut.closed && cut.seen == ["v1"] && took > 1.5 && took < 2.6, "headphones gone: it goes on by itself: \(took)")
+    (cut, took, gone) = await stopped(refused: 5, interrupted: true)
+    check(cut.closed && cut.seen == ["v1"] && took > 6.2, "a call: its time waits, then it goes on: \(took)")
+    (cut, took, gone) = await stopped(refused: 6, interrupted: false)
+    check(gone && cut.seen == ["v1"], "broken in the middle: not waited for")
+    AVPlayer.length = 0.3
 
     one = Viewer("v1")
     one.away = true

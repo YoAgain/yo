@@ -48,6 +48,8 @@ struct HeldMedia: View {
   @Environment(\.scenePhase) private var scenePhase
   /// The app is in the background: a video waits, its sound given back to the other apps.
   @State private var away = false
+  /// A call or another app holds the audio: a video it stopped waits for it.
+  @State private var interrupted = false
 
   private struct Run: Equatable {
     let round: Int
@@ -180,6 +182,11 @@ struct HeldMedia: View {
       // Here, not in the task: iOS suspends the app soon after.
       player?.pause()
       ViewerSound.giveBack()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+      .receive(on: DispatchQueue.main)) { note in
+      interrupted = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        == AVAudioSession.InterruptionType.began.rawValue
     }
     .onDisappear {
       player?.pause()
@@ -332,9 +339,37 @@ struct HeldMedia: View {
     }
     since = .now
     player?.play()
-    try? await Task.sleep(for: .seconds(max(0, seconds - ran)))
+    if let player {
+      await runsOut(player, seconds)
+    } else {
+      try? await Task.sleep(for: .seconds(max(0, seconds - ran)))
+    }
     guard !Task.isCancelled else { return }
     go(to: index + 1)
+  }
+
+  /// Until its time is over. iOS stops it for a call or as the headphones go: its time stops too, and it goes on by itself
+  /// as soon as iOS lets it. One that stands still for no such reason is broken: not waited for.
+  private func runsOut(_ player: AVPlayer, _ seconds: Double) async {
+    var at = player.currentTime().seconds
+    var moved = Date.now
+    while !Task.isCancelled {
+      let left = seconds - ran - (since.map { Date.now.timeIntervalSince($0) } ?? 0)
+      if left <= 0 { return }
+      try? await Task.sleep(for: .seconds(min(left, 0.1)))
+      guard !Task.isCancelled else { return }
+      let now = player.currentTime().seconds
+      if now != at {
+        at = now
+        moved = .now
+        if since == nil { since = .now }
+      } else if now < seconds - 0.3, Date.now.timeIntervalSince(moved) > 0.3 {
+        if let since { ran += max(0, moved.timeIntervalSince(since)) }
+        since = nil
+        if !interrupted && Date.now.timeIntervalSince(moved) > Self.playWait { return }
+        player.play()
+      }
+    }
   }
 
   /// Plays it: whether it does, by its own clock.
