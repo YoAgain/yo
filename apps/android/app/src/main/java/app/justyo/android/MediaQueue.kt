@@ -667,7 +667,10 @@ class MediaQueue(
                 var pause = 1000L
                 suspend fun beginUploads(began: Session<YoClient>) {
                     val c = began.client; val now = SystemClock.elapsedRealtime()
-                    for (item in uploadsToBegin(gate.withLock { outgoing }.filter { it.owner == c.userId() && it.stands.due(now) }, uploading.keys, picksThere, off)) {
+                    // Before the queue: one that ends in between is still under way here or uploaded there, never neither,
+                    // and began again. Its end looks once more (`nudge`).
+                    val under = HashSet(uploading.keys)  // not toSet(): it throws where the only one ends meanwhile
+                    for (item in uploadsToBegin(gate.withLock { outgoing }.filter { it.owner == c.userId() && it.stands.due(now) }, under, picksThere, off)) {
                         val race = UploadRace(again = {
                             val received = c.uploadMediaTo(sendTarget(item.target), item.media, checkNotNull(vault.read("out-${item.id}")))
                             if (received.isNotEmpty()) scope.launch { absorb(c, received) }
