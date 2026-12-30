@@ -3,11 +3,20 @@ import UIKit
 import YoCore
 
 /// The one red dot, of an account without a way back and of an unread support reply (a dot, not a count: the way there
-/// is the same). `label`: what VoiceOver says; nil on the Yo button, which says it itself.
+/// is the same). iOS's system red with a thin white ring, as on Android. A picture in its own colours: on the Yo button the
+/// bar's glass shines through anything drawn. `label`: what VoiceOver says; nil on the Yo button, which says it itself.
 struct RedDot: View {
   var label: String?
+
+  private static let picture = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { _ in
+    UIColor.white.setFill()
+    UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 12, height: 12)).fill()
+    UIColor(red: 1, green: 0x3B / 255, blue: 0x30 / 255, alpha: 1).setFill()
+    UIBezierPath(ovalIn: CGRect(x: 1.5, y: 1.5, width: 9, height: 9)).fill()
+  }
+
   var body: some View {
-    Circle().fill(.red).frame(width: 10, height: 10)
+    Image(uiImage: Self.picture).renderingMode(.original)
       .accessibilityLabel(label ?? "")
       .accessibilityHidden(label == nil)
   }

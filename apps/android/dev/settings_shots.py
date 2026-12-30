@@ -112,7 +112,7 @@ def main() -> int:
                 continue
             device.start()
             device.adb("logcat", "-c")
-            ok = device.tap_text("Settings", desc=True)  # the list's settings button (the list stays English)
+            ok = device.tap_text("Settings", desc=True, contains=True)  # the list's settings button (the list stays English)
             for step in steps:
                 if not ok:
                     break
