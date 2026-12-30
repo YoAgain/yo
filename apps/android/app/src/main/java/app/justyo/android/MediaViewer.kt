@@ -102,20 +102,31 @@ sealed interface MediaTouch {
     var held by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var ready by remember { mutableStateOf(false) }
+    /** The showing video has moved: only now it counts as seen and its time runs. */
+    var played by remember { mutableStateOf(false) }
     var videoRatio by remember { mutableFloatStateOf(0f) }
     val currentHeld by rememberUpdatedState(held)
     val viewed=remember { mutableListOf<Received>() }
     val opened=remember { mutableMapOf<String,ByteArray>() }
     val files=remember { mutableListOf<File>() }
+    /** Never again: noted at once, its file goes as the viewer closes. */
+    fun seen(item: Received) {
+        if(viewed.any { it.id==item.id }) return
+        viewed+=item
+        repo.command { if(sessionId==session) media.seen(item) }
+    }
     fun finish(discard: Boolean = false) {
         player?.stopPlayback()
         audio.giveBack()
-        repo.command { if(sessionId==session) media.forget(if(discard) queue else viewed.toList());files.forEach { it.delete() } }
+        // Swiped away: this one and the unseen rest, not one passed by before.
+        if(discard) queue.getOrNull(index)?.let(::seen)
+        val gone=if(discard) viewed+queue.drop(index) else viewed.toList()
+        repo.command { if(sessionId==session) media.forget(gone);files.forEach { it.delete() } }
         onClose()
     }
     DisposableEffect(Unit) { onDispose { player?.stopPlayback();audio.giveBack();repo.command { if(sessionId==session) media.forget(viewed.toList());files.forEach { it.delete() } } } }
     LaunchedEffect(index) {
-        audioPlayer=null;progress=0f;ready=false;bitmap=null;video=null;videoRatio=0f;soundTrack=false;player?.stopPlayback()
+        audioPlayer=null;progress=0f;ready=false;played=false;bitmap=null;video=null;videoRatio=0f;soundTrack=false;player?.stopPlayback()
         if(index>=queue.size) { finish();return@LaunchedEffect }
         val item=queue[index]
         try {
@@ -123,11 +134,12 @@ sealed interface MediaTouch {
             if(item.video) {
                 video=withContext(Dispatchers.IO) { File(context.cacheDir,"view-${UUID.randomUUID()}.mp4").also { it.writeBytes(bytes);files+=it } }
             } else {
-                bitmap=withContext(Dispatchers.IO) { decodePhoto(bytes, 2048.0) }
+                val photo=withContext(Dispatchers.IO) { decodePhoto(bytes, 2048.0) }
+                if(viewed.none { it.id==item.id }) { withContext(Dispatchers.IO) { repo.media.seen(item) };viewed+=item }
+                bitmap=photo
                 audio.shows(video = false, soundTrack = false, muted = muted)
                 ready=true
             }
-            if(viewed.none { it.id==item.id }) viewed+=item
         } catch(e: CancellationException) { throw e }
         catch(e: Exception) {
             // It never opens (a damaged copy, gone from the hub): said, then forgotten like a seen one, and the
@@ -138,12 +150,20 @@ sealed interface MediaTouch {
             index++
         }
     }
-    LaunchedEffect(index,held,ready) {
-        if(!ready) return@LaunchedEffect
-        if(held) { player?.pause();return@LaunchedEffect }
+    // By the file or picture itself, a new one each time: a mere yes or no could be the same again before anyone looked.
+    val showing: Any? = video ?: bitmap
+    LaunchedEffect(index,held,showing) {
         val current = index
         val item = queue.getOrNull(current) ?: return@LaunchedEffect
-        player?.start()
+        if((video ?: bitmap)==null) return@LaunchedEffect
+        if(held) { player?.pause();return@LaunchedEffect }
+        if(item.video) {
+            player?.start()
+            // Not seen: it stays on its bar for another try, and those after it still show.
+            if(!moves { player?.currentPosition ?: 0 }) { if(index==current) index++;return@LaunchedEffect }
+            played=true
+            seen(item)
+        }
         val duration=if(item.video) item.duration.coerceIn(1,VideoLimitMs.toInt()) else 3000
         var last=android.os.SystemClock.elapsedRealtime()
         while(progress<1f) { delay(16);val now=android.os.SystemClock.elapsedRealtime();progress+=((now-last)/duration.toFloat());last=now }
@@ -206,6 +226,8 @@ sealed interface MediaTouch {
                     val delta = up.position - down.position
                     if (delta.y > 90 && delta.y > kotlin.math.abs(delta.x)) finish(true)
                     else if (up.uptimeMillis - down.uptimeMillis < 300) {
+                        // Tapped on or back: gone as if viewed, a video that has not moved too.
+                        if (ready || video != null) queue.getOrNull(index)?.let(::seen)
                         index = if (down.position.x < size.width / 3) (index - 1).coerceAtLeast(0) else index + 1
                     }
                 }
@@ -242,15 +264,17 @@ sealed interface MediaTouch {
                     }
                     setOnErrorListener { _, _, _ ->
                         repo.command { error(uiResources.getString(R.string.ui_couldn_t_open_this_photo_or_video)) }
-                        finish()
+                        if (played && index == current) index++  // else it is passed by unseen, with time to swipe it away
                         true
                     }
-                    setOnCompletionListener { if (index == current) index++ }
+                    setOnCompletionListener { if (index == current) { queue.getOrNull(current)?.let(::seen); index++ } }
                 } }, modifier = Modifier  // a SurfaceView: its surface ignores a layer's scale, so laid out bigger instead
                     .offset { IntOffset(zoomX.value.roundToInt(), zoomY.value.roundToInt()) }
                     .requiredSize(width * zoomScale.value, height * zoomScale.value))
             } }
-            if (!ready) CircularProgressIndicator(color = Color.White)
+            // Never a still of it: one not seen yet would show for as long as a finger rests.
+            if (video != null && !played) Box(Modifier.fillMaxSize().background(Color.Black))
+            if (!ready || video != null && !played) CircularProgressIndicator(color = Color.White)
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .55f), Color.Transparent)))
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))

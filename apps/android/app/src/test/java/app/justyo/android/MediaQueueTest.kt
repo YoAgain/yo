@@ -107,6 +107,27 @@ class MediaQueueTest {
         assertNull(kept.read("making")); assertEquals(emptyList<String>(), copies.list().orEmpty().toList())
     }
 
+    /** Opened, but it never played: the video is still there, also after Yo ended. Played, it is gone for good. */
+    @Test fun aVideoIsSeenOnlyOnceItPlayed() = runBlocking {
+        val media = YoMedia(ByteArray(16) { 1 }, ByteArray(32), ByteArray(32), 1u, 8u, 8u)
+        kept.write("received", JSONArray(listOf(JSONObject().put("id", "v").put("target", "friend").put("sender", "s")
+            .put("media", MediaQueue.mediaJson(media)).put("video", true).put("duration", 1000).put("at", 1).put("ready", true)
+            .put("consumed", false))).toString().toByteArray())
+        kept.write("in-" + "v".toByteArray().sha256Hex(), byteArrayOf(7))
+        val told = CopyOnWriteArrayList<String>()
+        queue.opened = { told += it.id }
+        queue.load()
+        val item = queue.received().single()
+        assertEquals(listOf<Byte>(7), queue.open(item).toList())
+        assertEquals("still on its bar", listOf("v"), queue.received().map { it.id })
+        assertEquals("nothing of it is over", emptyList<String>(), told)
+        assertEquals("Yo ended before it played", listOf("v"), again().also { it.load() }.received().map { it.id })
+        queue.seen(item)
+        assertEquals(emptyList<String>(), queue.received().map { it.id }); assertEquals(listOf("v"), told)
+        assertEquals("Yo ended while it played", emptyList<String>(), again().also { it.load() }.received().map { it.id })
+        assertNull(kept.read("in-" + "v".toByteArray().sha256Hex()))
+    }
+
     /** Home right after the tap: the video is still converted. Yo has something to do, and the worker waits for it. */
     @Test fun leftWhileAVideoIsMadeYoGoesOn() = runBlocking {
         val core = Films(); sessions.begin(core)

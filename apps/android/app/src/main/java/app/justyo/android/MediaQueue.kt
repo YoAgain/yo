@@ -810,17 +810,20 @@ class MediaQueue(
     }
     suspend fun received() = gate.withLock { incoming.filter { !it.consumed }.sortedBy { it.at } }
     private val downloadChanges = MutableStateFlow(0L)
+    /** Its file, whole. It counts as seen only once it shows ([seen]). */
     suspend fun open(item: Received): ByteArray {
         downloadChanges.first {
             gate.withLock { incoming.firstOrNull { it.id == item.id }?.ready != false }
         }
+        return gate.withLock { vault.read(receivedFile(item.id)) } ?: error(context.getString(R.string.photo_unavailable))
+    }
+    /** It shows, a video: it plays. Never again after this, even if Yo ends before the viewer closes. */
+    suspend fun seen(item: Received) {
         opened?.invoke(item)
-        return gate.withLock {
-            val data = vault.read(receivedFile(item.id)) ?: error(context.getString(R.string.photo_unavailable))
+        gate.withLock {
             val before = incoming
             incoming = incoming.map { if (it.id == item.id) it.copy(consumed = true) else it }
             try { saveIn() } catch (e: Exception) { incoming = before; throw e }
-            data
         }
     }
     suspend fun forget(items: List<Received>) {

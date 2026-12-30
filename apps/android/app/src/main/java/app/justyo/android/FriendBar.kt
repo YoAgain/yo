@@ -24,7 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -307,12 +306,11 @@ internal data class BarContent(
             },
             contentAlignment = Alignment.Center) {
             val sign = productMediaSign(if (bar.media.any { it.video }) ListKind.VIDEO else ListKind.PHOTO)
-            // Nothing downloaded yet: shown loading, and a finger on it opens nothing (MediaQueue.openable).
+            // Nothing downloaded yet: a spinner instead of the sign, and a finger on it does nothing (MediaQueue.openable).
             val loading = bar.media.none { it.ready }
             // A sign, not words: its size is the 40 dp box's at any text size (large text had it over the line).
-            Text(sign, Modifier.alpha(if (loading) .35f else 1f), style = TextStyle(fontSize = with(LocalDensity.current) { 26.dp.toSp() }),
-                maxLines = 1, softWrap = false)
-            if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+            else Text(sign, style = TextStyle(fontSize = with(LocalDensity.current) { 26.dp.toSp() }), maxLines = 1, softWrap = false)
         }
     }
     val currentInControls by rememberUpdatedState(inControls)
