@@ -1,0 +1,9 @@
+Yo 1.1, eighth release candidate
+
+• One red dot, on the Yo button and in Settings: nothing could bring your account back yet, or the Yo team answered you.
+• A photo to several friends is uploaded only once.
+• Sign-up goes on when a connection died.
+• Photos and videos reach a newly linked device too.
+• The Yo button is round at every text size.
+
+Please test: send a photo to several friends. Look at the red dot with and without a recovery key.
